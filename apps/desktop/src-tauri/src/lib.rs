@@ -25,8 +25,10 @@ mod macos_spellcheck;
 mod linux_spellcheck;
 mod leave;
 mod device_clock;
+mod header_lines;
 mod mail_imap;
 mod mail_pool;
+mod clipboard_read;
 mod mail_smtp;
 mod mail_sieve;
 mod model_store;
@@ -542,6 +544,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             device_clock::device_clock,
+            clipboard_read::read_clipboard_text,
             window_retire::window_retire,
             window_retire::window_retiring,
             window_retire::window_closed_by_page,
@@ -616,7 +619,10 @@ pub fn run() {
             oauth_loopback_cancel,
             oauth_token_request,
             print_native::print_webview,
+            print_native::print_in_progress,
             print_native::smoke_print_to_file,
+            print_native::smoke_print_options,
+            print_native::smoke_print_release_held,
             print_native::smoke_print_log,
             set_webview_spellcheck,
             tray::tray_enable,
@@ -694,8 +700,13 @@ pub fn run() {
             // central window sends no `Destroyed` when the app quits while it
             // is open, or while it waits to be destroyed (src/window_retire.rs).
             if let tauri::RunEvent::Exit = &event {
-                mcp_client::shutdown(&app.state::<mcp_client::McpClientState>());
-                acp::shutdown(&app.state::<acp::AcpState>());
+                // Both at once: each waits for its programs to go (F13).
+                let mcp = app.state::<mcp_client::McpClientState>();
+                let acp = app.state::<acp::AcpState>();
+                std::thread::scope(|scope| {
+                    scope.spawn(|| mcp_client::shutdown(&mcp));
+                    acp::shutdown(&acp);
+                });
             }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
                 window_state::flush(app);

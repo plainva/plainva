@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
-import { reportVisible, formatDateTime } from "@plainva/ui";
+import { reportVisible, formatDateTime, folderListFailureText } from "@plainva/ui";
 import { settingNotSaved } from "../services/settingNotSaved";
 import { getSettingsStore } from "../services/settingsStore";
 import { listVaultFolders as sharedListVaultFolders } from "../services/vaultFolders";
@@ -1165,11 +1165,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
       )}
       {vaultFolderPicker && (
         <SyncFolderPickerModal
+          listErrorText={folderListFailureText}
           // The vault root is a legitimate pick for both fields ("" = root).
           allowRoot
           rootLabel={vaultLabelOf(section)}
           listFolders={listVaultFolders}
-          sourceKey={section}
+          // What is listed: the open vault (`listVaultFolders` goes through its adapter).
+          sourceKey={vaultPath ?? ""}
           onSelect={(picked) => {
             // The browser lists `.plainva` as well: no folder setting may point there (3.127 no. 4).
             if (refuseVaultPathSetting(picked)) return;

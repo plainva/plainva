@@ -51,7 +51,7 @@ const LISTED: Record<string, Array<{ site: string; why: string }>> = {
     { site: "const shape = parseManifest(JSON.parse(manifestText));", why: "the key-free settings manifest: no secret in it" },
   ],
   "apps/mobile/src/services/mobileWorkspaceSecurity.ts": [
-    { site: "return value.value ? JSON.parse(value.value) as MobileWorkspaceStatus : null;", why: "the workspace status in Preferences: id, fingerprint, device name, no secret" },
+    { site: "const status = value.value ? JSON.parse(value.value) as MobileWorkspaceStatus : null;", why: "the workspace status in Preferences: id, fingerprint, device name, no secret" },
   ],
   "apps/mobile/src/services/accountVaultTransfer.ts": [
     { site: "const body = await response.json() as { account_id?: string; email?: string };", why: "a provider's account reply after sign-in: id and address, no stored secret" },
@@ -128,18 +128,102 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-/** The source without its comments (a `//` only after a space or a line start, so URLs stay). */
+/**
+ * The source without its comments, every other character in its place. A
+ * comment starts only outside a string (`"…// …"` is no comment), so the
+ * text after it stays visible to the guard; strings and template literals are
+ * kept as they are.
+ */
 function code(text: string): string {
-  return text.replace(/\/\*[\s\S]*?\*\//g, (comment) => comment.replace(/[^\n]/g, " ")).replace(/(^|\s)\/\/[^\n]*/g, "$1");
+  let out = "";
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i]!;
+    if (c === '"' || c === "'" || c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== c) {
+        if (text[j] === "\\") j++;
+        else if (c !== "`" && text[j] === "\n") break;
+        j++;
+      }
+      out += text.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
+    if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const stop = end < 0 ? text.length : end + 2;
+      out += text.slice(i, stop).replace(/[^\n]/g, " ");
+      i = stop;
+      continue;
+    }
+    // `//` after a space, a line start or punctuation; not inside `https://`.
+    if (c === "/" && text[i + 1] === "/" && !/[\w:]/.test(text[i - 1] ?? "")) {
+      const end = text.indexOf("\n", i);
+      const stop = end < 0 ? text.length : end;
+      out += " ".repeat(stop - i);
+      i = stop;
+      continue;
+    }
+    out += c;
+    i++;
+  }
+  return out;
 }
 
-const SITE = /\bJSON\s*(?:\?\.|\.)\s*parse\b|\bJSON\s*\[\s*["'`]parse["'`]\s*\]|\{[^}]*\bparse\b[^}]*\}\s*=\s*JSON\b|\.json\(\s*\)/g;
+/** `JSON`, also reached through `globalThis`. */
+const J = String.raw`(?:\bglobalThis\s*(?:\?\.|\.)\s*JSON\b|\bglobalThis\s*\[\s*["'${"`"}]JSON["'${"`"}]\s*\]|\bJSON\b)`;
+const SITE = new RegExp(
+  [
+    String.raw`${J}\s*(?:\?\.|\.)\s*parse\b`, // JSON.parse, JSON?.parse, globalThis.JSON.parse
+    String.raw`${J}\s*\[`, // JSON["parse"], JSON[name]
+    String.raw`\{[^}]*\bparse\b[^}]*\}\s*=\s*${J}`, // const { parse } = JSON
+    String.raw`=\s*${J}(?!\s*(?:\?\.|\.|\[))`, // const J = JSON
+    String.raw`(?:\?\.|\.)\s*json\s*(?:\?\.\s*)?\(\s*\)`, // res.json(), res.json (), res.json?.()
+    String.raw`\[\s*["'${"`"}]json["'${"`"}]\s*\]\s*(?:\?\.\s*)?\(`, // res["json"]()
+  ].join("|"),
+  "g",
+);
 
 /** Each parse site of a file, as the trimmed text of its line in the source. */
 function parseSites(text: string): string[] {
   const lines = text.split("\n");
   const stripped = code(text);
   return [...stripped.matchAll(SITE)].map((match) => lines[stripped.slice(0, match.index).split("\n").length - 1].trim());
+}
+
+/** The body of the block that opens at the first `{` at or after `from`, braces counted. */
+function blockAt(text: string, from: number): string {
+  const open = text.indexOf("{", from);
+  if (open < 0) return "";
+  let depth = 0;
+  for (let i = open; i < text.length; i++) {
+    if (text[i] === "{") depth++;
+    else if (text[i] === "}" && --depth === 0) return text.slice(open, i + 1);
+  }
+  return text.slice(open);
+}
+
+/** `text` as a pattern that matches it literally: every character a regular expression gives a meaning is escaped. */
+function literal(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+}
+
+/**
+ * Whether a catch block carries what it caught into another error: as its
+ * `cause` (in any spelling), inside an `AggregateError`, or with the caught
+ * error's message in the new error's text.
+ */
+function carriesCaught(catchClause: string): boolean {
+  const binding = /^catch\s*\(\s*([A-Za-z_$][\w$]*)/.exec(catchClause)?.[1];
+  const body = blockAt(catchClause, 0);
+  if (/\{\s*cause\b|\bcause\s*:|\.cause\s*=|\bAggregateError\b/.test(body)) return true;
+  if (!binding) return false;
+  const name = literal(binding);
+  for (const thrown of body.matchAll(/\bthrow\b[^;]*|new\s+\w*Error\s*\([^;]*/g)) {
+    if (new RegExp(String.raw`(?:\$\{\s*|String\(\s*|\+\s*)${name}(?![\w$])|(?<![\w$])${name}\s*(?:\?\.|\.)\s*(?:message|stack)\b`).test(thrown[0])) return true;
+  }
+  return false;
 }
 
 describe("a stored secret's text is parsed without quoting it", () => {
@@ -170,25 +254,58 @@ describe("a stored secret's text is parsed without quoting it", () => {
     const spellings = [
       "JSON.parse(raw)", 'JSON["parse"](raw)', "JSON['parse'](raw)", "(0, JSON.parse)(raw)", "JSON?.parse(raw)",
       "items.map(JSON.parse)", "const { parse } = JSON;", "await res.json()", "JSON . parse(raw)",
+      "const J = JSON;", "globalThis.JSON.parse(raw)", "globalThis['JSON'].parse(raw)", "JSON[name](raw)",
+      "await res.json ()", "await res['json']()", "await res.json?.()", "const j = globalThis.JSON;",
     ];
     for (const spelling of spellings) expect(parseSites(spelling), spelling).toHaveLength(1);
     expect(parseSites("// JSON.parse(raw)\n/* JSON.parse(raw) */ const url = \"https://x.test/\";")).toEqual([]);
+    // A `//` inside a string hides nothing after it.
+    expect(parseSites('const a = "x // y"; JSON.parse(raw);')).toHaveLength(1);
+    expect(parseSites("const a = `x // y`; JSON.parse(raw);")).toHaveLength(1);
+    expect(parseSites('const a = "/* y"; JSON.parse(raw); const b = "*/";')).toHaveLength(1);
   });
 
   it("a parse failure is never kept as a cause: its words quote the input", () => {
-    // Every `JSON.parse` whose failure is caught and thrown on as another error
-    // throws it without `cause` (the message of the cause quotes the input).
+    // Every parse site whose failure is caught and thrown on as another error
+    // throws it without the caught error: no \`cause\`, no \`AggregateError\`,
+    // not its message in the new text.
     const carried: string[] = [];
     for (const file of files) {
       const text = code(readFileSync(file, "utf8"));
-      for (let at = text.indexOf("JSON.parse("); at >= 0; at = text.indexOf("JSON.parse(", at + 1)) {
+      for (const match of text.matchAll(SITE)) {
+        const at = match.index;
         const caught = text.indexOf("catch", at);
-        const next = text.indexOf("JSON.parse(", at + 1);
-        if (caught < 0 || caught - at > 400 || (next >= 0 && next < caught)) continue;
-        const block = text.slice(caught, text.indexOf("}", text.indexOf("{", caught)));
-        if (/\{\s*cause\b|\bcause\s*:/.test(block)) carried.push(`${relative(ROOT, file)}:${text.slice(0, at).split("\n").length}`);
+        SITE.lastIndex = 0;
+        const after = text.slice(at + match[0].length);
+        const next = after.search(SITE);
+        if (caught < 0 || caught - at > 400 || (next >= 0 && at + match[0].length + next < caught)) continue;
+        if (carriesCaught(text.slice(caught))) carried.push(`${relative(ROOT, file)}:${text.slice(0, at).split("\n").length}`);
       }
     }
     expect(carried).toEqual([]);
+  });
+
+  it("a catch block that carries what it caught is seen in every spelling", () => {
+    const carrying = [
+      "catch (e) { throw new Error('bad', { cause: e }); }",
+      "catch (e) { const err = new Error('bad'); err.cause = e; throw err; }",
+      "catch (e) { if (x) { log(); } throw new Error('bad', { cause: e }); }",
+      "catch (e) { throw new Error(`bad: ${e.message}`); }",
+      "catch (e) { throw new Error('bad: ' + e); }",
+      "catch (e) { throw new Error(String(e)); }",
+      "catch (e) { throw new AggregateError([e], 'bad'); }",
+      "catch (err) { throw err; }".replace("throw err", "throw new TypeError(err?.message)"),
+      // A binding with a `$` is matched as written, not as a pattern of its own, and ends where an identifier ends
+      // (`\b` sees no end after a `$`).
+      "catch ($e) { throw new Error(`bad: ${$e.message}`); }",
+      "catch (e$) { throw new Error('bad: ' + e$); }",
+    ];
+    for (const clause of carrying) expect(carriesCaught(clause), clause).toBe(true);
+    const clean = [
+      "catch { throw new StoredSecretDamagedError(); }",
+      "catch (e) { throw new StoredSecretDamagedError(); }",
+      "catch (e) { console.error('x'); return null; }",
+    ];
+    for (const clause of clean) expect(carriesCaught(clause), clause).toBe(false);
   });
 });

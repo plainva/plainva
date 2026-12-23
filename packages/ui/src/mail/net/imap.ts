@@ -2,7 +2,7 @@ import { MAIL_AUTH_UNAVAILABLE, trimEndChars } from "@plainva/core";
 import type { MailboxInfo, RawImapEnvelope, RawImapEnvelopePage, RawImapMessage } from "../types";
 import type { AppendDraftArgs, FetchedAttachment, ImapCreds } from "../transport";
 import { LineSocket } from "./socket";
-import { decodeHeaderBlock, decodeWords, headerAddresses, headerDate, fieldMailboxes, parseHeaders, parseMessage, previewFromBodyPrefix } from "./mime";
+import { decodeHeaderBlock, decodeWords, headerAddresses, headerDate, fieldMailboxes, parseHeaders, parseMessage, previewFromBodyPrefix, shownSender, uncertainFields } from "./mime";
 import { bytesToBase64, decodeImapUtf7, mailboxRoles } from "../mailOut";
 import { imapXoauth2Refusal, xoauth2Payload } from "./xoauth2";
 import { validatedUids, type ImapBulkArgs, type ImapBulkResult } from "../bulkActions";
@@ -146,7 +146,12 @@ const EXPUNGE_LINE = /^\*\s+(?:\d+\s+EXPUNGE|VANISHED)\b/i;
 
 export class ImapConnection {
   private tag = 0;
-  private uidValidity?: number;
+  /**
+   * The epoch of the selected mailbox, `0` where the server names none: RFC
+   * 3501 never uses 0, so `0` stands for "the server names none" on both shells
+   * (`epoch_of` in `apps/desktop/src-tauri/src/mail_imap.rs`).
+   */
+  private uidValidity = 0;
   /**
    * Set when an answer since the last EXAMINE told of an expunge: from then on
    * a sequence number read earlier may name another message. A page read by
@@ -299,14 +304,16 @@ export class ImapConnection {
       const v = /UIDVALIDITY\s+(\d+)/i.exec(line);
       if (v) uidValidity = Number(v[1]);
     }
-    this.uidValidity = uidValidity || undefined;
+    this.uidValidity = uidValidity;
     return { exists, uidValidity };
   }
 
-  async select(mailbox: string): Promise<void> {
+  /** SELECT (read-write) → the mailbox's epoch, `0` where the server names none. */
+  async select(mailbox: string): Promise<number> {
     const res = await this.command(`SELECT ${quoteImapString(encodeImapUtf7(mailbox))}`);
     if (!res.ok) throw new Error(res.text || `could not open ${mailbox}`);
-    this.uidValidity = Number(/UIDVALIDITY\s+(\d+)/i.exec(res.lines.join(" "))?.[1]) || undefined;
+    this.uidValidity = Number(/UIDVALIDITY\s+(\d+)/i.exec(res.lines.join(" "))?.[1]) || 0;
+    return this.uidValidity;
   }
 
   async searchUids(criteria: string): Promise<number[]> {
@@ -409,13 +416,15 @@ export class ImapConnection {
       const flags = (/FLAGS\s+\(([^)]*)\)/i.exec(line)?.[1] ?? "").toLowerCase();
       // The same reading of raw header bytes as an opened message gets
       // (`parseMessage`), so a subject is spelled alike in the list and above it.
-      const h = parseHeaders(decodeHeaderBlock(header));
+      const block = decodeHeaderBlock(header);
+      const h = parseHeaders(block);
       out.push({
         uid: Number(uidM[1]),
         uidValidity: this.uidValidity,
         hasAttachments: bodyStructureAttachments(line),
         subject: decodeWords(h.get("subject") ?? ""),
-        from: headerAddresses(h.get("from")),
+        // No sender where the field is not certain (`shownSender`); the list reads the lines the server picked out.
+        from: shownSender(h, uncertainFields(block)),
         dateTs: headerDate(h.get("date")),
         seen: flags.includes("\\seen"),
         flagged: flags.includes("\\flagged"),
@@ -448,12 +457,13 @@ export class ImapConnection {
       uid,
       uidValidity: this.uidValidity,
       subject: decodeWords(h.get("subject") ?? ""),
-      from: headerAddresses(h.get("from")),
-      to: headerAddresses(h.get("to")),
+      from: shownSender(h, parsed.uncertain),
+      // An uncertain `To` shows nothing, as on the desktop (`headAsThePhoneReadsIt`).
+      to: parsed.uncertain.has("to") ? "" : headerAddresses(h.get("to")),
       // What a reply goes to: the mailboxes, read from the header as sent (`fieldMailboxes`), never the text above;
       // a field written twice gives none.
-      fromList: fieldMailboxes(h, parsed.repeated, "from") ?? [],
-      toList: fieldMailboxes(h, parsed.repeated, "to") ?? [],
+      fromList: fieldMailboxes(h, parsed.uncertain, "from") ?? [],
+      toList: fieldMailboxes(h, parsed.uncertain, "to") ?? [],
       dateTs: headerDate(h.get("date")),
       text: parsed.text,
       html: parsed.html,
@@ -465,7 +475,7 @@ export class ImapConnection {
       listUnsubscribe: h.get("list-unsubscribe") || undefined,
       listUnsubscribePost: h.get("list-unsubscribe-post") || undefined,
       // Where a reply goes, where the mail names it: its mailboxes, read as From's are (absent without the header).
-      ...(h.has("reply-to") ? { replyToList: fieldMailboxes(h, parsed.repeated, "reply-to") ?? [] } : {}),
+      ...(h.has("reply-to") || parsed.uncertain.has("reply-to") ? { replyToList: fieldMailboxes(h, parsed.uncertain, "reply-to") ?? [] } : {}),
     };
   }
 
@@ -548,7 +558,7 @@ export class ImapConnection {
     };
     try {
       await this.select(args.mailbox);
-      if (args.uidValidity !== undefined && args.uidValidity !== this.uidValidity) return uids.map(uid => ({ uid, status: "failed", reason: "changed" }));
+      if (args.uidValidity !== this.uidValidity) return uids.map(uid => ({ uid, status: "failed", reason: "changed" }));
       const capability = await this.command("CAPABILITY");
       const caps = capability.lines.join(" ");
       const action = args.action;

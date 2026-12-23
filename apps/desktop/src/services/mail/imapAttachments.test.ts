@@ -179,7 +179,7 @@ describe("the files of one message over the phone's IMAP client", () => {
   it("answers in the order asked, each file once, and leaves out what the message does not have", async () => {
     const { transport, counts } = server();
     // Index 1 is the text of the message — a part, not a file; 9 does not exist.
-    const found = await transport.fetchAttachments!(creds, { mailbox: "INBOX", uid: 7, indexes: [4, 9, 2, 4, 1] });
+    const found = await transport.fetchAttachments!(creds, { mailbox: "INBOX", uid: 7, indexes: [4, 9, 2, 4, 1], uidValidity: 42 });
     expect(found.map((f) => f.index)).toEqual([4, 2]);
     expect(counts.fetches).toBe(1);
   });
@@ -199,7 +199,7 @@ describe("the files of one message over the phone's IMAP client", () => {
     // either, and the check below could never say no: after a renumbering the
     // same UID fetched ANOTHER message's files, and they were attached.
     const read = server(42);
-    const message = await read.transport.fetchMessage(creds, { mailbox: "INBOX", uid: 7 });
+    const message = await read.transport.fetchMessage(creds, { mailbox: "INBOX", uid: 7, uidValidity: 42 });
     expect(message.uidValidity).toBe(42);
     const source = forwardSource("a1", "INBOX", { ...message, id: String(message.uid) })!;
     expect(source.uidValidity).toBe(42);
@@ -213,26 +213,28 @@ describe("the files of one message over the phone's IMAP client", () => {
         mailbox: source.mailbox,
         uid: Number(source.messageId),
         indexes: source.files.map((f) => f.index),
-        uidValidity: source.uidValidity,
+        uidValidity: source.uidValidity!,
       }),
     ).rejects.toThrow(MAIL_MAILBOX_CHANGED);
     expect(renumbered.counts.fetches).toBe(0);
   });
 
-  it("asks without an epoch when the caller has none", async () => {
-    // A message from an older cache row carries no epoch; the batch then reads
-    // what the UID names, as the single fetch always did.
-    const { transport } = server(43);
-    const found = await transport.fetchAttachments!(creds, { mailbox: "INBOX", uid: 7, indexes: [2] });
-    expect(found).toHaveLength(1);
+  it("never asks without an epoch: one the server does not name is refused like any other", async () => {
+    // Until plan `mail-einzelaktion-epoche` a caller without an epoch read
+    // what the UID named now. The epoch is required since; a reference that
+    // has none never reaches the transport (`useCarriedFiles`), and `0`,
+    // "the server names none", is not this server's 43.
+    const { transport, counts } = server(43);
+    await expect(transport.fetchAttachments!(creds, { mailbox: "INBOX", uid: 7, indexes: [2], uidValidity: 0 })).rejects.toThrow(MAIL_MAILBOX_CHANGED);
+    expect(counts.fetches).toBe(0);
   });
 
   it("hands a single file out as the same bytes", async () => {
     const { transport, counts } = server();
-    const one = await transport.fetchAttachment(creds, { mailbox: "INBOX", uid: 7, index: 3 });
-    const [inBatch] = await transport.fetchAttachments!(creds, { mailbox: "INBOX", uid: 7, indexes: [3] });
+    const one = await transport.fetchAttachment(creds, { mailbox: "INBOX", uid: 7, index: 3, uidValidity: 42 });
+    const [inBatch] = await transport.fetchAttachments!(creds, { mailbox: "INBOX", uid: 7, indexes: [3], uidValidity: 42 });
     expect(one).toBe(inBatch.contentBase64);
     expect(counts.fetches).toBe(2);
-    await expect(transport.fetchAttachment(creds, { mailbox: "INBOX", uid: 7, index: 9 })).rejects.toThrow("attachment not found");
+    await expect(transport.fetchAttachment(creds, { mailbox: "INBOX", uid: 7, index: 9, uidValidity: 42 })).rejects.toThrow("attachment not found");
   });
 });

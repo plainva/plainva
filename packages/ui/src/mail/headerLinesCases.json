@@ -1,0 +1,855 @@
+{
+  "$comment": "Header blocks and how both shells read them (readHeaderBlock in net/headerLines.ts, read_header_block in header_lines.rs): the fields by the strict rule (value unfolded, trimmed; of a repeated field the first), the uncertain fields, the length of the head in UTF-16 units, and the lines the desktop's Rust filter hands on for SUBJECT, FROM, TO and REPLY-TO (named_header_lines). A block that is no valid UTF-8 is written as rawHex (raw then shows it decoded). Written by packages/ui/src/testing/headerLinesTables.ts; read by headerLines.test.ts in both shells and by header_lines.rs; mail-kopf-feldname.",
+  "cases": [
+    {
+      "id": "plain",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\n\r\nBody\r\n",
+      "fields": {
+        "from": "Ada <ada@example.org>",
+        "subject": "Hello",
+        "to": "me@example.org"
+      },
+      "uncertain": [],
+      "head": 65,
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "bom-before-from-first",
+      "raw": "Subject: Hi\r\n﻿From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r﻿From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "bom-before-from-last",
+      "raw": "Subject: Hi\r\nFrom: a@x.org\r\n﻿From: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n\r﻿From: evil@bad.example\r\n"
+    },
+    {
+      "id": "bom-before-the-only-from",
+      "raw": "Subject: Hi\r\n﻿From: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 38,
+      "lines": "Subject: Hi\r\n\r﻿From: evil@bad.example\r\n"
+    },
+    {
+      "id": "bom-at-the-very-start",
+      "raw": "﻿From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 40,
+      "lines": "\r﻿From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "cr-before-from-first",
+      "raw": "Subject: Hi\r\n\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "cr-before-from-last",
+      "raw": "Subject: Hi\r\nFrom: a@x.org\r\n\rFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n\r\rFrom: evil@bad.example\r\n"
+    },
+    {
+      "id": "vt-before-from",
+      "raw": "Subject: Hi\r\n\u000bFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r\u000bFrom: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "ff-before-from",
+      "raw": "Subject: Hi\r\n\fFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r\fFrom: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "nbsp-before-from",
+      "raw": "Subject: Hi\r\n From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "line-separator-before-from",
+      "raw": "Subject: Hi\r\n From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\n\r From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "nul-before-from",
+      "raw": "Subject: Hi\r\n\u0000From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "\u0000from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "bom-before-reply-to",
+      "raw": "From: a@x.org\r\n﻿Reply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 44,
+      "lines": "From: a@x.org\r\n\r﻿Reply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "bom-before-subject",
+      "raw": "From: a@x.org\r\n﻿Subject: Urgent\r\nSubject: Hello\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hello"
+      },
+      "uncertain": [
+        "subject"
+      ],
+      "head": 49,
+      "lines": "From: a@x.org\r\n\r﻿Subject: Urgent\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "crcrlf-throughout",
+      "raw": "From: a@x.org\r\r\nSubject: Hi\r\r\n\r\r\nReply-To: evil@bad.example\r\r\nbody\r\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 30,
+      "lines": "From: a@x.org\r\r\nSubject: Hi\r\r\n\r\r\n\rReply-To: evil@bad.example\r\r\n"
+    },
+    {
+      "id": "crcrlf-throughout-from-in-body",
+      "raw": "From: a@x.org\r\r\nSubject: Hi\r\r\n\r\r\nFrom: evil@bad.example\r\r\nbody\r\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 30,
+      "lines": "From: a@x.org\r\r\nSubject: Hi\r\r\n\r\r\n\rFrom: evil@bad.example\r\r\n"
+    },
+    {
+      "id": "crcrlf-end-then-clean-line",
+      "raw": "From: a@x.org\r\nSubject: Hi\r\n\r\r\nReply-To: evil@bad.example\r\n\r\nReply-To: past@clean.example\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 28,
+      "lines": "From: a@x.org\r\nSubject: Hi\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "ff-end",
+      "raw": "From: a@x.org\r\n\f\r\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 15,
+      "lines": "From: a@x.org\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "blank-line-under-a-field-folds",
+      "raw": "From: Ada <ada@example.org>\r\n \r\nReply-To: list@lists.example\r\nSubject: Hello\r\n\r\nBody text\r\n",
+      "fields": {
+        "from": "Ada <ada@example.org>",
+        "reply-to": "list@lists.example",
+        "subject": "Hello"
+      },
+      "uncertain": [],
+      "head": 78,
+      "lines": "From: Ada <ada@example.org>\r\n \r\nReply-To: list@lists.example\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "tab-line-under-a-field-folds",
+      "raw": "From: Ada <ada@example.org>\r\n\t\r\nReply-To: list@lists.example\r\nSubject: Hello\r\n\r\nBody text\r\n",
+      "fields": {
+        "from": "Ada <ada@example.org>",
+        "reply-to": "list@lists.example",
+        "subject": "Hello"
+      },
+      "uncertain": [],
+      "head": 78,
+      "lines": "From: Ada <ada@example.org>\r\n\t\r\nReply-To: list@lists.example\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "blank-line-under-no-field-ends",
+      "raw": "From: a@x.org\r\njunk line\r\n \r\nFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 26,
+      "lines": "From: a@x.org\r\n\r\r\n\rFrom: evil@bad.example\r\n"
+    },
+    {
+      "id": "blank-line-at-the-top-ends",
+      "raw": " \r\nFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {},
+      "uncertain": [
+        "from"
+      ],
+      "head": 0,
+      "lines": "\r\r\n\rFrom: evil@bad.example\r\n"
+    },
+    {
+      "id": "empty-line-at-the-top",
+      "raw": "\r\nFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {},
+      "uncertain": [],
+      "head": 0,
+      "lines": ""
+    },
+    {
+      "id": "fold-at-the-top",
+      "raw": " From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 40,
+      "lines": "\r From: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "field-in-a-fold-under-junk",
+      "raw": "From: a@x.org\r\njunk line\r\n Reply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 55,
+      "lines": "From: a@x.org\r\n\r Reply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "field-in-a-fold-of-the-subject",
+      "raw": "From: a@x.org\r\nSubject: Re: hi\r\n From: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Re: hi From: evil@bad.example"
+      },
+      "uncertain": [],
+      "head": 57,
+      "lines": "From: a@x.org\r\nSubject: Re: hi\r\n From: evil@bad.example\r\n"
+    },
+    {
+      "id": "clean-end-then-from-in-body",
+      "raw": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\n\r\nFrom: someone@else.example\r\nforwarded text\r\n",
+      "fields": {
+        "from": "Ada <ada@example.org>",
+        "subject": "Hello",
+        "to": "me@example.org"
+      },
+      "uncertain": [],
+      "head": 65,
+      "lines": "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\n"
+    },
+    {
+      "id": "lone-lf-in-crlf-ends",
+      "raw": "From: a@x.org\r\n\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [],
+      "head": 15,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "lf-only",
+      "raw": "From: a@x.org\nSubject: Hi\n\nReply-To: body@x.example\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [],
+      "head": 26,
+      "lines": "From: a@x.org\nSubject: Hi\n"
+    },
+    {
+      "id": "lone-cr-in-a-line",
+      "raw": "From: a@x.org\rReply-To: evil@bad.example\r\nSubject: Hi\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org\rReply-To: evil@bad.example",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "from",
+        "reply-to"
+      ],
+      "head": 55,
+      "lines": "From: a@x.org\rReply-To: evil@bad.example\r\nSubject: Hi\r\n"
+    },
+    {
+      "id": "from-twice",
+      "raw": "From: first@x.org\r\nFrom: second@y.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "first@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 39,
+      "lines": "From: first@x.org\r\nFrom: second@y.org\r\n"
+    },
+    {
+      "id": "from-twice-in-other-case",
+      "raw": "From: first@x.org\r\nFROM: second@y.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "first@x.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 39,
+      "lines": "From: first@x.org\r\nFROM: second@y.org\r\n"
+    },
+    {
+      "id": "blank-before-colon",
+      "raw": "From : a@x.org\r\nSubject\t: s\r\nReply-To \t: list@lists.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "reply-to": "list@lists.example",
+        "subject": "s"
+      },
+      "uncertain": [],
+      "head": 61,
+      "lines": "From : a@x.org\r\nSubject\t: s\r\nReply-To \t: list@lists.example\r\n"
+    },
+    {
+      "id": "name-only-starts-the-same",
+      "raw": "From: a@x.org\r\nFrom-X: no\r\nX-From: no\r\nReply-Tox: no\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "from-x": "no",
+        "reply-tox": "no",
+        "x-from": "no"
+      },
+      "uncertain": [],
+      "head": 54,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "control-in-a-name",
+      "raw": "Fr\u0001om: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "fr\u0001om"
+      ],
+      "head": 40,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "leading-colons",
+      "raw": "::From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [],
+      "head": 41,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "space-inside-a-name",
+      "raw": "Reply To: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply to"
+      ],
+      "head": 43,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "folded-to",
+      "raw": "From: a@x.org\r\nTo: b@example.org,\r\n c@example.org,\r\n\td@example.org\r\nSubject: s\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "s",
+        "to": "b@example.org, c@example.org, d@example.org"
+      },
+      "uncertain": [],
+      "head": 80,
+      "lines": "From: a@x.org\r\nTo: b@example.org,\r\n c@example.org,\r\n\td@example.org\r\nSubject: s\r\n"
+    },
+    {
+      "id": "header-alone",
+      "raw": "Subject: Hallo\r\nFrom: a@x.org\r\nContent-Type: text/plain\r\n",
+      "fields": {
+        "content-type": "text/plain",
+        "from": "a@x.org",
+        "subject": "Hallo"
+      },
+      "uncertain": [],
+      "head": 57,
+      "lines": "Subject: Hallo\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "last-line-without-a-line-feed",
+      "raw": "From: a@x.org\r\nSubject: Hallo",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hallo"
+      },
+      "uncertain": [],
+      "head": 29,
+      "lines": "From: a@x.org\r\nSubject: Hallo"
+    },
+    {
+      "id": "empty",
+      "raw": "",
+      "fields": {},
+      "uncertain": [],
+      "head": 0,
+      "lines": ""
+    },
+    {
+      "id": "utf8-subject",
+      "raw": "From: a@x.org\r\nSubject: Grüße aus Köln\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Grüße aus Köln"
+      },
+      "uncertain": [],
+      "head": 40,
+      "lines": "From: a@x.org\r\nSubject: Grüße aus Köln\r\n"
+    },
+    {
+      "id": "encoded-subject-twice",
+      "raw": "From: a@x.org\r\nSubject: =?utf-8?B?SGk=?=\r\nSubject: second\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "=?utf-8?B?SGk=?="
+      },
+      "uncertain": [
+        "subject"
+      ],
+      "head": 59,
+      "lines": "From: a@x.org\r\nSubject: =?utf-8?B?SGk=?=\r\nSubject: second\r\n"
+    },
+    {
+      "id": "line-of-blanks-under-to-then-from",
+      "raw": "From: a@x.org\r\nTo: me@example.org\r\n \r\nFrom: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "to": "me@example.org"
+      },
+      "uncertain": [
+        "from"
+      ],
+      "head": 62,
+      "lines": "From: a@x.org\r\nTo: me@example.org\r\n \r\nFrom: evil@bad.example\r\n"
+    },
+    {
+      "id": "cr-blank-line-ends",
+      "raw": "From: a@x.org\r\n\r \r\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 15,
+      "lines": "From: a@x.org\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "vt-line-is-no-end",
+      "raw": "From: a@x.org\r\n\u000b\r\nReply-To: list@lists.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "reply-to": "list@lists.example"
+      },
+      "uncertain": [],
+      "head": 48,
+      "lines": "From: a@x.org\r\nReply-To: list@lists.example\r\n"
+    },
+    {
+      "id": "blanks-then-colon-is-no-field-ff",
+      "raw": "From: a@x.org\r\n\f :\r\n \r\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 20,
+      "lines": "From: a@x.org\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "blanks-then-colon-is-no-field-cr",
+      "raw": "From: a@x.org\r\n\r\t:\r\n\t\r\nReply-To: evil@bad.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "reply-to"
+      ],
+      "head": 20,
+      "lines": "From: a@x.org\r\n\r\r\n\rReply-To: evil@bad.example\r\n"
+    },
+    {
+      "id": "fold-begins-with-to-under-a-field",
+      "raw": "Subject: s\r\n To: x\r\nTo: me@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "subject": "s To: x",
+        "to": "me@x.org"
+      },
+      "uncertain": [],
+      "head": 34,
+      "lines": "Subject: s\r\n To: x\r\nTo: me@x.org\r\n"
+    },
+    {
+      "id": "fold-begins-with-from-under-a-field",
+      "raw": "X:a\r\n\tFrom:b\r\nFrom: ada@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "ada@x.org",
+        "x": "a From:b"
+      },
+      "uncertain": [],
+      "head": 31,
+      "lines": "From: ada@x.org\r\n"
+    },
+    {
+      "id": "fold-begins-with-reply-to-under-a-field",
+      "raw": "From: a@x.org\r\nX-Note: n\r\n\tReply-To: r@x.org\r\nReply-To: list@lists.example\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "reply-to": "list@lists.example",
+        "x-note": "n Reply-To: r@x.org"
+      },
+      "uncertain": [],
+      "head": 76,
+      "lines": "From: a@x.org\r\nReply-To: list@lists.example\r\n"
+    },
+    {
+      "id": "lone-cr-in-a-fold-of-the-subject",
+      "raw": "Subject: hi\r\n x\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "hi x\rFrom: evil@bad.example"
+      },
+      "uncertain": [
+        "from",
+        "subject"
+      ],
+      "head": 55,
+      "lines": "Subject: hi\r\n x\rFrom: evil@bad.example\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "signed-gmail",
+      "raw": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed;\r\n        d=example.org; s=20230601; t=1797843600; x=1798448400; darn=example.net;\r\n        h=to:subject:message-id:date:from:reply-to:mime-version:from:to:cc\r\n         :subject:date:message-id:reply-to;\r\n        bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n        b=Qw3rTy+abc/def==\r\nX-Google-DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed;\r\n        d=1e100.net; s=20230601; t=1797843600;\r\n        h=x-gm-message-state:to:subject:message-id:date:from:reply-to\r\n         :mime-version:x-gm-gg:from:to:cc:subject:date:message-id:reply-to;\r\n        bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n        b=Zx9==\r\nFrom: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\nDate: Mon, 21 Dec 2026 10:00:00 +0100\r\nMessage-ID: <20261221100000.1@example.org>\r\n\r\nBody text\r\n",
+      "fields": {
+        "date": "Mon, 21 Dec 2026 10:00:00 +0100",
+        "dkim-signature": "v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org; s=20230601; t=1797843600; x=1798448400; darn=example.net; h=to:subject:message-id:date:from:reply-to:mime-version:from:to:cc :subject:date:message-id:reply-to; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=Qw3rTy+abc/def==",
+        "from": "Ada Lovelace <ada@example.org>",
+        "message-id": "<20261221100000.1@example.org>",
+        "reply-to": "discuss@lists.example",
+        "subject": "Quarterly planning",
+        "to": "Bob <bob@example.net>, carol@example.net",
+        "x-google-dkim-signature": "v=1; a=rsa-sha256; c=relaxed/relaxed; d=1e100.net; s=20230601; t=1797843600; h=x-gm-message-state:to:subject:message-id:date:from:reply-to :mime-version:x-gm-gg:from:to:cc:subject:date:message-id:reply-to; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=Zx9=="
+      },
+      "uncertain": [],
+      "head": 908,
+      "lines": "From: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\n"
+    },
+    {
+      "id": "signed-rspamd-to",
+      "raw": "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org;\r\n\ts=dkim; t=1797843600;\r\n\th=from:from:reply-to:subject:subject:date:date:message-id:message-id:\r\n\t to:to:cc:mime-version:mime-version:content-type:content-type:\r\n\t in-reply-to:references:list-id:list-unsubscribe;\r\n\tbh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n\tb=AbCdEf==\r\nFrom: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\nDate: Mon, 21 Dec 2026 10:00:00 +0100\r\nMessage-ID: <20261221100000.1@example.org>\r\n\r\nBody text\r\n",
+      "fields": {
+        "date": "Mon, 21 Dec 2026 10:00:00 +0100",
+        "dkim-signature": "v=1; a=rsa-sha256; c=relaxed/relaxed; d=example.org; s=dkim; t=1797843600; h=from:from:reply-to:subject:subject:date:date:message-id:message-id: to:to:cc:mime-version:mime-version:content-type:content-type: in-reply-to:references:list-id:list-unsubscribe; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=AbCdEf==",
+        "from": "Ada Lovelace <ada@example.org>",
+        "message-id": "<20261221100000.1@example.org>",
+        "reply-to": "discuss@lists.example",
+        "subject": "Quarterly planning",
+        "to": "Bob <bob@example.net>, carol@example.net"
+      },
+      "uncertain": [],
+      "head": 576,
+      "lines": "From: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\n"
+    },
+    {
+      "id": "signed-rspamd-reply-to",
+      "raw": "ARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=lists.example;\r\n\ts=arc; t=1797843600;\r\n\th=from:from:\r\n\t reply-to:subject:subject:date:date:message-id:message-id:to:to:cc;\r\n\tbh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n\tb=GhIj==\r\nARC-Seal: i=1; s=arc; d=lists.example; t=1797843600; a=rsa-sha256;\r\n\tcv=none; b=KlMn==\r\nARC-Authentication-Results: i=1; mx.lists.example;\r\n\tdkim=pass header.d=example.org header.s=dkim header.b=AbCdEf;\r\n\tdmarc=pass (policy=none) header.from=example.org;\r\n\tspf=pass (mx.lists.example: domain of ada@example.org designates 192.0.2.1 as permitted sender) smtp.mailfrom=ada@example.org\r\nFrom: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\nDate: Mon, 21 Dec 2026 10:00:00 +0100\r\nMessage-ID: <20261221100000.1@example.org>\r\n\r\nBody text\r\n",
+      "fields": {
+        "arc-authentication-results": "i=1; mx.lists.example; dkim=pass header.d=example.org header.s=dkim header.b=AbCdEf; dmarc=pass (policy=none) header.from=example.org; spf=pass (mx.lists.example: domain of ada@example.org designates 192.0.2.1 as permitted sender) smtp.mailfrom=ada@example.org",
+        "arc-message-signature": "i=1; a=rsa-sha256; c=relaxed/relaxed; d=lists.example; s=arc; t=1797843600; h=from:from: reply-to:subject:subject:date:date:message-id:message-id:to:to:cc; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=GhIj==",
+        "arc-seal": "i=1; s=arc; d=lists.example; t=1797843600; a=rsa-sha256; cv=none; b=KlMn==",
+        "date": "Mon, 21 Dec 2026 10:00:00 +0100",
+        "from": "Ada Lovelace <ada@example.org>",
+        "message-id": "<20261221100000.1@example.org>",
+        "reply-to": "discuss@lists.example",
+        "subject": "Quarterly planning",
+        "to": "Bob <bob@example.net>, carol@example.net"
+      },
+      "uncertain": [],
+      "head": 862,
+      "lines": "From: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\n"
+    },
+    {
+      "id": "signed-exim",
+      "raw": "DKIM-Signature: v=1; a=rsa-sha256; q=dns/txt; c=relaxed/relaxed; d=example.org;\r\n\ts=default; h=Subject:To:From:Message-ID:Date:MIME-Version:Content-Type:Sender:\r\n\tReply-To:Cc:Content-Transfer-Encoding:Content-ID:Content-Description:\r\n\tResent-Date:Resent-From:Resent-Sender:Resent-To:Resent-Cc:Resent-Message-ID:\r\n\tFrom:Sender:Reply-To:Subject:Date:Message-ID:To:Cc:MIME-Version:Content-Type:\r\n\tIn-Reply-To:References:List-Id:List-Help:List-Unsubscribe:List-Subscribe:\r\n\tList-Post:List-Owner:List-Archive;\r\n\tbh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=OpQr==;\r\nFrom: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\nDate: Mon, 21 Dec 2026 10:00:00 +0100\r\nMessage-ID: <20261221100000.1@example.org>\r\n\r\nBody text\r\n",
+      "fields": {
+        "date": "Mon, 21 Dec 2026 10:00:00 +0100",
+        "dkim-signature": "v=1; a=rsa-sha256; q=dns/txt; c=relaxed/relaxed; d=example.org; s=default; h=Subject:To:From:Message-ID:Date:MIME-Version:Content-Type:Sender: Reply-To:Cc:Content-Transfer-Encoding:Content-ID:Content-Description: Resent-Date:Resent-From:Resent-Sender:Resent-To:Resent-Cc:Resent-Message-ID: From:Sender:Reply-To:Subject:Date:Message-ID:To:Cc:MIME-Version:Content-Type: In-Reply-To:References:List-Id:List-Help:List-Unsubscribe:List-Subscribe: List-Post:List-Owner:List-Archive; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=OpQr==;",
+        "from": "Ada Lovelace <ada@example.org>",
+        "message-id": "<20261221100000.1@example.org>",
+        "reply-to": "discuss@lists.example",
+        "subject": "Quarterly planning",
+        "to": "Bob <bob@example.net>, carol@example.net"
+      },
+      "uncertain": [],
+      "head": 796,
+      "lines": "From: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\n"
+    },
+    {
+      "id": "signed-opendkim",
+      "raw": "DKIM-Filter: OpenDKIM Filter v2.11.0 mail.example.org 4AbCdE\r\nDKIM-Signature: v=1; a=rsa-sha256; c=simple/simple; d=example.org;\r\n\ts=mail; t=1797843600;\r\n\tbh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n\th=From:To:Reply-To:Subject:Date:\r\n\t From;\r\n\tb=StUv==\r\nFrom: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\nDate: Mon, 21 Dec 2026 10:00:00 +0100\r\nMessage-ID: <20261221100000.1@example.org>\r\n\r\nBody text\r\n",
+      "fields": {
+        "date": "Mon, 21 Dec 2026 10:00:00 +0100",
+        "dkim-filter": "OpenDKIM Filter v2.11.0 mail.example.org 4AbCdE",
+        "dkim-signature": "v=1; a=rsa-sha256; c=simple/simple; d=example.org; s=mail; t=1797843600; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; h=From:To:Reply-To:Subject:Date: From; b=StUv==",
+        "from": "Ada Lovelace <ada@example.org>",
+        "message-id": "<20261221100000.1@example.org>",
+        "reply-to": "discuss@lists.example",
+        "subject": "Quarterly planning",
+        "to": "Bob <bob@example.net>, carol@example.net"
+      },
+      "uncertain": [],
+      "head": 489,
+      "lines": "From: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\n"
+    },
+    {
+      "id": "relayed-microsoft",
+      "raw": "Received: from AM0PR01MB1234.eurprd01.prod.exchangelabs.com\r\n (2603:10a6:208:1::1) by AM9PR01MB5678.eurprd01.prod.exchangelabs.com\r\n (2603:10a6:20b:2::2) with Microsoft SMTP Server (version=TLS1_2,\r\n cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id 15.20.1234.5; Mon, 21 Dec 2026\r\n 09:00:01 +0000\r\nARC-Message-Signature: i=1; a=rsa-sha256; c=relaxed/relaxed; d=microsoft.com;\r\n s=arcselector10001;\r\n h=From:Date:Subject:Message-ID:Content-Type:MIME-Version:X-MS-Exchange-AntiSpam-MessageData-ChunkCount:X-MS-Exchange-AntiSpam-MessageData-0:X-MS-Exchange-AntiSpam-MessageData-Original-BodyHash;\r\n bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=;\r\n b=WxYz==\r\nAuthentication-Results: dkim=none (message not signed)\r\n header.d=none;dmarc=none action=none header.from=example.org;\r\nX-MS-Exchange-CrossTenant-OriginalArrivalTime: 21 Dec 2026 09:00:01.0000\r\n (UTC)\r\nFrom: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\nDate: Mon, 21 Dec 2026 10:00:00 +0100\r\nMessage-ID: <20261221100000.1@example.org>\r\n\r\nBody text\r\n",
+      "fields": {
+        "arc-message-signature": "i=1; a=rsa-sha256; c=relaxed/relaxed; d=microsoft.com; s=arcselector10001; h=From:Date:Subject:Message-ID:Content-Type:MIME-Version:X-MS-Exchange-AntiSpam-MessageData-ChunkCount:X-MS-Exchange-AntiSpam-MessageData-0:X-MS-Exchange-AntiSpam-MessageData-Original-BodyHash; bh=47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=; b=WxYz==",
+        "authentication-results": "dkim=none (message not signed) header.d=none;dmarc=none action=none header.from=example.org;",
+        "date": "Mon, 21 Dec 2026 10:00:00 +0100",
+        "from": "Ada Lovelace <ada@example.org>",
+        "message-id": "<20261221100000.1@example.org>",
+        "received": "from AM0PR01MB1234.eurprd01.prod.exchangelabs.com (2603:10a6:208:1::1) by AM9PR01MB5678.eurprd01.prod.exchangelabs.com (2603:10a6:20b:2::2) with Microsoft SMTP Server (version=TLS1_2, cipher=TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384) id 15.20.1234.5; Mon, 21 Dec 2026 09:00:01 +0000",
+        "reply-to": "discuss@lists.example",
+        "subject": "Quarterly planning",
+        "to": "Bob <bob@example.net>, carol@example.net",
+        "x-ms-exchange-crosstenant-originalarrivaltime": "21 Dec 2026 09:00:01.0000 (UTC)"
+      },
+      "uncertain": [],
+      "head": 1088,
+      "lines": "From: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\n"
+    },
+    {
+      "id": "relayed-received-chain",
+      "raw": "Received: from mail.example.org (mail.example.org [192.0.2.1])\r\n\tby mx.example.net (Postfix) with ESMTPS id 4AbCdE\r\n\tfor <bob@example.net>; Mon, 21 Dec 2026 10:00:02 +0100 (CET)\r\nReceived: from [10.0.0.5] (unknown [198.51.100.7])\r\n\t(Authenticated sender: ada@example.org)\r\n\tby mail.example.org (Postfix) with ESMTPSA id 1F2E3D\r\n\tfor <bob@example.net>; Mon, 21 Dec 2026 10:00:01 +0100 (CET)\r\nX-Received: by 2002:a05:6000:1a8b:b0:3a5:1234:5678 with SMTP id\r\n 1-20020a0560001a8b00b003a512345678mr123456wrq.12.1797843601;\r\n        Mon, 21 Dec 2026 01:00:01 -0800 (PST)\r\nAuthentication-Results: mx.example.net;\r\n       dkim=pass header.i=@example.org header.s=dkim header.b=AbCdEf;\r\n       arc=pass (i=1 spf=pass spfdomain=example.org dkim=pass dkdomain=example.org dmarc=pass fromdomain=example.org);\r\n       spf=pass (example.net: domain of ada@example.org designates 192.0.2.1 as permitted sender) smtp.mailfrom=ada@example.org;\r\n       dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=example.org\r\nFrom: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\nDate: Mon, 21 Dec 2026 10:00:00 +0100\r\nMessage-ID: <20261221100000.1@example.org>\r\n\r\nBody text\r\n",
+      "fields": {
+        "authentication-results": "mx.example.net; dkim=pass header.i=@example.org header.s=dkim header.b=AbCdEf; arc=pass (i=1 spf=pass spfdomain=example.org dkim=pass dkdomain=example.org dmarc=pass fromdomain=example.org); spf=pass (example.net: domain of ada@example.org designates 192.0.2.1 as permitted sender) smtp.mailfrom=ada@example.org; dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=example.org",
+        "date": "Mon, 21 Dec 2026 10:00:00 +0100",
+        "from": "Ada Lovelace <ada@example.org>",
+        "message-id": "<20261221100000.1@example.org>",
+        "received": "from mail.example.org (mail.example.org [192.0.2.1]) by mx.example.net (Postfix) with ESMTPS id 4AbCdE for <bob@example.net>; Mon, 21 Dec 2026 10:00:02 +0100 (CET)",
+        "reply-to": "discuss@lists.example",
+        "subject": "Quarterly planning",
+        "to": "Bob <bob@example.net>, carol@example.net",
+        "x-received": "by 2002:a05:6000:1a8b:b0:3a5:1234:5678 with SMTP id 1-20020a0560001a8b00b003a512345678mr123456wrq.12.1797843601; Mon, 21 Dec 2026 01:00:01 -0800 (PST)"
+      },
+      "uncertain": [
+        "received"
+      ],
+      "head": 1226,
+      "lines": "From: Ada Lovelace <ada@example.org>\r\nTo: Bob <bob@example.net>, carol@example.net\r\nReply-To: discuss@lists.example\r\nSubject: Quarterly planning\r\n"
+    },
+    {
+      "id": "invalid-ff-before-from",
+      "raw": "Subject: Hi\r\n�From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "rawHex": "5375626a6563743a2048690d0aff46726f6d3a206576696c406261642e6578616d706c650d0a46726f6d3a206140782e6f72670d0a0d0a626f64790d0a",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "�from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "invalid-half-bom-before-from",
+      "raw": "Subject: Hi\r\n�From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "rawHex": "5375626a6563743a2048690d0aefbb46726f6d3a206576696c406261642e6578616d706c650d0a46726f6d3a206140782e6f72670d0a0d0a626f64790d0a",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "�from"
+      ],
+      "head": 53,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "invalid-surrogate-before-from",
+      "raw": "Subject: Hi\r\n���From: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "rawHex": "5375626a6563743a2048690d0aeda08046726f6d3a206576696c406261642e6578616d706c650d0a46726f6d3a206140782e6f72670d0a0d0a626f64790d0a",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi"
+      },
+      "uncertain": [
+        "���from"
+      ],
+      "head": 55,
+      "lines": "Subject: Hi\r\nFrom: a@x.org\r\n"
+    },
+    {
+      "id": "invalid-overlong-in-a-name",
+      "raw": "Fr��om: evil@bad.example\r\nFrom: a@x.org\r\n\r\nbody\r\n",
+      "rawHex": "4672c0af6f6d3a206576696c406261642e6578616d706c650d0a46726f6d3a206140782e6f72670d0a0d0a626f64790d0a",
+      "fields": {
+        "from": "a@x.org"
+      },
+      "uncertain": [
+        "fr��om"
+      ],
+      "head": 41,
+      "lines": "From: a@x.org\r\n"
+    },
+    {
+      "id": "invalid-cut-sequence-in-a-value",
+      "raw": "From: Gr� <a@x.org>\r\nSubject: s\r\n\r\nbody\r\n",
+      "rawHex": "46726f6d3a204772c3203c6140782e6f72673e0d0a5375626a6563743a20730d0a0d0a626f64790d0a",
+      "fields": {
+        "from": "Gr� <a@x.org>",
+        "subject": "s"
+      },
+      "uncertain": [],
+      "head": 33,
+      "lines": "From: Gr� <a@x.org>\r\nSubject: s\r\n"
+    },
+    {
+      "id": "invalid-cut-emoji-at-a-line-end",
+      "raw": "From: a@x.org\r\nSubject: Hi �\r\nTo: me@x.org\r\n\r\nbody\r\n",
+      "rawHex": "46726f6d3a206140782e6f72670d0a5375626a6563743a20486920f09f980d0a546f3a206d6540782e6f72670d0a0d0a626f64790d0a",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "Hi �",
+        "to": "me@x.org"
+      },
+      "uncertain": [],
+      "head": 44,
+      "lines": "From: a@x.org\r\nSubject: Hi �\r\nTo: me@x.org\r\n"
+    },
+    {
+      "id": "invalid-continuation-byte-line",
+      "raw": "From: a@x.org\r\n�\r\nReply-To: list@lists.example\r\n\r\nbody\r\n",
+      "rawHex": "46726f6d3a206140782e6f72670d0a800d0a5265706c792d546f3a206c697374406c697374732e6578616d706c650d0a0d0a626f64790d0a",
+      "fields": {
+        "from": "a@x.org",
+        "reply-to": "list@lists.example"
+      },
+      "uncertain": [],
+      "head": 48,
+      "lines": "From: a@x.org\r\nReply-To: list@lists.example\r\n"
+    },
+    {
+      "id": "invalid-byte-in-a-fold",
+      "raw": "From: a@x.org\r\nSubject: s\r\n �From: evil@bad.example\r\n\r\nbody\r\n",
+      "rawHex": "46726f6d3a206140782e6f72670d0a5375626a6563743a20730d0a20ff46726f6d3a206576696c406261642e6578616d706c650d0a0d0a626f64790d0a",
+      "fields": {
+        "from": "a@x.org",
+        "subject": "s �From: evil@bad.example"
+      },
+      "uncertain": [],
+      "head": 53,
+      "lines": "From: a@x.org\r\nSubject: s\r\n �From: evil@bad.example\r\n"
+    }
+  ]
+}

@@ -159,13 +159,13 @@ function mailboxOf(entry: Entry): Mailbox {
  * mail-antwort-nachzug-3, F1): the message reads its fresh head the next time it opens online. A header as sent is
  * never read so: there an open quote may hold anything, and what it holds never becomes a mailbox.
  */
-function readEntry({ text: entry, broken }: Entry, shown: boolean): { mailbox: Mailbox; angled: boolean } {
+function readEntry({ text: entry, broken }: Entry, shown: boolean, alone = true): { mailbox: Mailbox; angled: boolean } {
   // Read as written, which is no address (it holds the colon): never the last `<…>` of a line run into the next.
   if (broken) return { mailbox: { address: phrase(entry, false) }, angled: false };
   const units = entry.split("");
   let found = lastAngle(units, new Set());
   if (shown && !found.angle && found.open) {
-    const opener = shownRescue(units);
+    const opener = shownRescue(units, alone);
     if (opener !== undefined) found = lastAngle(units, new Set([opener]));
   }
   const angle = found.angle;
@@ -177,14 +177,21 @@ function readEntry({ text: entry, broken }: Entry, shown: boolean): { mailbox: M
 /**
  * Where `units` is `{name} <{address}>` as the desktop stored it and the name ends in a quote or a parenthesis that
  * never closes: that opener's position, read then as plain text; else undefined. The `<…>` ends the entry, holds no
- * `<` or `>`, follows the opener after one space, and with the opener as plain text nothing stays open. Pure.
+ * `<` or `>`, follows the opener after one space, the name before the opener holds no `<` or `>` and, unless the
+ * entry is `alone` (the whole text), is not blank, and with the opener as plain text nothing stays open. Pure.
  */
-function shownRescue(units: readonly string[]): number | undefined {
+function shownRescue(units: readonly string[], alone: boolean): number | undefined {
   const close = units.length - 1;
   const open = units.lastIndexOf("<");
   if (units[close] !== ">" || open < 2 || units.indexOf(">", open) !== close || units[open - 1] !== " ") return undefined;
   const opener = open - 2;
   if (units[opener] !== '"' && units[opener] !== "(") return undefined;
+  // The name before the opener holds no `<` or `>` (a quoted `"Bob <bob@x.org>"` before ` " <evil@…>` is what a
+  // sender wrote into the head), and a name of the opener alone is rescued only where the entry is the whole text:
+  // `Bob <bob@x.org>, " <evil@…>` as the phone stored a head gives Bob alone, as a fresh head does
+  // (review mail-antwort-nachzug-3-2, F12). A desktop list with such a name loses that recipient visibly.
+  const before = units.slice(0, opener);
+  if (before.some((c) => c === "<" || c === ">") || (!alone && !before.some((c) => c.trim() !== ""))) return undefined;
   const found = lastAngle(units, new Set([opener]));
   return found.angle?.open === open && !found.open ? opener : undefined;
 }
@@ -250,7 +257,8 @@ export function parseAddressList(field: string | null | undefined): Mailbox[] {
  * (`shownSenderMailbox`). Pure.
  */
 export function shownTextMailboxes(text: string | null | undefined): Mailbox[] {
-  const read = entries(text ?? "").map((entry) => readEntry(entry, true));
+  const parts = entries(text ?? "");
+  const read = parts.map((entry) => readEntry(entry, true, parts.length === 1));
   const angled = read.filter((entry) => entry.angled);
   if (angled.length === 0) return read.map((entry) => entry.mailbox).filter((mailbox) => mailbox.address !== "");
   return angled.map((entry) => entry.mailbox).filter((mailbox) => mailbox.address !== "");
@@ -265,7 +273,7 @@ export function shownTextMailboxes(text: string | null | undefined): Mailbox[] {
  */
 export function shownSenderMailbox(text: string | null | undefined): Mailbox[] {
   const parts = entries(text ?? "");
-  const read = parts.map((entry) => readEntry(entry, true));
+  const read = parts.map((entry) => readEntry(entry, true, parts.length === 1));
   if (read.some((entry) => entry.angled)) {
     const whole = readEntry({ text: trimBlank(text ?? ""), broken: parts.some((entry) => entry.broken) }, true).mailbox;
     return whole.address === "" ? [] : [whole];
