@@ -82,9 +82,24 @@ function editor(doc: string, mode: "live" | "source" = "live", touchInput = fals
   return session.view;
 }
 
+/**
+ * CodeMirror's style modules (style-mod) keep one style element per document, and every new editor
+ * mounts its modules again: some come back in another order and their rules are added once more, and
+ * the whole element is parsed again each time. Over this file's thousands of editors that grew to some
+ * thousand rules, and every layout read in jsdom went through all of them: the tests ran slower one after
+ * another (3 s to 34 s for the same work, measured on 21.12.). Each test starts with a fresh set.
+ */
+function forgetEditorStyles(): void {
+  for (const key of Object.getOwnPropertySymbols(document)) {
+    if (key.description === "styleSet") delete (document as unknown as Record<symbol, unknown>)[key];
+  }
+  for (const el of Array.from(document.head.querySelectorAll("style:not([data-plainva-code-highlight])"))) el.remove();
+}
+
 afterEach(() => {
   while (open.length) open.pop()!.destroy();
   document.body.innerHTML = "";
+  forgetEditorStyles();
   localStorage.clear();
   forgetCopyInThisWindowForTests();
   setCopyClockForTests(null);
@@ -773,16 +788,16 @@ describe("copy, cut and paste at the same place give the same note, in every for
       const n = firstLine(form) - 1 + k;
       const from0 = offsets[n];
       const to0 = from0 + lines[n].length;
-      // Every start among a line's first characters (where its marks are) and at its end.
-      const starts = new Set<number>();
-      for (let from = from0; from <= Math.min(to0, from0 + 6); from++) starts.add(from);
-      if (to0 > from0) starts.add(to0 - 1);
+      // The starts where a copy decides: the line's start, the end of its marks (blanks, quote and list
+      // markers, a heading's `#`s and their blank) and the characters on both sides of it, the line's end.
+      const marks = from0 + /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:#{1,7}[ \t]*)?/.exec(lines[n])![0].length;
+      const starts = new Set([from0, from0 + 1, marks - 1, marks, marks + 1, to0 - 1].filter((from) => from >= from0 && from <= to0));
       for (const from of starts) {
-        const ends = new Set([to0, Math.min(doc.length, to0 + 1), from + Math.floor((to0 - from) / 2)]);
-        if (from === from0) ends.add(doc.length);
+        const ends = new Set([to0, Math.min(doc.length, to0 + 1)]);
+        if (from === from0 || from === marks) for (const to of [doc.length, from + Math.floor((to0 - from) / 2)]) ends.add(to);
         for (const to of ends) if (to > from) out.push({ form: form.name, line: k, ranges: [{ from, to }] });
         // Several selections: this one to its line's end, and the last word of the note.
-        if (to0 > from && from - from0 <= 3) out.push({ form: form.name, line: k, ranges: [{ from, to: to0 }, { from: doc.length - 6, to: doc.length - 1 }] });
+        if (to0 > from && (from === from0 || from === marks)) out.push({ form: form.name, line: k, ranges: [{ from, to: to0 }, { from: doc.length - 6, to: doc.length - 1 }] });
       }
     }
     return out;
@@ -990,4 +1005,33 @@ describe("where a heading's taken marks are written, a menu cut and the end of a
     data.setData("text/plain", "Steps");
     expect(paste(editor(""), data)).toBe("Steps");
   });
+});
+
+describe("a link copied in Plainva pastes in Plainva as the link (issue #213)", () => {
+  const line = "[Link](https://example.com/)";
+  const doc = `Intro\n\n${line}\n\nOutro\n`;
+  const at = doc.indexOf(line);
+  const word = { from: at + 1, to: at + 1 + "Link".length };
+  const whole = { from: at, to: at + line.length };
+
+  for (const phone of [false, true]) {
+    for (const reading of [false, true]) {
+      const where = `${phone ? "phone" : "desktop"} ${reading ? "reader" : "live preview"}`;
+
+      it(`${where}: the whole line pastes as the link, and another program gets its text and an anchor`, () => {
+        const source = editor(doc, "live", phone, "/vaults/A", { editable: !reading });
+        const clipboard = copy(source, whole.from, whole.to);
+        expect(clipboard.getData("text/plain")).toBe("Link");
+        expect(clipboard.getData("text/html")).toContain('href="https://example.com/"');
+        for (const into of ["live", "source"] as const) expect(paste(editor("", into, phone), clipboard), into).toBe(line);
+      });
+
+      it(`${where}: the visible word alone pastes as the word, which is what the note holds there`, () => {
+        const source = editor(doc, "live", phone, "/vaults/A", { editable: !reading });
+        expect(source.state.sliceDoc(word.from, word.to)).toBe("Link");
+        const clipboard = copy(source, word.from, word.to);
+        for (const into of ["live", "source"] as const) expect(paste(editor("", into, phone), clipboard), into).toBe("Link");
+      });
+    }
+  }
 });
