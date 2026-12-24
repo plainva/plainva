@@ -95,6 +95,13 @@ function opOf(name: string): (m: TableModel) => TableModel {
 }
 
 type Read = { state: EditorState; doc: string; starts: number[]; tree: MdNode; target: MdNode | undefined; range: { from: number; to: number } | null; model: TableModel | null; write?: (m: TableModel) => string | null };
+/** The whole tree of `state`, parsed to its end however long that takes. */
+function fullTree(state: EditorState) {
+  for (;;) {
+    const tree = ensureSyntaxTree(state, state.doc.length, 1_000);
+    if (tree) return tree;
+  }
+}
 function readAt(docText: string, line: number): Read {
   const state = EditorState.create({ doc: docText, extensions: [lang] });
   ensureSyntaxTree(state, state.doc.length, 10_000);
@@ -384,5 +391,109 @@ describe("a line starting with `<` ends a table where micromark ends it (tabelle
     for (const round of [many, [...many].reverse(), many]) {
       for (const l of round) expect(startsHtmlBlockAsMarkdown(l), l).toBe(html(l));
     }
+  });
+});
+
+describe("a table starts where Markdown starts it (tabellenende-wie-markdown, round 1, H1)", () => {
+  // The forms of the review: a table, a line in it that lezer reads as
+  // something else (the `===` of a Setext heading above all), then a line with
+  // a pipe and a delimiter row, where lezer starts a table of its own that to
+  // Markdown is rows of the first. Free tables alike (B1).
+  const CONTAINERS: [string, string, string, string][] = [
+    ["free", "", "", ""], ["quote", "", "> ", "> "], ["list item", "", "- ", "  "], ["item below", "- x\n\n", "  ", "  "], ["numbered item", "", "1. ", "   "],
+    ["list in quote", "", "> - ", ">   "], ["quote in list", "", "- > ", "  > "], ["footnote", "Text[^1]\n\n", "[^1]: ", "    "], ["callout", "> [!note] T\n", "> ", "> "],
+  ];
+  const SEPS = ["===", "=", "==", " ===", "   ===", "=== ", "===\t", "====x", "= =", "---", "- - -", "***", "foo", "<source>", "<source> | x", "    code", "\tcode", "<!-- c -->", "<br>", "[a]: /u", "| = |", "", "# h", "> q"];
+  const HEADS = ["x | y", "| x | y |", "<br>|x", "<br> | y", "<i>x</i> | y", "<span>s</span> | y", "<a href=\"u\">l</a> | y", "<x-y> | z", "< x | y", "<3 | y", "<!x | y", "<div> | y", "<search> | y", "<source> | y", "<span>s</span>"];
+  const DELIMS = ["| - | - |", "- | -", "|-|"];
+  const BELOW = ["", "| 3 | 4 |", "foo"];
+  let seed = 2112;
+  const next = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const docs: [string, string][] = [];
+  for (const [name, before, first, cont] of CONTAINERS) for (const sep of SEPS) {
+    // Every `=` line in full in a quote and free, the rest by a fixed seed.
+    const full = /^ *=/.test(sep) && (name === "quote" || name === "free");
+    const picks = full ? HEADS.flatMap((h) => DELIMS.flatMap((d) => BELOW.map((b) => [h, d, b]))) : Array.from({ length: 3 }, () => [HEADS[next(HEADS.length)], DELIMS[next(DELIMS.length)], BELOW[next(BELOW.length)]]);
+    for (const [hd, dl, below] of picks) {
+      const rows = ["| a | b |", "| - | - |", "| 1 | 2 |", sep, hd, dl, ...(below ? [below] : [])];
+      docs.push([`${name} | ${JSON.stringify(sep)} | ${hd} | ${dl} | ${below}`, before + rows.map((l, i) => (i === 0 ? first : cont) + l).join("\n") + "\n\nEnde\n"]);
+    }
+  }
+  it("every table drawn is Markdown's, from its first line to its last, and a write in it stays in it", () => {
+    const wrong: string[] = [];
+    let drawn = 0, named = 0;
+    for (const [label, text] of docs) {
+      const state = EditorState.create({ doc: text, extensions: [lang] });
+      ensureSyntaxTree(state, state.doc.length, 10_000);
+      const doc = state.doc.toString();
+      const starts = lineStarts(doc);
+      for (let line = 0; line < starts.length; line++) {
+        const r = readAt(doc, line);
+        if (!r.model) continue;
+        // Micromark has no callouts: it reads the title as the head (`writesRight`).
+        if (/^[ \t>-]*>[ \t]*\[!/.test(doc.slice(starts[Math.max(0, line - 1)], starts[line])) && !r.target) continue;
+        drawn++;
+        if (!r.target) { wrong.push(`${label}, line ${line}: drawn, no table starts here to Markdown`); continue; }
+        const mdEnd = lineOf(starts, r.target.position!.end.offset), end = lineOf(starts, r.range!.to);
+        if (mdEnd !== end) {
+          // Named limit: free, lezer ends the table at a line where micromark
+          // reads one more row (`<source>`); it is drawn up to there, as on main.
+          const next = doc.slice(starts[end + 1] ?? doc.length).split("\n")[0];
+          if (label.startsWith("free ") && mdEnd > end && startsHtmlBlock(next) && !startsHtmlBlockAsMarkdown(next)) { named++; continue; }
+          wrong.push(`${label}, line ${line}: ends on line ${end}, Markdown on ${mdEnd}`);
+          continue;
+        }
+        if (raw(r.model) !== raw(mdModel(doc, r.target))) { wrong.push(`${label}, line ${line}: other cells than Markdown's`); continue; }
+        try { writesRight(r, line, 'setCell(head,0,"Zq")'); } catch (e) { wrong.push(`${label}, line ${line}: ${(e as Error).message.split("\n")[0]}`); }
+      }
+    }
+    expect(wrong.slice(0, 20)).toEqual([]);
+    expect(wrong.length).toBe(0);
+    expect(drawn, "the forms hold tables to draw").toBeGreaterThan(docs.length / 4);
+    expect(named, "the named limit occurs among the forms").toBeGreaterThan(0);
+    // In a pre-commit beside other suites it took 34 s
+    // (21.12.), past vitest's 20 s. The bound only stops a hung run.
+  }, 300_000);
+
+  it("draws a table where Markdown starts one below other lines, and none where it does not", () => {
+    // Mutants of the start proof: an opening above whose content is no
+    // paragraph, and a line indented four or more below a table or a paragraph.
+    // Only where lezer starts a table can the editor draw one: a line indented
+    // four or more right below a table's rows is one of its rows to lezer (one
+    // table, the head below never drawn, as on main). Below a `=` line lezer
+    // starts a second table, and there the start proof decides.
+    const T = "| x |\n| - |\n| 1 |";
+    const FORMS = [
+      "- # h\nq\n| a |\n| - |\n| 1 |", "- p\nq\n| a |\n| - |\n| 1 |", "-\nq\n| a |\n| - |\n| 1 |", "> # h\nq\n| a |\n| - |\n| 1 |", "> p\nq\n| a |\n| - |\n| 1 |",
+      "> p\n    deep\n| a |\n| - |\n| 1 |", "- p\n    deep\n| a |\n| - |\n| 1 |", "p\n    deep\n| a |\n| - |\n| 1 |",
+      `${T}\n=\n| a |\n| - |\n| 2 |`, `${T}\n=\n    deep\n| a |\n| - |\n| 2 |`, `${T}\n    deep\n=\n| a |\n| - |\n| 2 |`,
+      `${T}\n=\n    deep\nq\n| a |\n| - |\n| 2 |`, `${T}\nq\n=\n    deep\n| a |\n| - |\n| 2 |`, `${T}\n- x\n    deep\n| a |\n| - |\n| 2 |`,
+      `${T}\n=\n        deep\n| a |\n| - |\n| 2 |`,
+    ];
+    const quoted = (f: string) => f.split("\n").map((l) => "> " + l).join("\n");
+    const inItem = (f: string) => f.split("\n").map((l, i) => (i === 0 ? "- " : "  ") + l).join("\n");
+    const wrong: string[] = [];
+    let starts = 0, drawn = 0;
+    for (const form of FORMS.flatMap((f) => (f.startsWith(T) ? [f, quoted(f), inItem(f)] : [f]))) {
+      const doc = form + "\n\nEnde\n";
+      const state = EditorState.create({ doc, extensions: [lang] });
+      const tree = fullTree(state);
+      const lezer = new Set<number>();
+      tree.iterate({ enter: (n) => { if (n.name === "Table") lezer.add(state.doc.lineAt(n.from).number - 1); } });
+      for (let line = 0; line < form.split("\n").length; line++) {
+        const r = readAt(doc, line);
+        if (!lezer.has(line)) {
+          if (r.model) wrong.push(`${JSON.stringify(form)}, line ${line}: drawn where lezer starts no table`);
+          continue;
+        }
+        starts++;
+        if (r.model) drawn++;
+        if (!!r.model !== !!r.target) wrong.push(`${JSON.stringify(form)}, line ${line}: ${r.model ? "drawn" : "not drawn"}, ${r.target ? "a table" : "no table"} to Markdown`);
+      }
+    }
+    expect(starts, "lezer starts tables in the forms").toBeGreaterThan(FORMS.length);
+    expect(drawn, "and some are drawn").toBeGreaterThan(0);
+    expect(starts - drawn, "and some are not").toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
   });
 });

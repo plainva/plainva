@@ -44,6 +44,18 @@ describe("a table whose end hangs on a line whose reading failed", () => {
     expect(parseMarkdownTable("| a | b |\n| - | - |\n| 1 | 2 |\n<x-y>")?.rows).toEqual([["1", "2"]]);
   });
 
+  it("reads a tag's opening alone where only kinds 1 and 6 can start, which no budget meets", () => {
+    // Not ending with `>`, the line can start no tag alone (kind 7): only its
+    // opening is read, a few characters, and the heavy rest never is (review
+    // of tabellenende-wie-markdown, round 1, F4).
+    const line = `<x-${MARK} a="${HEAVY}" | 3`;
+    expect(startsHtmlBlockAsMarkdown(line)).toBe(false);
+    expect(budgetReadingFailed(line)).toBe(false);
+    expect(parseMarkdownTable(`| a | b |\n| - | - |\n| 1 | 2 |\n${line}`)?.rows.length).toBe(2);
+    // The opening of an HTML block of kind 6, however heavy the rest.
+    expect(startsHtmlBlockAsMarkdown(`<div ${MARK} ${HEAVY} | 3`)).toBe(true);
+  });
+
   it("draws no table whose head was not read", () => {
     const head = `<!${MARK} ${HEAVY} | b`;
     expect(parseMarkdownTable(`${head}\n--- | ---\n1 | 2`)).toBeNull();

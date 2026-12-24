@@ -3,9 +3,9 @@ import { Decoration, ViewPlugin, EditorView, ViewUpdate, DecorationSet, WidgetTy
 import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type Text } from "@codemirror/state";
 import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
-import { setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
+import { ABOVE_LIMIT, setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
 import { findCellLines, type CellLines, type TableLength } from "./tableCellCarry";
-import { lineBelow, tableContainersAt, tableInRange } from "./tableContainers";
+import { lineBelow, linesAbove, tableContainersAt, tableInRange } from "./tableContainers";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
 import { formatRelativeDate, DATE_TOKEN_RE } from "../services/dynamicDate";
@@ -24,7 +24,7 @@ import { BLOCK_ID_MARKER, scanTasks, setChecklistTaskDone } from "@plainva/core"
 import { minimalDocChange } from "../lib/textDiff";
 import { isLineFolded, listFoldRange, toggleFoldAtLine } from "./foldingExtension";
 import { frontmatterLines, frontmatterLinesOf } from "./editorFrontmatter";
-import { blockDecorationsFromScratch, incrementalBlockField, nodeScopedDiscovery, selectionTouches, walkSubtree, type BlockEntry, type BlockFieldConfig, type BlockKind } from "./incrementalBlocks";
+import { blockDecorationsFromScratch, incrementalBlockField, nodeScopedDiscovery, selectionTouches, walkSubtree, type BlockEntry, type BlockFieldConfig, type BlockKind, type BlockRescan } from "./incrementalBlocks";
 
 const HIDE = Decoration.replace({});
 /** The info string of a fenced code block ("js"), shown as the block's label. */
@@ -1002,30 +1002,70 @@ function tableAt(state: EditorState, node: { from: number; to: number }): BlockE
   // a line that micromark reads as an HTML block, which the reading view
   // shows as text below the table (strand tabelle-im-container).
   const first = state.doc.line(startLine).from;
-  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first), lineBelow(state, state.doc.line(endLine).to));
+  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first), lineBelow(state, state.doc.line(endLine).to), linesAbove(state, first));
   if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
   return { from: state.doc.line(startLine).from, to: state.doc.line(endLine).to, info: {} };
 }
 
+const tableDiscovery = nodeScopedDiscovery<TableInfo>(
+  (state) => {
+    const out: BlockEntry<TableInfo>[] = [];
+    syntaxTree(state).iterate({
+      enter: (node) => {
+        if (node.name !== "Table") return;
+        out.push(tableAt(state, node));
+        return false;
+      },
+    });
+    return out;
+  },
+  (state, top, out) => walkSubtree(top, (node) => {
+    if (node.name !== "Table") return;
+    out.push(tableAt(state, node));
+    return false;
+  }),
+);
+
+/**
+ * A table's drawing also hangs on the lines above it, up to the first blank
+ * line (`linesAbove`, its start proven as Markdown reads it). A table in a
+ * top-level node behind the rescanned stretch, with no blank line between,
+ * is found again: what an edit above it changed may start it, or end it.
+ */
+function tablesBelowTheRescan(state: EditorState, plan: BlockRescan, blocks: readonly BlockEntry<TableInfo>[]): readonly BlockEntry<TableInfo>[] {
+  const reach: Array<{ from: number; to: number }> = [];
+  for (const range of plan.ranges) {
+    if (range.to >= state.doc.length) continue;
+    const first = state.doc.lineAt(range.to).number;
+    let last = first;
+    // The walk above a table reads at most one past ABOVE_LIMIT lines.
+    while (last <= state.doc.lines && last - first <= ABOVE_LIMIT + 1 && state.doc.line(last).text.trim() !== "") last++;
+    reach.push({ from: range.to, to: last <= state.doc.lines ? state.doc.line(last).from : state.doc.length });
+  }
+  if (!reach.length) return blocks;
+  return blocks.map((block) => {
+    if (!reach.some((r) => block.from >= r.from && block.from <= r.to)) return block;
+    let found: BlockEntry<TableInfo> | null = null;
+    syntaxTree(state).iterate({
+      from: block.from,
+      to: state.doc.lineAt(block.from).to,
+      enter: (node) => {
+        if (found) return false;
+        if (node.name !== "Table" || state.doc.lineAt(node.from).from !== block.from) return;
+        found = tableAt(state, node);
+        return false;
+      },
+    });
+    return found ?? block;
+  });
+}
+
 const tableKind: BlockKind<TableInfo, { reveal: boolean }> = {
-  ...nodeScopedDiscovery<TableInfo>(
-    (state) => {
-      const out: BlockEntry<TableInfo>[] = [];
-      syntaxTree(state).iterate({
-        enter: (node) => {
-          if (node.name !== "Table") return;
-          out.push(tableAt(state, node));
-          return false;
-        },
-      });
-      return out;
-    },
-    (state, top, out) => walkSubtree(top, (node) => {
-      if (node.name !== "Table") return;
-      out.push(tableAt(state, node));
-      return false;
-    }),
-  ),
+  discoverAll: tableDiscovery.discoverAll,
+  discover(state, prev, plan) {
+    const next = tableDiscovery.discover(state, prev, plan);
+    return { blocks: tablesBelowTheRescan(state, plan, next.blocks) };
+  },
   decorate(state, ctx, block) {
     // The caret on one of its lines shows the table's source.
     if (ctx.reveal && selectionTouches(state.selection, block.from, block.to)) return null;
