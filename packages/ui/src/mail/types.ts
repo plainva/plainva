@@ -132,8 +132,9 @@ export interface MailMessage {
   replyToList?: MailAddress[];
   /**
    * The message was not read in full: the desktop's parser stopped at one of its header limits (a header block over
-   * 1 MiB, more than 65 536 fields or 262 144 values) and skipped the fields past it. Those show empty, a file whose
-   * part lost its head is missing, and the reader says so (`mail.headLimit`); the assistant reads such a message
+   * 1 MiB, more than 65 536 fields or 262 144 values) and skipped the fields past it. The date may show empty, a file
+   * whose part lost its head is missing and a text whose Content-Type was skipped may be shown wrong (sender,
+   * recipients and subject are read again from `headLines`); the reader says so (`mail.headLimit`, `MailHeadLimitNotice`); the assistant reads such a message
    * with the same notice. Absent otherwise. The phone reads the whole head and never sets it (parity catalog
    * `mail-header-limits`).
    */

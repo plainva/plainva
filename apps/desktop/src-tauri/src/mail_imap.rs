@@ -198,8 +198,11 @@ pub struct MailMessage {
     /// The message was not read in full: mail-parser stopped at one of its header limits (1.0.6: a header block over
     /// 1 MiB, more than 65 536 fields or 262 144 values in the message) and skipped the fields past it, in some part
     /// or in the lines `head_fields` reads (`PartFlags::HEADER_LIMIT`). Then fields past the limit show empty, never
-    /// with a value put in their place, and files whose part lost its head are missing; the reader says so. The
-    /// limits stay on: they bound the memory a message costs. The phone reads the whole head and never sets this
+    /// with a value put in their place, files whose part lost its head are missing, and a text whose
+    /// Content-Transfer-Encoding came before the limit and its Content-Type after it is decoded wrong; sender,
+    /// recipients and subject the surface reads again from `head_lines`. The reader says so. Only the header limits
+    /// count, not the limit on parts (`LIMIT_REACHED`, review mail-kopf-grenzen-1, F8). The limits stay on: they
+    /// bound the memory a message costs. The phone reads the whole head and never sets this
     /// (parity catalog `mail-header-limits`; review sec-0-9-11-1, F1).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub head_limit: bool,
@@ -2748,6 +2751,40 @@ mod tests {
         let ordinary = read(&multipart("To: Ada <ada@example.org>\r\n"));
         assert!(!ordinary.head_limit);
         assert_eq!(json(&ordinary), None);
+    }
+
+    /// Only the header limits set `head_limit` (review mail-kopf-grenzen-1, F1): not another problem mail-parser
+    /// marks (an open boundary, a head without its blank line), and not the limit on parts alone (`LIMIT_REACHED`,
+    /// 10 000 parts; F8). A header limit in an enclosed message counts as in any other part.
+    #[test]
+    fn only_a_header_limit_says_a_message_was_not_read_in_full() {
+        let flagged = |raw: &str, flag: mail_parser::PartFlags| parse_message(raw.as_bytes()).expect("parses").parts().any(|part| part.flags().contains(flag));
+        let problems = |raw: &str| parse_message(raw.as_bytes()).expect("parses").parts().any(|part| part.has_problems());
+        let read = |raw: &str| message_from_raw(raw.as_bytes(), 1, None).expect("parses");
+
+        // No closing boundary, and a part head without its blank line: other problems, no notice.
+        let open = "From: f@example.org\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n";
+        let headless = "From: f@example.org\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n--b--\r\n";
+        for raw in [open, headless] {
+            assert!(problems(raw), "{raw}");
+            assert!(!flagged(raw, mail_parser::PartFlags::HEADER_LIMIT));
+            assert!(!read(raw).head_limit, "{raw}");
+        }
+
+        // An enclosed message whose own head is past 1 MiB: the outer head is whole, the notice still comes.
+        let pad = format!("X-Pad: {}\r\n", "a".repeat(50)).repeat(1_100_000 / 58);
+        let nested = format!("From: f@example.org\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b\r\nContent-Type: message/rfc822\r\n\r\nFrom: inner@example.org\r\n{pad}Subject: inner\r\n\r\ninner body\r\n--b--\r\n");
+        let enclosed = read(&nested);
+        assert!(enclosed.head_limit);
+        assert_eq!((enclosed.subject.as_str(), enclosed.from.as_str()), ("s", "f@example.org"));
+        let small = nested.replace(&pad, "X-Pad: a\r\n");
+        assert!(!read(&small).head_limit);
+
+        // 10 050 parts: mail-parser stops at 10 000 and marks LIMIT_REACHED, which is no header limit.
+        let parts = "--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=x.bin\r\n\r\nx\r\n".repeat(10_050);
+        let many = format!("From: f@example.org\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{parts}--b--\r\n");
+        assert!(flagged(&many, mail_parser::PartFlags::LIMIT_REACHED));
+        assert!(!read(&many).head_limit);
     }
 
     /// A message has HTML only where it has an HTML part (open-items plan

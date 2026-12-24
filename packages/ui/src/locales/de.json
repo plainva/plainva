@@ -6445,7 +6445,7 @@
     "bodyUnreadable": "Diese Nachricht lässt sich nicht sicher darstellen, deshalb zeigt Plainva ihren Inhalt nicht an.",
     "remoteBlocked": "Externe Inhalte blockiert ({{n}})",
     "remoteBlockedJunk": "Im Spam-Ordner lädt Plainva keine externen Bilder, auch wenn sie sonst immer geladen werden. {{n}} blockiert.",
-    "headLimit": "Der Kopf dieser Nachricht ist ungewöhnlich groß und wurde nicht ganz gelesen. Empfänger, Datum oder Anhänge können fehlen. Die ganze Nachricht sicherst Du beim Ablegen mit „+ .eml“.",
+    "headLimit": "Der Kopf dieser Nachricht ist ungewöhnlich groß und wurde nicht ganz gelesen. Datum oder Anhänge können fehlen, und der Text kann falsch dargestellt sein. Die ganze Nachricht sicherst Du beim Ablegen mit „+ .eml“.",
     "captured": "E-Mail abgelegt: {{name}}",
     "captureNote": "Als Notiz ablegen",
     "reply": "Antworten",

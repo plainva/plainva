@@ -224,6 +224,9 @@ describe("the mail tools", () => {
     expect(out.quarantine!.text).not.toContain("Plainva did not read");
     const whole = await run(read, { message: "a1b2c3d4/INBOX/48/9", question: "?" }, source());
     expect(whole.content).not.toContain(HEAD_LIMIT_NOTE);
+    // An empty To alone is no sign of a limit (review mail-kopf-grenzen-1, M7).
+    const noTo = await run(read, { message: "a1b2c3d4/INBOX/48/9", question: "?" }, source({ message: async () => ({ ...offer, to: "" }) }));
+    expect(noTo.content).not.toContain("Plainva did not read");
   });
 });
 

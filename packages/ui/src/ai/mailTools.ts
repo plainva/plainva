@@ -302,7 +302,7 @@ function headLines(head: ShownHead | null, message: MailMessage, account: MailSo
 }
 
 /** What the model is told of a message the reader says was not read in full (`MailMessage.headLimit`, `mail.headLimit`). */
-export const HEAD_LIMIT_NOTE = "[Plainva did not read this message's header in full: it is unusually large. Recipients, the date or attachments may be missing above; the person can keep the whole message by saving it as a note with \"+ .eml\".]";
+export const HEAD_LIMIT_NOTE = "[Plainva did not read this message's header in full: it is unusually large. The date or attachments may be missing above, and the text may be read wrong; the person can keep the whole message by saving it as a note with \"+ .eml\".]";
 
 const NO_ACCOUNT = "No mail account is connected in this vault.";
 /** What the model is told where the check of a list's senders and subjects broke (review B7-14, rule 7). */
