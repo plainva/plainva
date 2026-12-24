@@ -282,15 +282,34 @@ describe("Plainva native smoke", () => {
       // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
       const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
       await paste.waitForExist({ timeout: 10_000 });
+      // Diagnosis only (branch diag/s2b-*): what the page shows and holds after the click, every 250 ms.
+      await browser.execute((failed: string, text: string) => {
+        const w = window as unknown as { __s2b: string[] };
+        w.__s2b = [];
+        const t0 = performance.now();
+        const view = () => (document.querySelector(".cm-content") as unknown as { cmTile?: { root?: { view?: { state: { doc: { toString(): string; length: number }; selection: { main: { head: number } } } } } } } | null)?.cmTile?.root?.view;
+        const id = setInterval(() => {
+          const v = view();
+          const doc = v ? v.state.doc.toString() : "(no view)";
+          w.__s2b.push(`${Math.round(performance.now() - t0)}ms failed=${document.body.innerText.includes(failed)} inDoc=${doc.includes(text)} len=${v ? v.state.doc.length : -1} head=${v ? v.state.selection.main.head : -1} active=${document.activeElement?.className ?? ""} menu=${!!document.querySelector('[role="menu"]')}`);
+          if (w.__s2b.length > 60) clearInterval(id);
+        }, 250);
+      }, en.contextMenu.pasteFailed, foreign);
       await paste.click();
-      await waitFor(
+      const seen = await waitFor(
         async () => ((await editor.getText()) ?? "").includes(foreign),
         10_000,
-        async () => {
-          const said = await browser.execute((failed: string) => document.body.innerText.includes(failed), en.contextMenu.pasteFailed);
-          return `the menu's paste never reached the editor${said ? `; the app said "${en.contextMenu.pasteFailed}"` : ""}`;
-        },
-      );
+        async () => "",
+      ).then(() => true, () => false);
+      const report = await browser.execute(async () => {
+        const w = window as unknown as { __s2b: string[]; __TAURI_INTERNALS__?: { invoke(cmd: string): Promise<unknown> } };
+        const direct = await Promise.resolve(w.__TAURI_INTERNALS__?.invoke("read_clipboard_text")).then((v) => JSON.stringify(v), (e) => `threw ${String(e)}`);
+        const web = await navigator.clipboard.readText().then((v) => JSON.stringify(v), (e) => `threw ${String(e)}`);
+        return { trail: w.__s2b, direct, web };
+      });
+      console.log(`S2b-diag: seen=${seen} foreign=${JSON.stringify(foreign)} direct=${report.direct} web=${report.web}`);
+      for (const line of report.trail) console.log(`S2b-diag: ${line}`);
+      if (!seen) throw new Error("the menu's paste never reached the editor (diagnosis run)");
       await waitFor(() => fileHolds(note(), foreign), 20_000, () => `the pasted text never reached ${note()}`);
     } finally {
       owner.kill();
