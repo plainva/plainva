@@ -18,6 +18,7 @@ import {
   __resetTaskDeletionsForTest,
   collectTaskAnchors,
   KEPT_DELETION_GRACE_MS,
+  KEPT_DELETION_TICK_MS,
   __setTaskDeletionSessionStartForTest,
   initTaskDeletion,
   pendingTaskDeletions,
@@ -81,11 +82,11 @@ const DELETED = "Aufgaben/Deleted.md";
 const task = (uid: string, title: string, etag: string | undefined = `"${uid}"`, extra: Partial<PimTask> = {}): PimTask => ({ listId: "l1", uid, title, completed: false, ...(etag ? { etag } : {}), ...extra });
 
 /** A provider that deletes what it holds and answers a deletion of a task it no longer holds as done, like Graph, Google and CalDAV. */
-function provider(opts: { update?: () => { etag?: string; task?: PimTask }; refuse?: boolean } = {}) {
+function provider(opts: { update?: () => { etag?: string; task?: PimTask }; refuse?: boolean; id?: "google" | "caldav" } = {}) {
   const deleted: PimTaskRef[] = [];
   const boom = async () => { throw new Error("not under test"); };
   const target: IPimTarget = {
-    provider: "google", listCalendars: boom, pullEvents: boom, listTaskLists: boom, pullTasks: boom,
+    provider: opts.id ?? "google", listCalendars: boom, pullEvents: boom, listTaskLists: boom, pullTasks: boom,
     createEvent: boom, updateEvent: boom, deleteEvent: boom, createTask: boom,
     updateTask: async () => (opts.update ? opts.update() : { etag: '"pushed"' }),
     deleteTask: async (ref) => {
@@ -324,12 +325,13 @@ describe("a confirmed task deletion outlives the session (aufgaben-loeschung-ueb
   });
 
   it("the deletion is asked at the etag the person deleted the task at, not the one listed now", async () => {
+    // A listing behind the own write is CalDAV's (iCloud, issue 119); it deletes only at the version given.
     const w = await world();
     await w.confirm();
     // Pushed by this device just before: the provider lists its own write late.
     const st = (await w.row())!;
     await w.cache.upsertTaskState({ ...st, remoteEtag: '"u2-pushed"', baseFields: { ...st.baseFields!, pushedOver: ['"u2"'], pushedOn: Date.now() } });
-    const { target, deleted } = provider();
+    const { target, deleted } = provider({ id: "caldav" });
     await w.sync(target);
     expect(deleted).toEqual([expect.objectContaining({ uid: "u2", etag: '"u2-pushed"' })]);
   });
@@ -585,9 +587,10 @@ describe("the state a deletion is confirmed at is the task as listed then (revie
   });
 
   it("S4b: ticked, pushed, listed late (5 min), deleted: deleted at the etag the provider holds", async () => {
+    // A listing behind the own write is CalDAV's (iCloud, issue 119); it deletes only at the version given.
     const w = await world();
     w.files.set(DELETED, w.files.get(DELETED)!.replace("Offen", "Erledigt"));
-    const { target, deleted } = provider();
+    const { target, deleted } = provider({ id: "caldav" });
     await w.sync(target);
     vi.setSystemTime(Date.now() + 5 * 60_000);
     await w.confirm();
@@ -623,9 +626,10 @@ describe("the state a deletion is confirmed at is the task as listed then (revie
   });
 
   it("S4d: the title changed in the note, pushed, deleted at once (listed late): deleted", async () => {
+    // A listing behind the own write is CalDAV's (iCloud, issue 119); it deletes only at the version given.
     const w = await world();
     w.files.set(DELETED, w.files.get(DELETED)!.replace("# Deleted", "# Renamed"));
-    const { target, deleted } = provider();
+    const { target, deleted } = provider({ id: "caldav" });
     await w.sync(target);
     await w.confirm();
     const res = await w.sync(target);
@@ -924,9 +928,10 @@ describe("follow-ups of the reviews (aufgaben-loeschung-nachzug)", () => {
   });
 
   it("F13: a row without an etag, the listing behind the own write: asked at the etag of that write, never at none", async () => {
+    // A listing behind the own write is CalDAV's (iCloud, issue 119); it deletes only at the version given.
     const w = await world();
     await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2b"', { due: "2026-12-30" })]);
-    const { target, deleted } = provider();
+    const { target, deleted } = provider({ id: "caldav" });
     await w.sync(target);
     renameInNote(w);
     await w.sync(target);
@@ -961,6 +966,8 @@ describe("follow-ups of the reviews (aufgaben-loeschung-nachzug)", () => {
     await w.sync(target);
     expect(shown).toHaveBeenCalledTimes(1);
     expect(String(shown.mock.calls[0]![0])).toContain("Deleted 2");
+    // Names that differ are named alone, without the folder (review N1).
+    expect(String(shown.mock.calls[0]![0])).not.toContain("Aufgaben/");
   });
 
   it("B4: the provider refuses (changed since): the person is told", async () => {
@@ -1175,5 +1182,180 @@ describe("second round of the follow-ups (review aufgaben-loeschung-nachzug-1)",
     expect(deleted).toEqual([]);
     expect(w.details).toEqual([{ why: "otherNote", path: "Archiv/Deleted.md" }]);
     expect(String(shown.mock.calls[0]![0])).toContain("Archiv/Deleted");
+  });
+});
+
+describe("third round of the follow-ups (aufgaben-loeschung-nachzug-2)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(Date.parse("2026-12-22T09:00:00Z"));
+    __resetTaskDeletionsForTest();
+  });
+  afterEach(() => {
+    __resetTaskDeletionsForTest();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  // Review Q1: a cold start of a minute whose one reconcile runs at +5 s.
+  // Counted at reconciles only, each start gave five seconds, and the mark
+  // lapsed after 30 days unsaid. Now the time after the reconcile counts too.
+  it("Q1: one-minute cold starts with one reconcile each: the deletion goes out well before it lapses", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    const { target, deleted } = provider();
+    let day = 0;
+    for (; day < 31 && deleted.length === 0; day++) {
+      vi.setSystemTime(Date.now() + 24 * 3600_000);
+      w.restart("V1", { settled: false });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await w.sync(target);
+      await vi.advanceTimersByTimeAsync(55_000); // the app runs on; then the system ends it
+    }
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2" })]);
+    // About 55 s a start: the 17th start reaches 15 minutes after its
+    // reconcile, the 18th one's reconcile lets the deletion go.
+    expect(day).toBe(18);
+    expect(KEPT_DELETION_TICK_MS).toBe(10_000);
+  });
+
+  it("Q1b: three-minute starts with two reconciles: the sixth start lets it go", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    const { target, deleted } = provider();
+    let day = 0;
+    for (; day < 30 && deleted.length === 0; day++) {
+      vi.setSystemTime(Date.now() + 24 * 3600_000);
+      w.restart("V1", { settled: false });
+      await vi.advanceTimersByTimeAsync(5_000);
+      await w.sync(target);
+      await vi.advanceTimersByTimeAsync(120_000);
+      await w.sync(target);
+      await vi.advanceTimersByTimeAsync(55_000);
+    }
+    expect(deleted.length).toBe(1);
+    expect(day).toBe(6);
+  });
+
+  it("the count between reconciles stops with the mark, and brings none back", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    const { target, deleted } = provider();
+    await w.sync(target);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect((await w.row())?.baseFields?.confirmedDeletion?.waited).toBe(30_000);
+    // The rest of the grace runs; the reconcile then deletes and ends the mark.
+    await vi.advanceTimersByTimeAsync(KEPT_DELETION_GRACE_MS);
+    expect((await w.row())?.baseFields?.confirmedDeletion?.waited).toBeGreaterThanOrEqual(KEPT_DELETION_GRACE_MS);
+    await w.sync(target);
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2" })]);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect((await w.row())?.baseFields?.confirmedDeletion).toBeUndefined();
+  });
+
+  it("a tick never writes over a mark a reconcile changed since it was read", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    const { target } = provider();
+    await w.sync(target);
+    const mark = (await w.row())!.baseFields!.confirmedDeletion!;
+    expect(await w.cache.advanceKeptDeletionWait("a1", "l1", "u2", { waited: 123, seen: mark.seen }, { waited: 999, seen: Date.now() })).toBe(false);
+    expect((await w.row())?.baseFields?.confirmedDeletion?.waited).toBe(mark.waited);
+    expect(await w.cache.advanceKeptDeletionWait("a1", "l1", "u2", { waited: mark.waited, seen: mark.seen }, { waited: 999, seen: Date.now() })).toBe(true);
+    expect((await w.row())?.baseFields?.confirmedDeletion?.waited).toBe(999);
+    expect(await w.cache.advanceKeptDeletionWait("a1", "l1", "u1", { waited: undefined, seen: undefined }, { waited: 1, seen: 1 })).toBe(false);
+    expect((await w.row("u1"))?.baseFields?.confirmedDeletion).toBeUndefined();
+  });
+
+  // Review Q1, second half: the lapse is said once, no longer silently.
+  it("a kept deletion that lapses is said once", async () => {
+    const w = await world();
+    const shown = vi.spyOn(toast, "error");
+    await w.confirm();
+    await w.sync(null);
+    vi.setSystemTime(Date.now() + CONFIRMED_DELETION_KEPT_MS + 1000);
+    w.restart();
+    const { target, deleted } = provider();
+    await w.sync(target);
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect(w.details).toEqual([{ why: "lapsed" }]);
+    expect(shown).toHaveBeenCalledTimes(1);
+    expect((await w.row())?.baseFields?.confirmedDeletion).toBeUndefined();
+    // What it says depends on this: the task does not come back into
+    // Plainva - the row stays a tombstone, no note is made again - so the
+    // notice tells the person to delete it at the provider.
+    await w.sync(target);
+    expect((await w.row())?.notePath).toBeNull();
+    expect([...w.files.keys()].filter((p) => p.endsWith(".md") && w.files.get(p)!.includes("u2"))).toEqual([]);
+    expect(String(shown.mock.calls[0]![0])).toMatch(/30/);
+  });
+
+  // Review Q4: a row with an etag, the own write left it at e1, a foreign
+  // change e2 came after; the listing back at the state before the write.
+  const flutter = async (id: "google" | "caldav", foreignListed: boolean) => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("# Deleted", "# Renamed"));
+    await w.sync(provider({ update: () => ({ etag: '"e1"' }) }).target);
+    expect((await w.row())?.remoteEtag).toBe('"e1"');
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", foreignListed ? "Foreign" : "Renamed", foreignListed ? '"e2"' : '"e1"')]);
+    await w.confirm();
+    expect((await w.row())?.baseFields?.confirmedDeletion?.listed).toMatchObject({ etag: '"e1"' });
+    w.restart();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2"')]);
+    const p = provider({ id });
+    await w.sync(p.target);
+    return { w, deleted: p.deleted };
+  };
+
+  it("Q4: a provider that deletes at any version is not asked on a listing back before the own write", async () => {
+    for (const foreignListed of [true, false]) {
+      const { w, deleted } = await flutter("google", foreignListed);
+      expect(deleted).toEqual([]);
+      expect(w.details).toEqual([{ why: "changed" }]);
+      __resetTaskDeletionsForTest();
+    }
+  });
+
+  it("Q4: a provider that deletes only at the version given is asked at the own write's", async () => {
+    const { deleted } = await flutter("caldav", false);
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2", etag: '"e1"' })]);
+  });
+
+  // Review L4: the mark holds the etag the own write answered, the row none.
+  it("a mark at the own write's answer, the listing late: asked at that answer", async () => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("# Deleted", "# Renamed"));
+    await w.sync(provider({ update: () => ({ etag: '"e1"', task: task("u2", "Renamed (moved)", '"e1"') }) }).target);
+    expect((await w.row())?.remoteEtag).toBeNull();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Renamed (moved)", '"e1"')]);
+    await w.confirm();
+    expect((await w.row())?.baseFields?.confirmedDeletion?.listed).toMatchObject({ etag: '"e1"' });
+    w.restart();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2"')]);
+    const { target, deleted } = provider({ id: "caldav" });
+    await w.sync(target);
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2", etag: '"e1"' })]);
+  });
+
+  // Review L5: an order of this session whose mark could not be kept.
+  it("an order of this session without a mark, the listing late: asked at the own write's version", async () => {
+    const w = await world();
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("# Deleted", "# Renamed"));
+    await w.sync(provider({ update: () => ({ etag: '"e1"' }) }).target);
+    await w.confirm();
+    const st = (await w.row())!;
+    const { confirmedDeletion: _gone, ...rest } = st.baseFields!;
+    await w.cache.upsertTaskState({ ...st, baseFields: rest });
+    expect(pendingTaskDeletions()).toHaveLength(1);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2", etag: '"e1"' })]);
   });
 });

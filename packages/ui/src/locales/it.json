@@ -6045,6 +6045,7 @@
     "deletingWithUndo_other": "{{count}} attività eliminate. Verranno eliminate anche presso il fornitore tra {{seconds}} s.",
     "deleteCancelled_other": "Eliminazione annullata: {{count}} note sono tornate.",
     "deleteNotDoneChanged": "«{{name}}» non è stata eliminata presso il fornitore: da allora l'attività è cambiata lì.",
+    "deleteNotDoneLapsed": "«{{name}}» non è stata eliminata presso il fornitore: l'eliminazione è decaduta dopo 30 giorni. Elimina l'attività lì se deve sparire.",
     "deleteNotDoneOtherNote": "«{{name}}» non è stata eliminata presso il fornitore: la nota «{{other}}» appartiene ancora a questa attività.",
     "metadata": {
       "created": "Creata",

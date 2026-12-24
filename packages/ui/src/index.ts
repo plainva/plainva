@@ -150,7 +150,7 @@ export * from "./pim/actualTime";
 export * from "./pim/taskSync";
 export * from "./pim/taskSyncNews";
 export * from "./pim/taskDeletion";
-export { KEPT_DELETION_GRACE_MS, __setTaskDeletionSessionStartForTest } from "./pim/taskDeletionSession";
+export { KEPT_DELETION_GRACE_MS, KEPT_DELETION_TICK_MS, __setTaskDeletionSessionStartForTest, keepCountingKeptDeletion, whileNoKeptDeletionCounts } from "./pim/taskDeletionSession";
 export * from "./lib/appFonts";
 export * from "./lib/contentFont";
 export * from "./lib/orderedAreas";

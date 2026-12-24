@@ -6045,6 +6045,7 @@
     "deletingWithUndo_other": "{{count}} tâches supprimées. Elles seront aussi supprimées chez le fournisseur dans {{seconds}} s.",
     "deleteCancelled_other": "Suppression annulée — {{count}} notes sont de retour.",
     "deleteNotDoneChanged": "« {{name}} » n'a pas été supprimée chez le fournisseur : la tâche y a changé depuis.",
+    "deleteNotDoneLapsed": "« {{name}} » n'a pas été supprimée chez le fournisseur : la suppression a expiré après 30 jours. Supprimez la tâche là-bas si elle doit disparaître.",
     "deleteNotDoneOtherNote": "« {{name}} » n'a pas été supprimée chez le fournisseur : la note « {{other}} » appartient encore à cette tâche.",
     "metadata": {
       "created": "Création",

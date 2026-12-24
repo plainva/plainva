@@ -14,6 +14,8 @@
  * A module of its own so the reconcile can read it without loading the
  * deletion module, which registers listeners when it is loaded.
  */
+import type { PimCacheRepository } from "@plainva/core";
+
 let startedAt: number | null = null;
 
 /** Long enough for a sync tool started with the device to catch up; a deletion that waits loses nothing. */
@@ -21,6 +23,90 @@ export const KEPT_DELETION_GRACE_MS = 15 * 60_000;
 
 export function markTaskDeletionSessionStart(now: number = Date.now()): void {
   startedAt = now;
+  stopCounting();
+}
+
+/**
+ * How often a kept deletion that waits has its wait written on between
+ * reconciles. Counted only at reconciles, a session lost what ran after its
+ * last one - with one reconcile seconds after a cold start, nearly all of it,
+ * and the deletion lapsed after 30 days of such starts (review Q1 of
+ * `aufgaben-loeschung-nachzug`). A session now loses at most this much.
+ */
+export const KEPT_DELETION_TICK_MS = 10_000;
+
+type Counted = { cache: Pick<PimCacheRepository, "getTaskStates" | "advanceKeptDeletionWait">; accountId: string; listId: string; uid: string };
+const counting = new Map<string, Counted>();
+let tick: ReturnType<typeof setInterval> | null = null;
+/** The count running now, if one is. */
+let ticking: Promise<void> | null = null;
+let reconciling = 0;
+
+/**
+ * Runs a task reconcile with no count beside it: a count waits for no
+ * reconcile and is skipped while one runs, and a reconcile starts after the
+ * count that runs. A reconcile reads its rows at its start and writes them
+ * whole later; a count in between would be turned back by it. Between
+ * processes (two desktop windows), the count's compare keeps what a reconcile
+ * wrote; that a reconcile there may turn a count back is the known limit of
+ * two windows writing one row.
+ */
+export async function whileNoKeptDeletionCounts<T>(run: () => Promise<T>): Promise<T> {
+  reconciling++;
+  try {
+    await ticking;
+    return await run();
+  } finally {
+    reconciling--;
+  }
+}
+
+/** Keeps a kept deletion's wait counting between reconciles, until it has waited the grace or its mark is gone. */
+export function keepCountingKeptDeletion(entry: Counted): void {
+  counting.set(`${entry.accountId}\u0000${entry.listId}\u0000${entry.uid}`, entry);
+  tick ??= setInterval(() => void countOn(), KEPT_DELETION_TICK_MS);
+}
+
+function stopCounting(): void {
+  counting.clear();
+  if (tick !== null) clearInterval(tick);
+  tick = null;
+}
+
+const counted = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : undefined);
+
+function countOn(): Promise<void> {
+  if (ticking || reconciling > 0) return Promise.resolve();
+  ticking = countEach().finally(() => {
+    ticking = null;
+    if (counting.size === 0) stopCounting();
+  });
+  return ticking;
+}
+
+async function countEach(): Promise<void> {
+  for (const [key, entry] of [...counting]) {
+    try {
+      const now = Date.now();
+      const mark = (await entry.cache.getTaskStates(entry.accountId, entry.listId)).find((s) => s.uid === entry.uid)?.baseFields
+        ?.confirmedDeletion as { waited?: unknown; seen?: unknown } | undefined;
+      if (!mark || typeof mark !== "object") {
+        counting.delete(key);
+        continue;
+      }
+      const was = { waited: counted(mark.waited), seen: counted(mark.seen) };
+      const waited = keptDeletionWaited(was, now);
+      if (waited === null) continue;
+      await entry.cache.advanceKeptDeletionWait(entry.accountId, entry.listId, entry.uid, { waited: mark.waited, seen: mark.seen }, {
+        waited,
+        seen: Math.max(now, was.seen ?? now),
+      });
+      // The next reconcile lets it go; nothing more to count.
+      if (waited >= KEPT_DELETION_GRACE_MS) counting.delete(key);
+    } catch {
+      /* the next tick or reconcile counts on */
+    }
+  }
 }
 
 /**
@@ -39,4 +125,9 @@ export function keptDeletionWaited(mark: { waited?: number; seen?: number }, now
 /** Test seam. */
 export function __setTaskDeletionSessionStartForTest(at: number | null): void {
   startedAt = at;
+}
+
+/** Test seam: the app's process ends, its timers with it. */
+export function __stopKeptDeletionCountingForTest(): void {
+  stopCounting();
 }

@@ -5911,6 +5911,7 @@
     "deletingWithUndo_other": "{{count}} Aufgaben gelöscht. Werden in {{seconds}} s auch beim Anbieter gelöscht.",
     "deleteCancelled_other": "Löschen rückgängig gemacht — {{count}} Notizen sind zurück.",
     "deleteNotDoneChanged": "„{{name}}“ wurde beim Anbieter nicht gelöscht: Die Aufgabe hat sich dort seither geändert.",
+    "deleteNotDoneLapsed": "„{{name}}“ wurde beim Anbieter nicht gelöscht: Die Löschung ist nach 30 Tagen verfallen. Lösche die Aufgabe dort, wenn sie weg soll.",
     "deleteNotDoneOtherNote": "„{{name}}“ wurde beim Anbieter nicht gelöscht: Die Notiz „{{other}}“ gehört noch zu dieser Aufgabe.",
     "metadata": {
       "created": "Erstellt",

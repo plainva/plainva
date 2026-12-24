@@ -5911,6 +5911,7 @@
     "deletingWithUndo_other": "{{count}} taken verwijderd. Worden over {{seconds}} s ook bij de aanbieder verwijderd.",
     "deleteCancelled_other": "Verwijderen ongedaan gemaakt — {{count}} notities zijn terug.",
     "deleteNotDoneChanged": "‘{{name}}’ is niet bij de aanbieder verwijderd: de taak is daar sindsdien gewijzigd.",
+    "deleteNotDoneLapsed": "‘{{name}}’ is niet bij de aanbieder verwijderd: de verwijdering is na 30 dagen vervallen. Verwijder de taak daar als die weg moet.",
     "deleteNotDoneOtherNote": "‘{{name}}’ is niet bij de aanbieder verwijderd: de notitie ‘{{other}}’ hoort nog bij deze taak.",
     "metadata": {
       "created": "Aangemaakt",

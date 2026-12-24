@@ -5777,6 +5777,7 @@
     "deletingWithUndo_other": "{{count}} 件のタスクを削除しました。{{seconds}} 秒後にプロバイダーからも削除します。",
     "deleteCancelled_other": "削除を取り消しました — {{count}} 件のノートが戻りました。",
     "deleteNotDoneChanged": "「{{name}}」はプロバイダー側で削除されませんでした: その後、タスクがプロバイダー側で変更されています。",
+    "deleteNotDoneLapsed": "「{{name}}」はプロバイダー側で削除されませんでした: 削除は30日後に失効しました。不要な場合は、プロバイダー側でタスクを削除してください。",
     "deleteNotDoneOtherNote": "「{{name}}」はプロバイダー側で削除されませんでした: ノート「{{other}}」がまだこのタスクに属しています。",
     "metadata": {
       "created": "作成日",

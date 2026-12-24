@@ -5911,6 +5911,7 @@
     "deletingWithUndo_other": "{{count}} tasks deleted. Removing them at the provider in {{seconds}}s.",
     "deleteCancelled_other": "Deletion undone — {{count}} notes are back.",
     "deleteNotDoneChanged": "“{{name}}” was not deleted at the provider: the task has changed there since.",
+    "deleteNotDoneLapsed": "“{{name}}” was not deleted at the provider: the deletion lapsed after 30 days. Delete the task there if it should go.",
     "deleteNotDoneOtherNote": "“{{name}}” was not deleted at the provider: the note “{{other}}” still belongs to this task.",
     "metadata": {
       "created": "Created",
