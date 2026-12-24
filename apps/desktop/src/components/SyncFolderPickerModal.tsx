@@ -118,6 +118,13 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
     void load([]);
   }, [load, sourceKey]);
 
+  // Never both (second review of 2026-12-24, F-E): the root of an account
+  // with a default folder is that folder, not a root of its own. Said where
+  // it shows, and the default folder wins, so the root binds what it names.
+  useEffect(() => {
+    if (allowRoot && rootDefault !== undefined) console.error("[%s] allowRoot and rootDefault never go together; the root is the default folder", "SyncFolderPickerModal");
+  }, [allowRoot, rootDefault]);
+
   const currentPath = segments.join("/");
   const atRootDefault = rootDefault !== undefined && segments.length === 0;
   // The default folder itself, picked at the root by its name, is handed on

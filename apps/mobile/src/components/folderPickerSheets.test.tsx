@@ -364,9 +364,34 @@ describe("the folder pickers after the second review", () => {
     await act(async () => button("Other")!.click());
     await act(async () => button("Use this folder")!.click());
     expect(onPick).toHaveBeenLastCalledWith("Other");
-    // The root wins over allowRoot: the button names the default folder there all the same.
+    // Never both (F-E): said, and the button names the default folder there all the same.
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
     await act(async () => root.render(<CloudFolderPickerSheet key="three" title="Folder" listFolders={async () => []} onPick={onPick} onClose={() => {}} rootDefault="Plainva" allowRoot />));
     expect(button("Use folder “Plainva”")).toBeDefined();
+    expect(said.mock.calls.some((c) => String(c[0]).includes("never go together"))).toBe(true);
+    said.mockRestore();
+  });
+
+  it("CloudFolderPickerSheet: hands on only the folder at the root named exactly as the default folder as empty (second review of 2026-12-24, F-C)", async () => {
+    const onPick = vi.fn();
+    const tree: Record<string, string[]> = { "": ["plainva", "Docs", "Plainva"], Docs: ["Plainva"], Plainva: ["Plainva"] };
+    await act(async () => root.render(<CloudFolderPickerSheet title="Folder" listFolders={async (p) => tree[p] ?? []} onPick={onPick} onClose={() => {}} rootDefault="Plainva" />));
+    // Another spelling is another folder (Drive names are case sensitive).
+    await act(async () => button("plainva")!.click());
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick).toHaveBeenLastCalledWith("plainva");
+    await act(async () => goUp().click());
+    // A folder named Plainva deeper down is that folder, not the default one.
+    await act(async () => button("Docs")!.click());
+    await act(async () => button("Plainva")!.click());
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick).toHaveBeenLastCalledWith("Docs/Plainva");
+    await act(async () => goUp().click());
+    await act(async () => goUp().click());
+    await act(async () => button("Plainva")!.click());
+    await act(async () => button("Plainva")!.click());
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick).toHaveBeenLastCalledWith("Plainva/Plainva");
   });
 
   it("CloudFolderPickerSheet: a parent that builds listFolders anew on every render lists nothing again (F4)", async () => {

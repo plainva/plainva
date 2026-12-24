@@ -28,6 +28,46 @@ const PROVIDER_REASON: Record<string, string> = {
   "components/settings/AccountServicePage.tsx": "lists the stored provider of a vault: the provider's reason says what to do",
 };
 
+/**
+ * What each caller says of the root, word for word (second review of
+ * 2026-12-24, F-D): a cloud picker names the default folder of exactly the
+ * provider it lists, `allowRoot` only where the root is a folder of its own
+ * (S3, WebDAV), and a new caller is listed here before it can pass. The
+ * phone's guard holds its callers the same way
+ * (`apps/mobile/src/components/cloudFolderPickerRoot.test.ts`).
+ */
+const ROOT: Record<string, { allowRoot: string | null; rootDefault: string | null }> = {
+  "components/security/WorkspaceGovernanceDialog.tsx": { allowRoot: null, rootDefault: null },
+  "components/base/NewItemButton.tsx": { allowRoot: null, rootDefault: null },
+  "components/base/SourceConditionEditor.tsx": { allowRoot: "allowRoot", rootDefault: null },
+  "components/FileTree.tsx": { allowRoot: "allowRoot", rootDefault: null },
+  "components/SettingsModal.tsx": { allowRoot: "allowRoot", rootDefault: null },
+  "components/settings/CloudAccountsWizard.tsx": {
+    allowRoot: 'allowRoot={result.filesProvider === "s3"}',
+    rootDefault: "rootDefault={defaultCloudFolderName(result.filesProvider)}",
+  },
+  "components/settings/AccountServicePage.tsx": {
+    allowRoot: 'allowRoot={provider === "s3"}',
+    rootDefault: "rootDefault={defaultCloudFolderName(provider)}",
+  },
+  "components/OnlineVaultSetup.tsx": {
+    allowRoot: 'allowRoot={pickProvider === "s3" || pickProvider === "webdav"}',
+    rootDefault: 'rootDefault={defaultCloudFolderName(pickProvider ?? "")}',
+  },
+};
+
+/** The text of one attribute of an element, or null. */
+function attribute(element: string, name: string): string | null {
+  const file = ts.createSourceFile("element.tsx", element.endsWith("/>") || element.endsWith(">") ? element : `${element}>`, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  let found: string | null = null;
+  const visit = (node: ts.Node): void => {
+    if (ts.isJsxAttribute(node) && node.name.getText(file) === name) found = node.getText(file);
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+}
+
 const SRC = join(__dirname);
 
 function sources(dir: string): string[] {
@@ -161,16 +201,19 @@ describe("the callers of SyncFolderPickerModal", () => {
   });
 
   it("give each cloud picker the default folder of its root, so no OneDrive, Drive or Dropbox root is a pick of its own", () => {
-    // Review of 2026-12-24, F-1 (d): at the root of those three an empty
-    // folder binds the default folder; the button names it whatever
-    // `allowRoot` says, and only through `defaultCloudFolderName`.
+    // Review of 2026-12-24, F-1 (d), and its second round, F-D: at the root
+    // of those three an empty folder binds the default folder, named through
+    // `defaultCloudFolderName` of the provider listed; each caller says of
+    // the root exactly what stands here, and a new one is listed first.
+    expect(callers.map((c) => c.file).sort(), "every caller says here what it says of the root").toEqual(Object.keys(ROOT).sort());
     for (const { file, text } of callers) {
       for (const element of elementsOf(text)) {
-        const cloud = file in PROVIDER_REASON;
-        if (cloud) expect(element, `${file}: a cloud picker without rootDefault={defaultCloudFolderName(…)}`).toMatch(/\brootDefault=\{defaultCloudFolderName\(/);
-        else expect(element, `${file}: rootDefault on a picker of the vault`).not.toMatch(/\brootDefault=/);
+        expect(attribute(element, "allowRoot"), `${file} allowRoot`).toBe(ROOT[file].allowRoot);
+        expect(attribute(element, "rootDefault"), `${file} rootDefault`).toBe(ROOT[file].rootDefault);
       }
     }
+    // A cloud picker is one that keeps the provider's reason: each names its default folder.
+    for (const file of Object.keys(PROVIDER_REASON)) expect(ROOT[file]?.rootDefault, file).toMatch(/^rootDefault=\{defaultCloudFolderName\(/);
   });
 
   it("finds a caller by its import, under another name too, and reads a sourceKey of undefined as none (self-test)", () => {

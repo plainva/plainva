@@ -40,6 +40,10 @@ describe("the default folder of a cloud account's root", () => {
   it("shows an empty folder of those three by its name, and leaves S3 and WebDAV as they are", () => {
     expect(shownCloudFolder("onedrive", "")).toBe("Plainva");
     expect(shownCloudFolder("dropbox", "")).toBe("Plainva");
+    // Dropbox reads a folder of slashes as the default one (dropboxRootPath), so it shows as it (F-B).
+    expect(shownCloudFolder("dropbox", "/")).toBe("Plainva");
+    expect(shownCloudFolder("dropbox", "/Notes")).toBe("/Notes");
+    expect(shownCloudFolder("onedrive", "/")).toBe("/");
     expect(shownCloudFolder("drive", "Notes")).toBe("Notes");
     expect(shownCloudFolder("s3", "")).toBe("");
     expect(shownCloudFolder("webdav", "")).toBe("");

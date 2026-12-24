@@ -2004,7 +2004,7 @@ export const vaultOps = {
         return await count;
       } catch (error) {
         // Counted: a listing that keeps failing (every folder opened) is one line with its count (review of 2026-12-24, F-6).
-      logDiagnosticCounted("folder", `counts per subfolder from the index failed, counted from the folder instead: ${errorText(error)}`);
+        logDiagnosticCounted("folder", `counts per subfolder from the index failed, counted from the folder instead: ${errorText(error)}`);
         return null;
       }
     };

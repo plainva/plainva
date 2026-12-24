@@ -26,5 +26,7 @@ export function defaultCloudFolderName(provider: string): string | undefined {
 
 /** The folder a vault is bound to, as it is shown: an empty folder of those three providers by its default name. */
 export function shownCloudFolder(provider: string, folder: string): string {
-  return folder || defaultCloudFolderName(provider) || "";
+  // A Dropbox folder of only slashes is the default one too (`dropboxRootPath`; review of 2026-12-24, F-B).
+  const bound = provider === "dropbox" && folder.replace(/[\\/\s]/g, "") === "" ? "" : folder;
+  return bound || defaultCloudFolderName(provider) || "";
 }

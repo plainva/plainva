@@ -119,6 +119,12 @@ export function CloudFolderPickerSheet({
   // desktop (review of 2026-12-20, F1): picking a folder that could not be
   // read, or one whose listing is still on its way, connects to a folder
   // nobody has seen.
+  // Never both (second review of 2026-12-24, F-E): the root of an account
+  // with a default folder is that folder, not a root of its own. Said where
+  // it shows, and the default folder wins, so the root binds what it names.
+  useEffect(() => {
+    if (allowRoot && rootDefault !== undefined) console.error("[%s] allowRoot and rootDefault never go together; the root is the default folder", "CloudFolderPickerSheet");
+  }, [allowRoot, rootDefault]);
   const atRootDefault = rootDefault !== undefined && path === "";
   // The default folder itself, picked at the root by its name, is handed on
   // as the button at the root hands it (""), so both are stored alike and an

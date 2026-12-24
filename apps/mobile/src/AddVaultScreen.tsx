@@ -27,7 +27,7 @@ import { TransferReviewStep, useInlineTransferReview } from "./components/Transf
 import { getConnectSecrets, rememberConnectSecrets } from "./services/connectSecrets";
 import { loadConnectQueue, runServices } from "./services/connectQueue";
 import { runConsentScope } from "./services/connectConsent";
-import { withPickedRoot } from "./services/pickedRoot";
+import { typedFolder, withPickedRoot } from "./services/pickedRoot";
 import { loadPart } from "@plainva/ui/partLoad";
 
 type ProviderId = MobileSyncProvider["provider"];
@@ -195,7 +195,12 @@ export function AddVaultScreen({
             },
           });
     setBusy(false);
-    setPickFor(p);
+    // A prefix typed into the form is where the vault goes: connected there,
+    // as the desktop's wizard does, not dropped behind a sheet that starts at
+    // the bucket's root (second review of 2026-12-24, H-1).
+    const typed = typedFolder(p);
+    if (typed !== null) connectAt(p, typed);
+    else setPickFor(p);
   };
 
   const connectAt = (p: MobileSyncProvider, folder: string) => {

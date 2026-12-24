@@ -110,6 +110,36 @@ describe("SyncFolderPickerModal", () => {
     expect(onSelect).toHaveBeenLastCalledWith("Other");
   });
 
+  it("hands on only the folder at the root that is named exactly as the default folder as empty (second review of 2026-12-24, F-C)", async () => {
+    const onSelect = vi.fn();
+    const tree: Record<string, string[]> = { "": ["plainva", "Docs", "Plainva"], Docs: ["Plainva"], Plainva: ["Plainva"] };
+    await render(<SyncFolderPickerModal listFolders={async (p) => tree[p] ?? []} rootLabel="Google Drive" rootDefault="Plainva" onSelect={onSelect} onCancel={() => {}} />);
+    // Another spelling is another folder (Drive names are case sensitive).
+    await act(async () => rowByText("plainva").click());
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenLastCalledWith("plainva");
+    await act(async () => rowByText(".. (Go up)").click());
+    // A folder named Plainva deeper down is that folder, not the default one.
+    await act(async () => rowByText("Docs").click());
+    await act(async () => rowByText("Plainva").click());
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenLastCalledWith("Docs/Plainva");
+    await act(async () => rowByText(".. (Go up)").click());
+    await act(async () => rowByText(".. (Go up)").click());
+    await act(async () => rowByText("Plainva").click());
+    await act(async () => rowByText("Plainva").click());
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenLastCalledWith("Plainva/Plainva");
+  });
+
+  it("says when allowRoot and rootDefault come together, and names the default folder at the root (F-E)", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    await render(<SyncFolderPickerModal listFolders={async () => []} rootLabel="OneDrive" rootDefault="Plainva" allowRoot onSelect={() => {}} onCancel={() => {}} />);
+    expect(said.mock.calls.some((c) => String(c[0]).includes("never go together"))).toBe(true);
+    expect([...container.querySelectorAll("button")].some((b) => b.textContent?.includes("Use folder “Plainva”"))).toBe(true);
+    said.mockRestore();
+  });
+
   it("navigating into a Drive folder and picking it returns the nested path", async () => {
     const listFolders = vi.fn(async (path: string) => (path === "" ? ["Apps"] : path === "Apps" ? ["Plainva"] : []));
     const onSelect = vi.fn();
