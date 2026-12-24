@@ -152,7 +152,8 @@ describe("the raw message, by every way it can be fetched", () => {
 
   it.each(WAYS)("$name answers with base64 of the bytes, and the .eml is the original", async ({ account, id, register }) => {
     register();
-    const raw = await fetchRawMessage("/vault", account, "INBOX", id);
+    // The played server names no UIDVALIDITY: its epoch is 0.
+    const raw = await fetchRawMessage("/vault", account, "INBOX", { id, uidValidity: 0 });
 
     const files = new Map<string, Uint8Array>();
     const adapter: MailCaptureAdapter = {
@@ -172,8 +173,8 @@ describe("the raw message, by every way it can be fetched", () => {
 
   it("the desktop transport passes the command's answer on as it is", async () => {
     tauri.invoke.mockResolvedValue(BASE64);
-    const answer = await tauriMailTransport.fetchRaw({ host: "imap.example.org", port: 993, user: "me@example.org", pass: "app-pw" }, { mailbox: "INBOX", uid: 7 });
+    const answer = await tauriMailTransport.fetchRaw({ host: "imap.example.org", port: 993, user: "me@example.org", pass: "app-pw" }, { mailbox: "INBOX", uid: 7, uidValidity: 42 });
     expect(answer).toBe(BASE64);
-    expect(tauri.invoke).toHaveBeenCalledWith("mail_fetch_raw", { host: "imap.example.org", port: 993, user: "me@example.org", pass: "app-pw", mailbox: "INBOX", uid: 7 });
+    expect(tauri.invoke).toHaveBeenCalledWith("mail_fetch_raw", { host: "imap.example.org", port: 993, user: "me@example.org", pass: "app-pw", mailbox: "INBOX", uid: 7, uidValidity: 42 });
   });
 });

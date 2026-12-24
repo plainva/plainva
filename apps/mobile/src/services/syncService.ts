@@ -1677,6 +1677,25 @@ export async function listProviderFolders(p: MobileSyncProvider, path: string, c
  * read as not connected while they synced (plan "Verbinden", V0).
  */
 export async function listStoredProviderFolders(vaultId: string, path: string): Promise<string[]> {
+  const target = await storedProviderTarget(vaultId);
+  return target.listFolders ? target.listFolders(path) : [];
+}
+
+/**
+ * The picker's "new folder" row for a vault's CONNECTED provider, made the way
+ * `listStoredProviderFolders` lists (the phone's twin of the desktop's
+ * `createSyncFolderFromSlots`). "Change cloud folder" made it with
+ * `createProviderFolder`, the connect-time probe: no vault, so a OneDrive slot
+ * behind the one Microsoft sign-in had no token to make it with (review of
+ * 2026-12-20, B1).
+ */
+export async function createStoredProviderFolder(vaultId: string, path: string): Promise<void> {
+  const target = await storedProviderTarget(vaultId);
+  if (target.createFolder) await target.createFolder(path);
+}
+
+/** The target of a vault's stored slot, refused where nothing on this device signs it in. */
+async function storedProviderTarget(vaultId: string): Promise<Awaited<ReturnType<typeof buildTarget>>> {
   const stored = await getStoredProvider(vaultId);
   if (!stored) throw new ServiceCheckError("signin");
   if (stored.provider === "webdav") await allowHttpOrigin(stored.creds.url);
@@ -1687,7 +1706,7 @@ export async function listStoredProviderFolders(vaultId: string, path: string): 
       : true;
   // Nothing on this device opens it: not the slot, not the card.
   if (!ownSignIn && !(target as { accessTokenProvider?: unknown }).accessTokenProvider) throw new ServiceCheckError("signin");
-  return target.listFolders ? target.listFolders(path) : [];
+  return target;
 }
 
 /**

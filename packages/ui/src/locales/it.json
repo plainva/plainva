@@ -866,6 +866,13 @@
         "failed": "Non è stato possibile spiegare l'immagine: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "redacted": "Da questa domanda fai oscurare di più in questa conversazione. Fai di nuovo la domanda e verrà inviata oscurata anche lei.",
+        "mood": "Da questa domanda hai cambiato quale proprietà vale come umore. Fai di nuovo la domanda e vale la nuova impostazione.",
+        "unreadable": "Plainva non ha potuto verificare cosa può andare ora a un modello. Fai di nuovo la domanda."
+      }
+    },
     "capture": {
       "action": "Conserva come nota",
       "done": "Conservata come nota: {{name}}",
@@ -3905,6 +3912,7 @@
     "conflictOpenCopy": "Apri copia di conflitto",
     "fileImportFailed": "Impossibile importare il file \"{{name}}\".",
     "print": "Stampa / Salva come PDF…",
+    "printFailed": "Plainva non è riuscito a stampare questa nota. Riprova.",
     "exportMarkdown": "Esporta come Markdown…",
     "exportAttachmentsHint": "Gli allegati collegati (immagini ecc.) non vengono esportati — solo il file Markdown.",
     "exportFailed": "Esportazione non riuscita.",
@@ -4605,7 +4613,8 @@
     "emptyFolder": "Cartella vuota",
     "newFolder": "Nuova cartella",
     "createFolder": "Crea",
-    "folderExists": "Esiste già una cartella con questo nome."
+    "folderExists": "Esiste già una cartella con questo nome.",
+    "folderUnreadable": "Impossibile leggere questa cartella."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Sezione «{{anchor}}» non trovata.",
@@ -7872,16 +7881,16 @@
     "title": "Novità di Plainva {{version}}",
     "lead": "La novità principale",
     "experimental": "Sperimentale",
-    "highlight1Title": "Note molto grandi: parti pesanti come testo",
-    "highlight1": "Se una nota è troppo grande per essere letta con la sua formattazione, Plainva ne mostra le parti più pesanti come testo e lo segnala sopra la nota; ricerca, link, tag e attività continuano a funzionare.",
-    "highlight2Title": "Senza orario sul telefono come sul desktop",
-    "highlight2": "Sul telefono, «Oggi» mostra ora le attività «Senza orario» nelle stesse righe del desktop; ciò che spunti esce dall'elenco.",
-    "highlight3Title": "Un menu «Vista» nell'elenco delle mail",
-    "highlight3": "Ora attivi e disattivi «Conversazioni» nel menu «Vista» in cima all'elenco delle mail, sul desktop e sul telefono.",
-    "highlight4Title": "Più veloce con citazioni ed elenchi",
-    "highlight4": "Plainva ora legge le note con molti callout, citazioni o elenchi annidati in una frazione del tempo di prima.",
+    "highlight1Title": "La conversazione con l'IA a schede",
+    "highlight1": "Ogni risposta è ora una scheda: in alto indica quale profilo ha risposto e quando, subito sotto una riga dice che cosa ha fatto l'assistente, e in fondo ci sono le note su cui si basa. «Copia il codice» e «Copia tabella come Markdown» prendono codice e tabelle separatamente.",
+    "highlight2Title": "Tabelle in citazioni ed elenchi",
+    "highlight2": "Nell'«Anteprima dal vivo», Plainva disegna ora le tabelle anche in citazioni, callout e voci di elenco, e le modifichi lì come qualsiasi altra tabella.",
+    "highlight3Title": "Sincronizzazione, calendario ed e-mail più veloci",
+    "highlight3": "Il telefono scarica ora più file alla volta, come il computer, Google Drive legge più cartelle alla volta e, dopo la prima sincronizzazione, non restano più in attesa di caricamento file che il server ha già. I calendari Google caricano i loro eventi ricorrenti in un colpo solo, e l'elenco delle e-mail mostra subito ciò che il dispositivo ha già prima di continuare a leggere. Se un servizio rallenta, Plainva aspetta invece di arrendersi. «Riconnetti» compare per errore meno spesso.",
+    "highlight4Title": "Risposte entro la finestra di contesto",
+    "highlight4": "Se hai indicato una «Finestra di contesto» per un modello, la conversazione risponde con ciò che ci sta invece di fermarsi, e sotto la risposta dice quando si basa solo su una parte di ciò che è stato letto.",
     "highlight5Title": "Miglioramenti e correzioni",
-    "highlight5": "Plainva 0.9.3 porta correzioni e aggiornamenti di sicurezza; i dettagli sono nelle note di rilascio.",
+    "highlight5": "Plainva 0.9.4 porta correzioni e aggiornamenti di sicurezza; i dettagli sono nelle note di rilascio.",
     "readBlog": "Leggi l'articolo del blog",
     "readReleaseNotes": "Leggi le note di rilascio",
     "understand": "Ho capito"

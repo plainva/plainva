@@ -33,9 +33,9 @@ function phoneRead(raw: string): Read {
   return {
     from: FROM,
     to: TO,
-    fromList: fieldMailboxes(h, parsed.repeated, "from") ?? [],
-    toList: fieldMailboxes(h, parsed.repeated, "to") ?? [],
-    ...(h.has("reply-to") ? { replyToList: fieldMailboxes(h, parsed.repeated, "reply-to") ?? [] } : {}),
+    fromList: fieldMailboxes(h, parsed.uncertain, "from") ?? [],
+    toList: fieldMailboxes(h, parsed.uncertain, "to") ?? [],
+    ...(h.has("reply-to") || parsed.uncertain.has("reply-to") ? { replyToList: fieldMailboxes(h, parsed.uncertain, "reply-to") ?? [] } : {}),
   };
 }
 
@@ -173,6 +173,8 @@ describe("where a reply goes", () => {
     ];
     for (const value of replyTo) {
       const raw = `From: ${FROM}\r\nReply-To: ${value}\r\nSubject: s\r\n\r\nText\r\n`;
+      // A fold under the Reply-To continues it (RFC 5322 2.2.3): ` From: evil@…` at its start is part of the value,
+      // never a sender of its own, so the sender stays certain (mail-kopf-feldname, review 1, H1).
       for (const message of [phoneRead(raw), desktopRead(raw)]) {
         expect(replyTarget(message)).toEqual({ mailboxes: [{ name: "Ada", address: "ada@example.org" }], replyTo: false });
       }

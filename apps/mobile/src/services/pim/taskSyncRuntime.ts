@@ -8,6 +8,7 @@ import {
   resolveTaskDeletion,
   initTaskDeletion,
   cancelInFlightTaskDeletion,
+  recordConfirmedTaskDeletions,
   plainvaProducer,
   afterTaskSyncResume,
   formatTaskSync,
@@ -77,7 +78,13 @@ export function startTaskSyncRuntime(w: Wiring): void {
   // poked so the provider deletion happens the moment the window closes rather
   // than waiting for the next poll.
   initTaskDeletion({
+    // An order is carried out only by this vault's reconcile.
+    vault: w.vault.vaultId,
     writeTextFile: (path, content) => w.vault.files.writeTextFile(path, content),
+    // A deletion whose window has closed outlives the app being ended in the
+    // background (`aufgaben-loeschung-ueber-neustart`): kept on the task's
+    // state row in this vault's PIM data.
+    recordArmed: (orders) => recordConfirmedTaskDeletions(w.cache, orders),
     runTaskSync: () => void runMobileTaskSync(),
     onRestored: (paths) => {
       void w.vault.reindexPaths(paths).then(() => window.dispatchEvent(new CustomEvent("m-vault-changed")));

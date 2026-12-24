@@ -93,7 +93,7 @@ const readable = (name: string): Record<string, string> => ({
 
 /** The same in both vaults: what the mail account holds names no note. */
 const MAIL = { id: "a1", label: "Work", address: "me@example.org", inbox: "INBOX", numericIds: true };
-const ENVELOPE = { id: "7", subject: "Pay review", from: "boss@example.org", dateTs: 1_700_000_000_000, seen: true, flagged: false };
+const ENVELOPE = { id: "7", uidValidity: 9, subject: "Pay review", from: "boss@example.org", dateTs: 1_700_000_000_000, seen: true, flagged: false };
 
 async function vaultOf(name: string) {
   resetGistStores();
@@ -274,7 +274,7 @@ const questions = (handle: string): [string, Record<string, unknown>][] => [
   ["search_mail", { query: "pay" }],
   ["search_mail", {}],
   ["search_mail", { folder: "Archive" }],
-  ["read_mail", { message: "a1/INBOX/7", question: "What is it about?" }],
+  ["read_mail", { message: "a1/INBOX/7/9", question: "What is it about?" }],
   ["run_command", { id: "nothing" }],
   ["run_command", { id: "open-note", args: { path: "Projects/Pay" } }],
   ["open_in_app", { path: "Projects/Pay.md" }],

@@ -5,7 +5,7 @@ export type MailBulkStatus = "done" | "failed" | "uncertain" | "skipped";
 export type MailBulkReason = "missing" | "changed" | "unsupported" | "rejected" | "connection" | "cancelled";
 export interface MailBulkResult { id: string; status: MailBulkStatus; reason?: MailBulkReason }
 export interface ImapBulkResult { uid: number; status: MailBulkStatus; reason?: MailBulkReason }
-export interface ImapBulkArgs { mailbox: string; uids: number[]; uidValidity?: number; action: MailBulkAction }
+export interface ImapBulkArgs { mailbox: string; uids: number[]; uidValidity: number; action: MailBulkAction }
 
 /** At most 100 explicit UIDs / 1099 bytes: never a sequence number, wildcard or
  * unchecked range. Chunks hold one authenticated session and selected mailbox. */

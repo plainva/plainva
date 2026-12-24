@@ -6,7 +6,8 @@ import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, Ic
 import { mailRowDate } from "./mail/mailRowDate";
 import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
-import { mailListView } from "./mail/mailListView";
+import { actionRef, mailRef, otherEpoch, pickOf, pickRows, pickedRow as rowPicked, unifiedId, type RowPick, type RowPicks } from "@plainva/ui/mail";
+import { mailListView, shownSource } from "./mail/mailListView";
 import { useFloatingSelectionSpace } from "../hooks/useFloatingSelectionSpace";
 import { mailStatus } from "./mail/mailStatus";
 import { forgetMailSearch, keepMailSearch, keptMailSearch } from "../services/mail/mailSearchSession";
@@ -72,7 +73,6 @@ import { MAIL_DUE_EVENT } from "../services/mail/mailDue";
 import type { MobileVault } from "../services/vaultService";
 import { AppBar } from "../components/AppBar";
 import { ChoiceMark } from "../components/ChoiceMark";
-import { errorText } from "@plainva/ui";
 
 const PAGE = 30;
 
@@ -104,8 +104,11 @@ async function preloadNewestBody(
   const newest = messages[0];
   if (!newest) return;
   try {
-    if (await cachedMessage(db, account.id, mailbox, newest.id)) return;
-    const msg = await fetchMessage(vaultId, account, mailbox, newest.id);
+    // Fresh rows name their epoch; one that does not is never fetched by itself.
+    const ref = mailRef(account, newest.id, newest.uidValidity);
+    if (!ref) return;
+    if (await cachedMessage(db, account.id, mailbox, newest.id, newest.uidValidity)) return;
+    const msg = await fetchMessage(vaultId, account, mailbox, ref);
     await cacheMessage(db, account.id, mailbox, msg);
   } catch {
     // Preloading is a courtesy — never an error the user has to see.
@@ -126,7 +129,8 @@ export function MailListScreen({
   onBack?: () => void;
   /** App settings in the leading slot of a root surface (N1.5). */
   onMenu?: () => void;
-  onOpenMessage: (accountId: string, mailbox: string, id: string, flagged: boolean, seen: boolean) => void;
+  /** `row` is the row it is opened from: its epoch, or what proves the message after a fresh read. */
+  onOpenMessage: (accountId: string, mailbox: string, id: string, flagged: boolean, seen: boolean, row: MailEnvelope) => void;
   onOpenAccounts: () => void;
   onCompose: (accountId: string) => void;
 }) {
@@ -453,16 +457,19 @@ export function MailListScreen({
 
     const trash = pickTrashFolder(folders);
     const junkBox = pickJunkFolder(folders);
+    // Each rule acts at the epoch its row was just read under.
+    const rowOf = new Map(fresh.map((m) => [m.id, m]));
+    const refOf = (id: string) => actionRef(vault, acct, box, uidOf(id), rowOf.get(id));
     const result = await runRules(rules, fresh.map((m) => ({ id: m.id, from: m.from, subject: m.subject })), {
-      moveTo: (id, target) => moveMessage(vault, acct, box, uidOf(id), target),
-      markRead: (id) => setMessageSeen(vault, acct, box, uidOf(id), true),
-      flag: (id) => setMessageFlagged(vault, acct, box, uidOf(id), true),
-      junk: (id) => (junkBox ? moveMessage(vault, acct, box, uidOf(id), junkBox) : Promise.reject(new Error("no junk folder"))),
-      trash: (id) => (trash ? moveMessage(vault, acct, box, uidOf(id), trash) : Promise.reject(new Error("no trash folder"))),
+      moveTo: async (id, target) => moveMessage(vault, acct, box, await refOf(id), target),
+      markRead: async (id) => setMessageSeen(vault, acct, box, await refOf(id), true),
+      flag: async (id) => setMessageFlagged(vault, acct, box, await refOf(id), true),
+      junk: async (id) => (junkBox ? moveMessage(vault, acct, box, await refOf(id), junkBox) : Promise.reject(new Error("no junk folder"))),
+      trash: async (id) => (trash ? moveMessage(vault, acct, box, await refOf(id), trash) : Promise.reject(new Error("no trash folder"))),
       // Filing needs the BODY, which an envelope does not carry — so the
       // message is fetched, and only for the ones a rule actually matched.
       capture: async (id) => {
-        const message = await fetchMessage(vault, acct, box, uidOf(id));
+        const message = await fetchMessage(vault, acct, box, await refOf(id));
         const v = await getMobileVault();
         const filed = await captureMailAsNote({
           adapter: v.files,
@@ -493,6 +500,26 @@ export function MailListScreen({
   useEffect(() => {
     if (foldersFor) runPendingRules();
   }, [foldersFor, runPendingRules]);
+
+  /**
+   * After the folder was read anew (plan `mail-einzelaktion-epoche`, review
+   * round 2, F8; the desktop's `dropOtherEpoch`): search hits, starred rows,
+   * picks and an open row sheet of that folder read under another epoch name
+   * messages by numbers that now name others (`otherEpoch`). They leave the
+   * screen and the selection, so "please reload" leads to the next search, or
+   * the star filter switched on again. Without a renumbering nothing changes.
+   */
+  const dropOtherEpoch = useStableHandler((place: { accountId: string; mailbox: string }, fresh: readonly MailEnvelope[]) => {
+    const stale = otherEpoch(place, fresh);
+    if (!stale) return;
+    const keep = (list: MailEnvelope[]) => (list.some((m) => stale(m.id, m.uidValidity)) ? list.filter((m) => !stale(m.id, m.uidValidity)) : list);
+    setSearchRows((r) => (r ? keep(r) : r));
+    setFlaggedRows((r) => (r ? keep(r) : r));
+    const gone = [...picksRef.current].filter(([id, pick]) => pick && stale(id, pick.row.uidValidity)).map(([id]) => id);
+    if (gone.length > 0) setSelection((prev) => { if (!prev) return prev; const left = [...prev].filter((id) => !gone.includes(id)); return left.length ? new Set(left) : null; });
+    const sheet = sheetAt?.pick;
+    setRowSheet((id) => (id && sheetAt?.id === id && sheet && stale(id, sheet.row.uidValidity) ? null : id));
+  });
 
   const load = useCallback(async () => {
     // Reading the key here rather than only listing it as a dependency: the
@@ -538,6 +565,7 @@ export function MailListScreen({
       if (rereading) listAnchor.current = takeListAnchor(listRef.current, "data-anchor-id");
       setRows(listed);
       setListedFor(place);
+      dropOtherEpoch({ accountId: account.id, mailbox }, page.messages);
       setUnseen(page.unseen);
       setTotal(page.total);
       void cacheEnvelopes(vaultRef?.db, account.id, mailbox, page.messages);
@@ -570,7 +598,7 @@ export function MailListScreen({
         setRefreshing(false);
       }
     }
-  }, [vault, accountId, accountsKey, mailbox, accountById, describeError, vaultRef, applyLocalRules]);
+  }, [vault, accountId, accountsKey, mailbox, accountById, describeError, vaultRef, applyLocalRules, dropOtherEpoch]);
 
   useEffect(() => {
     void load();
@@ -735,30 +763,51 @@ export function MailListScreen({
   const press = useLongPress<string>((id) => setRowSheet(id));
 
   /**
-   * Every message the list can act on, by its id — its ADDRESS (plan P1). The
-   * selection id used to be built here: the bare number in a flat list, and in
-   * a conversation the OPEN account put in front of the row's id — an address
-   * inside an address for a row of "All inboxes", which therefore could be
-   * neither picked nor given its sheet (open-items plan 3.110 no. 1).
+   * Every message the list can act on, by its id — its ADDRESS (plan P1): the
+   * rows ON SCREEN (`shownSource`, and in conversations the replies read along
+   * from Sent), never a list behind them (plan `mail-einzelaktion-epoche`,
+   * review round 2, H4: the starred list behind a search hit can hold another
+   * message under the same number). The selection id used to be built here: an
+   * address inside an address for a row of "All inboxes" (open-items plan
+   * 3.110 no. 1).
    */
+  const shownRows = useMemo(() => {
+    const own = shownSource({ unified, unifiedRows, rows, searchRows, flaggedRows });
+    // Sent stands on screen only where conversations are drawn: not over a
+    // search, the starred list or the attachments filter (as on the desktop).
+    return !unified && threadMode && !attachmentsOnly && searchRows === null && flaggedRows === null ? [...own, ...sentRows] : own;
+  }, [unified, unifiedRows, rows, searchRows, flaggedRows, sentRows, threadMode, attachmentsOnly]);
+  const shownRef = useRef(shownRows);
+  shownRef.current = shownRows;
   const selectable = useMemo(() => {
     const out = new Map<string, MailEnvelope>();
-    // The folder's page AND a server answer standing in for it: a search hit
-    // or a starred message further down than the loaded page is not in `rows`,
-    // and could be ticked but not acted on.
     if (unified) for (const m of unifiedRows) out.set(m.id, m);
-    else {
-      for (const m of rows) out.set(m.id, m);
-      for (const m of searchRows ?? []) out.set(m.id, m);
-      for (const m of flaggedRows ?? []) out.set(m.id, m);
-      if (threadMode) for (const m of sentRows) out.set(m.id, m);
-    }
+    else for (const m of shownRows) out.set(m.id, m);
     return out;
-  }, [unified, unifiedRows, rows, searchRows, flaggedRows, sentRows, threadMode]);
-  const chosen = useMemo(
-    () => (selection ? [...selection].map((id) => selectable.get(id)).filter((m): m is MailEnvelope => !!m) : []),
-    [selection, selectable],
-  );
+  }, [unified, unifiedRows, shownRows]);
+  /**
+   * The row a sheet was opened on, with its epoch then: the sheet acts at it.
+   * Taken in the render that opens the sheet, from the rows it was held on.
+   */
+  const [sheetAt, setSheetAt] = useState<{ id: string; pick: RowPick<MailEnvelope> } | null>(null);
+  if (rowSheet !== (sheetAt?.id ?? null)) setSheetAt(rowSheet ? { id: rowSheet, pick: pickOf(rowSheet, shownRows) } : null);
+  const sheetPick: RowPick<MailEnvelope> = sheetAt && sheetAt.id === rowSheet ? sheetAt.pick : null;
+  /** Where each selected address was picked: the epoch of its row when it was ticked. */
+  const picksRef = useRef<RowPicks<MailEnvelope>>(new Map());
+  useEffect(() => { picksRef.current = pickRows(picksRef.current, selection ?? [], shownRef.current); }, [selection]);
+  /**
+   * The row a picked address acts at (`pickedRow` in the shared mail code,
+   * one rule with the desktop): the row on screen under the picked epoch, or
+   * the picked row itself where the list on screen does not show it now — at
+   * its own address and epoch. Two epochs at one address: no row, nothing acts.
+   */
+  const pickedRow = (id: string, pick: RowPick<MailEnvelope> | undefined): MailEnvelope | undefined =>
+    rowPicked(id, shownRows, pick);
+  const pickOfSelected = (id: string): RowPick<MailEnvelope> => (picksRef.current.has(id) ? picksRef.current.get(id)! : pickOf(id, shownRows));
+  const chosen = selection ? [...selection].map((id) => pickedRow(id, pickOfSelected(id))).filter((m): m is MailEnvelope => !!m) : [];
+  /** The picked addresses no row acts at (two epochs at one address), for the report: none is left out in silence. */
+  const refusedPicks = (ids: Iterable<string>): MailBulkReportItem[] =>
+    [...ids].filter((id) => !pickedRow(id, pickOfSelected(id))).map((id) => ({ id, status: "failed" as const, reason: "changed" as const, label: ((pickOfSelected(id)?.row ?? selectable.get(id))?.subject || t("mail.noSubject")) }));
   /**
    * Opens the message a row stands for, at ITS address — `rowAddress`, the
    * rule the desktop reads too. A row of "All inboxes" names its own account,
@@ -768,7 +817,7 @@ export function MailListScreen({
    */
   const openRow = (m: MailEnvelope & { mailbox?: string }) => {
     const at = rowAddress(m, { accountId: account?.id ?? "", mailbox: mailbox ?? "" });
-    if (at.accountId && at.mailbox) onOpenMessage(at.accountId, at.mailbox, at.uid, m.flagged, m.seen);
+    if (at.accountId && at.mailbox) onOpenMessage(at.accountId, at.mailbox, at.uid, m.flagged, m.seen, m);
   };
 
   /** Whole conversation on or off in one go — what picking a thread means. */
@@ -899,6 +948,8 @@ export function MailListScreen({
    * with it.
    */
   const leaveList = () => {
+    // Another folder or account: the pick goes, as on the desktop.
+    setSelection(null);
     listSeq.current++;
     setRows([]);
     setListedFor(null);
@@ -969,7 +1020,12 @@ export function MailListScreen({
     setBulkBusy(true); setBulkRunning(true); setBulkReport([]);
     const report: MailBulkReportItem[] = [];
     try {
-      const ids = (only ?? [...selection]).filter(id => selectable.has(id));
+      // A picked address the list on screen holds under another epoch is
+      // refused as "changed", never acted at another row's epoch; it is
+      // named by the row it was picked as.
+      const all = only ?? [...selection];
+      const ids = all.filter(id => pickedRow(id, pickOfSelected(id)));
+      report.push(...refusedPicks(all));
       // Per account and folder, read off each row's address — the same rule as
       // the desktop (`groupByOrigin`). The folder on screen was the fallback,
       // and a reply from Sent was acted on there under its number.
@@ -977,7 +1033,7 @@ export function MailListScreen({
         const box = group.mailbox, owner = group.account;
         const rows = group.uids.map((uid) => {
           const selectionId = ids.find((id) => { const at = parseUnifiedId(id); return at?.accountId === owner.id && at.mailbox === box && at.uid === uid; })!;
-          const row = selectable.get(selectionId)!;
+          const row = pickedRow(selectionId, pickOfSelected(selectionId))!;
           return { id: uid, uidValidity: row.uidValidity, selectionId, label: (row.subject || t("mail.noSubject")) + " · " + box };
         });
         const result = await applyMailBulk(vault, owner, box, rows, action, controller.signal);
@@ -1048,6 +1104,7 @@ export function MailListScreen({
           account,
           folders,
           items: g.uids.map((uid) => ({ mailbox: g.mailbox, uid })),
+          refOf: (item) => actionRef(vault, account, item.mailbox, item.uid, messages.find((m) => m.id === unifiedId({ accountId: account.id, mailbox: item.mailbox, uid: item.uid }))),
           // Asked once, for the first folder that needs it.
           confirmCreate: asked ? undefined : () => { asked = true; return mConfirm({ title: t("mail.junkNoFolderTitle"), message: t("mail.junkNoFolderMsg") }); },
         });
@@ -1067,7 +1124,9 @@ export function MailListScreen({
       }
       if (done.length > 0) onDone(done);
     } catch (e) {
-      toast.error(errorText(e));
+      // The words the core gives a mail failure, a renumbered folder included —
+      // never the raw code (`MAIL_MAILBOX_CHANGED`).
+      toast.error(describeError(e));
     }
   };
 
@@ -1097,7 +1156,7 @@ export function MailListScreen({
     const { account, box, uid } = originOf(m);
     if (!vault || !account || !box) return;
     try {
-      await setMessageSeen(vault, account, box, uid, seen);
+      await setMessageSeen(vault, account, box, await actionRef(vault, account, box, uid, m), seen);
       patchRows((prev) => prev.map((r) => (r.id === m.id ? { ...r, seen } : r)));
       // The count is the shown folder's: a row of the merged list or of Sent is not in it.
       if (m.seen !== seen && !unified && account.id === accountId && box === mailbox) setUnseen((n) => Math.max(0, seen ? n - 1 : n + 1));
@@ -1110,7 +1169,7 @@ export function MailListScreen({
     const { account, box, uid } = originOf(m);
     if (!vault || !account || !box) return;
     try {
-      await setMessageFlagged(vault, account, box, uid, flagged);
+      await setMessageFlagged(vault, account, box, await actionRef(vault, account, box, uid, m), flagged);
       patchRows((prev) => prev.map((r) => (r.id === m.id ? { ...r, flagged } : r)));
     } catch (e) {
       toast.error(describeError(e));
@@ -1132,7 +1191,7 @@ export function MailListScreen({
     });
     if (!target) return;
     try {
-      await moveMessage(vault, account, box, uid, target);
+      await moveMessage(vault, account, box, await actionRef(vault, account, box, uid, m), target);
       patchRows((prev) => prev.filter((r) => r.id !== m.id));
     } catch (e) {
       toast.error(describeError(e));
@@ -1235,7 +1294,10 @@ export function MailListScreen({
       });
     } finally {
       setBulkBusy(false);
-      setSelection(null);
+      // What no row acts at is reported and stays picked, as after any bulk action.
+      const refused = refusedPicks(selection ?? []);
+      if (refused.length) setBulkReport(refused);
+      setSelection(refused.length ? new Set(refused.map((r) => r.id)) : null);
     }
   };
 
@@ -1272,7 +1334,8 @@ export function MailListScreen({
     void runOnSelection(
       inTrash ? { kind: "delete" } : { kind: "move", target: trash },
       (done) => patchRows((prev) => prev.filter((m) => !done.includes(m.id))),
-      inTrash ? undefined : chosen.filter((m) => originOf(m).box !== trash).map((m) => m.id),
+      // Everything picked goes in, so what no row acts at is reported, never left out.
+      inTrash ? undefined : [...(selection ?? [])].filter((id) => { const m = pickedRow(id, pickOfSelected(id)); return !m || originOf(m).box !== trash; }),
     );
   };
 
@@ -1306,16 +1369,16 @@ export function MailListScreen({
     if (inTrash) {
       if (!(await mConfirm({ title: t("mail.deleteForeverConfirm"), message: m.subject, danger: true }))) return;
       try {
-        await deleteMessagePermanently(vault, account, box, uid);
+        await deleteMessagePermanently(vault, account, box, await actionRef(vault, account, box, uid, m));
         patchRows((prev) => prev.filter((r) => r.id !== m.id));
         toast.success(t("mail.deleted"));
       } catch (e) {
-        toast.error(errorText(e));
+        toast.error(describeError(e));
       }
       return;
     }
     try {
-      await moveMessage(vault, account, box, uid, trash);
+      await moveMessage(vault, account, box, await actionRef(vault, account, box, uid, m), trash);
       patchRows((prev) => prev.filter((r) => r.id !== m.id));
       toast.success(t("mail.movedToTrash"), {
         label: t("common.undo"),
@@ -1324,7 +1387,7 @@ export function MailListScreen({
             const out = await undoMoveToTrash(
               {
                 listNewest: async (b, limit) => (await listEnvelopes(vault, account, b, 0, limit)).messages,
-                moveMessage: (from, id, to) => moveMessage(vault, account, from, id, to),
+                moveMessage: async (from, found, to) => moveMessage(vault, account, from, await actionRef(vault, account, from, found.id, found), to),
               },
               { subject: m.subject, dateTs: m.dateTs, from: m.from },
               trash,
@@ -1344,7 +1407,7 @@ export function MailListScreen({
           })(),
       });
     } catch (e) {
-      toast.error(errorText(e));
+      toast.error(describeError(e));
     }
   };
 
@@ -1396,12 +1459,13 @@ export function MailListScreen({
       const box = own.mailbox;
       const uid = own.uid;
       try {
-        if (box === trash) await deleteMessagePermanently(vault, account, box, uid);
-        else await moveMessage(vault, account, box, uid, trash);
+        const ref = await actionRef(vault, account, box, uid, m);
+        if (box === trash) await deleteMessagePermanently(vault, account, box, ref);
+        else await moveMessage(vault, account, box, ref, trash);
         patchRows((prev) => prev.filter((r) => r.id !== m.id));
         done += 1;
       } catch (e) {
-        toast.error(errorText(e));
+        toast.error(describeError(e));
         break;
       }
     }
@@ -1946,7 +2010,7 @@ export function MailListScreen({
       )}
 
       {rowSheet && (() => {
-        const m = selectable.get(rowSheet);
+        const m = pickedRow(rowSheet, sheetPick);
         if (!m) return null;
         const actions: RowAction[] = [
           // In "All inboxes" too (S45 kept it out while a selection there held
@@ -1959,6 +2023,7 @@ export function MailListScreen({
             onClick: () => {
               const id = rowSheet;
               setRowSheet(null);
+              picksRef.current = new Map([[id, sheetPick]]);
               setSelection(new Set([id]));
             },
           },

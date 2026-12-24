@@ -1,3 +1,4 @@
+import type { MailEnvelope } from "@plainva/ui/mail";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -40,7 +41,7 @@ const file: MailAttachment = { name: "Angebot.md", mime: "text/markdown; charset
 
 type NoteProps = { onComposeMail: (draft: { subject: string; body: string; attachments?: MailAttachment[] }) => void };
 type ListProps = {
-  onOpenMessage: (accountId: string, mailbox: string, id: string, flagged: boolean, seen: boolean) => void;
+  onOpenMessage: (accountId: string, mailbox: string, id: string, flagged: boolean, seen: boolean, row: MailEnvelope) => void;
   onCompose: (accountId: string) => void;
 };
 type MessageProps = MailRef & { onReply: (draft: MailDraft) => void };
@@ -124,10 +125,12 @@ describe("a message opens as the list showed it", () => {
     it(`from ${name}: account, folder, id, flag and read state`, () => {
       const { ctx, pushed } = shell();
       // A folder name may hold any character; it must come back unchanged.
-      propsOf<ListProps>(list(ctx)).onOpenMessage("acc", 'Projekte/"Nord" & Süd', "7", true, true);
+      propsOf<ListProps>(list(ctx)).onOpenMessage("acc", 'Projekte/"Nord" & Süd', "7", true, true, { id: "acc:7", subject: "Hi", from: "a@x", dateTs: 1, seen: true, flagged: true, uidValidity: 42 });
       expect(pushed).toHaveLength(1);
       expect(pushed[0].kind).toBe("mailmsg");
       const message = propsOf<MessageProps>(PUSHED_ROUTES.mailmsg(pushed[0], ctx));
+      // The epoch the row was listed under goes along: the message acts at it (plan mail-einzelaktion-epoche).
+      expect(message.uidValidity).toBe(42);
       expect({ accountId: message.accountId, mailbox: message.mailbox, messageId: message.messageId, flagged: message.flagged, seen: message.seen }).toEqual({
         accountId: "acc",
         mailbox: 'Projekte/"Nord" & Süd',

@@ -90,6 +90,19 @@ export { getWhatsNewBlogUrl, getWhatsNewReleaseNotesUrl } from "./releaseBlog.mj
 
 export const WHATS_NEW_CATALOG: WhatsNewItem[] = [
   {
+    version: "0.9.4",
+    releaseDate: "2026-12-24",
+    blogUrl: "https://plainva.com/blog/plainva-0-9-4",
+    blogLanguages: ["de", "en", "es", "fr", "it", "ja", "nl", "pl", "pt-BR", "zh-CN"],
+    highlights: [
+      { icon: "message", experimental: true },
+      { icon: "database" },
+      { icon: "sync" },
+      { icon: "sparkles", experimental: true },
+      { icon: "shield" },
+    ],
+  },
+  {
     version: "0.9.3",
     releaseDate: "2026-12-17",
     blogUrl: "https://plainva.com/blog/plainva-0-9-3",

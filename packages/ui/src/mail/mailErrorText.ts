@@ -3,6 +3,7 @@ import { errorText } from "../lib/errorText";
 import { isMailCredentialsMissing } from "./credentialsError";
 import { unconfirmedEndpointOf } from "../lib/endpointConfirmation";
 import { GRAPH_UPLOAD_FAILED } from "./graphMail";
+import { MAIL_MAILBOX_CHANGED } from "./transport";
 
 /**
  * The sentence a mail failure gets on screen.
@@ -20,6 +21,8 @@ import { GRAPH_UPLOAD_FAILED } from "./graphMail";
  */
 export function mailErrorText(err: unknown, t: (key: string, opts?: Record<string, unknown>) => string): string {
   if (errorText(err).includes("MAIL_BULK_UNSUPPORTED")) return t("mail.bulkReason.unsupported");
+  // A mailbox renumbered since its row was read (plan `mail-einzelaktion-epoche`): the words of the bulk action.
+  if (errorText(err).includes(MAIL_MAILBOX_CHANGED)) return t("mail.bulkReason.changed");
   // One of its servers this device has not confirmed (F57): what is missing is the confirmation.
   const unconfirmed = unconfirmedEndpointOf(err);
   if (unconfirmed) return t("cloudAccounts.confirmAddress", { address: unconfirmed });
