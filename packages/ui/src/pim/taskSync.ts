@@ -28,6 +28,7 @@ import {
 import { parseBaseConfig } from "../base/baseFormat";
 import { resolveNewItemTarget } from "../base/baseRelations";
 import { anchorMatchesTask, buildTaskAnchor, taskAnchorIdentity } from "./providerTask";
+import { keptDeletionsMayGo } from "./taskDeletionSession";
 import { isFileNotFound } from "../lib/movedNote";
 import { buildNewItemContent } from "../lib/newItemContent";
 import { withVaultContext, type TemplateVault } from "../lib/templateContext";
@@ -80,6 +81,15 @@ const LATE_LISTING_HOLD_MS = NOT_SHOWN_YET_MS;
  * someone gets round to it.
  */
 export const CONFIRMED_DELETION_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
+
+/**
+ * Why a confirmed deletion ended without the provider copy going: `otherNote`
+ * when a note other than the deleted one still carries the task's anchor -
+ * restored under another name, or a second note made for the same task
+ * (review F4). The shells show it; a note back at its own path needs no word,
+ * the person brought it back.
+ */
+export type TaskDeletionDetail = { why: "changed" } | { why: "otherNote"; path: string };
 
 /** How far a kept order's moment may lie in the future before it reads as a clock set back, and lapses. */
 const CLOCK_SKEW_KEPT_MS = 60 * 60 * 1000;
@@ -157,7 +167,7 @@ export interface TaskSyncOptions {
    * "dropped" ends it without a provider call (the note is back, the task is
    * gone already, the order lapsed).
    */
-  onDeletionResolved?(intent: TaskDeletionIntent, outcome: "done" | "conflict" | "dropped" | "retry"): void;
+  onDeletionResolved?(intent: TaskDeletionIntent, outcome: "done" | "conflict" | "dropped" | "retry", detail?: TaskDeletionDetail): void;
   /**
    * Deletions still inside their undo window. Not carried out — only kept from
    * being tombstoned, so that taking one back leaves a note the reconciler
@@ -465,17 +475,49 @@ export async function recordConfirmedTaskDeletions(
 ): Promise<void> {
   if (orders.length === 0) return;
   const accounts = await cache.listAccounts();
+  // Each list read once, however many of its tasks went at once (review F11).
+  const lists = new Map<string, Promise<[PimTaskStateRow[], PimTask[]]>>();
+  const listOf = (accountId: string, listId: string) => {
+    const key = JSON.stringify([accountId, listId]);
+    let read = lists.get(key);
+    if (!read) {
+      read = Promise.all([cache.getTaskStates(accountId, listId), cache.listTasks(accountId, listId)]);
+      lists.set(key, read);
+    }
+    return read;
+  };
   for (const order of orders) {
     for (const account of accounts) {
       if (!anchorMatchesTask(order, taskIdentityOf(account, order.list, order.uid))) continue;
-      const row = (await cache.getTaskStates(account.id, order.list)).find((s) => s.uid === order.uid);
+      const [rows, tasks] = await listOf(account.id, order.list);
+      const row = rows.find((s) => s.uid === order.uid);
       if (!row || !row.baseFields || row.baseFields.deletedOn !== undefined) continue;
-      const task = (await cache.listTasks(account.id, order.list)).find((t) => t.uid === order.uid);
+      const task = tasks.find((t) => t.uid === order.uid);
       if (!task) continue;
-      const listed = { ...(task.etag ? { etag: task.etag } : {}), ...fieldsOfTask(task) };
-      await cache.upsertTaskState({ ...row, baseFields: { ...row.baseFields, confirmedDeletion: { on: now, note: order.notePath, listed } } });
+      await cache.upsertTaskState({ ...row, baseFields: { ...row.baseFields, confirmedDeletion: { on: now, note: order.notePath, listed: stateDeletedAt(row, task) } } });
     }
   }
+}
+
+/**
+ * The state a person deleted a task at (review F10). Where the row has an
+ * etag its base holds every field as the note last showed it, and a listing
+ * at another state with other fields is a change the note never showed - a
+ * pull inside the window brought it: the row's state is what was deleted, so
+ * that change is refused like one made later. A listing that differs from the
+ * row only in its etag (a provider moving a task without a visible change), or
+ * that is still at a state this device wrote the task away from, is taken as
+ * listed. Without an etag on the row (a field the note cannot hold
+ * keeps an old value there, review H1) the listing is the only trustworthy
+ * state.
+ */
+function stateDeletedAt(row: PimTaskStateRow, task: PimTask): KeptDeletion["listed"] {
+  const listed = { ...(task.etag ? { etag: task.etag } : {}), ...fieldsOfTask(task) };
+  const base = row.baseFields!;
+  if (row.remoteEtag == null || task.etag === row.remoteEtag || fieldsEqual(listed, base)) return listed;
+  // A listing still at a state this device wrote the task away from is its own write, listed late.
+  if (task.etag !== undefined && base.pushedOver?.includes(task.etag)) return listed;
+  return { etag: row.remoteEtag, title: base.title, due: base.due ?? null, completed: base.completed };
 }
 
 type KeptDeletion = NonNullable<PimTaskFields["confirmedDeletion"]>;
@@ -486,11 +528,17 @@ function keptDeletion(st: PimTaskStateRow | undefined): KeptDeletion | null {
   if (!mark || typeof mark !== "object") return null;
   const { on, note, listed } = mark as { on?: unknown; note?: unknown; listed?: unknown };
   if (typeof on !== "number" || !Number.isFinite(on) || typeof note !== "string" || note === "") return null;
-  if (!listed || typeof listed !== "object") return null;
-  const l = listed as { etag?: unknown; title?: unknown; due?: unknown; completed?: unknown };
+  const state = taskStateOf(listed);
+  return state ? { on, note, listed: state } : null;
+}
+
+/** A kept task state (`listed`, `pushedAs`), or null for any other shape: it then proves nothing. */
+function taskStateOf(raw: unknown): KeptDeletion["listed"] | null {
+  if (!raw || typeof raw !== "object") return null;
+  const l = raw as { etag?: unknown; title?: unknown; due?: unknown; completed?: unknown };
   if (typeof l.title !== "string" || typeof l.completed !== "boolean" || !(l.due === null || typeof l.due === "string")) return null;
   if (l.etag !== undefined && typeof l.etag !== "string") return null;
-  return { on, note, listed: { ...(l.etag ? { etag: l.etag } : {}), title: l.title, due: l.due, completed: l.completed } };
+  return { ...(l.etag ? { etag: l.etag } : {}), title: l.title, due: l.due, completed: l.completed };
 }
 
 /** The row without its kept order: what a tombstone or a note that came back keeps. */
@@ -531,12 +579,22 @@ async function judgeConfirmedDeletion(
   rt: PimTask,
   st: PimTaskStateRow | undefined,
   kept: KeptDeletion | null,
-  notePath: string | undefined
-): Promise<{ verdict: "go"; etag: string | undefined } | { verdict: "back"; path: string } | { verdict: "wait" | "lapsed" | "changed" }> {
+  notePath: string | undefined,
+  /** The order is one of this session's, not only a mark left by an earlier one. */
+  inSession: boolean,
+  getTarget: () => Promise<IPimTarget | null>
+): Promise<{ verdict: "go"; etag: string | undefined; target: IPimTarget } | { verdict: "back"; path: string } | { verdict: "wait" | "lapsed" | "changed" }> {
   const now = Date.now();
-  // A mark from the future (a clock set back) would live longer than the limit says.
-  if (kept && (now - kept.on > CONFIRMED_DELETION_KEPT_MS || kept.on - now > CLOCK_SKEW_KEPT_MS)) return { verdict: "lapsed" };
+  // A mark from the future (a clock set back) would live longer than the limit
+  // says. An order of this session is younger than any of that (review F12).
+  if (kept && !inSession && (now - kept.on > CONFIRMED_DELETION_KEPT_MS || kept.on - now > CLOCK_SKEW_KEPT_MS)) return { verdict: "lapsed" };
   if (opts.mayCreateNotes === false) return { verdict: "wait" };
+  // A mark from an earlier session waits for the session to settle (review F2).
+  if (!inSession && !keptDeletionsMayGo(now)) return { verdict: "wait" };
+  // Nothing is read for an order that cannot go out anyway - offline, or a
+  // sign-in refused: a waiting order costs no file reads per cycle (review F6).
+  const target = await getTarget();
+  if (!target) return { verdict: "wait" };
   const expected = { uid: rt.uid, list: listId, provider: account.provider, identity: taskAnchorIdentity(account) };
   for (const path of new Set([st?.notePath, notePath, kept?.note])) {
     if (!path) continue;
@@ -548,16 +606,24 @@ async function judgeConfirmedDeletion(
   const anchored = await liveAnchoredCandidates(opts, account, listId, rt);
   if (anchored.length > 0) return { verdict: "back", path: chooseAnchorToAdopt(anchored, rt.title || "")?.path ?? anchored[0]!.path };
   const base = st?.baseFields;
-  const own =
-    rt.etag !== undefined &&
-    st?.remoteEtag != null &&
-    (rt.etag === st.remoteEtag || (!!base?.pushedOver?.includes(rt.etag) && now - (base?.pushedOn ?? 0) <= LATE_LISTING_HOLD_MS));
+  // The provider holds this device's last write, its listing lagging behind.
+  const lateOwn = rt.etag !== undefined && !!base?.pushedOver?.includes(rt.etag) && now - (base?.pushedOn ?? 0) <= LATE_LISTING_HOLD_MS;
+  const caughtUp = rt.etag !== undefined && st?.remoteEtag != null && rt.etag === st.remoteEtag;
   if (kept) {
-    const was = kept.listed;
-    const changed = was.etag !== undefined && rt.etag !== undefined ? rt.etag !== was.etag : !fieldsEqual(fieldsOfTask(rt), was);
-    if (changed && !own) return { verdict: "changed" };
+    const same = (was: KeptDeletion["listed"]) =>
+      was.etag !== undefined && rt.etag !== undefined ? rt.etag === was.etag : fieldsEqual(fieldsOfTask(rt), was);
+    // Unchanged: as listed when the window closed, or as this device's own
+    // last write left it - also when that write came after the listing the
+    // mark keeps (review F9: a write that left the row without an etag).
+    const wrote = taskStateOf(base?.pushedAs);
+    const unchanged = same(kept.listed) || (!!wrote && same(wrote)) || caughtUp || lateOwn;
+    if (!unchanged) return { verdict: "changed" };
   }
-  return { verdict: "go", etag: own ? st!.remoteEtag! : rt.etag };
+  // Asked at the etag the provider holds: the row's or that of the own write
+  // where the listing lags; otherwise the listed one, as without a mark. Never
+  // none where the listing has one (review F13).
+  const held = lateOwn ? (st?.remoteEtag ?? taskStateOf(base?.pushedAs)?.etag) : undefined;
+  return { verdict: "go", etag: held ?? rt.etag, target };
 }
 
 async function reconcileList(
@@ -608,10 +674,10 @@ async function reconcileList(
     // this session or from the mark it left on the row, which outlives the
     // session (`aufgaben-loeschung-ueber-neustart`).
     const kept = keptDeletion(st);
+    const sessionOrder = (opts.pendingDeletions ?? []).find((o) => anchorMatchesTask(o, taskId(rt.uid)));
     const order: (TaskDeletionIntent & { notePath?: string }) | undefined =
-      (opts.pendingDeletions ?? []).find((o) => anchorMatchesTask(o, taskId(rt.uid))) ??
-      (kept ? { ...taskId(rt.uid), notePath: kept.note } : undefined);
-    const judged = order ? await judgeConfirmedDeletion(opts, account, listId, rt, st, kept, order.notePath) : null;
+      sessionOrder ?? (kept ? { ...taskId(rt.uid), notePath: kept.note } : undefined);
+    const judged = order ? await judgeConfirmedDeletion(opts, account, listId, rt, st, kept, order.notePath, !!sessionOrder, getTarget) : null;
     if (judged?.verdict === "wait") continue;
     if (order && judged && judged.verdict !== "go") {
       // The order ends here without a provider call. The row goes on as if it
@@ -622,19 +688,16 @@ async function reconcileList(
         if (judged.verdict === "back") st = { ...st, notePath: judged.path };
         await cache.upsertTaskState(st);
       }
-      opts.onDeletionResolved?.(order, judged.verdict === "changed" ? "conflict" : "dropped");
+      if (judged.verdict === "changed") opts.onDeletionResolved?.(order, "conflict", { why: "changed" });
+      else if (judged.verdict === "back" && judged.path !== order.notePath) opts.onDeletionResolved?.(order, "dropped", { why: "otherNote", path: judged.path });
+      else opts.onDeletionResolved?.(order, "dropped");
       if (judged.verdict === "changed") {
         result.errors.push(`${account.label}/${listId}: ${rt.title || rt.uid} — remote changed, not deleted`);
         continue;
       }
     }
     if (order && judged?.verdict === "go") {
-      const target = await getTarget();
-      if (!target) {
-        // Offline, or a sign-in refused. The order survives - in the session
-        // and on the row - and is tried again next cycle.
-        continue;
-      }
+      const { target } = judged;
       try {
         // At the etag the listing was judged at - the row's where the listing
         // is this device's own write, the state the provider holds. A change
@@ -664,7 +727,7 @@ async function reconcileList(
           // order is dropped rather than retried forever against a note the
           // user has already removed.
           if (st && kept) await cache.upsertTaskState(withoutKeptDeletion(st));
-          opts.onDeletionResolved?.(order, "conflict");
+          opts.onDeletionResolved?.(order, "conflict", { why: "changed" });
           result.errors.push(`${account.label}/${listId}: ${rt.title || rt.uid} — remote changed, not deleted`);
         } else {
           opts.onDeletionResolved?.(order, "retry");
@@ -877,6 +940,7 @@ async function reconcileList(
 
     // Push when the merge differs from the remote.
     let newEtag = rt.etag ?? null;
+    let pushedAs: PimTaskFields["pushedAs"];
     if (!fieldsEqual(merged, remoteFields)) {
       const target = await getTarget();
       if (!target) {
@@ -898,6 +962,7 @@ async function reconcileList(
         // the same etag and the change would never reach the note. Without the
         // etag the next cycle compares the fields and merges.
         if (res.task && !fieldsEqual(fieldsOfTask(res.task), merged)) newEtag = null;
+        pushedAs = { ...(res.etag ? { etag: res.etag } : {}), ...fieldsOfTask(res.task ?? { ...rt, title: merged.title, due: merged.due ?? undefined, completed: merged.completed }) };
         result.pushed++;
       } catch (e) {
         if (e instanceof PimConflictError) {
@@ -937,9 +1002,14 @@ async function reconcileList(
       delete agreed.pushedOver;
       delete agreed.pushedOn;
     }
+    // Kept only where the row is left without an etag: with one, the row's own
+    // etag already names the state this write left (see `judgeConfirmedDeletion`).
+    const remoteEtag = missing.length > 0 ? null : newEtag;
+    if (pushedAs && remoteEtag === null) agreed.pushedAs = pushedAs;
+    else delete agreed.pushedAs;
     delete agreed.deletedAt;
     delete agreed.deletedOn;
-    await cache.upsertTaskState({ accountId: account.id, listId, uid: rt.uid, notePath, remoteEtag: missing.length > 0 ? null : newEtag, baseFields: agreed });
+    await cache.upsertTaskState({ accountId: account.id, listId, uid: rt.uid, notePath, remoteEtag, baseFields: agreed });
   }
 
   // Remote deletions: drop the state, keep the note (it becomes a normal note) —

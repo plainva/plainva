@@ -5775,6 +5775,8 @@
     "providerAnchorFailed": "任务已在服务商处创建，但无法关联笔记 — 否则下次同步会为该任务创建第二个笔记。",
     "deletingWithUndo_other": "已删除 {{count}} 个任务。将在 {{seconds}} 秒后同时从提供商处删除。",
     "deleteCancelled_other": "已撤销删除 — {{count}} 个笔记已恢复。",
+    "deleteNotDoneChanged": "“{{name}}”未在提供商处删除：该任务此后在那里发生了变化。",
+    "deleteNotDoneOtherNote": "“{{name}}”未在提供商处删除：笔记“{{other}}”仍属于这个任务。",
     "metadata": {
       "created": "创建",
       "start": "开始",

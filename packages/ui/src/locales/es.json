@@ -6043,6 +6043,8 @@
     "deleteCancelled_many": "Eliminación deshecha: {{count}} notas han vuelto.",
     "deletingWithUndo_other": "{{count}} tareas eliminadas. También se eliminarán en el proveedor en {{seconds}} s.",
     "deleteCancelled_other": "Eliminación deshecha: {{count}} notas han vuelto.",
+    "deleteNotDoneChanged": "«{{name}}» no se eliminó en el proveedor: la tarea ha cambiado allí desde entonces.",
+    "deleteNotDoneOtherNote": "«{{name}}» no se eliminó en el proveedor: la nota «{{other}}» sigue perteneciendo a esta tarea.",
     "metadata": {
       "created": "Creada",
       "start": "Inicio",
