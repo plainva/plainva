@@ -995,3 +995,185 @@ describe("follow-ups of the reviews (aufgaben-loeschung-nachzug)", () => {
     expect(pendingTaskDeletions()).toEqual([]);
   });
 });
+
+describe("second round of the follow-ups (review aufgaben-loeschung-nachzug-1)", () => {
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date"] });
+    vi.setSystemTime(Date.parse("2026-12-22T09:00:00Z"));
+    __resetTaskDeletionsForTest();
+  });
+  afterEach(() => {
+    __resetTaskDeletionsForTest();
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  // F1 (review P1): the grace adds up over sessions. Counted from each start
+  // anew, sessions of five minutes never reached it and the mark lapsed unsaid.
+  it("F1: short sessions add up: the kept deletion goes out once it has waited the grace", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null); // offline at the moment of the deletion
+    const { target, deleted } = provider();
+    let day = 0;
+    for (; day < 10 && deleted.length === 0; day++) {
+      vi.setSystemTime(Date.now() + 24 * 3600_000);
+      w.restart("V1", { settled: false });
+      // Two cycles in a five-minute session.
+      await w.sync(target);
+      vi.setSystemTime(Date.now() + 5 * 60_000);
+      await w.sync(target);
+    }
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2" })]);
+    // Five minutes a session: the third reaches 15 minutes, not sooner.
+    expect(day).toBe(3);
+    expect(KEPT_DELETION_GRACE_MS).toBe(15 * 60_000);
+  });
+
+  it("F1: the wait is kept at the mark, and a clock set back counts nothing", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    vi.setSystemTime(Date.now() + 3600_000);
+    w.restart("V1", { settled: false });
+    const { target, deleted } = provider();
+    await w.sync(target);
+    vi.setSystemTime(Date.now() + 4 * 60_000);
+    await w.sync(target);
+    expect((await w.row())?.baseFields?.confirmedDeletion).toMatchObject({ waited: 4 * 60_000 });
+    // Back by an hour: no time is counted for it.
+    vi.setSystemTime(Date.now() - 3600_000);
+    await w.sync(target);
+    expect((await w.row())?.baseFields?.confirmedDeletion?.waited).toBe(4 * 60_000);
+    // Back by a minute behind the last look, still after the start: nothing counted twice.
+    vi.setSystemTime(Date.now() + 3600_000 + 2 * 60_000);
+    await w.sync(target);
+    vi.setSystemTime(Date.now() - 60_000);
+    await w.sync(target);
+    expect((await w.row())?.baseFields?.confirmedDeletion?.waited).toBe(6 * 60_000);
+    expect(deleted).toEqual([]);
+  });
+
+  // M22: before the shell began the session, nothing is counted and nothing goes.
+  it("a session not yet begun lets no kept deletion go", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    __setTaskDeletionSessionStartForTest(null);
+    vi.setSystemTime(Date.now() + 3 * 3600_000);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect((await w.row())?.baseFields?.confirmedDeletion?.waited).toBeUndefined();
+  });
+
+  // F2 (review P2): the listing back at the etag before the own write after the
+  // mark saw a foreign change is a flutter, not the own write lagging.
+  it("F2: a listing back at the state before the own write, after a foreign change, deletes nothing", async () => {
+    const w = await world();
+    const shown = vi.spyOn(toast, "error");
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("# Deleted", "# Renamed"));
+    const answer = task("u2", "Renamed (moved)", '"e1"');
+    await w.sync(provider({ update: () => ({ etag: '"e1"', task: answer }) }).target);
+    expect((await w.row())?.remoteEtag).toBeNull();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Foreign", '"e2"')]);
+    await w.confirm();
+    expect((await w.row())?.baseFields?.confirmedDeletion?.listed).toMatchObject({ etag: '"e2"' });
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Deleted", '"u2"')]);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect(w.details).toEqual([{ why: "changed" }]);
+    expect(shown).toHaveBeenCalledTimes(1);
+  });
+
+  // H1 (review P4): a state without an etag proves nothing against a listing with one.
+  it("H1: an own write without an etag, then a change the note does not hold: refused and said", async () => {
+    const w = await world();
+    const shown = vi.spyOn(toast, "error");
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("# Deleted", "# Renamed"));
+    const own = provider({ update: () => ({}) });
+    await w.sync(own.target);
+    expect((await w.row())?.remoteEtag).toBeNull();
+    expect((await w.row())?.baseFields?.pushedAs).toEqual({ title: "Renamed", due: null, completed: false });
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Renamed", '"e1"')]);
+    await w.sync(own.target);
+    await w.confirm();
+    expect((await w.row())?.baseFields?.confirmedDeletion?.listed).toMatchObject({ etag: '"e1"' });
+    // Somebody edits the description at the provider: new etag, the same three fields.
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Renamed", '"e2-foreign"')]);
+    const { target, deleted } = provider();
+    const res = await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect(res.errors).toEqual([expect.stringContaining("remote changed, not deleted")]);
+    expect(w.details).toEqual([{ why: "changed" }]);
+    expect(shown).toHaveBeenCalledTimes(1);
+  });
+
+  // M04: the own write is kept as the provider answered it, not as it was sent.
+  it("a provider without etags that changes what it was sent: compared at its answer", async () => {
+    const w = await world({ etags: false });
+    w.files.set(DELETED, w.files.get(DELETED)!.replace("# Deleted", "# Renamed"));
+    await w.sync(provider({ update: () => ({ task: task("u2", "Renamed (as kept)", "") }) }).target);
+    expect((await w.row())?.baseFields?.pushedAs).toMatchObject({ title: "Renamed (as kept)" });
+    // The window closes on the listing from before the write.
+    await w.confirm();
+    w.restart();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep", ""), task("u2", "Renamed (as kept)", "")]);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2" })]);
+  });
+
+  // M19: the row's state is the base's fields at the row's etag, not the listing's.
+  it("a foreign change in the cache at the window's end, then a listing without etags: refused", async () => {
+    const w = await world();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Foreign", '"x"')]);
+    await w.confirm();
+    expect((await w.row())?.baseFields?.confirmedDeletion?.listed).toEqual({ etag: '"u2"', title: "Deleted", due: null, completed: false });
+    w.restart();
+    await w.cache.replaceTasks("a1", "l1", [task("u1", "Keep"), task("u2", "Foreign", "")]);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect(w.details).toEqual([{ why: "changed" }]);
+  });
+
+  // M10: one listing read per account and list, not per list id alone.
+  it("two accounts with the same list id: each order is kept with its own account's listing", async () => {
+    const w = await world();
+    await w.cache.upsertAccount({ id: "a2", provider: "google", label: "P", config: {}, enabled: true });
+    await w.cache.replaceTaskLists("a2", [{ id: "l1", name: "Aufgaben" }]);
+    await w.cache.setTaskListSelected("a2", "l1", true);
+    await w.cache.replaceTasks("a2", "l1", [task("u9", "Other")]);
+    await w.sync(null);
+    const other = [...w.files.keys()].find((p) => p.endsWith(".md") && w.files.get(p)!.includes("u9"))!;
+    expect(other).toBeDefined();
+    requestTaskDeletion(collectTaskAnchors([
+      { path: DELETED, content: w.files.get(DELETED)! },
+      { path: other, content: w.files.get(other)! },
+    ]));
+    w.files.delete(DELETED);
+    w.files.delete(other);
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 1000);
+    expect((await w.cache.getTaskStates("a2", "l1")).find((s) => s.uid === "u9")?.baseFields?.confirmedDeletion).toMatchObject({ listed: { title: "Other" } });
+    w.restart();
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted.map((d) => d.uid).sort()).toEqual(["u2", "u9"]);
+  });
+
+  // F4: where both notes have the same name, the notice names the other by its path.
+  it("F4: a second note of the same name in another folder is named by its path", async () => {
+    const w = await world();
+    const shown = vi.spyOn(toast, "error");
+    w.files.set("Archiv/Deleted.md", w.deletedNote);
+    await w.confirm();
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    expect(w.details).toEqual([{ why: "otherNote", path: "Archiv/Deleted.md" }]);
+    expect(String(shown.mock.calls[0]![0])).toContain("Archiv/Deleted");
+  });
+});

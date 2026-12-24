@@ -113,7 +113,14 @@ export interface PimTaskFields {
    * provider task is deleted only while it still is that. An older build
    * ignores the field.
    */
-  confirmedDeletion?: { on: number; note: string; listed: { etag?: string; title: string; due: string | null; completed: boolean } };
+  confirmedDeletion?: {
+    on: number;
+    note: string;
+    listed: { etag?: string; title: string; due: string | null; completed: boolean };
+    /** How long it has waited in running sessions, and when that was last counted (`keptDeletionWaited`). */
+    waited?: number;
+    seen?: number;
+  };
   /**
    * Only in a stored base: the task as the provider answered this device's
    * last write - its etag and fields (review F9 of

@@ -288,12 +288,18 @@ export function resolveTaskDeletion(order: TaskDeletionOrder, outcome: "done" | 
   const message =
     detail.why === "changed"
       ? i18n.t("tasks.deleteNotDoneChanged", { name })
-      : i18n.t("tasks.deleteNotDoneOtherNote", { name, other: noteName(detail.path) });
+      : i18n.t("tasks.deleteNotDoneOtherNote", { name, other: otherNoteName(detail.path, name) });
   reportVisible("tasks:delete-not-done", new Error(`task deletion not carried out: ${detail.why}`), message);
 }
 
 function noteName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+}
+
+/** The other note by its name, or by its path in the vault where the names are the same (review F4: duplicates in other folders). */
+function otherNoteName(path: string, name: string): string {
+  const own = noteName(path);
+  return own === name ? path.replace(/\.md$/i, "") : own;
 }
 
 /** Test seam: drops everything waiting. */
