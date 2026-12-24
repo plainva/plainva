@@ -5,7 +5,7 @@ import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
 import { setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
 import { findCellLines, type CellLines } from "./tableCellCarry";
-import { lineBelow, tableContainersAt, tableInRange } from "./tableContainers";
+import { lineBelow, tableContainersAt, tableInRange, type SyntaxTree } from "./tableContainers";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
 import { formatRelativeDate, DATE_TOKEN_RE } from "../services/dynamicDate";
@@ -397,9 +397,9 @@ function alignToCss(a: TableAlign): "left" | "center" | "right" | "start" {
 // (`serializeTableInPlace`: unchanged lines stay, the indentation is kept).
 // No `selection` is set so the caret stays outside the table and the widget
 // keeps rendering (a caret inside the range would flip it back to raw markdown).
-function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel) {
+function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel, tree?: SyntaxTree) {
   const safeTo = Math.min(to, view.state.doc.length);
-  view.dispatch({ changes: { from, to: safeTo, insert: tableInRange(view.state, from, safeTo).write(model) }, userEvent: "input" });
+  view.dispatch({ changes: { from, to: safeTo, insert: tableInRange(view.state, from, safeTo, tree).write(model) }, userEvent: "input" });
 }
 
 // Renders a GFM table as a real <table>. Clicking a cell opens a native field
@@ -431,10 +431,42 @@ const openCellFields = new WeakMap<HTMLElement, () => void>();
  */
 const currentUpdate = new WeakMap<EditorView, { before: Text; state: EditorState }>();
 const generations = new WeakMap<EditorView, number>();
+/**
+ * Carryings over that wait for the tree to reach their table: each runs again
+ * after the editor's next update (the tree moving on is one), or after a short
+ * while where none comes (the editor stops parsing ahead of the view).
+ */
+const waitingCarries = new WeakMap<EditorView, Set<() => void>>();
 const currentUpdateTracker = ViewPlugin.define((view) => {
   generations.set(view, (generations.get(view) ?? 0) + 1);
-  return { update(update: ViewUpdate) { currentUpdate.set(update.view, { before: update.startState.doc, state: update.state }); } };
+  return {
+    update(update: ViewUpdate) {
+      currentUpdate.set(update.view, { before: update.startState.doc, state: update.state });
+      const waiting = waitingCarries.get(update.view);
+      if (!waiting?.size) return;
+      const again = [...waiting];
+      waiting.clear();
+      // Not inside the update: a carrying over may write.
+      for (const run of again) queueMicrotask(run);
+    },
+  };
 });
+
+/** Runs `attempt` again once the editor moved on (`waitingCarries`). */
+function waitForTheTree(view: EditorView, attempt: () => void) {
+  logDiagnostic("editor", "table cell carrying over waits for the tree");
+  let ran = false;
+  const once = () => {
+    if (ran) return;
+    ran = true;
+    waitingCarries.get(view)?.delete(once);
+    attempt();
+  };
+  let waiting = waitingCarries.get(view);
+  if (!waiting) waitingCarries.set(view, (waiting = new Set()));
+  waiting.add(once);
+  setTimeout(once, 50);
+}
 
 /** What an open cell field holds when its table is drawn anew. */
 interface CarriedCell {
@@ -516,15 +548,40 @@ export function carriedCellNow(
   at: CellLines,
   kind: "header" | "body",
   colIndex: number,
-): { table: { from: number; to: number }; model: TableModel; row: number; current: string } | null {
+): { table: { from: number; to: number }; model: TableModel; row: number; current: string; tree: SyntaxTree } | "unfinished" | null {
   const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at);
   if (!lines) return null;
-  const table = tableStartingAt(state, state.doc.line(lines.table + 1).from);
-  const model = table ? tableInRange(state, table.from, table.to).model : null;
+  const head = state.doc.line(lines.table + 1).from;
+  // The cell is gone only where the tree is read to the line below its row
+  // and holds no table there; a table found is read to the line below its
+  // end. One tree for finding and reading (strand wackler-tabelle-im-container).
+  const lineAfter = (line: number) => (line + 2 <= state.doc.lines ? state.doc.line(line + 2).to : state.doc.length);
+  let tree = treeUpTo(state, lineAfter(Math.max(lines.row, lines.table + 1)));
+  if (!tree) return "unfinished";
+  let table = tableStartingAt(state, head, tree);
+  while (table) {
+    const need = lineAfter(state.doc.lineAt(table.to).number - 1);
+    if (tree.length >= need) break;
+    tree = treeUpTo(state, need);
+    if (!tree) return "unfinished";
+    table = tableStartingAt(state, head, tree);
+  }
+  const model = table ? tableInRange(state, table.from, table.to, tree).model : null;
   const row = lines.row - lines.table - 2;
   const current = model ? (kind === "header" ? model.headers[colIndex] : model.rows[row]?.[colIndex]) : undefined;
   if (!table || !model || current === undefined) return null;
-  return { table, model, row, current };
+  return { table, model, row, current, tree };
+}
+
+/**
+ * The state's tree parsed at least to `pos`, as far as 200 ms take, or null
+ * where it is not read that far yet: then nothing about a table there is
+ * proven, neither that it is there nor that it is gone.
+ */
+export function treeUpTo(state: EditorState, pos: number): SyntaxTree | null {
+  const upto = Math.min(state.doc.length, pos);
+  const tree = ensureSyntaxTree(state, upto, 200);
+  return tree && tree.length >= upto ? tree : null;
 }
 
 function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) {
@@ -535,7 +592,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   const typed = carried.text !== tableCellToEditText(carried.shown);
   const headLine = before.lineAt(oldFrom).number - 1;
   const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
-  queueMicrotask(() => {
+  const attempt = () => {
     // Every update since — one or several — is in the text now.
     if (generations.get(view) !== generation || !view.dom.isConnected) return;
     const state = view.state;
@@ -546,11 +603,17 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       return;
     }
     const now = carriedCellNow(before, state, at, kind, colIndex);
+    // The tree has not reached the table yet: nothing is proven, the
+    // carrying over waits for it (never "gone" for a table not yet read).
+    if (now === "unfinished") {
+      waitForTheTree(view, attempt);
+      return;
+    }
     if (!now) {
       if (typed) tellCarryOver("gone", carried.text);
       return;
     }
-    const { table, model, row, current } = now;
+    const { table, model, row, current, tree } = now;
     const changedElsewhere = current !== carried.opening;
     let wrap: HTMLElement | null = null;
     for (const candidate of view.contentDOM.querySelectorAll<HTMLElement>(".cm-md-table-wrap")) {
@@ -599,9 +662,10 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     opened?.finish(false);
     if (!typed) return;
     if (changedElsewhere) { tellCarryOver("kept-elsewhere", carried.text); return; }
-    replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)));
+    replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
     tellCarryOver("written", carried.text);
-  });
+  };
+  queueMicrotask(attempt);
 }
 
 /**
@@ -638,10 +702,10 @@ export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
 }
 
 /** The table whose first line holds `at`, as the table field finds it, or null. */
-export function tableStartingAt(state: EditorState, at: number): { from: number; to: number } | null {
+export function tableStartingAt(state: EditorState, at: number, given?: SyntaxTree): { from: number; to: number } | null {
   if (at > state.doc.length) return null;
   const line = state.doc.lineAt(at);
-  const tree = ensureSyntaxTree(state, Math.min(state.doc.length, line.to + 1), 200) ?? syntaxTree(state);
+  const tree = given ?? ensureSyntaxTree(state, Math.min(state.doc.length, line.to + 1), 200) ?? syntaxTree(state);
   let found: { from: number; to: number } | null = null;
   tree.iterate({
     from: line.from,
@@ -649,7 +713,7 @@ export function tableStartingAt(state: EditorState, at: number): { from: number;
     enter: (node) => {
       if (found) return false;
       if (node.name !== "Table") return;
-      const block = tableAt(state, node);
+      const block = tableAt(state, node, tree);
       if (block.from === line.from) found = { from: block.from, to: block.to };
       return false;
     },
@@ -966,7 +1030,7 @@ interface TableInfo {
  * The table a `Table` node stands for: from the start of its first line to the
  * end of its last row, or nothing.
  */
-function tableAt(state: EditorState, node: { from: number; to: number }): BlockEntry<TableInfo> {
+function tableAt(state: EditorState, node: { from: number; to: number }, tree?: SyntaxTree): BlockEntry<TableInfo> {
   const startLine = state.doc.lineAt(node.from).number;
   let endLine = state.doc.lineAt(Math.min(node.to, state.doc.length)).number;
   // lezer folds the line directly below the table (when no blank line
@@ -978,7 +1042,7 @@ function tableAt(state: EditorState, node: { from: number; to: number }): BlockE
   // counts a lazy line or a row indented four or more, which the reading view
   // shows as text below the table (strand tabelle-im-container).
   const first = state.doc.line(startLine).from;
-  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first), lineBelow(state, state.doc.line(endLine).to));
+  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first, tree), lineBelow(state, state.doc.line(endLine).to));
   if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
   return { from: state.doc.line(startLine).from, to: state.doc.line(endLine).to, info: {} };
 }

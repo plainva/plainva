@@ -1012,3 +1012,40 @@ describe("a container comes or goes from outside, with and without a twin (revie
     }
   });
 });
+
+describe("a cell carried over while the tree has not reached its table (strand wackler-tabelle-im-container)", () => {
+  it("waits for the tree and puts the text into the cell, never 'gone'", async () => {
+    // Few enough blocks that the table is in view, enough that one parse step per slice stands far above it.
+    const prose = Array.from({ length: 10 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+    const doc = `${prose}\n\n${NOTE}`;
+    const s = session(doc);
+    let spy: { mockRestore(): void } | null = null;
+    try {
+      const f = openCell(s, 0, 0, 0);
+      type(f, "Vollkornbrot");
+      // Every look at the clock finds ten seconds gone: the editor's parse
+      // slices end after one step, and the whole text given anew is read again
+      // from its start, so at the redraw the tree stands far above the table.
+      let now = Date.now();
+      spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+      const outside = "Sync\n" + doc;
+      s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: outside } });
+      for (let i = 0; i < 5; i++) await flush();
+      expect(getDiagnostics().map((d) => d.message), "the carrying over waited for the tree").toContain("table cell carrying over waits for the tree");
+      expect(outcome(), "nothing was given up while the tree was short").not.toBe("gone");
+      spy.mockRestore();
+      spy = null;
+      forceFullParse(s.view);
+      for (let i = 0; i < 10 && outcome() === null; i++) await new Promise((r) => setTimeout(r, 60));
+      expect(["reopened", "written"], "the text came into its cell").toContain(outcome());
+      const f2 = field(s);
+      if (f2) f2.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await flush();
+      expect(s.view.state.doc.toString()).toBe(outside.replace("| Brot | 3 |", "| Vollkornbrot | 3 |"));
+      expect(toastStore.get().filter((t) => t.action), "no notice holds the text").toEqual([]);
+    } finally {
+      spy?.mockRestore();
+      s.destroy();
+    }
+  });
+});

@@ -1,5 +1,14 @@
 import type { EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
+
+/**
+ * The tree a table is found and read in. Every reading of one operation takes
+ * the same tree, handed from the finder to the reader: a state's
+ * `syntaxTree` is the one it was given, and a tree parsed further for the
+ * same state (`ensureSyntaxTree`) can hold a table the given one does not yet
+ * (strand wackler-tabelle-im-container). Drawing reads `syntaxTree(state)`.
+ */
+export type SyntaxTree = ReturnType<typeof syntaxTree>;
 import { parseMarkdownTable, serializeTableInPlace, type TableContainer, type TableModel } from "./tableModel";
 
 const QUOTE_MARK = /^ {0,3}>[ \t]?/;
@@ -21,14 +30,14 @@ function columns(ws: string, from = 0): number {
  * tabelle-im-container: a table on its own line in a list item cannot tell
  * from its own text how deep the item indents, nor which line is lazy.
  */
-export function tableContainersAt(state: EditorState, from: number): TableContainer[] {
+export function tableContainersAt(state: EditorState, from: number, tree: SyntaxTree = syntaxTree(state)): TableContainer[] {
   const line = state.doc.lineAt(from);
   // The table that starts on this line, found in the tree itself: asked at a
   // character of the line, the tree answers with the `>` of a quote, and from
   // there no way leads up to the table (review of 18.12., H3).
   type Node = ReturnType<ReturnType<typeof syntaxTree>["resolveInner"]>;
   let node: Node | null = null;
-  syntaxTree(state).iterate({
+  tree.iterate({
     from: line.from,
     to: line.to,
     enter: (n) => {
@@ -80,8 +89,8 @@ export function lineBelow(state: EditorState, at: number): string | null {
  * table menus and every writer share: its model, read without what belongs
  * to its containers, and the text that writes a model back in its place.
  */
-export function tableInRange(state: EditorState, from: number, to: number): { model: TableModel | null; write: (next: TableModel) => string } {
-  const outer = tableContainersAt(state, from);
+export function tableInRange(state: EditorState, from: number, to: number, tree?: SyntaxTree): { model: TableModel | null; write: (next: TableModel) => string } {
+  const outer = tableContainersAt(state, from, tree);
   const src = state.sliceDoc(from, to);
   const after = lineBelow(state, to);
   return { model: parseMarkdownTable(src, outer, after), write: (next) => serializeTableInPlace(src, next, outer, after) };

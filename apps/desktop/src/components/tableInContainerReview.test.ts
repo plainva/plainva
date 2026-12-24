@@ -5,7 +5,7 @@ vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { parseMarkdownTree } from "@plainva/core";
 import { deleteColumn, deleteRow, insertColumn, insertRow, setCell, setColumnAlign, tableInRange, type TableAlign, type TableModel } from "@plainva/ui";
 import { frontmatterBlock } from "../../../../packages/ui/src/components/frontmatterBlockParser";
@@ -94,15 +94,30 @@ function opOf(name: string): (m: TableModel) => TableModel {
 }
 
 type Read = { state: EditorState; doc: string; starts: number[]; tree: MdNode; target: MdNode | undefined; range: { from: number; to: number } | null; model: TableModel | null; write?: (m: TableModel) => string };
+/**
+ * The note's state with its tree read to the end, on no clock: the parse
+ * goes on until it is done (each call resumes it), and the state takes the
+ * tree over. A deadline here made the test a measure of the machine's load
+ * (strand wackler-tabelle-im-container: under a full suite the tree stayed at
+ * its first slice, and a table was "not drawn" for no named reason).
+ */
+function parsedState(docText: string): EditorState {
+  const created = EditorState.create({ doc: docText, extensions: [lang] });
+  while (!ensureSyntaxTree(created, created.doc.length, 1_000));
+  const state = created.update({}).state;
+  expect(syntaxTree(state).length, "the tree is read to the end").toBe(state.doc.length);
+  return state;
+}
+
 function readAt(docText: string, line: number): Read {
-  const state = EditorState.create({ doc: docText, extensions: [lang] });
-  ensureSyntaxTree(state, state.doc.length, 10_000);
+  const state = parsedState(docText);
+  const lezer = syntaxTree(state);
   const doc = state.doc.toString();
   const starts = lineStarts(doc);
   const tree = md(doc);
   const target = tablesOf(tree).find((t) => lineOf(starts, t.position!.start.offset) === line);
-  const range = tableStartingAt(state, starts[line]);
-  const read = range ? tableInRange(state, range.from, range.to) : null;
+  const range = tableStartingAt(state, starts[line], lezer);
+  const read = range ? tableInRange(state, range.from, range.to, lezer) : null;
   return { state, doc, starts, tree, target, range, model: read?.model ?? null, write: read?.write };
 }
 const raw = (m: TableModel) => JSON.stringify({ h: m.headers.map((x) => x.trim()), a: m.aligns, r: m.rows.map((r) => r.map((x) => x.trim())) });
@@ -240,4 +255,40 @@ describe("a table in a container is drawn only where it ends as Markdown ends it
       writesRight(r, line, op);
     });
   }
+});
+
+describe("no reading of a table hangs on the clock (strand wackler-tabelle-im-container)", () => {
+  /** Every look at the clock finds ten seconds gone: each parse slice ends after one step. */
+  function onAJumpingClock<T>(run: () => T): T {
+    let now = Date.now();
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    try {
+      return run();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("the review's notes read the same on a clock that jumps at every look", () => {
+    const sameCases = (CASES as Case[]).slice(0, 12);
+    const calm = sameCases.map((c) => readAt(c.doc, c.line).model);
+    const jumping = onAJumpingClock(() => sameCases.map((c) => readAt(c.doc, c.line).model));
+    expect(calm.filter(Boolean).length, "the notes hold drawn tables").toBeGreaterThan(0);
+    expect(jumping).toEqual(calm);
+  });
+
+  it("a table below a long stretch is found and read in one tree, also where the state's own tree stopped short", () => {
+    const prose = Array.from({ length: 400 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+    const doc = `${prose}\n\n> | a | b |\n> | - | - |\n> | 1 | 2 |\n\nEnde\n`;
+    const at = doc.indexOf("> | a |");
+    // Created on the jumping clock, the state's own tree holds its first slice only.
+    const state = onAJumpingClock(() => EditorState.create({ doc, extensions: [lang] }));
+    expect(syntaxTree(state).length, "the state's own tree stopped short").toBeLessThan(at);
+    while (!ensureSyntaxTree(state, state.doc.length, 1_000));
+    const full = ensureSyntaxTree(state, state.doc.length, 0)!;
+    const range = tableStartingAt(state, at, full);
+    expect(range, "found in the full tree").not.toBeNull();
+    // Read in the tree it was found in: the quote's `>` is no cell.
+    expect(raw(tableInRange(state, range!.from, range!.to, full).model!)).toBe(raw({ headers: ["a", "b"], aligns: [null, null], rows: [["1", "2"]] }));
+  });
 });
