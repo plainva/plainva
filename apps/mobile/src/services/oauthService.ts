@@ -203,18 +203,40 @@ export async function beginStoredFilesConnection(context: ServiceConnectionConte
   pendingCreateTemplateId = createTemplateId ?? null; pendingServiceContext = context; pendingAccess = undefined; pendingRun++;
   releaseFlowVault(FILE_FLOW);
   const saved: PendingFolder = { provider: pendingConnect, createTemplateId: createTemplateId ?? null, context, createdAt: Date.now() };
-  await getPlatformServices().credentials.writeSecret(FOLDER_KEY, saved);
-  if (!sameStoredValue(await getPlatformServices().credentials.readSecret(FOLDER_KEY), saved)) throw new ServiceConnectionError("storageFailed");
+  // Under the key's lock, as every other writer of it: a restore that drops
+  // the pick it read checks and removes under the same lock.
+  await withAccountCredentialLock(FOLDER_KEY, async () => {
+    await getPlatformServices().credentials.writeSecret(FOLDER_KEY, saved);
+    if (!sameStoredValue(await getPlatformServices().credentials.readSecret(FOLDER_KEY), saved)) throw new ServiceConnectionError("storageFailed");
+  });
   window.dispatchEvent(new CustomEvent("plainva-oauth-choose-folder"));
   return true;
 }
+/**
+ * Puts back the folder pick an earlier start left waiting.
+ *
+ * A cold start back from a sign-in runs this beside the sign-in that just
+ * finished, which puts its own pick on (strand `anmeldung-kaltstart-
+ * ruecksprung`). The restore reads and waits; a pick put on meanwhile is
+ * newer. So the run count is taken before the first wait: if it moved, the
+ * restore neither puts the older pick back nor removes anything, and what it
+ * drops it drops only while the stored pick is still the one it read.
+ */
 export async function restorePendingConnect(): Promise<void> {
-  const saved = await getPlatformServices().credentials.readSecret<PendingFolder>(FOLDER_KEY);
-  if (!saved) return;
-  if (Date.now() - saved.createdAt < 0 || Date.now() - saved.createdAt > 24 * 60 * 60 * 1000) { await getPlatformServices().credentials.removeSecret(FOLDER_KEY); return; }
+  const run0 = pendingRun;
+  const credentials = getPlatformServices().credentials;
+  const saved = await credentials.readSecret<PendingFolder>(FOLDER_KEY);
+  if (!saved || pendingRun !== run0) return;
+  /** Drops the stored pick read above, never one a sign-in wrote since. */
+  const dropRead = () =>
+    withAccountCredentialLock(FOLDER_KEY, async () => {
+      if (sameStoredValue(await credentials.readSecret(FOLDER_KEY), saved)) await credentials.removeSecret(FOLDER_KEY);
+    });
+  if (Date.now() - saved.createdAt < 0 || Date.now() - saved.createdAt > 24 * 60 * 60 * 1000) { await dropRead(); return; }
   if (saved.context?.runId) {
     const run = await loadConnectQueue();
-    if (!run || !outcomeBelongsToRun(run, saved.context, "files")) { await getPlatformServices().credentials.removeSecret(FOLDER_KEY); return; }
+    if (pendingRun !== run0) return;
+    if (!run || !outcomeBelongsToRun(run, saved.context, "files")) { await dropRead(); return; }
   }
   pendingConnect = saved.provider; pendingCreateTemplateId = saved.createTemplateId; pendingServiceContext = saved.context; pendingAccess = saved.access; pendingRun++;
   releaseFlowVault(FILE_FLOW);
@@ -583,8 +605,10 @@ export async function handleOAuthRedirect(urlStr: string): Promise<boolean> {
 
 async function offerFolderPicker(provider: MobileSyncProvider, extras: OAuthExtras): Promise<void> {
   const folderState: PendingFolder = { provider, createTemplateId: extras.createTemplateId ?? null, context: extras.serviceContext, ...(extras.access ? { access: extras.access } : {}), createdAt: Date.now() };
-  await getPlatformServices().credentials.writeSecret(FOLDER_KEY, folderState);
-  if (!sameStoredValue(await getPlatformServices().credentials.readSecret(FOLDER_KEY), folderState)) throw new ServiceConnectionError("storageFailed");
+  await withAccountCredentialLock(FOLDER_KEY, async () => {
+    await getPlatformServices().credentials.writeSecret(FOLDER_KEY, folderState);
+    if (!sameStoredValue(await getPlatformServices().credentials.readSecret(FOLDER_KEY), folderState)) throw new ServiceConnectionError("storageFailed");
+  });
   pendingConnect = provider;
   pendingCreateTemplateId = folderState.createTemplateId;
   pendingAccess = folderState.access;
