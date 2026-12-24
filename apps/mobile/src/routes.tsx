@@ -16,7 +16,8 @@ import { ensureCardRecord } from "./services/accountPageFacts";
 import { NoteScreen } from "./screens/NoteScreen";
 import { requestSkillReview, openAiNoteTarget } from "./services/ai/mobileAiPorts";
 import type { SecurityWizardFlow } from "./screens/SecurityWizardScreen";
-import { draftPath, mailRefPath, parseDraft, parseMailRef } from "./screens/mail/mailNavRefs";
+import { draftPath, mailRefPath, openedRow, parseDraft, parseMailRef } from "./screens/mail/mailNavRefs";
+import { rememberMailPlace } from "./services/mail/mailPlace";
 import { startConnectQueue } from "./services/connectQueue";
 import { reconnectVault } from "./services/oauthService";
 import { startAccountService } from "./services/cloudAccountConnections";
@@ -520,8 +521,8 @@ export const PUSHED_ROUTES: Record<NavKind, PushedRoute> = {
       vault={c.vault}
       bump={c.bump}
       onBack={c.pop}
-      onOpenMessage={(accountId, mailbox, messageId, flagged, seen) =>
-        c.push({ kind: "mailmsg", path: mailRefPath({ accountId, mailbox, messageId, flagged, seen }) })
+      onOpenMessage={(accountId, mailbox, messageId, flagged, seen, row) =>
+        c.push({ kind: "mailmsg", path: mailRefPath({ accountId, mailbox, messageId, flagged, seen, ...openedRow(row) }) })
       }
       onOpenAccounts={() => c.push({ kind: "mailaccounts", path: "" })}
       onCompose={(accountId) => c.push({ kind: "mailcompose", path: draftPath({ accountId, to: "", subject: "", body: "" }) })}
@@ -531,6 +532,9 @@ export const PUSHED_ROUTES: Record<NavKind, PushedRoute> = {
     <MailMessageScreen
       vault={c.vault}
       {...parseMailRef(e.path)}
+      // A path written before the epoch was kept: its number may name another
+      // message by now, so the list of its folder opens instead, once.
+      onStale={(place) => void rememberMailPlace(place).then(() => c.replace({ kind: "mail", path: "" }))}
       onBack={c.pop}
       onOpenNote={c.openNote}
       onReply={(d) => c.push({ kind: "mailcompose", path: draftPath(d) })}
@@ -673,8 +677,8 @@ export const TAB_ROUTES: Record<TabScreenId, TabRoute> = {
       onMenu={() => c.push({ kind: "settings", path: "" })}
       vault={c.vault}
       bump={c.bump}
-      onOpenMessage={(accountId, mailbox, messageId, flagged, seen) =>
-        c.push({ kind: "mailmsg", path: mailRefPath({ accountId, mailbox, messageId, flagged, seen }) })
+      onOpenMessage={(accountId, mailbox, messageId, flagged, seen, row) =>
+        c.push({ kind: "mailmsg", path: mailRefPath({ accountId, mailbox, messageId, flagged, seen, ...openedRow(row) }) })
       }
       onOpenAccounts={() => c.push({ kind: "mailaccounts", path: "" })}
       onCompose={(accountId) => c.push({ kind: "mailcompose", path: draftPath({ accountId, to: "", subject: "", body: "" }) })}

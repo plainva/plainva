@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyAuthError, pimAccountFailure, pimProviderName } from "@plainva/ui";
+import { accountRowState, classifyAuthError, needsReauthorisation, pimAccountFailure, pimProviderName } from "@plainva/ui";
 
 const t = (key: string, options?: Record<string, unknown>) => (options && "provider" in options ? `${key}(${String(options.provider)})` : key);
 
@@ -24,6 +24,13 @@ describe("pimAccountFailure", () => {
     expect(view.title).toBe("connectRun.noConnection");
     expect(view.text).toBe("pim.authNetwork");
     expect(pimAccountFailure("error sending request for url (https://x/): invalid peer certificate: UnknownIssuer", "caldav", t).text).not.toBe("pim.authNetwork");
+  });
+
+  // Finding 2026-12-18: a sign-in that cannot be read for a long time is the
+  // device's own store, said as that, and offers no "sign in again".
+  it("a sign-in unreadable for a long time is the device's, not an expiry", () => {
+    const raw = "sign_in_unreadable: sign_in_lookup_failed: secure store read failed";
+    expect(pimAccountFailure(raw, "google", t)).toEqual({ title: "connectRun.failedOnDevice", text: "settings.storedAccessFailed", raw, signIn: false });
   });
 
   it("keeps the provider's own words, small, for every failure", () => {
@@ -53,5 +60,21 @@ describe("pimAccountFailure", () => {
   it("names the provider instead of its id", () => {
     expect(["caldav", "google", "microsoft", "device", "other"].map((p) => pimProviderName(p, t)))
       .toEqual(["CalDAV", "Google", "Microsoft", "cloudAccounts.familyDevice", "other"]);
+  });
+
+  // Review B-1 of `anmelde-urteil`: the verdict kept with a failure decides
+  // "sign in again", not its cut text; a row of an older build (no verdict) is
+  // read from its text. The phone's card reads the same (`accountRowState`).
+  it("lets the kept verdict decide over the text", () => {
+    expect(pimAccountFailure("request failed", "caldav", t, "rejected").signIn).toBe(true);
+    expect(pimAccountFailure("invalid_grant", "caldav", t, "transient").signIn).toBe(false);
+    expect(pimAccountFailure("invalid_grant", "caldav", t, null).signIn).toBe(true);
+    expect(pimAccountFailure("invalid_grant", "caldav", t).signIn).toBe(true);
+    expect(needsReauthorisation("request failed", "rejected")).toBe(true);
+    expect(needsReauthorisation("invalid_grant", "unknown")).toBe(false);
+    expect(classifyAuthError("invalid_client", "config")).toBe("config");
+    expect(accountRowState("active", "request failed", "rejected")).toBe("expired");
+    expect(accountRowState("active", "invalid_grant", "transient")).toBe("active");
+    expect(accountRowState("active", "invalid_grant")).toBe("expired");
   });
 });

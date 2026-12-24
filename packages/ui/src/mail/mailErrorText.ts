@@ -1,7 +1,9 @@
+import { MAIL_AUTH_UNAVAILABLE } from "@plainva/core";
 import { errorText } from "../lib/errorText";
 import { isMailCredentialsMissing } from "./credentialsError";
 import { unconfirmedEndpointOf } from "../lib/endpointConfirmation";
 import { GRAPH_UPLOAD_FAILED } from "./graphMail";
+import { MAIL_MAILBOX_CHANGED } from "./transport";
 
 /**
  * The sentence a mail failure gets on screen.
@@ -19,6 +21,8 @@ import { GRAPH_UPLOAD_FAILED } from "./graphMail";
  */
 export function mailErrorText(err: unknown, t: (key: string, opts?: Record<string, unknown>) => string): string {
   if (errorText(err).includes("MAIL_BULK_UNSUPPORTED")) return t("mail.bulkReason.unsupported");
+  // A mailbox renumbered since its row was read (plan `mail-einzelaktion-epoche`): the words of the bulk action.
+  if (errorText(err).includes(MAIL_MAILBOX_CHANGED)) return t("mail.bulkReason.changed");
   // One of its servers this device has not confirmed (F57): what is missing is the confirmation.
   const unconfirmed = unconfirmedEndpointOf(err);
   if (unconfirmed) return t("cloudAccounts.confirmAddress", { address: unconfirmed });
@@ -70,7 +74,10 @@ export function isMailServiceBusy(text: string): boolean {
     /\bfailed: (?:429|502|503|504)\b/.test(text) ||
     /\b(?:ServiceUnavailable|TooManyRequests|ApplicationThrottled|ErrorServerBusy|MailboxConcurrency)\b/i.test(text) ||
     /(?:^|[\s(:-])4\.3\.2(?=\s|$)/.test(text) ||
-    /smtp error \(421\)|^421[ -]/im.test(text)
+    /smtp error \(421\)|^421[ -]/im.test(text) ||
+    // A sign-in the server would not decide now (SMTP 454, IMAP [UNAVAILABLE]):
+    // the core's sign-in verdict waits it out (finding 2026-12-18).
+    text.includes(MAIL_AUTH_UNAVAILABLE)
   );
 }
 

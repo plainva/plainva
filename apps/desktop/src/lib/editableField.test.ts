@@ -104,13 +104,13 @@ describe("selectedText", () => {
 });
 
 describe("insertIntoEditable / deleteEditableSelection (input)", () => {
-  it("inserts at the selection, replacing it, and fires an input event", () => {
+  it("inserts at the selection, replacing it, and fires an input event", async () => {
     const input = mount(Object.assign(document.createElement("input"), { type: "text", value: "abXYef" }));
     input.setSelectionRange(2, 4); // "XY"
     const onInput = vi.fn();
     input.addEventListener("input", onInput);
 
-    insertIntoEditable(findEditable(input)!, "cd");
+    await insertIntoEditable(findEditable(input)!, "cd");
     expect(input.value).toBe("abcdef");
     expect(input.selectionStart).toBe(4);
     expect(onInput).toHaveBeenCalledTimes(1);
@@ -130,7 +130,7 @@ describe("insertIntoEditable / deleteEditableSelection (input)", () => {
 });
 
 describe("insertIntoEditable / deleteEditableSelection (contenteditable)", () => {
-  it("routes through execCommand insertText/delete", () => {
+  it("routes through execCommand insertText/delete", async () => {
     const host = mount(document.createElement("div"));
     host.setAttribute("contenteditable", "true");
     // jsdom does not implement execCommand — provide it, then restore.
@@ -139,7 +139,7 @@ describe("insertIntoEditable / deleteEditableSelection (contenteditable)", () =>
     document.execCommand = exec as unknown as Document["execCommand"];
     try {
       const target = findEditable(host)!;
-      insertIntoEditable(target, "hi");
+      await insertIntoEditable(target, "hi");
       expect(exec).toHaveBeenCalledWith("insertText", false, "hi");
 
       deleteEditableSelection(target);

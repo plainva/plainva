@@ -33,6 +33,27 @@ export async function filesOffForVault(vaultPath: string): Promise<boolean> {
   return records.some((record) => record.services.files && isServiceOff(record, "files"));
 }
 
+/**
+ * Whether this vault syncs its files through `provider` - by what is known
+ * without the slot: a card carries its files through that provider, or the
+ * vault has synced before. A slot that could not be read is this vault's
+ * concern only then (review of `anmelde-urteil`, F2): a vault without a sync
+ * never shows a sync error for a damaged slot of a provider it does not use.
+ */
+export async function vaultSyncsThrough(vaultPath: string, provider: string): Promise<boolean> {
+  if ((await filesAccountIdForVault(vaultPath, provider)) !== undefined) return true;
+  return (await (await getSettingsStore()).get<boolean>(syncedBeforeKey(vaultPath)).catch(() => false)) === true;
+}
+
+/**
+ * The slot whose failed read the vault's sync status names, or null: only
+ * when nothing readable carries the vault's files, and the vault is known to
+ * sync through that provider (`vaultSyncsThrough`).
+ */
+export function unreadableSlotOfVault<P extends string>(unreadable: P | null, access: { provider: unknown }, syncsThrough: boolean): P | null {
+  return unreadable && access.provider === null && syncsThrough ? unreadable : null;
+}
+
 /** The account card that carries the vault's files through `provider`, where it signs in on this device (third review, finding 3). */
 export async function filesAccountIdForVault(vaultPath: string, provider: string): Promise<string | undefined> {
   const records = await loadCloudAccounts(vaultPath).catch(() => []);

@@ -1,6 +1,6 @@
 import { trimChars } from "@plainva/core";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { errorText, ICON, useFixedPopover, useOutsidePress, Modal, Button, useDiscardGuard } from "@plainva/ui";
+import { errorText, ICON, useFixedPopover, useOutsidePress, Modal, Button, useDiscardGuard, folderListFailureText } from "@plainva/ui";
 import { Plus, ChevronDown, ChevronRight, Check, Star, Database, FolderCog, FilePlus2, FolderOpen } from "lucide-react";
 import { useVault } from "../../contexts/VaultContext";
 import { groupTemplatesForBase, templateMatchesBase, type ScopedTemplateItem } from "../../services/newItemFlow";
@@ -306,7 +306,7 @@ export function NewItemFolderDialog({
   onConfirm: (folder: string) => void;
   onCancel: () => void;
 }) {
-  const { vaultAdapter } = useVault();
+  const { vaultAdapter, vaultPath } = useVault();
   const [value, setValue] = useState<string>(current ?? folderSources[0] ?? "");
   // A folder typed in place of the one offered is asked about (finding 2026-10-22).
   const [offered] = useState(value);
@@ -374,7 +374,9 @@ export function NewItemFolderDialog({
         )}
         {pickerOpen && vaultAdapter && (
           <SyncFolderPickerModal
+            listErrorText={folderListFailureText}
             listFolders={(p) => listVaultFolders(vaultAdapter, p)}
+            sourceKey={vaultPath ?? ""}
             rootLabel="/"
             createFolder={async (p) => { await vaultAdapter.createDir(p); }}
             onSelect={(path) => { setPickerOpen(false); if (path) setValue(path); }}

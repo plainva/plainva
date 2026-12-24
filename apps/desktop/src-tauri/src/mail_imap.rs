@@ -91,7 +91,7 @@ pub struct MailEnvelope {
     /// phone's own reader, so the line is one line on both shells.
     pub opening_head: Option<String>,
     pub opening_body: Option<String>,
-    /// The SUBJECT, FROM and TO header lines as the server sent them, base64
+    /// The SUBJECT, FROM, TO and REPLY-TO header lines as the server sent them, base64
     /// (`shown_head_lines`): what `subject` and `from` are read from on the
     /// shared side, with the phone's reader. `subject` and `from` stay as
     /// mail-parser read them, for a caller that has nothing else.
@@ -115,12 +115,13 @@ fn envelope_fetch_items() -> String {
 /// written: CONTENT-TYPE and CONTENT-TRANSFER-ENCODING, with their folded
 /// continuation lines, as the server sent them. Pure over the bytes.
 fn body_form_lines(header_bytes: &[u8]) -> Vec<u8> {
-    named_header_lines(header_bytes, &[b"content-type:", b"content-transfer-encoding:"])
+    crate::header_lines::named_header_lines(header_bytes, &["content-type", "content-transfer-encoding"])
 }
 
 /// The header lines of the fields an envelope or a message shows of its head
-/// — SUBJECT, FROM and TO —, with their folded continuation lines, as the
-/// server sent them. Pure over the bytes.
+/// — SUBJECT, FROM and TO —, and REPLY-TO, where a reply goes, with their
+/// folded continuation lines, as the server sent them, never cut. Pure over
+/// the bytes.
 ///
 /// They are not read here: the shared TypeScript side reads them with the
 /// phone's own reader (`decodeWords`, `headerAddresses` in `net/mime.ts`, see
@@ -129,30 +130,14 @@ fn body_form_lines(header_bytes: &[u8]) -> Vec<u8> {
 /// no base64, a hyphen too —, and the subject or a name then showed its
 /// encoded form on the desktop while the phone read it (Fehlerliste 0.9.0 C7).
 /// One reader for both shells, so they cannot differ again.
+///
+/// Which lines they are is the rule of both shells (`named_header_lines` in
+/// `header_lines.rs`, mail-kopf-feldname): a line the rule takes for no field
+/// but some reading does is handed on behind a carriage return, so the web
+/// view counts it and finds the field uncertain, and the lines after an end
+/// that is not a clean empty line likewise; nothing after a clean end.
 fn shown_head_lines(header_bytes: &[u8]) -> Vec<u8> {
-    named_header_lines(header_bytes, &[b"subject:", b"from:", b"to:"])
-}
-
-/// The lines of the named fields (lower case, with their colon) out of a
-/// header block — or out of a whole message, whose header ends at the first
-/// empty line.
-fn named_header_lines(header_bytes: &[u8], names: &[&[u8]]) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut keep = false;
-    for line in header_bytes.split_inclusive(|b| *b == b'\n') {
-        if line == b"\r\n" || line == b"\n" {
-            break;
-        }
-        let folded = matches!(line.first(), Some(b' ') | Some(b'\t'));
-        if !folded {
-            let lower = line.to_ascii_lowercase();
-            keep = names.iter().any(|name| lower.starts_with(name));
-        }
-        if keep {
-            out.extend_from_slice(line);
-        }
-    }
-    out
+    crate::header_lines::named_header_lines(header_bytes, &["subject", "from", "to", "reply-to"])
 }
 
 #[derive(Serialize, Clone)]
@@ -207,7 +192,7 @@ pub struct MailMessage {
     /// open, not a POST to perform.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub list_unsubscribe_post: Option<String>,
-    /// The SUBJECT, FROM and TO header lines as sent, base64, as on an
+    /// The SUBJECT, FROM, TO and REPLY-TO header lines as sent, base64, as on an
     /// envelope (`shown_head_lines`).
     pub head_lines: String,
 }
@@ -244,8 +229,56 @@ impl imap::Authenticator for Xoauth2 {
 fn login_client(client: imap::Client<TlsStream>, user: &str, pass: &str, auth: Option<MailAuth>) -> Result<ImapSession, String> {
     if auth == Some(MailAuth::Xoauth2) {
         let response = Xoauth2 { payload: oauth_payload(user, pass)?, sent: std::cell::Cell::new(false) };
-        client.authenticate("XOAUTH2", &response).map_err(|_| "MAIL_OAUTH_REJECTED".to_string())
+        client.authenticate("XOAUTH2", &response).map_err(|(e, _)| xoauth2_refusal(e))
     } else { client.login(user, pass).map_err(|(e, _)| format!("login failed: {e}")) }
+}
+
+/// The verdict on a failed AUTHENTICATE XOAUTH2 (finding 2026-12-18). Only a
+/// tagged NO that does not say "later" is the server refusing the sign-in;
+/// before, every failure was — a dropped connection, a timeout, Gmail's "too
+/// many simultaneous connections" — and each read as "sign in again".
+/// `MAIL_AUTH_UNAVAILABLE` is the shared code of the core's sign-in verdict
+/// (`signInVerdict.ts`); the phone's TypeScript transport writes the same.
+pub(crate) fn xoauth2_refusal(error: imap::error::Error) -> String {
+    match error {
+        imap::error::Error::No(text) if !says_later(&text) => "MAIL_OAUTH_REJECTED".to_string(),
+        imap::error::Error::No(_) | imap::error::Error::Bad(_) => "MAIL_AUTH_UNAVAILABLE".to_string(),
+        other => format!("mail connection lost during authentication: {other}"),
+    }
+}
+
+/// A server's words for "not now": the response code (`[UNAVAILABLE]`,
+/// `[LIMIT]`) is parsed away by the imap crate, the text is what remains.
+pub(crate) fn says_later(text: &str) -> bool {
+    let text = text.to_ascii_lowercase();
+    ["too many", "try again", "temporar", "unavailable", "later", "busy", "limit"].iter().any(|word| text.contains(word))
+}
+
+#[cfg(test)]
+mod xoauth2_refusal_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_plain_no_is_a_refused_sign_in() {
+        assert_eq!(xoauth2_refusal(imap::error::Error::No("Invalid credentials (Failure)".into())), "MAIL_OAUTH_REJECTED");
+        for later in ["Too many simultaneous connections. (Failure)", "Temporary authentication failure", "Service unavailable, try again later"] {
+            assert_eq!(xoauth2_refusal(imap::error::Error::No(later.into())), "MAIL_AUTH_UNAVAILABLE", "{later}");
+        }
+        assert_eq!(xoauth2_refusal(imap::error::Error::Bad("Invalid SASL argument".into())), "MAIL_AUTH_UNAVAILABLE");
+    }
+
+    #[test]
+    fn a_lost_connection_is_no_refusal() {
+        for error in [
+            imap::error::Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, "timed out")),
+            imap::error::Error::Io(std::io::Error::new(std::io::ErrorKind::ConnectionReset, "connection reset by peer")),
+            imap::error::Error::ConnectionLost,
+        ] {
+            let said = xoauth2_refusal(error);
+            assert!(said.starts_with("mail connection lost during authentication"), "{said}");
+            assert_ne!(said, "MAIL_OAUTH_REJECTED");
+        }
+    }
 }
 
 /// True for a loopback host (localhost / 127.0.0.0/8 / ::1). A TLS connection
@@ -426,20 +459,82 @@ fn with_session<T>(
     )
 }
 
-/// `with_session` plus a writable `SELECT` (flag/move/append commands).
-/// Re-selecting the same mailbox on a reused session is a normal IMAP no-op.
-fn with_writable<T>(
-    host: &str,
-    port: u16,
-    user: &str,
-    pass: &str, auth: Option<MailAuth>,
+/// What one action does to one message once its epoch holds.
+enum OneWrite<'a> {
+    Seen(bool),
+    Flagged(bool),
+    Junk(bool),
+    Move(&'a str),
+}
+
+/// One writing action on one message (plan `mail-einzelaktion-epoche`):
+/// `mailbox` selected read-write, its epoch checked against `uid_validity`,
+/// the epoch the caller's UID was read under, and only then the UID command;
+/// all in the same session, so no renumbering by another client can fall
+/// between the check and the action. A mismatch is `MAIL_MAILBOX_CHANGED`
+/// and sends nothing further.
+fn write_one<T: std::io::Read + std::io::Write>(
+    session: &mut imap::Session<T>,
     mailbox: &str,
-    f: impl FnOnce(&mut ImapSession) -> Result<T, String>,
-) -> Result<T, String> {
-    with_session(host, port, user, pass, auth, |session| {
-        session.select(mailbox).map_err(|e| format!("select failed: {e}"))?;
-        f(session)
-    })
+    uid_validity: u32,
+    uid: u32,
+    action: OneWrite<'_>,
+) -> Result<(), String> {
+    let selected = session.select(mailbox).map_err(|e| format!("select failed: {e}"))?;
+    same_epoch(uid_validity, selected.uid_validity)?;
+    match action {
+        OneWrite::Seen(seen) => {
+            let op = if seen { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" };
+            session.uid_store(uid.to_string(), op).map_err(|e| format!("store failed: {e}"))?;
+        }
+        OneWrite::Flagged(flagged) => {
+            let op = if flagged { "+FLAGS (\\Flagged)" } else { "-FLAGS (\\Flagged)" };
+            session.uid_store(uid.to_string(), op).map_err(|e| format!("store failed: {e}"))?;
+        }
+        OneWrite::Junk(junk) => {
+            let (add, remove) = if junk { ("$Junk", "$NotJunk") } else { ("$NotJunk", "$Junk") };
+            session
+                .uid_store(uid.to_string(), format!("+FLAGS ({add})"))
+                .map_err(|e| format!("store failed: {e}"))?;
+            // Clearing the opposite keyword may fail on its own; the message is
+            // already marked correctly, so that is not worth failing over.
+            let _ = session.uid_store(uid.to_string(), format!("-FLAGS ({remove})"));
+        }
+        OneWrite::Move(target) => {
+            if !session.capabilities().map_err(|_| "Could not read mailbox capabilities")?.has_str("MOVE") {
+                return Err("MAIL_BULK_UNSUPPORTED".into());
+            }
+            session.uid_mv(uid.to_string(), target).map_err(|e| format!("move failed: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
+/// One message's bytes, read-only (`EXAMINE`), at the epoch `uid_validity`
+/// its UID was read under: checked before the UID FETCH, in the same session.
+/// Returns the bytes and the epoch they were read at.
+fn read_one<T: std::io::Read + std::io::Write>(
+    session: &mut imap::Session<T>,
+    mailbox: &str,
+    uid_validity: u32,
+    uid: u32,
+) -> Result<(Vec<u8>, Option<u32>), String> {
+    let selected = session.examine(mailbox).map_err(|e| format!("examine failed: {e}"))?;
+    same_epoch(uid_validity, selected.uid_validity)?;
+    Ok((fetch_raw(session, uid)?, selected.uid_validity))
+}
+
+/// The epoch a server names for a mailbox, `0` where it names none: RFC 3501
+/// never uses 0, so `0` stands for "the server names none" on both shells
+/// (`epochOf` in `packages/ui/src/mail/net/imap.ts`).
+fn epoch_of(named: Option<u32>) -> u32 {
+    named.unwrap_or(0)
+}
+
+/// A UID names a message only within the epoch it was read under: once the
+/// server has renumbered the mailbox the same number is another message.
+fn same_epoch(expected: u32, named: Option<u32>) -> Result<(), String> {
+    if epoch_of(named) == expected { Ok(()) } else { Err(MAILBOX_CHANGED.to_string()) }
 }
 
 /// Releases pooled sessions: one account when `user` is given (the user switched
@@ -655,16 +750,62 @@ struct EnvelopeHeaders {
     references: Option<String>,
 }
 
-fn envelope_headers(header_bytes: &[u8]) -> EnvelopeHeaders {
-    let Some(m) = mail_parser::MessageParser::default().parse(header_bytes) else {
-        return EnvelopeHeaders::default();
+/// The fields a message shows or keeps of its head, read by mail-parser out of the lines the rule of both shells
+/// reads (`chosen_head`), never out of a line the rule does not know: mail-parser read alone takes `\rFrom:` for a
+/// field and the last of two, and showed a sender the phone does not (mail-kopf-feldname). Where `From` or `To` is
+/// uncertain (`header_lines.rs`), it shows none; the web view says so from the head lines as well. The thread ids,
+/// the date and the unsubscribe ways come from the same lines (mail-kopf-feldname, second commit): of a field
+/// written twice the first, as the phone reads it (`parseHeaders` in `net/mime.ts`); mail-parser alone took the
+/// last for the date and the Message-ID and the first for the rest.
+#[derive(Default)]
+struct HeadFields {
+    subject: String,
+    from: String,
+    to: String,
+    date_ts: i64,
+    message_id: Option<String>,
+    first_message_id: Option<String>,
+    in_reply_to: Option<String>,
+    references: Option<String>,
+    list_unsubscribe: Option<String>,
+    list_unsubscribe_post: Option<String>,
+}
+
+/// The fields `head_fields` reads, lower case.
+const HEAD_FIELDS: [&str; 9] =
+    ["subject", "from", "to", "date", "message-id", "in-reply-to", "references", "list-unsubscribe", "list-unsubscribe-post"];
+
+fn head_fields(header_bytes: &[u8]) -> HeadFields {
+    let reading = crate::header_lines::read_header_block(header_bytes);
+    let chosen = crate::header_lines::chosen_head(&reading, &HEAD_FIELDS);
+    let Some(head) = mail_parser::MessageParser::default().parse(&chosen) else {
+        return HeadFields::default();
     };
+    let shown = |name: &str, field: mail_parser::HeaderName<'_>| {
+        if reading.uncertain.contains(name) { String::new() } else { shown_addresses(&head, field) }
+    };
+    HeadFields {
+        subject: header_text(&head, mail_parser::HeaderName::Subject),
+        from: shown("from", mail_parser::HeaderName::From),
+        to: shown("to", mail_parser::HeaderName::To),
+        date_ts: head.date().map(|d| d.to_timestamp() * 1000).unwrap_or(0),
+        message_id: head.message_id().map(str::to_string),
+        first_message_id: first_message_id(&head, mail_parser::HeaderName::MessageId),
+        in_reply_to: first_message_id(&head, mail_parser::HeaderName::InReplyTo),
+        references: message_id_list(&head, mail_parser::HeaderName::References),
+        list_unsubscribe: raw_header(&head, "List-Unsubscribe"),
+        list_unsubscribe_post: raw_header(&head, "List-Unsubscribe-Post"),
+    }
+}
+
+fn envelope_headers(header_bytes: &[u8]) -> EnvelopeHeaders {
+    let head = head_fields(header_bytes);
     EnvelopeHeaders {
-        subject: header_text(&m, mail_parser::HeaderName::Subject),
-        from: shown_addresses(&m, mail_parser::HeaderName::From),
-        message_id: first_message_id(&m, mail_parser::HeaderName::MessageId),
-        in_reply_to: first_message_id(&m, mail_parser::HeaderName::InReplyTo),
-        references: message_id_list(&m, mail_parser::HeaderName::References),
+        subject: head.subject,
+        from: head.from,
+        message_id: head.first_message_id,
+        in_reply_to: head.in_reply_to,
+        references: head.references,
     }
 }
 
@@ -680,7 +821,7 @@ fn fetch_to_envelope(f: &imap::types::Fetch, uid_validity: Option<u32>) -> Optio
     let opening_body = f.text().map(|body| base64::engine::general_purpose::STANDARD.encode(body));
     let opening_head = opening_body.as_ref().map(|_| base64::engine::general_purpose::STANDARD.encode(body_form_lines(f.header().unwrap_or_default())));
     let head_lines = f.header().map(|header| base64::engine::general_purpose::STANDARD.encode(shown_head_lines(header)));
-    Some(MailEnvelope { uid, uid_validity, has_attachments, subject, from, date_ts, seen, flagged, message_id, in_reply_to, references, opening_head, opening_body, head_lines })
+    Some(MailEnvelope { uid, uid_validity: Some(epoch_of(uid_validity)), has_attachments, subject, from, date_ts, seen, flagged, message_id, in_reply_to, references, opening_head, opening_body, head_lines })
 }
 
 #[tauri::command]
@@ -695,51 +836,197 @@ pub async fn mail_list_envelopes(
     limit: u32,
     before_uid: Option<u32>,
 ) -> Result<MailEnvelopePage, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        with_session(&host, port, &user, &pass, auth, |session| {
-            // EXAMINE = read-only select; the server rejects any store attempt.
-            let mb = session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            let total = mb.exists;
-            // Unread count (read-only SEARCH is allowed after EXAMINE).
-            let unseen = session.search("UNSEEN").map(|s| s.len() as u32).unwrap_or(0);
-            // Page by stable UID, not sequence number. New arrivals change sequence
-            // positions and previously caused duplicates/skips between pages.
-            let mut uids: Vec<u32> = session
-                .uid_search("ALL")
-                .map_err(|e| format!("uid search failed: {e}"))?
-                .into_iter()
-                .collect();
-            uids.sort_unstable_by(|a, b| b.cmp(a));
-            if let Some(before) = before_uid {
-                uids.retain(|uid| *uid < before);
-            } else if offset > 0 {
-                uids = uids.into_iter().skip(offset as usize).collect();
-            }
-            uids.truncate(limit.max(1) as usize);
-            if uids.is_empty() {
-                return Ok(MailEnvelopePage { total, unseen, messages: Vec::new() });
-            }
-            let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-            let fetches = session
-                .uid_fetch(set, envelope_fetch_items())
-                .map_err(|e| format!("fetch failed: {e}"))?;
-            let mut messages: Vec<MailEnvelope> = Vec::new();
-            for f in fetches.iter() {
-                if let Some(env) = fetch_to_envelope(f, mb.uid_validity) {
-                    messages.push(env);
-                }
-            }
-            messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
-            Ok(MailEnvelopePage { total, unseen, messages })
-        })
-    })
-    .await
-    .map_err(|e| format!("task join failed: {e}"))?
+    tauri::async_runtime::spawn_blocking(move || with_session(&host, port, &user, &pass, auth, |session| list_page(session, &mailbox, offset, limit, before_uid)))
+        .await
+        .map_err(|e| format!("task join failed: {e}"))?
 }
 
-fn fetch_raw(session: &mut ImapSession, uid: u32) -> Result<Vec<u8>, String> {
+/// How far a later page's first look reaches past the place the list says the
+/// boundary sat, each way; doubled with every further look (`pageEnvelopes` in
+/// net/imap.ts holds the same numbers).
+const PAGE_MARGIN: u32 = 20;
+/// Looks for a later page's boundary before the page is read the old way.
+const MAX_LOOKS: usize = 8;
+
+/// Whether the server told of an expunge since the last call: from then on a
+/// sequence number read earlier may name another message (RFC 3501 §7.4.1).
+fn sequence_moved<T: std::io::Read + std::io::Write>(session: &mut imap::Session<T>) -> bool {
+    let mut moved = false;
+    while let Ok(response) = session.unsolicited_responses.try_recv() {
+        moved |= matches!(response, imap::types::UnsolicitedResponse::Expunge(_));
+    }
+    moved
+}
+
+/// A page of envelopes, newest first (`mail_list_envelopes`), over any stream.
+///
+/// Without `UID SEARCH ALL` (plan `mail-abruf`, 2026-12-18): the UIDs of a
+/// mailbox rise with its sequence numbers (RFC 3501 §2.3.1.1), so the newest
+/// `limit` are the sequence range at the top that EXAMINE's count names, and
+/// the newest below `before_uid` the range just below the first message whose
+/// UID reaches it, found with `FETCH (UID)` over a short stretch around where
+/// the list's own length says it sat. After EXAMINE every command goes by
+/// sequence number, which an expunge may not interrupt; anything else — an
+/// expunge told anyway, a refused or partial answer, no boundary in
+/// `MAX_LOOKS` — reads the page the old way, by every UID.
+fn list_page<T: std::io::Read + std::io::Write>(
+    session: &mut imap::Session<T>,
+    mailbox: &str,
+    offset: u32,
+    limit: u32,
+    before_uid: Option<u32>,
+) -> Result<MailEnvelopePage, String> {
+    // No message has UID 0 (RFC 3501 §9: `uniqueid = nz-number`), so a boundary of 0 is no
+    // boundary, as in the TypeScript client (`pageEnvelopes`, `!beforeUid`): the page by offset.
+    let before_uid = before_uid.filter(|before| *before > 0);
+    // EXAMINE = read-only select; the server rejects any store attempt.
+    let mb = session.examine(mailbox).map_err(|e| format!("examine failed: {e}"))?;
+    // What the session heard before, and during the selection, is of the old numbering.
+    sequence_moved(session);
+    let total = mb.exists;
+    // Unread count (read-only SEARCH is allowed after EXAMINE).
+    let unseen = session.search("UNSEEN").map(|s| s.len() as u32).unwrap_or(0);
+    let want = limit.max(1);
+    let range = match before_uid {
+        None => Some(top_range(total, offset, want)),
+        Some(before) => count_below(session, total, before, offset).map(|below| below_range(below, want)),
+    };
+    if let Some((lo, hi)) = range {
+        if !sequence_moved(session) {
+            if lo > hi {
+                return Ok(MailEnvelopePage { total, unseen, messages: Vec::new() });
+            }
+            if let Ok(fetches) = session.fetch(format!("{lo}:{hi}"), envelope_fetch_items()) {
+                let mut read: Vec<(u32, u32)> = fetches.iter().filter_map(|f| f.uid.map(|uid| (f.message, uid))).collect();
+                read.sort_unstable();
+                // A server that moves the numbers without telling (a breach of RFC 3501 §7.4.1) could hand back rows of
+                // the page above; a row at or over `before_uid` sends the page the old way (review of `mail-abruf`, F1).
+                let all_below = before_uid.is_none_or(|before| read.iter().all(|(_, uid)| *uid < before));
+                if whole_stretch(&read, fetches.len(), lo, hi) && all_below && !sequence_moved(session) {
+                    let mut messages: Vec<MailEnvelope> = fetches.iter().filter_map(|f| fetch_to_envelope(f, mb.uid_validity)).collect();
+                    messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
+                    return Ok(MailEnvelopePage { total, unseen, messages });
+                }
+            }
+        }
+    }
+    page_the_old_way(session, &mb, offset, limit, unseen, before_uid)
+}
+
+/// The page from every UID of the mailbox: the way it was read until 2026-12.
+fn page_the_old_way<T: std::io::Read + std::io::Write>(
+    session: &mut imap::Session<T>,
+    mb: &imap::types::Mailbox,
+    offset: u32,
+    limit: u32,
+    unseen: u32,
+    before_uid: Option<u32>,
+) -> Result<MailEnvelopePage, String> {
+    let total = mb.exists;
+    // Page by stable UID, not sequence number. New arrivals change sequence
+    // positions and previously caused duplicates/skips between pages.
+    let mut uids: Vec<u32> = session
+        .uid_search("ALL")
+        .map_err(|e| format!("uid search failed: {e}"))?
+        .into_iter()
+        .collect();
+    uids.sort_unstable_by(|a, b| b.cmp(a));
+    if let Some(before) = before_uid {
+        uids.retain(|uid| *uid < before);
+    } else if offset > 0 {
+        uids = uids.into_iter().skip(offset as usize).collect();
+    }
+    uids.truncate(limit.max(1) as usize);
+    if uids.is_empty() {
+        return Ok(MailEnvelopePage { total, unseen, messages: Vec::new() });
+    }
+    let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let fetches = session
+        .uid_fetch(set, envelope_fetch_items())
+        .map_err(|e| format!("fetch failed: {e}"))?;
+    let mut messages: Vec<MailEnvelope> = Vec::new();
+    for f in fetches.iter() {
+        if let Some(env) = fetch_to_envelope(f, mb.uid_validity) {
+            messages.push(env);
+        }
+    }
+    messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
+    Ok(MailEnvelopePage { total, unseen, messages })
+}
+
+/// The `want` messages below the `offset` newest, as a sequence range; empty is `lo > hi`.
+fn top_range(exists: u32, offset: u32, want: u32) -> (u32, u32) {
+    match exists.checked_sub(offset) {
+        Some(hi) if hi >= 1 => (hi.saturating_sub(want - 1).max(1), hi),
+        _ => (1, 0),
+    }
+}
+
+/// The `want` newest of the `below` messages under the boundary.
+fn below_range(below: u32, want: u32) -> (u32, u32) {
+    if below == 0 {
+        (1, 0)
+    } else {
+        (below.saturating_sub(want - 1).max(1), below)
+    }
+}
+
+/// How many messages have a UID below `before`, or None when that could not be placed.
+fn count_below<T: std::io::Read + std::io::Write>(session: &mut imap::Session<T>, exists: u32, before: u32, offset: u32) -> Option<u32> {
+    if exists == 0 {
+        return Some(0);
+    }
+    // What the looks so far proved: up to `under` every UID is below, from `over` on none is.
+    let mut under: u32 = 0;
+    let mut over: u32 = exists + 1;
+    let guess = exists.saturating_sub(offset);
+    let mut step = PAGE_MARGIN;
+    let mut lo = guess.saturating_sub(step - 1);
+    let mut hi = guess.saturating_add(step);
+    for _ in 0..MAX_LOOKS {
+        lo = lo.max(under + 1);
+        hi = hi.min(over - 1);
+        if lo > hi {
+            return Some(under);
+        }
+        // An expunge told here stays in the channel: `list_page` reads it before it takes the page.
+        let fetches = session.fetch(format!("{lo}:{hi}"), "(UID)").ok()?;
+        let mut read: Vec<(u32, u32)> = fetches.iter().filter_map(|f| f.uid.map(|uid| (f.message, uid))).collect();
+        read.sort_unstable();
+        if !whole_stretch(&read, fetches.len(), lo, hi) {
+            return None;
+        }
+        step = step.saturating_mul(2);
+        if read[read.len() - 1].1 < before {
+            // Every message here lies below: the boundary is higher up.
+            under = hi;
+            lo = hi + 1;
+            hi = hi.saturating_add(step);
+        } else if read[0].1 >= before {
+            // Every message here lies at or above: the boundary is further down.
+            over = lo;
+            hi = lo - 1;
+            lo = lo.saturating_sub(step);
+        } else {
+            return Some(lo - 1 + read.iter().filter(|(_, uid)| *uid < before).count() as u32);
+        }
+        if over == under + 1 {
+            return Some(under);
+        }
+    }
+    None
+}
+
+/// Whether a FETCH by sequence number answered `lo..hi` exactly: every number
+/// once, nothing else, the UIDs rising with the numbers. `read` is sorted.
+fn whole_stretch(read: &[(u32, u32)], answered: usize, lo: u32, hi: u32) -> bool {
+    read.len() == answered
+        && read.len() as u32 == hi - lo + 1
+        && read.iter().enumerate().all(|(i, (seq, _))| *seq == lo + i as u32)
+        && read.windows(2).all(|w| w[0].1 < w[1].1)
+}
+
+fn fetch_raw<T: std::io::Read + std::io::Write>(session: &mut imap::Session<T>, uid: u32) -> Result<Vec<u8>, String> {
     let fetches = session
         .uid_fetch(uid.to_string(), "(BODY.PEEK[])")
         .map_err(|e| format!("uid fetch failed: {e}"))?;
@@ -950,24 +1237,26 @@ fn message_from_raw(raw: &[u8], uid: u32, uid_validity: Option<u32>) -> Result<M
             size: attachment_bytes(&part).len(),
         })
         .collect();
+    let head = head_fields(raw);
     Ok(MailMessage {
         uid,
-        subject: header_text(&parsed, mail_parser::HeaderName::Subject),
-        from: shown_addresses(&parsed, mail_parser::HeaderName::From),
-        to: shown_addresses(&parsed, mail_parser::HeaderName::To),
-        date_ts: parsed.date().map(|d| d.to_timestamp() * 1000).unwrap_or(0),
+        subject: head.subject,
+        from: head.from,
+        to: head.to,
+        date_ts: head.date_ts,
         text: plain_text_body(&parsed),
         html: html_body(&parsed),
         attachments,
-        uid_validity,
-        provider_message_id: parsed.message_id().map(str::to_string),
-        list_unsubscribe: raw_header(&parsed, "List-Unsubscribe"),
-        list_unsubscribe_post: raw_header(&parsed, "List-Unsubscribe-Post"),
+        uid_validity: Some(epoch_of(uid_validity)),
+        provider_message_id: head.message_id,
+        list_unsubscribe: head.list_unsubscribe,
+        list_unsubscribe_post: head.list_unsubscribe_post,
         head_lines: base64::engine::general_purpose::STANDARD.encode(shown_head_lines(raw)),
     })
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mail_fetch_message(
     host: String,
     port: u16,
@@ -975,15 +1264,12 @@ pub async fn mail_fetch_message(
     pass: String, auth: Option<MailAuth>,
     mailbox: String,
     uid: u32,
+    uid_validity: u32,
 ) -> Result<MailMessage, String> {
     tauri::async_runtime::spawn_blocking(move || {
         with_session(&host, port, &user, &pass, auth, |session| {
-            let selected = session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            let uid_validity = selected.uid_validity;
-            let raw = fetch_raw(session, uid)?;
-            message_from_raw(&raw, uid, uid_validity)
+            let (raw, epoch) = read_one(session, &mailbox, uid_validity, uid)?;
+            message_from_raw(&raw, uid, epoch)
         })
     })
     .await
@@ -991,6 +1277,7 @@ pub async fn mail_fetch_message(
 }
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn mail_fetch_raw(
     host: String,
     port: u16,
@@ -998,13 +1285,11 @@ pub async fn mail_fetch_raw(
     pass: String, auth: Option<MailAuth>,
     mailbox: String,
     uid: u32,
+    uid_validity: u32,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         with_session(&host, port, &user, &pass, auth, |session| {
-            session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            let raw = fetch_raw(session, uid)?;
+            let (raw, _) = read_one(session, &mailbox, uid_validity, uid)?;
             Ok(raw_message_base64(&raw))
         })
     })
@@ -1023,13 +1308,11 @@ pub async fn mail_fetch_attachment(
     mailbox: String,
     uid: u32,
     index: usize,
+    uid_validity: u32,
 ) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         with_session(&host, port, &user, &pass, auth, |session| {
-            session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            let raw = fetch_raw(session, uid)?;
+            let (raw, _) = read_one(session, &mailbox, uid_validity, uid)?;
             attachment_contents(&raw, &[index])?
                 .pop()
                 .map(|found| found.content_base64)
@@ -1266,17 +1549,11 @@ pub async fn mail_fetch_attachments(
     mailbox: String,
     uid: u32,
     indexes: Vec<usize>,
-    uid_validity: Option<u32>,
+    uid_validity: u32,
 ) -> Result<Vec<FetchedAttachment>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         with_session(&host, port, &user, &pass, auth, |session| {
-            let selected = session
-                .examine(&mailbox)
-                .map_err(|e| format!("examine failed: {e}"))?;
-            if uid_validity.is_some() && selected.uid_validity.is_some() && uid_validity != selected.uid_validity {
-                return Err(MAILBOX_CHANGED.to_string());
-            }
-            let raw = fetch_raw(session, uid)?;
+            let (raw, _) = read_one(session, &mailbox, uid_validity, uid)?;
             attachment_contents(&raw, &indexes)
         })
     })
@@ -1290,15 +1567,15 @@ pub async fn mail_fetch_attachments(
 fn build_draft_mime(to: &str, cc: &str, bcc: &str, subject: &str, text: &str, html: Option<&str>, attachments: &[crate::mail_smtp::MailAttachment]) -> Result<Vec<u8>, String> {
     crate::mail_smtp::validate_headers(&[to, cc, bcc, subject])?;
     let mut builder = mail_builder::MessageBuilder::new()
-        .to(to.to_string())
+        .to(crate::mail_smtp::address_header(to))
         .subject(subject.to_string())
         .text_body(text.to_string());
     // A stored draft keeps Cc and Bcc so the user's mail client shows them.
     if !cc.trim().is_empty() {
-        builder = builder.cc(cc.to_string());
+        builder = builder.cc(crate::mail_smtp::address_header(cc));
     }
     if !bcc.trim().is_empty() {
-        builder = builder.bcc(bcc.to_string());
+        builder = builder.bcc(crate::mail_smtp::address_header(bcc));
     }
     if let Some(html) = html {
         builder = builder.html_body(html.to_string());
@@ -1370,13 +1647,9 @@ fn build_search_arg(query: &str) -> Result<String, String> {
 /// Sets or clears the `\Seen` flag on a message.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_set_seen(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, seen: bool) -> Result<(), String> {
+pub async fn mail_set_seen(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32, seen: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_writable(&host, port, &user, &pass, auth, &mailbox, |session| {
-            let op = if seen { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" };
-            session.uid_store(uid.to_string(), op).map_err(|e| format!("store failed: {e}"))?;
-            Ok(())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| write_one(session, &mailbox, uid_validity, uid, OneWrite::Seen(seen)))
     })
     .await
     .map_err(|e| format!("task join failed: {e}"))?
@@ -1385,13 +1658,9 @@ pub async fn mail_set_seen(host: String, port: u16, user: String, pass: String, 
 /// Sets or clears the RFC 3501 `\Flagged` marker on a message.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_set_flagged(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, flagged: bool) -> Result<(), String> {
+pub async fn mail_set_flagged(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32, flagged: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_writable(&host, port, &user, &pass, auth, &mailbox, |session| {
-            let op = if flagged { "+FLAGS (\\Flagged)" } else { "-FLAGS (\\Flagged)" };
-            session.uid_store(uid.to_string(), op).map_err(|e| format!("store failed: {e}"))?;
-            Ok(())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| write_one(session, &mailbox, uid_validity, uid, OneWrite::Flagged(flagged)))
     })
     .await
     .map_err(|e| format!("task join failed: {e}"))?
@@ -1409,18 +1678,9 @@ pub async fn mail_set_flagged(host: String, port: u16, user: String, pass: Strin
 /// round, so a message never carries both at once.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_set_junk(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, junk: bool) -> Result<(), String> {
+pub async fn mail_set_junk(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32, junk: bool) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_writable(&host, port, &user, &pass, auth, &mailbox, |session| {
-            let (add, remove) = if junk { ("$Junk", "$NotJunk") } else { ("$NotJunk", "$Junk") };
-            session
-                .uid_store(uid.to_string(), format!("+FLAGS ({add})"))
-                .map_err(|e| format!("store failed: {e}"))?;
-            // Clearing the opposite keyword may fail on its own; the message is
-            // already marked correctly, so that is not worth failing over.
-            let _ = session.uid_store(uid.to_string(), format!("-FLAGS ({remove})"));
-            Ok(())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| write_one(session, &mailbox, uid_validity, uid, OneWrite::Junk(junk)))
     })
     .await
     .map_err(|e| format!("task join failed: {e}"))?
@@ -1451,7 +1711,7 @@ pub enum MailBulkAction { Seen { value: bool }, Flagged { value: bool }, Move { 
 #[derive(Serialize)]
 pub struct MailBulkResult { uid: u32, status: &'static str, reason: Option<&'static str> }
 
-fn uid_flags(session: &mut ImapSession, uids: &[u32]) -> Result<std::collections::HashMap<u32, (bool, bool)>, String> {
+fn uid_flags<T: std::io::Read + std::io::Write>(session: &mut imap::Session<T>, uids: &[u32]) -> Result<std::collections::HashMap<u32, (bool, bool)>, String> {
     let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let rows = session.uid_fetch(set, "(UID FLAGS)").map_err(|_| "Could not verify message flags")?;
     Ok(rows.iter().filter_map(|f| f.uid.map(|uid| (uid, (
@@ -1464,49 +1724,53 @@ fn uid_flags(session: &mut ImapSession, uids: &[u32]) -> Result<std::collections
 /// owns the session throughout SELECT, verification, mutation and read-back.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_bulk_action(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uids: Vec<u32>, uid_validity: Option<u32>, action: MailBulkAction) -> Result<Vec<MailBulkResult>, String> {
+pub async fn mail_bulk_action(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uids: Vec<u32>, uid_validity: u32, action: MailBulkAction) -> Result<Vec<MailBulkResult>, String> {
     if uids.len() > 100 || uids.contains(&0) { return Err("Invalid mail UID batch".into()); }
     if uids.is_empty() { return Ok(vec![]); }
     tauri::async_runtime::spawn_blocking(move || {
-        with_session(&host, port, &user, &pass, auth, |session| {
-            let selected = session.select(&mailbox).map_err(|_| "Could not open the mailbox")?;
-            let all_failed = |reason| uids.iter().map(|uid| MailBulkResult { uid: *uid, status: "failed", reason: Some(reason) }).collect();
-            if uid_validity.is_some() && uid_validity != selected.uid_validity { return Ok(all_failed("changed")); }
-            let caps = session.capabilities().map_err(|_| "Could not read mailbox capabilities")?;
-            if (matches!(action, MailBulkAction::Move { .. }) && !caps.has_str("MOVE")) || (matches!(action, MailBulkAction::Delete) && !caps.has_str("UIDPLUS")) { return Ok(all_failed("unsupported")); }
-            let before = uid_flags(session, &uids)?;
-            let present: Vec<u32> = uids.iter().copied().filter(|uid| before.contains_key(uid)).collect();
-            if present.is_empty() { return Ok(all_failed("missing")); }
-            let set = present.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
-            let changed = match &action {
-                MailBulkAction::Seen { value } => session.uid_store(&set, if *value { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" }).map(|_| ()),
-                MailBulkAction::Flagged { value } => session.uid_store(&set, if *value { "+FLAGS (\\Flagged)" } else { "-FLAGS (\\Flagged)" }).map(|_| ()),
-                MailBulkAction::Move { target } => if target == &mailbox { Ok(()) } else { session.uid_mv(&set, target) },
-                MailBulkAction::Delete => session.uid_store(&set, "+FLAGS (\\Deleted)").and_then(|_| session.uid_expunge(&set)).map(|_| ()),
-            };
-            let after = uid_flags(session, &present);
-            Ok(uids.iter().map(|uid| {
-                if !before.contains_key(uid) { return MailBulkResult { uid: *uid, status: "failed", reason: Some("missing") }; }
-                let applied = after.as_ref().ok().is_some_and(|flags| match &action {
-                    MailBulkAction::Seen { value } => flags.get(uid).is_some_and(|v| v.0 == *value),
-                    MailBulkAction::Flagged { value } => flags.get(uid).is_some_and(|v| v.1 == *value),
-                    MailBulkAction::Move { target } if target == &mailbox => true,
-                    _ => changed.is_ok() && !flags.contains_key(uid),
-                });
-                if applied { MailBulkResult { uid: *uid, status: "done", reason: None } }
-                else { MailBulkResult { uid: *uid, status: if after.is_err() || matches!(action, MailBulkAction::Move { .. } | MailBulkAction::Delete) { "uncertain" } else { "failed" }, reason: Some(if after.is_err() { "connection" } else { "rejected" }) } }
-            }).collect())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| bulk_in(session, &mailbox, &uids, uid_validity, &action))
     }).await.map_err(|_| "Mail task failed".to_string())?
+}
+
+/// The bulk action in a session: `SELECT`, the epoch, then the UID commands.
+fn bulk_in<T: std::io::Read + std::io::Write>(session: &mut imap::Session<T>, mailbox: &str, uids: &[u32], uid_validity: u32, action: &MailBulkAction) -> Result<Vec<MailBulkResult>, String> {
+    let selected = session.select(mailbox).map_err(|_| "Could not open the mailbox")?;
+    let all_failed = |reason| uids.iter().map(|uid| MailBulkResult { uid: *uid, status: "failed", reason: Some(reason) }).collect();
+    if same_epoch(uid_validity, selected.uid_validity).is_err() { return Ok(all_failed("changed")); }
+    let caps = session.capabilities().map_err(|_| "Could not read mailbox capabilities")?;
+    if (matches!(action, MailBulkAction::Move { .. }) && !caps.has_str("MOVE")) || (matches!(action, MailBulkAction::Delete) && !caps.has_str("UIDPLUS")) { return Ok(all_failed("unsupported")); }
+    let before = uid_flags(session, uids)?;
+    let present: Vec<u32> = uids.iter().copied().filter(|uid| before.contains_key(uid)).collect();
+    if present.is_empty() { return Ok(all_failed("missing")); }
+    let set = present.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
+    let changed = match action {
+        MailBulkAction::Seen { value } => session.uid_store(&set, if *value { "+FLAGS (\\Seen)" } else { "-FLAGS (\\Seen)" }).map(|_| ()),
+        MailBulkAction::Flagged { value } => session.uid_store(&set, if *value { "+FLAGS (\\Flagged)" } else { "-FLAGS (\\Flagged)" }).map(|_| ()),
+        MailBulkAction::Move { target } => if target == mailbox { Ok(()) } else { session.uid_mv(&set, target) },
+        MailBulkAction::Delete => session.uid_store(&set, "+FLAGS (\\Deleted)").and_then(|_| session.uid_expunge(&set)).map(|_| ()),
+    };
+    let after = uid_flags(session, &present);
+    Ok(uids.iter().map(|uid| {
+        if !before.contains_key(uid) { return MailBulkResult { uid: *uid, status: "failed", reason: Some("missing") }; }
+        let applied = after.as_ref().ok().is_some_and(|flags| match action {
+            MailBulkAction::Seen { value } => flags.get(uid).is_some_and(|v| v.0 == *value),
+            MailBulkAction::Flagged { value } => flags.get(uid).is_some_and(|v| v.1 == *value),
+            MailBulkAction::Move { target } if target == mailbox => true,
+            _ => changed.is_ok() && !flags.contains_key(uid),
+        });
+        if applied { MailBulkResult { uid: *uid, status: "done", reason: None } }
+        else { MailBulkResult { uid: *uid, status: if after.is_err() || matches!(action, MailBulkAction::Move { .. } | MailBulkAction::Delete) { "uncertain" } else { "failed" }, reason: Some(if after.is_err() { "connection" } else { "rejected" }) } }
+    }).collect())
 }
 
 /// Permanent deletion requires targeted UID EXPUNGE. Temporarily clearing
 /// other clients' Deleted flags cannot make global EXPUNGE safe under races.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_delete_message(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32) -> Result<(), String> {
-    let result = mail_bulk_action(host, port, user, pass, auth, mailbox, vec![uid], None, MailBulkAction::Delete).await?;
+pub async fn mail_delete_message(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32) -> Result<(), String> {
+    let result = mail_bulk_action(host, port, user, pass, auth, mailbox, vec![uid], uid_validity, MailBulkAction::Delete).await?;
     if result.first().is_some_and(|r| r.status == "done") { Ok(()) }
+    else if result.first().is_some_and(|r| r.reason == Some("changed")) { Err(MAILBOX_CHANGED.into()) }
     else if result.first().is_some_and(|r| r.reason == Some("unsupported")) { Err("MAIL_BULK_UNSUPPORTED".into()) }
     else { Err("The mail server did not confirm the deletion".into()) }
 }
@@ -1515,13 +1779,9 @@ pub async fn mail_delete_message(host: String, port: u16, user: String, pass: St
 /// Trash"). Uses the MOVE extension; deletion stays reversible.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn mail_move_message(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, target: String) -> Result<(), String> {
+pub async fn mail_move_message(host: String, port: u16, user: String, pass: String, auth: Option<MailAuth>, mailbox: String, uid: u32, uid_validity: u32, target: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
-        with_writable(&host, port, &user, &pass, auth, &mailbox, |session| {
-            if !session.capabilities().map_err(|_| "Could not read mailbox capabilities")?.has_str("MOVE") { return Err("MAIL_BULK_UNSUPPORTED".into()); }
-            session.uid_mv(uid.to_string(), &target).map_err(|e| format!("move failed: {e}"))?;
-            Ok(())
-        })
+        with_session(&host, port, &user, &pass, auth, |session| write_one(session, &mailbox, uid_validity, uid, OneWrite::Move(&target)))
     })
     .await
     .map_err(|e| format!("task join failed: {e}"))?
@@ -1659,6 +1919,18 @@ mod tests {
         assert_eq!(part.attachment_name(), Some(name.as_str()));
         assert_eq!(part_contents(&part), [0, 1, 2, 3, 255, 254]);
         assert!(build_draft_mime("to@example.invalid", "", "", "x\r\nBcc: injected@example.invalid", "", None, &[]).is_err());
+    }
+
+    /// A stored draft carries every recipient with its name, as the sent mail does
+    /// (`address_header` in mail_smtp.rs), so another client opens it with the same fields.
+    #[test]
+    fn a_draft_keeps_each_recipient_and_its_name() {
+        let mime = build_draft_mime("\"Doe, John\" <john@example.org>, b@y.org", "Jörg <joerg@example.org>", "", "x", "", None, &[]).unwrap();
+        let parsed = parse_message(&mime).unwrap();
+        let to: Vec<(Option<&str>, Option<&str>)> = parsed.to().unwrap().mailboxes().map(|a| (a.name(), a.address())).collect();
+        assert_eq!(to, vec![(Some("Doe, John"), Some("john@example.org")), (None, Some("b@y.org"))]);
+        let cc = parsed.cc().unwrap().first().unwrap();
+        assert_eq!((cc.name(), cc.address()), (Some("Jörg"), Some("joerg@example.org")));
     }
 
     #[test]
@@ -2239,6 +2511,85 @@ mod tests {
         assert_eq!(String::from_utf8_lossy(&shown_head_lines(b"Subject: Hallo\r\nContent-Type: text/plain\r\n")), "Subject: Hallo\r\n");
     }
 
+    /// A blank before the colon is read as mail-parser and the phone's `parseHeaders` read it (`From : x`), so a
+    /// From written twice that way reaches the web view twice and gives no mailbox there, as on the phone; a field
+    /// whose name only starts the same (`From-X:`, `Tox:`) is not one of them. A line of blanks only does not end
+    /// the head, as it does not on the phone (`splitHeaders`).
+    #[test]
+    fn hands_on_a_field_with_a_blank_before_its_colon_and_reads_past_a_line_of_blanks() {
+        let raw = b"From : first@x.example\r\nFrom-X: no\r\nTox: no\r\nFrom\t: second@y.example\r\n \r\nTo: me@example.org\r\n\r\nTo: in the body\r\n";
+        let lines = "From : first@x.example\r\nFrom\t: second@y.example\r\n \r\nTo: me@example.org\r\n";
+        assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw)), lines);
+    }
+
+    /// A line of blanks in the head is folding white space, as on the phone: the fields after it stay fields and are
+    /// not shown as text (review mail-reply-to-2, G4). mail-parser 1.0.5 reads so by itself, measured against the
+    /// forms of review mail-antwort-nachzug-3 (F4): this holds it there through an update.
+    #[test]
+    fn reads_the_head_on_past_a_line_of_blanks() {
+        for blanks in [" ", "\t", " \t "] {
+            let raw = format!("From: Ada <ada@example.org>\r\n{blanks}\r\nReply-To: list@lists.example\r\nSubject: Hello\r\n\r\nBody text\r\n");
+            let message = message_from_raw(raw.as_bytes(), 1, None).unwrap();
+            assert_eq!(message.subject, "Hello", "{blanks:?}");
+            let text = message.text.as_deref().unwrap_or("");
+            assert!(!text.contains("Reply-To"), "{blanks:?}: {text}");
+            assert!(text.contains("Body text"), "{blanks:?}");
+        }
+        let bare = message_from_raw(b"From: a@x.example\n \t \nReply-To: list@lists.example\nSubject: Hello\n\nBody\n", 1, None).unwrap();
+        assert_eq!(bare.subject, "Hello");
+        assert!(bare.text.as_deref().unwrap_or("").contains("Body"));
+    }
+
+    /// The shared cases (`headLinesCases.json`): what this filter hands on for each raw head. `replyTo.test.ts` in
+    /// both shells reads exactly these lines with the desktop's reader and the raw head with the phone's, so a field
+    /// this filter drops (a blank or a tab before the colon, review mail-reply-to-2 G1) shows as a disagreement there.
+    #[test]
+    fn hands_on_the_head_lines_of_every_shared_case() {
+        let doc: serde_json::Value = serde_json::from_str(include_str!("../../../../packages/ui/src/mail/headLinesCases.json")).unwrap();
+        let cases = doc["cases"].as_array().unwrap();
+        assert!(cases.len() >= 6);
+        for case in cases {
+            let raw = case["raw"].as_str().unwrap();
+            let got = String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())).to_string();
+            assert_eq!(got, case["lines"].as_str().unwrap(), "case {}", case["id"]);
+        }
+    }
+
+    /// REPLY-TO goes along as FROM does, whatever its form: in any case, folded, with an encoded comma, as a group,
+    /// with an unreadable mailbox, and twice written as twice — the web view reads every one of them with the
+    /// phone's reader (`replyTo.test.ts`), and a field written twice gives it no mailbox. mail-parser's reading of
+    /// Reply-To is not used.
+    #[test]
+    fn hands_reply_to_on_as_sent_in_every_form() {
+        for reply_to in [
+            "Reply-To: \"Liste, Plainva\" <list@example.org>, b@example.org\r\n",
+            "reply-to: list@example.org\r\n",
+            "REPLY-TO: =?UTF-8?Q?a=40evil.example=2C?= <real@example.org>\r\n",
+            "Reply-To: Team: a@x.example,\r\n b@y.example;\r\n",
+            "Reply-To: <a\u{1}@x.example>, list@lists.example\r\n",
+            "Reply-To: first@x.example\r\nReply-To: second@y.example\r\n",
+        ] {
+            let raw = format!("From: Ada <ada@example.org>\r\n{reply_to}X-Reply-To: no@example.org\r\nSubject: s\r\n\r\nReply-To: in the body\r\n");
+            let lines = format!("From: Ada <ada@example.org>\r\n{reply_to}Subject: s\r\n");
+            assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())), lines, "{reply_to:?}");
+            let message = message_from_raw(raw.as_bytes(), 1, None).expect("parses");
+            let decoded = base64::engine::general_purpose::STANDARD.decode(message.head_lines).expect("base64");
+            assert_eq!(String::from_utf8_lossy(&decoded), lines, "{reply_to:?}");
+        }
+    }
+
+    /// The reply reads its recipients out of these lines (`mailboxesOfHead` in `mailClient.ts`), so they are never
+    /// cut: a cut line could leave the start of an address (`evil@y.o` of `evil@y.org`) that a server takes. A To of
+    /// 400 mailboxes over 400 folded lines, and a FROM and a TO written twice, go on whole (the shared side then
+    /// reads the twice-written field as none, `fieldMailboxes`).
+    #[test]
+    fn hands_the_head_lines_on_whole_however_long() {
+        let to: Vec<String> = (0..400).map(|i| format!("\"Name, {i}\" <person{i}@example.org>")).collect();
+        let lines = format!("From: a@example.org\r\nTo: {}\r\nfrom: b@example.org\r\nTO: c@example.org\r\nSubject: x\r\n", to.join(",\r\n "));
+        let raw = format!("{lines}Date: Mon, 20 Jul 2026 10:00:00 +0200\r\n\r\nbody\r\n");
+        assert_eq!(String::from_utf8_lossy(&shown_head_lines(raw.as_bytes())), lines);
+    }
+
     /// A part needs no header lines (RFC 2046, 5.1): it begins with the empty
     /// line then, and is plain text from its first line - outside a
     /// multipart/digest (`a_digest_part_without_a_type_is_an_enclosed_message`).
@@ -2374,6 +2725,140 @@ mod tests {
         // Inside a multipart a part with an empty Content-Type is plain text.
         let empty = b"Subject: Reise\r\nContent-Type: multipart/mixed; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: \r\n\r\nHallo Marco,\r\n--b--\r\n";
         assert_eq!(message_from_raw(empty, 1, None).expect("parses").text.as_deref(), Some("Hallo Marco,"));
+    }
+
+    /// The old reading of the date, the thread ids and the unsubscribe ways (mail-parser over the whole head),
+    /// before mail-kopf-feldname read them out of the rule's lines (`head_fields`).
+    fn old_head_fields(raw: &[u8]) -> [String; 7] {
+        let Some(m) = mail_parser::MessageParser::default().parse(raw) else { return Default::default() };
+        [
+            m.date().map(|d| d.to_timestamp() * 1000).unwrap_or(0).to_string(),
+            format!("{:?}", m.message_id()),
+            format!("{:?}", first_message_id(&m, mail_parser::HeaderName::MessageId)),
+            format!("{:?}", first_message_id(&m, mail_parser::HeaderName::InReplyTo)),
+            format!("{:?}", message_id_list(&m, mail_parser::HeaderName::References)),
+            format!("{:?}", raw_header(&m, "List-Unsubscribe")),
+            format!("{:?}", raw_header(&m, "List-Unsubscribe-Post")),
+        ]
+    }
+
+    fn new_head_fields(raw: &[u8]) -> [String; 7] {
+        let h = head_fields(raw);
+        [
+            h.date_ts.to_string(),
+            format!("{:?}", h.message_id),
+            format!("{:?}", h.first_message_id),
+            format!("{:?}", h.in_reply_to),
+            format!("{:?}", h.references),
+            format!("{:?}", h.list_unsubscribe),
+            format!("{:?}", h.list_unsubscribe_post),
+        ]
+    }
+
+    /// mail-kopf-feldname, second commit: on ordinary heads the desktop reads the date, the thread ids and the
+    /// unsubscribe ways out of the rule's lines exactly as it read them out of the whole head: every date form
+    /// (RFC 5322, obsolete forms with zone names, two-digit years, comments, no weekday, no seconds), folded
+    /// References with many ids, ids without angle brackets, List-Unsubscribe with several ways and folds. The
+    /// only deviations are the fields written twice, where the old reading took the last line for the date, the
+    /// Message-ID, In-Reply-To and References (the unsubscribe ways took the first): they are pinned here, each
+    /// one, and now read the first line, as the phone does.
+    #[test]
+    fn reads_date_ids_and_unsubscribe_as_before_on_ordinary_heads() {
+        let dates = [
+            "Mon, 21 Dec 2026 10:15:30 +0100",
+            "21 Dec 2026 10:15:30 +0100",
+            "Mon, 21 Dec 2026 10:15 +0100",
+            "Mon, 21 Dec 26 10:15:30 +0100",
+            "Mon, 21 Dec 96 10:15:30 +0100",
+            "Mon, 21 Dec 2026 10:15:30 GMT",
+            "Mon, 21 Dec 2026 10:15:30 UT",
+            "Mon, 21 Dec 2026 10:15:30 EST",
+            "Mon, 21 Dec 2026 10:15:30 PDT",
+            "Mon, 21 Dec 2026 10:15:30 Z",
+            "Mon, 21 Dec 2026 10:15:30 -0000",
+            "Mon, 21 Dec 2026 10:15:30 +0100 (CET)",
+            "Mon, 21 Dec 2026 10:15:30 +0100 (Mitteleurop\u{e4}ische Zeit)",
+            "Mon (Montag), 21 Dec 2026 10:15:30 +0100",
+            "Mon,  1 Dec 2026  9:05:03 +0100",
+            "Mon, 21 Dec 2026\r\n 10:15:30 +0100",
+            "Mon, 21 Dec 2026 10:15:30.123 +0100",
+            "2026-12-21T10:15:30+01:00",
+            "Montag, 21. Dezember 2026",
+            "",
+        ];
+        let ids = [
+            "<a@x.org>",
+            "a@x.org",
+            "<a@x.org> (comment)",
+            "  <a.b+c@x-y.example>  ",
+            "<\"quoted id\"@x.org>",
+            "<a@[127.0.0.1]>",
+            "<a@x.org> <b@y.org>",
+            "",
+        ];
+        let references = [
+            "<a@x.org> <b@y.org> <c@z.org>",
+            "<a@x.org>\r\n\t<b@y.org>\r\n <c@z.org>",
+            "<a@x.org><b@y.org>",
+            "a@x.org b@y.org",
+            "<a@x.org>, <b@y.org>",
+            "<a@x.org> (old) <b@y.org>",
+        ];
+        let many: String = (0..60).map(|i| format!("<id{i}@many.example>")).collect::<Vec<_>>().join("\r\n ");
+        let unsubscribe = [
+            "<mailto:bye@list.example?subject=unsubscribe>, <https://list.example/u/1>",
+            "<https://list.example/u/1>,\r\n\t<mailto:bye@list.example>",
+            "  <https://list.example/u/1>  ",
+            "<https://list.example/u/1> (click)",
+            "<mailto:a@x.org>, <mailto:b@y.org>, <https://c.example/u?x=1&y=2>",
+            "https://list.example/u/1",
+            "",
+        ];
+        let mut heads: Vec<String> = Vec::new();
+        for date in dates {
+            heads.push(format!("From: a@x.org\r\nSubject: s\r\nDate: {date}\r\nMessage-ID: <m@x.org>\r\n"));
+        }
+        for id in ids {
+            heads.push(format!("From: a@x.org\r\nMessage-ID: {id}\r\nIn-Reply-To: {id}\r\nReferences: {id}\r\n"));
+        }
+        for r in references.iter().map(|r| r.to_string()).chain([many]) {
+            heads.push(format!("From: a@x.org\r\nIn-Reply-To: <b@y.org>\r\nReferences: {r}\r\nSubject: Re: s\r\n"));
+        }
+        for u in unsubscribe {
+            heads.push(format!("From: news@x.org\r\nList-Unsubscribe: {u}\r\nList-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nDate: Mon, 21 Dec 2026 10:15:30 +0100\r\n"));
+        }
+        // Every field in one head, in another case, with LF line ends, and with a body behind it.
+        heads.push("from: a@x.org\r\ndate: Mon, 21 Dec 2026 10:15:30 +0100\r\nmessage-id: <m@x.org>\r\nreferences: <a@x.org>\r\nlist-unsubscribe: <https://u.example>\r\n".to_string());
+        heads.push("From: a@x.org\nDate: Mon, 21 Dec 2026 10:15:30 +0100\nMessage-ID: <m@x.org>\nReferences: <a@x.org>\n <b@y.org>\n".to_string());
+        let mut checked = 0;
+        for head in &heads {
+            for end in ["\r\n", "\r\nText\r\n"] {
+                let raw = format!("{head}{end}");
+                assert_eq!(new_head_fields(raw.as_bytes()), old_head_fields(raw.as_bytes()), "{raw:?}");
+                checked += 1;
+            }
+        }
+        assert_eq!(checked, 88, "every head with both ends");
+        // The deviations: every field written twice. Each is pinned, the old reading and the new.
+        let twice = concat!(
+            "From: a@x.org\r\n",
+            "Date: Mon, 21 Dec 2026 10:15:30 +0100\r\nDate: Tue, 22 Dec 2026 10:15:30 +0100\r\n",
+            "Message-ID: <first@x.org>\r\nMessage-ID: <last@x.org>\r\n",
+            "In-Reply-To: <r1@x.org>\r\nIn-Reply-To: <r2@x.org>\r\n",
+            "References: <f1@x.org>\r\nReferences: <f2@x.org>\r\n",
+            "List-Unsubscribe: <https://one.example>\r\nList-Unsubscribe: <https://two.example>\r\n",
+            "List-Unsubscribe-Post: List-Unsubscribe=One-Click\r\nList-Unsubscribe-Post: x=y\r\n",
+            "\r\n"
+        );
+        let shown = |a: [String; 7]| a.join(" | ");
+        assert_eq!(shown(old_head_fields(twice.as_bytes())), concat!(
+            "1797930930000 | Some(\"last@x.org\") | Some(\"last@x.org\") | Some(\"r2@x.org\") | Some(\"f2@x.org\")",
+            " | Some(\"<https://one.example>\") | Some(\"List-Unsubscribe=One-Click\")"
+        ));
+        assert_eq!(shown(new_head_fields(twice.as_bytes())), concat!(
+            "1797844530000 | Some(\"first@x.org\") | Some(\"first@x.org\") | Some(\"r1@x.org\") | Some(\"f1@x.org\")",
+            " | Some(\"<https://one.example>\") | Some(\"List-Unsubscribe=One-Click\")"
+        ));
     }
 
     /// P9.1: the thread headers of an envelope, read out of the header block the
@@ -2717,9 +3202,10 @@ Der Text der weitergeleiteten.\r\n\
     /// mail-parser 1.0.5: a mailbox whose address holds a control character (a bare CR, a NUL) has neither an
     /// address nor a display name, and stays in the list. Plainva reads such a sender without a panic and shows
     /// the header as written, as the phone does (`shown_addresses`): the envelope of the list and the message of
-    /// the reader carry the same text, and a list with another mailbox is shown whole, never half.
+    /// the reader carry the same text, and a list with another mailbox is shown whole, never half. A bare CR makes
+    /// the field uncertain since mail-kopf-feldname: no sender is shown.
     #[test]
-    fn a_sender_with_a_control_character_comes_as_an_empty_entry_and_nothing_throws() {
+    fn a_sender_with_a_control_character_is_shown_as_written_and_nothing_throws() {
         let forms: [(&str, &[u8]); 3] = [
             ("bare CR", b"From: a@b.example\r@c.example\r\nSubject: s\r\n\r\nText\r\n"),
             ("NUL", b"From: \"Eve\" <a\0@b.example>\r\nSubject: s\r\n\r\nText\r\n"),
@@ -2734,9 +3220,12 @@ Der Text der weitergeleiteten.\r\n\
             assert_eq!(mailboxes[0].name(), None, "{label}");
             let written = written_text(&parsed, "From").expect(label);
             assert!(written.contains("@b.example"), "{label}: {written:?}");
-            assert_eq!(envelope_headers(raw).from, written, "{label}: the list row");
+            // A carriage return inside the line is a line end to some readers (mail-parser reads the address after
+            // it as the field's), so that sender is uncertain and none is shown (mail-kopf-feldname).
+            let shown = if raw.windows(2).any(|w| w[0] == b'\r' && w[1] != b'\n') { String::new() } else { written };
+            assert_eq!(envelope_headers(raw).from, shown, "{label}: the list row");
             let message = message_from_raw(raw, 7, None).expect(label);
-            assert_eq!(message.from, written, "{label}: the reader");
+            assert_eq!(message.from, shown, "{label}: the reader");
             assert_eq!(message.subject, "s", "{label}: the rest of the header still reads");
         }
         // Next to a valid mailbox, the whole header as written, wherever the invalid one stands: no mailbox of it
@@ -2750,5 +3239,713 @@ Der Text der weitergeleiteten.\r\n\
             let raw = format!("From: ok@x.example\r\nTo: {to}\r\nSubject: s\r\n\r\nText\r\n");
             assert_eq!(message_from_raw(raw.as_bytes(), 7, None).expect("parses").to, to, "{to:?}");
         }
+    }
+}
+
+/// The list without `UID SEARCH ALL` (plan `mail-abruf`, part 2), against a
+/// played server that keeps to RFC 3501 §7.4.1 (an expunge is told only where
+/// the protocol allows it) and RFC 2180 §4.1 (a message another client
+/// expunged is refused, answered from cache, or left out). The oracle is the
+/// old way, `page_the_old_way`, on the same mailbox.
+#[cfg(test)]
+mod list_page_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::io::{Read, Write};
+    use std::rc::Rc;
+
+    #[derive(Clone)]
+    struct Msg {
+        id: u64,
+        uid: u32,
+        seen: bool,
+    }
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum ExpungedFetch {
+        No,
+        Data,
+        Omit,
+    }
+
+    struct Server {
+        uid_validity: u32,
+        uid_next: u32,
+        next_id: u64,
+        messages: Vec<Msg>,
+        expunged_fetch: ExpungedFetch,
+        /// A server that breaks RFC 3501 §7.4.1 and tells of an expunge in any answer.
+        expunge_anytime: bool,
+        /// A message a FETCH by sequence number leaves out, though it is there.
+        hidden_by_sequence: Option<u64>,
+        /// A message only the boundary search's `FETCH (UID)` by sequence number leaves out.
+        hidden_from_uid_look: Option<u64>,
+        /// A server that moved its numbers without telling: a FETCH of the page by sequence number answers
+        /// number n with the message that stands at n + 1 (a breach of RFC 3501 §7.4.1).
+        page_shifted: bool,
+        log: Vec<String>,
+        /// Runs before each command is answered: the mailbox changes mid-read here.
+        before_command: Option<Hook>,
+    }
+
+    type Hook = Box<dyn FnMut(&mut Server)>;
+
+    impl Server {
+        fn new(count: u32, gap_every: u32, unseen_every: u32, expunged_fetch: ExpungedFetch) -> Self {
+            let mut s = Server { uid_validity: 1000, uid_next: 1, next_id: 1, messages: Vec::new(), expunged_fetch, expunge_anytime: false, hidden_by_sequence: None, hidden_from_uid_look: None, page_shifted: false, log: Vec::new(), before_command: None };
+            for i in 0..count {
+                if gap_every > 0 && i % gap_every == 0 {
+                    s.uid_next += 1;
+                }
+                s.deliver(unseen_every == 0 || i % unseen_every != 0);
+            }
+            s
+        }
+        fn deliver(&mut self, seen: bool) {
+            self.messages.push(Msg { id: self.next_id, uid: self.uid_next, seen });
+            self.next_id += 1;
+            self.uid_next += 1;
+        }
+    }
+
+    struct Conn {
+        server: Rc<RefCell<Server>>,
+        /// The mailbox as this connection numbers it.
+        view: Vec<Msg>,
+        input: Vec<u8>,
+        output: VecDeque<u8>,
+    }
+
+    impl Read for Conn {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(self.output.len());
+            for b in buf.iter_mut().take(n) {
+                *b = self.output.pop_front().unwrap_or_default();
+            }
+            Ok(n)
+        }
+    }
+
+    impl Write for Conn {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.input.extend_from_slice(buf);
+            while let Some(at) = self.input.windows(2).position(|w| w == b"\r\n") {
+                let line = String::from_utf8_lossy(&self.input[..at]).to_string();
+                self.input.drain(..at + 2);
+                let reply = self.answer(&line);
+                self.output.extend(reply.into_bytes());
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn parse_set(text: &str, max: u32) -> Vec<(u32, u32)> {
+        text.split(',')
+            .map(|part| {
+                let num = |s: &str| if s == "*" { max } else { s.parse().unwrap_or(0) };
+                let mut it = part.split(':');
+                let a = num(it.next().unwrap_or("0"));
+                let b = it.next().map(num).unwrap_or(a);
+                (a.min(b), a.max(b))
+            })
+            .collect()
+    }
+
+    impl Conn {
+        fn answer(&mut self, line: &str) -> String {
+            let (tag, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let server = self.server.clone();
+            let mut server = server.borrow_mut();
+            server.log.push(rest.to_string());
+            if let Some(mut hook) = server.before_command.take() {
+                hook(&mut server);
+                server.before_command = Some(hook);
+            }
+            let upper = rest.to_ascii_uppercase();
+            if upper.starts_with("LOGIN ") || upper == "NOOP" {
+                return format!("{tag} OK done\r\n");
+            }
+            if upper == "LOGOUT" {
+                return format!("* BYE\r\n{tag} OK done\r\n");
+            }
+            if upper.starts_with("EXAMINE ") {
+                self.view = server.messages.clone();
+                return format!(
+                    "* {} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen \\Flagged)\r\n* OK [UIDVALIDITY {}] valid\r\n* OK [UIDNEXT {}] next\r\n{tag} OK [READ-ONLY] done\r\n",
+                    self.view.len(),
+                    server.uid_validity,
+                    server.uid_next
+                );
+            }
+            // RFC 3501 §7.4.1: no EXPUNGE while answering FETCH, STORE or SEARCH by sequence number.
+            let by_sequence = upper.starts_with("FETCH ") || upper.starts_with("SEARCH ") || upper.starts_with("STORE ");
+            let live: std::collections::HashSet<u64> = server.messages.iter().map(|m| m.id).collect();
+            let mut out = String::new();
+            if !by_sequence || server.expunge_anytime {
+                for seq in (1..=self.view.len()).rev() {
+                    if !live.contains(&self.view[seq - 1].id) {
+                        self.view.remove(seq - 1);
+                        out += &format!("* {seq} EXPUNGE\r\n");
+                    }
+                }
+            }
+            let known: std::collections::HashSet<u64> = self.view.iter().map(|m| m.id).collect();
+            let arrived: Vec<Msg> = server.messages.iter().filter(|m| !known.contains(&m.id)).cloned().collect();
+            if !arrived.is_empty() {
+                self.view.extend(arrived);
+                out += &format!("* {} EXISTS\r\n", self.view.len());
+            }
+            let current = |m: &Msg| server.messages.iter().find(|x| x.id == m.id).cloned();
+            let (by_uid, command) = match upper.strip_prefix("UID ") {
+                Some(c) => (true, c.to_string()),
+                None => (false, upper.clone()),
+            };
+            if let Some(criteria) = command.strip_prefix("SEARCH ") {
+                let hits: Vec<String> = self
+                    .view
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, m)| current(m).map(|c| (i, c)))
+                    .filter(|(_, m)| criteria.trim() == "ALL" || (criteria.trim() == "UNSEEN" && !m.seen))
+                    .map(|(i, m)| if by_uid { m.uid.to_string() } else { (i + 1).to_string() })
+                    .collect();
+                let hits = if hits.is_empty() { String::new() } else { format!(" {}", hits.join(" ")) };
+                return format!("{out}* SEARCH{hits}\r\n{tag} OK done\r\n");
+            }
+            if let Some(args) = command.strip_prefix("FETCH ") {
+                let (set, items) = args.split_once(' ').unwrap_or((args, ""));
+                let present: Vec<&Msg> = self.view.iter().filter(|m| live.contains(&m.id)).collect();
+                let max = if by_uid { present.last().map(|m| m.uid).unwrap_or(0) } else { self.view.len() as u32 };
+                let ranges = parse_set(set, max);
+                let wants_header = items.contains("BODY.PEEK[HEADER");
+                for (i, m) in self.view.iter().enumerate() {
+                    let seq = i as u32 + 1;
+                    let key = if by_uid { m.uid } else { seq };
+                    if !ranges.iter().any(|(lo, hi)| (*lo..=*hi).contains(&key)) || (!by_uid && server.hidden_by_sequence == Some(m.id)) {
+                        continue;
+                    }
+                    if !by_uid && !wants_header && server.hidden_from_uid_look == Some(m.id) {
+                        continue;
+                    }
+                    let m = if !by_uid && wants_header && server.page_shifted {
+                        match self.view.get(i + 1) {
+                            Some(next) => next,
+                            None => continue,
+                        }
+                    } else {
+                        m
+                    };
+                    let m = match current(m) {
+                        Some(c) => c,
+                        None if by_uid || server.expunged_fetch == ExpungedFetch::Omit => continue,
+                        None if server.expunged_fetch == ExpungedFetch::No => return format!("{tag} NO Some of the requested messages no longer exist\r\n"),
+                        None => m.clone(),
+                    };
+                    let flags = if m.seen { "\\Seen" } else { "" };
+                    if wants_header {
+                        let header = format!("From: Sender {} <s@example.org>\r\nSubject: Message {}\r\n\r\n", m.uid % 7, m.uid);
+                        out += &format!("* {seq} FETCH (UID {} FLAGS ({flags}) BODY[HEADER.FIELDS (FROM SUBJECT)] {{{}}}\r\n{header})\r\n", m.uid, header.len());
+                    } else {
+                        out += &format!("* {seq} FETCH (UID {})\r\n", m.uid);
+                    }
+                }
+                return format!("{out}{tag} OK done\r\n");
+            }
+            format!("{out}{tag} BAD unknown\r\n")
+        }
+    }
+
+    fn session(server: &Rc<RefCell<Server>>) -> imap::Session<Conn> {
+        let conn = Conn { server: server.clone(), view: Vec::new(), input: Vec::new(), output: VecDeque::new() };
+        imap::Client::new(conn).login("me", "pw").map_err(|e| e.0).expect("logs in")
+    }
+
+    /// The reading until 2026-12: EXAMINE, SEARCH UNSEEN, then by every UID.
+    fn old_page(session: &mut imap::Session<Conn>, offset: u32, limit: u32, before_uid: Option<u32>) -> MailEnvelopePage {
+        let mb = session.examine("INBOX").expect("examines");
+        let unseen = session.search("UNSEEN").map(|s| s.len() as u32).unwrap_or(0);
+        page_the_old_way(session, &mb, offset, limit, unseen, before_uid).expect("reads")
+    }
+
+    fn shape(page: &MailEnvelopePage) -> (u32, u32, Vec<(u32, bool, String)>) {
+        (page.total, page.unseen, page.messages.iter().map(|m| (m.uid, m.seen, m.subject.clone())).collect())
+    }
+
+    /// xorshift: every history can be replayed from its seed.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            self.0
+        }
+        fn int(&mut self, lo: u32, hi: u32) -> u32 {
+            lo + (self.next() % u64::from(hi - lo + 1)) as u32
+        }
+        fn chance(&mut self, p: f64) -> bool {
+            (self.next() % 10_000) as f64 / 10_000.0 < p
+        }
+    }
+
+    fn mutate(server: &mut Server, r: &mut Rng, renumber: bool) {
+        let roll = r.int(0, 99);
+        if roll < 30 {
+            for _ in 0..r.int(1, 5) {
+                let seen = r.chance(0.6);
+                server.deliver(seen);
+            }
+        } else if roll < 65 {
+            for _ in 0..r.int(1, 6) {
+                if server.messages.is_empty() {
+                    break;
+                }
+                let at = r.int(0, server.messages.len() as u32 - 1) as usize;
+                server.messages.remove(at);
+            }
+        } else if roll < 90 {
+            if !server.messages.is_empty() {
+                let at = r.int(0, server.messages.len() as u32 - 1) as usize;
+                server.messages[at].seen = r.chance(0.5);
+            }
+        } else if renumber && roll < 93 {
+            // The server renumbers the mailbox: a new epoch, every UID new.
+            server.uid_validity += 1;
+            let mut next = 1;
+            for m in &mut server.messages {
+                m.uid = next;
+                next += 1;
+            }
+            server.uid_next = next;
+        }
+    }
+
+    fn server_for(r: &mut Rng) -> Rc<RefCell<Server>> {
+        let modes = [ExpungedFetch::No, ExpungedFetch::Data, ExpungedFetch::Omit];
+        let mode = modes[r.int(0, 2) as usize];
+        let count = if r.chance(0.1) { r.int(0, 3) } else { r.int(1, 400) };
+        let (gap, unseen) = (r.int(2, 11), r.int(2, 9));
+        Rc::new(RefCell::new(Server::new(count, gap, unseen, mode)))
+    }
+
+    /// The sample size: the default keeps each oracle near a few seconds;
+    /// `ORACLE_SEEDS=<n>` runs n random histories per oracle and every
+    /// boundary of the sweep (the big run of the plan: `ORACLE_SEEDS=400`).
+    fn big_sample() -> Option<u64> {
+        std::env::var("ORACLE_SEEDS").ok().and_then(|v| v.parse().ok()).filter(|n| *n > 0)
+    }
+
+    #[test]
+    fn pages_the_list_as_the_old_way_did_over_random_histories() {
+        let (mut pages, mut old_way, mut quiet_old_way) = (0, 0, 0);
+        for seed in 1..=big_sample().unwrap_or(80) {
+            let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let server = server_for(&mut r);
+            let mut new = session(&server);
+            let mut old = session(&server);
+            let limit = r.int(1, 50);
+            let mut held: Vec<u32> = Vec::new();
+            for step in 0..14 {
+                let changed = step > 0 && r.chance(0.6);
+                if changed {
+                    for _ in 0..r.int(1, 3) {
+                        mutate(&mut server.borrow_mut(), &mut r, true);
+                    }
+                }
+                let refresh = held.is_empty() || r.chance(0.15);
+                let before = if refresh { None } else { held.iter().min().copied() };
+                let offset = if refresh { 0 } else { held.len() as u32 };
+                let from = server.borrow().log.len();
+                let got = list_page(&mut new, "INBOX", offset, limit, before).expect("reads");
+                let took_old_way = server.borrow().log[from..].iter().any(|l| l.starts_with("UID SEARCH ALL"));
+                let want = old_page(&mut old, offset, limit, before);
+                assert_eq!(shape(&got), shape(&want), "seed {seed}, step {step}");
+                pages += 1;
+                if took_old_way {
+                    old_way += 1;
+                    if !changed {
+                        quiet_old_way += 1;
+                    }
+                }
+                let uids = got.messages.iter().map(|m| m.uid);
+                if refresh {
+                    held = uids.collect();
+                } else {
+                    let empty = got.messages.is_empty();
+                    held.extend(uids);
+                    if empty {
+                        break;
+                    }
+                }
+            }
+        }
+        assert_eq!(quiet_old_way, 0, "a page with nothing changed before it never needs the old way");
+        assert!(old_way * 20 < pages, "the old way stays the exception: {old_way} of {pages}");
+    }
+
+    #[test]
+    fn keeps_order_no_duplicates_and_no_gaps_when_the_mailbox_changes_mid_read() {
+        for seed in 1001..1001 + big_sample().unwrap_or(120) {
+            let mut r = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+            let server = server_for(&mut r);
+            // One server in five tells of an expunge where RFC 3501 says it may not.
+            server.borrow_mut().expunge_anytime = r.chance(0.2);
+            let mut s = session(&server);
+            let limit = r.int(1, 50);
+            let first = list_page(&mut s, "INBOX", 0, limit, None).expect("reads");
+            let below = first.messages.last().map(|m| m.uid);
+            let at = [r.int(1, 5), r.int(1, 5)];
+            let at_start: Vec<Msg> = server.borrow().messages.clone();
+            let ever = Rc::new(RefCell::new(at_start.clone()));
+            let ever_in_hook = ever.clone();
+            let mut n = 0;
+            let mut hook_rng = Rng(r.next() | 1);
+            server.borrow_mut().before_command = Some(Box::new(move |srv: &mut Server| {
+                n += 1;
+                if at.contains(&n) {
+                    mutate(srv, &mut hook_rng, false);
+                    let mut ever = ever_in_hook.borrow_mut();
+                    for m in &srv.messages {
+                        if !ever.iter().any(|x| x.id == m.id) {
+                            ever.push(m.clone());
+                        }
+                    }
+                }
+            }));
+            let page = list_page(&mut s, "INBOX", first.messages.len() as u32, limit, below).expect("reads");
+            server.borrow_mut().before_command = None;
+            let now: Vec<u64> = server.borrow().messages.iter().map(|m| m.id).collect();
+            let ever = ever.borrow();
+            let uids: Vec<u32> = page.messages.iter().map(|m| m.uid).collect();
+            let mut sorted = uids.clone();
+            sorted.sort_unstable_by(|a, b| b.cmp(a));
+            sorted.dedup();
+            assert_eq!(uids, sorted, "seed {seed}: newest first, nothing twice");
+            assert!(uids.len() as u32 <= limit, "seed {seed}");
+            assert!(uids.iter().all(|u| below.is_none_or(|b| *u < b)), "seed {seed}: nothing at or above the page above");
+            assert!(uids.iter().all(|u| ever.iter().any(|m| m.uid == *u)), "seed {seed}: only what the mailbox held");
+            let removed = ever.iter().any(|m| !now.contains(&m.id));
+            let bottom = if uids.len() as u32 == limit || removed { uids.last().copied().unwrap_or(u32::MAX) } else { 0 };
+            let missed: Vec<u32> = at_start
+                .iter()
+                .filter(|m| now.contains(&m.id) && below.is_none_or(|b| m.uid < b) && m.uid >= bottom && !uids.contains(&m.uid))
+                .map(|m| m.uid)
+                .collect();
+            assert!(missed.is_empty(), "seed {seed}: no gap, missed {missed:?}");
+        }
+    }
+
+    #[test]
+    fn reads_the_page_by_every_uid_when_a_fetch_by_sequence_number_leaves_a_message_out() {
+        for (count, hidden) in [(40u32, 40u64), (40, 3), (200, 150)] {
+            let server = Rc::new(RefCell::new(Server::new(count, 3, 7, ExpungedFetch::No)));
+            let mut s = session(&server);
+            let first = list_page(&mut s, "INBOX", 0, 30, None).expect("reads");
+            server.borrow_mut().hidden_by_sequence = Some(hidden);
+            for (offset, before) in [(0, None), (30, first.messages.last().map(|m| m.uid))] {
+                let from = server.borrow().log.len();
+                let got = list_page(&mut s, "INBOX", offset, 30, before).expect("reads");
+                let hidden_shown = got.messages.iter().any(|m| server.borrow().messages.iter().any(|x| x.id == hidden && x.uid == m.uid));
+                let want = old_page(&mut session(&server), offset, 30, before);
+                assert_eq!(shape(&got), shape(&want), "{count}, {hidden}, {offset}");
+                if want.messages.iter().any(|m| server.borrow().messages.iter().any(|x| x.id == hidden && x.uid == m.uid)) {
+                    assert!(hidden_shown && server.borrow().log[from..].iter().any(|l| l.starts_with("UID SEARCH ALL")), "{count}, {hidden}, {offset}");
+                }
+            }
+        }
+    }
+
+    /// A later page of 300 messages, the page above it read rightly; then `bend` changes how the server answers.
+    fn later_page_against_the_old_way(bend: impl Fn(&mut Server, &[Msg])) {
+        let server = Rc::new(RefCell::new(Server::new(300, 4, 5, ExpungedFetch::No)));
+        let mut s = session(&server);
+        let first = list_page(&mut s, "INBOX", 0, 30, None).expect("reads");
+        let before = first.messages.last().map(|m| m.uid);
+        let messages = server.borrow().messages.clone();
+        bend(&mut server.borrow_mut(), &messages);
+        let from = server.borrow().log.len();
+        let got = list_page(&mut s, "INBOX", 30, 30, before).expect("reads");
+        let want = old_page(&mut session(&server), 30, 30, before);
+        assert_eq!(shape(&got), shape(&want));
+        assert!(got.messages.iter().all(|m| before.is_none_or(|b| m.uid < b)), "no row of the page above");
+        assert!(server.borrow().log[from..].iter().any(|l| l.starts_with("UID SEARCH ALL")), "read the old way");
+    }
+
+    #[test]
+    fn reads_a_later_page_the_old_way_when_the_boundary_searchs_fetch_by_sequence_number_leaves_a_number_out() {
+        // Review of `mail-abruf`, F11: the message just below the boundary, inside the first look.
+        later_page_against_the_old_way(|server, messages| server.hidden_from_uid_look = Some(messages[265].id));
+    }
+
+    #[test]
+    fn takes_a_boundary_of_uid_zero_as_no_boundary_like_the_typescript_client() {
+        // Review of `mail-abruf`, round 2: TypeScript read `beforeUid = 0` as none, Rust as "below 0".
+        let server = Rc::new(RefCell::new(Server::new(80, 3, 7, ExpungedFetch::No)));
+        let by_offset = list_page(&mut session(&server), "INBOX", 30, 30, None).expect("reads");
+        let below_zero = list_page(&mut session(&server), "INBOX", 30, 30, Some(0)).expect("reads");
+        assert_eq!(by_offset.messages.len(), 30);
+        assert_eq!(shape(&below_zero), shape(&by_offset));
+    }
+
+    #[test]
+    fn reads_a_later_page_the_old_way_when_the_server_moved_its_numbers_without_telling() {
+        // Review of `mail-abruf`, F1: the page read by sequence number would reach one row into the page above.
+        later_page_against_the_old_way(|server, _| server.page_shifted = true);
+    }
+
+    #[test]
+    fn finds_the_boundary_of_a_later_page_wherever_the_lists_length_puts_the_first_look() {
+        // Every offset from 0 to the whole mailbox, with the boundary anywhere,
+        // including just at the edge of a look.
+        for gap_every in [0, 4] {
+            let server = Rc::new(RefCell::new(Server::new(300, gap_every, 5, ExpungedFetch::No)));
+            let mut new = session(&server);
+            let mut old = session(&server);
+            let uids: Vec<u32> = server.borrow().messages.iter().map(|m| m.uid).collect();
+            // The default sample takes four boundaries (inside, at the top, past the end); the big run all eight.
+            let all = [uids[0], uids[1], uids[30], uids[150], uids[259], uids[260], uids[299], uids[299] + 1];
+            let boundaries: Vec<u32> = if big_sample().is_some() { all.to_vec() } else { vec![uids[1], uids[150], uids[260], uids[299] + 1] };
+            for before in boundaries {
+                for offset in 0..=300 {
+                    let from = server.borrow().log.len();
+                    let got = list_page(&mut new, "INBOX", offset, 30, Some(before)).expect("reads");
+                    let old_way = server.borrow().log[from..].iter().any(|l| l.starts_with("UID SEARCH ALL"));
+                    assert!(!old_way, "{gap_every}, {before}, {offset}: read the old way");
+                    assert_eq!(shape(&got), shape(&old_page(&mut old, offset, 30, Some(before))), "{gap_every}, {before}, {offset}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn reads_a_later_page_in_one_short_look_when_nothing_moved() {
+        for (size, moved) in [200, 5_000, 50_000].into_iter().flat_map(|size| [(size, 0i32), (size, -15), (size, 15)]) {
+            let server = Rc::new(RefCell::new(Server::new(size, 3, 7, ExpungedFetch::No)));
+            let mut s = session(&server);
+            let first = list_page(&mut s, "INBOX", 0, 50, None).expect("reads");
+            // 15 of the rows deleted, or 15 new mails: the list's length is off by 15.
+            if moved < 0 {
+                let gone: Vec<u32> = first.messages[..15].iter().map(|m| m.uid).collect();
+                server.borrow_mut().messages.retain(|m| !gone.contains(&m.uid));
+            }
+            for _ in 0..moved.max(0) {
+                server.borrow_mut().deliver(true);
+            }
+            let from = server.borrow().log.len();
+            let next = list_page(&mut s, "INBOX", 50, 50, first.messages.last().map(|m| m.uid)).expect("reads");
+            let commands: Vec<String> = server.borrow().log[from..].iter().map(|l| l.split(' ').next().unwrap_or_default().to_string()).collect();
+            assert_eq!(commands, ["EXAMINE", "SEARCH", "FETCH", "FETCH"], "{size}, {moved}");
+            assert_eq!(next.messages.len(), 50);
+            assert!(next.messages[0].uid < first.messages[49].uid);
+        }
+    }
+}
+
+/// Actions on one message at the epoch their UID was read under (plan
+/// `mail-einzelaktion-epoche`), against a played server that can renumber its
+/// mailbox between the read and the action.
+#[cfg(test)]
+mod single_action_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::collections::VecDeque;
+    use std::io::{Read, Write};
+    use std::rc::Rc;
+
+    const RAW: &str = "From: Anna <anna@example.org>\r\nTo: me@example.org\r\nSubject: Hello\r\nMessage-ID: <a@x>\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nHi there.\r\n--b\r\nContent-Type: application/pdf; name=a.pdf\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nJVBERg==\r\n--b--\r\n";
+
+    struct Server {
+        /// The epoch the server names; `None` for one that names none.
+        uid_validity: Option<u32>,
+        uids: Vec<u32>,
+        log: Vec<String>,
+    }
+
+    struct Conn {
+        server: Rc<RefCell<Server>>,
+        input: Vec<u8>,
+        output: VecDeque<u8>,
+    }
+
+    impl Read for Conn {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            let n = buf.len().min(self.output.len());
+            for b in buf.iter_mut().take(n) {
+                *b = self.output.pop_front().unwrap_or_default();
+            }
+            Ok(n)
+        }
+    }
+
+    impl Write for Conn {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.input.extend_from_slice(buf);
+            while let Some(at) = self.input.windows(2).position(|w| w == b"\r\n") {
+                let line = String::from_utf8_lossy(&self.input[..at]).to_string();
+                self.input.drain(..at + 2);
+                let reply = self.answer(&line);
+                self.output.extend(reply.into_bytes());
+            }
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Conn {
+        fn answer(&mut self, line: &str) -> String {
+            let (tag, rest) = line.split_once(' ').unwrap_or((line, ""));
+            let mut server = self.server.borrow_mut();
+            let upper = rest.to_ascii_uppercase();
+            if !upper.starts_with("LOGIN ") {
+                server.log.push(rest.to_string());
+            }
+            if upper.starts_with("LOGIN ") || upper == "NOOP" || upper == "LOGOUT" {
+                return format!("{tag} OK done\r\n");
+            }
+            if upper == "CAPABILITY" {
+                return format!("* CAPABILITY IMAP4rev1 MOVE UIDPLUS\r\n{tag} OK done\r\n");
+            }
+            if upper.starts_with("SELECT ") || upper.starts_with("EXAMINE ") {
+                let epoch = server.uid_validity.map(|v| format!("* OK [UIDVALIDITY {v}] valid\r\n")).unwrap_or_default();
+                return format!("* {} EXISTS\r\n* 0 RECENT\r\n* FLAGS (\\Seen \\Flagged)\r\n{epoch}{tag} OK done\r\n", server.uids.len());
+            }
+            let Some(command) = upper.strip_prefix("UID ") else { return format!("{tag} BAD unknown\r\n") };
+            let (verb, args) = command.split_once(' ').unwrap_or((command, ""));
+            let set: Vec<u32> = args.split(' ').next().unwrap_or("").split(',').filter_map(|v| v.parse().ok()).collect();
+            let seq_of = |uid: u32, uids: &[u32]| uids.iter().position(|u| *u == uid).map(|i| i + 1);
+            match verb {
+                "FETCH" if args.contains("BODY.PEEK[]") => {
+                    let mut out = String::new();
+                    for uid in &set {
+                        if let Some(seq) = seq_of(*uid, &server.uids) {
+                            out += &format!("* {seq} FETCH (UID {uid} BODY[] {{{}}}\r\n{RAW})\r\n", RAW.len());
+                        }
+                    }
+                    format!("{out}{tag} OK done\r\n")
+                }
+                "FETCH" => {
+                    let mut out = String::new();
+                    for uid in &set {
+                        if let Some(seq) = seq_of(*uid, &server.uids) {
+                            out += &format!("* {seq} FETCH (UID {uid} FLAGS (\\Seen))\r\n");
+                        }
+                    }
+                    format!("{out}{tag} OK done\r\n")
+                }
+                "MOVE" | "EXPUNGE" => {
+                    server.uids.retain(|u| !set.contains(u));
+                    format!("{tag} OK done\r\n")
+                }
+                "STORE" => format!("{tag} OK done\r\n"),
+                _ => format!("{tag} BAD unknown\r\n"),
+            }
+        }
+    }
+
+    fn played(uid_validity: Option<u32>) -> (Rc<RefCell<Server>>, imap::Session<Conn>) {
+        let server = Rc::new(RefCell::new(Server { uid_validity, uids: vec![2, 3], log: Vec::new() }));
+        let conn = Conn { server: server.clone(), input: Vec::new(), output: VecDeque::new() };
+        let session = imap::Client::new(conn).login("me", "pw").map_err(|e| e.0).expect("logs in");
+        (server, session)
+    }
+
+    /// Every action on one message, as a command sends it.
+    fn act(session: &mut imap::Session<Conn>, which: &str, epoch: u32) -> Result<String, String> {
+        match which {
+            "seen" => write_one(session, "INBOX", epoch, 2, OneWrite::Seen(true)).map(|_| String::new()),
+            "unflag" => write_one(session, "INBOX", epoch, 2, OneWrite::Flagged(false)).map(|_| String::new()),
+            "junk" => write_one(session, "INBOX", epoch, 2, OneWrite::Junk(true)).map(|_| String::new()),
+            "move" => write_one(session, "INBOX", epoch, 2, OneWrite::Move("Trash")).map(|_| String::new()),
+            "delete" => bulk_in(session, "INBOX", &[2], epoch, &MailBulkAction::Delete).map(|r| format!("{}:{:?}", r[0].status, r[0].reason)),
+            "message" => read_one(session, "INBOX", epoch, 2).and_then(|(raw, at)| message_from_raw(&raw, 2, at)).map(|m| format!("{}|{:?}", m.subject, m.uid_validity)),
+            "raw" => read_one(session, "INBOX", epoch, 2).map(|(raw, _)| raw_message_base64(&raw)),
+            "attachment" => read_one(session, "INBOX", epoch, 2).and_then(|(raw, _)| attachment_contents(&raw, &[0])).map(|f| f.into_iter().map(|a| a.content_base64).collect::<Vec<_>>().join(",")),
+            other => panic!("no action {other}"),
+        }
+    }
+
+    const ACTIONS: [&str; 8] = ["seen", "unflag", "junk", "move", "delete", "message", "raw", "attachment"];
+
+    /// A command that names the message by its number.
+    fn names_a_uid(command: &str) -> bool {
+        command.to_ascii_uppercase().starts_with("UID ")
+    }
+
+    #[test]
+    fn every_single_action_is_refused_after_a_renumbering_and_sends_no_uid_command() {
+        for which in ACTIONS {
+            // Read at epoch 1000; the server has renumbered the mailbox since.
+            let (server, mut session) = played(Some(1001));
+            let answer = act(&mut session, which, 1000);
+            if which == "delete" {
+                assert_eq!(answer.as_deref(), Ok("failed:Some(\"changed\")"), "{which}");
+            } else {
+                assert_eq!(answer, Err(MAILBOX_CHANGED.to_string()), "{which}");
+            }
+            let log = server.borrow().log.clone();
+            assert!(!log.iter().any(|c| names_a_uid(c)), "{which} sent a UID command after the epoch changed: {log:?}");
+            assert_eq!(server.borrow().uids, vec![2, 3], "{which} touched the mailbox");
+        }
+    }
+
+    /// The commands before plan `mail-einzelaktion-epoche`, written down as
+    /// they were sent: the same session, no epoch compared.
+    fn the_old_way(session: &mut imap::Session<Conn>, which: &str) -> Result<String, String> {
+        let select = |s: &mut imap::Session<Conn>| s.select("INBOX").map(|_| ()).map_err(|e| format!("select failed: {e}"));
+        let examine = |s: &mut imap::Session<Conn>| s.examine("INBOX").map_err(|e| format!("examine failed: {e}"));
+        match which {
+            "seen" => { select(session)?; session.uid_store("2", "+FLAGS (\\Seen)").map_err(|e| e.to_string())?; Ok(String::new()) }
+            "unflag" => { select(session)?; session.uid_store("2", "-FLAGS (\\Flagged)").map_err(|e| e.to_string())?; Ok(String::new()) }
+            "junk" => {
+                select(session)?;
+                session.uid_store("2", "+FLAGS ($Junk)").map_err(|e| e.to_string())?;
+                let _ = session.uid_store("2", "-FLAGS ($NotJunk)");
+                Ok(String::new())
+            }
+            "move" => {
+                select(session)?;
+                if !session.capabilities().map_err(|e| e.to_string())?.has_str("MOVE") { return Err("MAIL_BULK_UNSUPPORTED".into()); }
+                session.uid_mv("2", "Trash").map_err(|e| e.to_string())?;
+                Ok(String::new())
+            }
+            "delete" => bulk_in(session, "INBOX", &[2], 1000, &MailBulkAction::Delete).map(|r| format!("{}:{:?}", r[0].status, r[0].reason)),
+            "message" => { let mb = examine(session)?; let raw = fetch_raw(session, 2)?; message_from_raw(&raw, 2, mb.uid_validity).map(|m| format!("{}|{:?}", m.subject, m.uid_validity)) }
+            "raw" => { examine(session)?; Ok(raw_message_base64(&fetch_raw(session, 2)?)) }
+            "attachment" => { examine(session)?; attachment_contents(&fetch_raw(session, 2)?, &[0]).map(|f| f.into_iter().map(|a| a.content_base64).collect::<Vec<_>>().join(",")) }
+            other => panic!("no action {other}"),
+        }
+    }
+
+    #[test]
+    fn at_an_unchanged_epoch_every_action_sends_what_it_sent_before_and_answers_the_same() {
+        for which in ACTIONS {
+            let (old_server, mut old) = played(Some(1000));
+            let (new_server, mut new) = played(Some(1000));
+            let was = the_old_way(&mut old, which);
+            let is = act(&mut new, which, 1000);
+            assert_eq!(is, was, "{which}");
+            assert!(is.is_ok(), "{which}: {is:?}");
+            assert_eq!(new_server.borrow().log, old_server.borrow().log, "{which}");
+            assert_eq!(new_server.borrow().uids, old_server.borrow().uids, "{which}");
+        }
+    }
+
+    #[test]
+    fn a_server_that_names_no_epoch_is_epoch_0_and_compared_like_any_other() {
+        for which in ACTIONS {
+            let (_, mut session) = played(None);
+            assert!(act(&mut session, which, 0).is_ok(), "{which} refused at the epoch 0 of a server that names none");
+            let (server, mut session) = played(None);
+            assert!(act(&mut session, which, 1000).is_err() || which == "delete", "{which} acted at 1000 on a server naming none");
+            assert!(!server.borrow().log.iter().any(|c| names_a_uid(c)), "{which}");
+        }
+        let (_, mut session) = played(None);
+        assert_eq!(act(&mut session, "message", 0).map(|m| m.ends_with("|Some(0)")), Ok(true), "a message read there names epoch 0");
     }
 }

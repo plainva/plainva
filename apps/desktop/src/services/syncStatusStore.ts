@@ -2,8 +2,8 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { SyncStatus, SyncProgress, SyncErrorReason, NameCollision, NameCollisionCase, ListingIncompleteInfo } from "@plainva/core";
 import type { WorkspaceSyncFailureKind } from "@plainva/core/workspace";
 import type { SyncProviderId } from "../contexts/VaultContext";
-import { connectionErrorText, logDiagnostic } from "@plainva/ui";
-import { firstPullFailedAfter, isFirstPullPending as isCoreFirstPullPending } from "@plainva/core";
+import { logDiagnostic, syncLineText } from "@plainva/ui";
+import { firstPullFailedAfter, isFirstPullPending as isCoreFirstPullPending, signInVerdict } from "@plainva/core";
 
 /**
  * Sync status as a tiny external store (Gesamtplan Editor-Stabilitaet
@@ -142,7 +142,7 @@ export const syncStatusStore = {
     return byVault.get(vaultPath)?.snapshot ?? IDLE;
   },
   set(vaultPath: string, next: Partial<SyncStatusSnapshot>) {
-    if (next.message) next = { ...next, message: connectionErrorText(next.message) ?? next.message };
+    if (next.message) next = { ...next, message: syncLineText(next.message) };
     const st = stateOf(vaultPath);
     const snapshot = st.snapshot;
     // A temporary failure counts as a transition too: the surface deliberately
@@ -237,7 +237,10 @@ export function captureSyncErrorSnapshot(vaultPath: string | null): SyncErrorSna
 
 /** Authentication failures are the only errors for which reconnect is useful. */
 export function isSyncAuthenticationError(message: string): boolean {
-  return /(?:\b401\b|unauthori[sz]ed|invalid[_ -]?grant|invalid[_ -]?token|token.*(?:expired|revoked)|refresh token|authentication|authentifizierung|anmeldung.*abgelaufen)/i.test(message);
+  // The one sign-in verdict of the core (finding 2026-12-18): this was a third
+  // word list, and "authentication" or "refresh token" in a sentence about a
+  // request that timed out read as a sign-in that had to be made again.
+  return signInVerdict(message) === "rejected";
 }
 
 /**

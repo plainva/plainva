@@ -51,7 +51,7 @@ describe("the files of one message, in one call", () => {
     ]);
     platform({ fetchAttachments: batch, fetchAttachment: single });
 
-    const answers = await fetchAttachments("vault", account, "INBOX", "7", [0, 2], 42);
+    const answers = await fetchAttachments("vault", account, "INBOX", { id: "7", uidValidity: 42 }, [0, 2]);
 
     expect(batch).toHaveBeenCalledTimes(1);
     expect(batch.mock.calls[0][1]).toEqual({ mailbox: "INBOX", uid: 7, indexes: [0, 2], uidValidity: 42 });
@@ -70,7 +70,7 @@ describe("the files of one message, in one call", () => {
     ]);
     platform({ fetchAttachments: batch });
 
-    const answers = await fetchAttachments("vault", account, "INBOX", "7", [1, 3, 5, 1]);
+    const answers = await fetchAttachments("vault", account, "INBOX", { id: "7", uidValidity: 42 }, [1, 3, 5, 1]);
 
     // Asked twice is asked once.
     expect(batch.mock.calls[0][1].indexes).toEqual([1, 3, 5]);
@@ -84,16 +84,16 @@ describe("the files of one message, in one call", () => {
 
   it("asks nobody for nothing", async () => {
     platform({ fetchAttachments: batch, fetchAttachment: single });
-    expect(await fetchAttachments("vault", account, "INBOX", "7", [])).toEqual([]);
+    expect(await fetchAttachments("vault", account, "INBOX", { id: "7", uidValidity: 42 }, [])).toEqual([]);
     expect(batch).not.toHaveBeenCalled();
   });
 
   it("rejects when the call could not be made at all, and says so for a renumbered mailbox", async () => {
     platform({ fetchAttachments: batch });
     batch.mockRejectedValueOnce(new Error("examine failed: connection reset"));
-    await expect(fetchAttachments("vault", account, "INBOX", "7", [0])).rejects.toThrow("connection reset");
+    await expect(fetchAttachments("vault", account, "INBOX", { id: "7", uidValidity: 42 }, [0])).rejects.toThrow("connection reset");
     batch.mockRejectedValueOnce(new Error(MAIL_MAILBOX_CHANGED));
-    await expect(fetchAttachments("vault", account, "INBOX", "7", [0], 42)).rejects.toThrow(MAIL_MAILBOX_CHANGED);
+    await expect(fetchAttachments("vault", account, "INBOX", { id: "7", uidValidity: 42 }, [0])).rejects.toThrow(MAIL_MAILBOX_CHANGED);
   });
 
   it("asks a transport without the batch file by file, and one that fails is one that failed", async () => {
@@ -103,12 +103,12 @@ describe("the files of one message, in one call", () => {
     });
     platform({ fetchAttachment: single });
 
-    const answers = await fetchAttachments("vault", account, "INBOX", "7", [0, 1, 2]);
+    const answers = await fetchAttachments("vault", account, "INBOX", { id: "7", uidValidity: 42 }, [0, 1, 2]);
 
     expect(single.mock.calls.map((call) => call[1])).toEqual([
-      { mailbox: "INBOX", uid: 7, index: 0 },
-      { mailbox: "INBOX", uid: 7, index: 1 },
-      { mailbox: "INBOX", uid: 7, index: 2 },
+      { mailbox: "INBOX", uid: 7, index: 0, uidValidity: 42 },
+      { mailbox: "INBOX", uid: 7, index: 1, uidValidity: 42 },
+      { mailbox: "INBOX", uid: 7, index: 2, uidValidity: 42 },
     ]);
     expect(answers).toEqual([
       { index: 0, contentBase64: "file-0" },

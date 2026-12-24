@@ -1,5 +1,5 @@
 import { browser, $ } from "@wdio/globals";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as mac from "./macos";
@@ -42,6 +42,7 @@ const en = JSON.parse(readFileSync(resolve(process.cwd(), "../../packages/ui/src
   shortcuts: { openSettings: string };
   settings: { sectionBehavior: string };
   common: { close: string };
+  contextMenu: { paste: string; pasteFailed: string };
   quickCapture: { section: string; recording: string; failedTaken: string; failedInvalid: string };
 };
 
@@ -235,6 +236,65 @@ describe("Plainva native smoke", () => {
       20_000,
       () => `the marker never reached ${note()}; the vault holds: ${existsSync(vault) ? readdirSync(vault).join(", ") : "nothing"}`,
     );
+  });
+
+  /**
+   * "Paste" in the app's own menu reads text another program put on the clipboard (issue #214).
+   * WebKitGTK refuses every script read of the clipboard while the web view's setting
+   * `javascript-can-access-clipboard` is off, as it is in this app: the menu said "Could not paste
+   * from the clipboard" and pasted nothing, while Ctrl+V worked. Linux only: there the read goes to
+   * `read_clipboard_text`; the Mac and Windows read through the web view as before.
+   * `xclip -quiet` is the other program: it owns the clipboard in the foreground until it is ended.
+   */
+  it("S2b pastes another program's text from the app's menu (Linux)", async function () {
+    if (process.platform !== "linux") this.skip();
+    const foreign = `from another program ${Date.now()}`;
+    const owner = spawn("xclip", ["-selection", "clipboard", "-quiet"], { stdio: ["pipe", "ignore", "ignore"] });
+    try {
+      owner.stdin.end(foreign);
+      await browser.pause(500);
+      const editor = $(".cm-content");
+      await editor.click();
+      // The app opens its own menu over the editor only with spell checking off (its default;
+      // webviewHardening.ts leaves the right click to the system's menu while the editor carries
+      // spellcheck="true"), and wdio.conf seeds the switch on for S3. The editor here is as with the
+      // switch off, for this one event, and as before right after it. The page gets the right click's
+      // event, the one the app's listener opens its menu on: a WebDriver right click reached no page
+      // under WebKitWebDriver (run 50920861293). The click on Paste, and the clipboard behind it, stays
+      // a real click. ContextMenuHost.test.tsx opens the menu the same way and finds this XPath in it.
+      const activation = await browser.execute(() => {
+        const content = document.querySelector(".cm-content");
+        if (!content) throw new Error("no editor");
+        const before = content.getAttribute("spellcheck");
+        content.setAttribute("spellcheck", "false");
+        try {
+          const box = content.getBoundingClientRect();
+          content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+        } finally {
+          if (before === null) content.removeAttribute("spellcheck");
+          else content.setAttribute("spellcheck", before);
+        }
+        const nav = navigator as Navigator & { userActivation?: { isActive: boolean } };
+        return nav.userActivation ? "present" : "absent";
+      });
+      // What the menu's reader may lean on at this WebKitGTK (review of issue 214, F3): measured, not asserted.
+      console.log(`S2b: navigator.userActivation is ${activation} in this web view`);
+      // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
+      const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
+      await paste.waitForExist({ timeout: 10_000 });
+      await paste.click();
+      await waitFor(
+        async () => ((await editor.getText()) ?? "").includes(foreign),
+        10_000,
+        async () => {
+          const said = await browser.execute((failed: string) => document.body.innerText.includes(failed), en.contextMenu.pasteFailed);
+          return `the menu's paste never reached the editor${said ? `; the app said "${en.contextMenu.pasteFailed}"` : ""}`;
+        },
+      );
+      await waitFor(() => fileHolds(note(), foreign), 20_000, () => `the pasted text never reached ${note()}`);
+    } finally {
+      owner.kill();
+    }
   });
 
   it("S3 hands the editor to the platform's spell checker", async () => {
@@ -433,8 +493,10 @@ describe("Plainva native smoke", () => {
   // Review of #210 (H1): with text in the capture window, Plainva hidden as a
   // whole (Cmd+H). No window of a hidden app reports itself visible; the next
   // press has to bring the application and the SAME window back, text and all
-  // — not replace it with an empty one. With a tray icon, as in the issue.
-  (isMac ? it : it.skip)("S4d brings a hidden Plainva back with the text still in the capture window (macOS, Cmd+H)", async () => {
+  // — not replace it with an empty one. With a tray icon, as in the issue, and
+  // the main window closed into it first: bringing the application back
+  // (NSApplication unhide) must not bring that window along.
+  (isMac ? it : it.skip)("S4d brings a hidden Plainva back with the text still in the capture window, the main window staying in the tray (macOS, Cmd+H)", async () => {
     const step = (text: string) => console.log(`[S4d] ${new Date().toISOString()} ${text} (process: ${alive()})`);
     const typed = "kept behind Cmd+H";
     await browser.switchToWindow(mainHandle);
@@ -444,8 +506,13 @@ describe("Plainva native smoke", () => {
       await browser.switchToWindow(mainHandle);
       return (await invoke("plugin:window|is_visible", { label: CAPTURE_WINDOW })) === true;
     };
+    const mainVisible = async () => (await invoke("plugin:window|is_visible", { label: "main" })) === true;
     let failed: unknown = null;
     try {
+      // Closed into the tray the way its x does: Rust hides it (tray::hide_instead_of_quit).
+      await invoke("plugin:window|close", { label: "main" });
+      await waitFor(async () => !(await mainVisible()), 10_000, async () => `S4d: closing the main window with a tray icon did not hide it (windows: ${await appWindows()})`);
+      step("main window closed into the tray");
       mac.activateFinder();
       await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
       mac.keystroke("k", ["control", "option"]);
@@ -475,6 +542,12 @@ describe("Plainva native smoke", () => {
       const back = await $('[data-testid="quick-capture-field-input"]').getValue();
       if (back !== typed) throw new Error(`S4d: the capture window came back holding "${back}", not the text typed before Cmd+H`);
       step(`back with the text; in front: ${mac.frontmostProcess()}`);
+      await browser.switchToWindow(mainHandle);
+      // A moment for anything the application's return would still bring up.
+      await browser.pause(1_000);
+      if (await mainVisible()) throw new Error("S4d: bringing Plainva back after Cmd+H also brought the main window out of the tray");
+      step("the main window stayed in the tray");
+      await browser.switchToWindow(CAPTURE_WINDOW);
       await closeCaptureByRealClick("S4d", step);
     } catch (error) {
       failed = error;
@@ -482,6 +555,7 @@ describe("Plainva native smoke", () => {
     }
     try {
       await browser.switchToWindow(mainHandle);
+      await invoke("plugin:window|show", { label: "main" });
       await invoke("tray_disable");
       mac.activatePlainva();
     } catch (error) {
@@ -610,4 +684,143 @@ describe("Plainva native smoke", () => {
     await invoke("tray_disable");
     mac.activatePlainva();
   });
+  // Diagnosis of the crash in run 50455623716 (19.12.2026): WebKit's UI side
+  // segfaulted in RemoteLayerTreeDrawingAreaProxyMac::didCommitLayerTree about
+  // a second after the second real click on the capture window's x in S4b, the
+  // page loaded. A crash ends the app and the run, so each variant has its own
+  // dispatch value and its own rate (off in every normal run):
+  // "close-rounds" S4b's own rounds, "close-early" Esc the moment the page
+  // takes it, "close-busy" the page animating, committing layers, when closed.
+  const closeProbe = isMac ? process.env.PLAINVA_SMOKE_DRIVER_CLOSE_PROBE : undefined;
+  // A round takes three to five seconds; the default limit of a test would cut a probe short.
+  const PROBE_TIMEOUT_MS = 900_000;
+  const exists = async () => (await browser.getWindowHandles()).includes(CAPTURE_WINDOW);
+  const gone = async () => !JSON.stringify(await invoke("plugin:window|get_all_windows")).includes(CAPTURE_WINDOW);
+
+  (closeProbe === "close-rounds" ? it : it.skip)("S9c probe: S4b's rounds 90 times (macOS, diagnosis of the 19.12. crash)", async () => {
+    await browser.switchToWindow(mainHandle);
+    for (let pass = 1; pass <= 30; pass += 1) {
+      await captureRounds(`S9c pass ${pass}`);
+      if (alive() === "none") throw new Error(`S9c pass ${pass}: the app's process ended`);
+    }
+    mac.activatePlainva();
+  }).timeout(PROBE_TIMEOUT_MS);
+
+  (closeProbe === "close-early" ? it : it.skip)("S9d probe: the capture window closed by Esc the moment its page takes it, 60 times (macOS, diagnosis of the 19.12. crash)", async () => {
+    const step = (text: string) => console.log(`[S9d early] ${new Date().toISOString()} ${text} (process: ${alive()})`);
+    for (let round = 1; round <= 60; round += 1) {
+      await browser.switchToWindow(mainHandle);
+      mac.activateFinder();
+      await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
+      const pressed = Date.now();
+      mac.keystroke("k", ["control", "option"]);
+      await waitFor(exists, 15_000, async () => `S9d early ${round}: no capture window (process: ${alive()})`);
+      step(`${round}: pressing Esc ${Date.now() - pressed} ms after the shortcut`);
+      // Esc until the page takes it: the earliest moment it can close itself.
+      await waitFor(async () => {
+        mac.keyCode(53);
+        await browser.pause(60);
+        return gone();
+      }, 10_000, async () => `S9d early ${round}: Esc did not close the capture window (process: ${alive()})`);
+      step(`${round}: gone ${Date.now() - pressed} ms after the shortcut`);
+      // Long enough for a crash to land before the next round starts.
+      await browser.pause(1_500);
+      if (alive() === "none") throw new Error(`S9d early ${round}: the app's process ended after the close`);
+    }
+    mac.activatePlainva();
+  }).timeout(PROBE_TIMEOUT_MS);
+
+  (closeProbe === "close-busy" ? it : it.skip)("S9e probe: the capture window closed by its x while its page animates, 60 times (macOS, diagnosis of the 19.12. crash)", async () => {
+    // Sharpened: the page is committing layers when it is closed. A probe-only
+    // animation on the capture page keeps its content process sending layer
+    // trees, the message the crash came in on.
+    for (let round = 1; round <= 60; round += 1) {
+      await browser.switchToWindow(mainHandle);
+      mac.activateFinder();
+      await waitFor(() => mac.frontmostProcess() === "Finder", 10_000, () => `the Finder did not come to the front (in front: ${mac.frontmostProcess()})`);
+      mac.keystroke("k", ["control", "option"]);
+      await waitFor(exists, 15_000, async () => `S9e busy ${round}: no capture window (process: ${alive()})`);
+      await browser.switchToWindow(CAPTURE_WINDOW);
+      await $('[data-testid="quick-capture-field-input"]').waitForExist({ timeout: 10_000 });
+      await browser.execute(() => {
+        const spin = document.createElement("div");
+        spin.setAttribute("data-probe", "spin");
+        spin.style.cssText = "position:fixed;left:0;top:0;width:40px;height:40px;background:rgb(200,0,0);opacity:0.5;will-change:transform;";
+        document.body.appendChild(spin);
+        spin.animate([{ transform: "translateX(0) rotate(0deg)" }, { transform: "translateX(200px) rotate(360deg)" }], { duration: 300, iterations: Infinity });
+      });
+      await browser.pause(round % 3 === 0 ? 50 : round % 3 === 1 ? 400 : 1_200);
+      await closeCaptureByRealClick(`S9e busy ${round}`, (text) => console.log(`[S9e busy] ${new Date().toISOString()} ${text} (process: ${alive()})`));
+      await browser.pause(1_500);
+      if (alive() === "none") throw new Error(`S9e busy ${round}: the app's process ended after the close`);
+    }
+    mac.activatePlainva();
+  }).timeout(PROBE_TIMEOUT_MS);
+
+  // An auxiliary window opened from the editor's menu and closed by the
+  // window's own close request, 40 times: since 20.12. the central page hands
+  // it to the backend, which hides it and destroys it a moment later
+  // (src-tauri/src/window_retire.rs). The central window is not probed here:
+  // closed, it ends the run.
+  (closeProbe === "close-aux" ? it : it.skip)("S9f probe: an auxiliary window opened and closed 40 times (macOS, diagnosis of the 19.12. crash)", async () => {
+    const step = (text: string) => console.log(`[S9f aux] ${new Date().toISOString()} ${text} (process: ${alive()})`);
+    const labels = async () => ((await invoke("plugin:window|get_all_windows")) as string[]).filter((label) => label !== "main" && label !== CAPTURE_WINDOW);
+    await browser.switchToWindow(mainHandle);
+    await closeDialog();
+    // S5 left its window open with the note in it: asked for a new window,
+    // the app brings that one forward instead. It goes first.
+    for (const left of await labels()) {
+      step(`before the rounds: close ${left}`);
+      await invoke("plugin:window|close", { label: left });
+      await waitFor(
+        async () => !(await labels()).includes(left),
+        15_000,
+        async () => `S9f aux: ${left} from before is still in the app's window list (windows: ${await appWindows()})`,
+      );
+    }
+    for (let round = 1; round <= 40; round += 1) {
+      await browser.switchToWindow(mainHandle);
+      // The note back in the central window: S5 and every round before moved
+      // it into the window that was then closed.
+      const entry = $('//*[@data-testid="file-tree"]//*[normalize-space(text())="smoke-note"]');
+      await entry.waitForExist({ timeout: 10_000 });
+      await entry.click();
+      const menu = $('[data-testid="editor-menu-btn"]');
+      await menu.waitForExist({ timeout: 10_000 });
+      const before = await labels();
+      await menu.click();
+      const item = $('[data-testid="editor-menu-new-window"]');
+      await item.waitForExist({ timeout: 10_000 });
+      await item.click();
+      let opened = "";
+      await waitFor(
+        async () => {
+          opened = (await labels()).find((label) => !before.includes(label)) ?? "";
+          return opened !== "";
+        },
+        20_000,
+        async () => `S9f aux ${round}: no window opened (windows: ${await appWindows()}; process: ${alive()})`,
+      );
+      // Its page loaded and drawing: the editor is there.
+      await waitFor(
+        async () => (await browser.getWindowHandles()).includes(opened),
+        20_000,
+        async () => `S9f aux ${round}: the driver never saw ${opened}`,
+      );
+      await browser.switchToWindow(opened);
+      await $(".cm-content").waitForExist({ timeout: 20_000 });
+      await browser.switchToWindow(mainHandle);
+      step(`round ${round}: close ${opened}`);
+      await invoke("plugin:window|close", { label: opened });
+      await waitFor(
+        async () => !(await labels()).includes(opened),
+        15_000,
+        async () => `S9f aux ${round}: ${opened} is still in the app's window list (windows: ${await appWindows()})`,
+      );
+      step(`round ${round}: gone`);
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      if (alive() === "none") throw new Error(`S9f aux ${round}: the app's process ended after the close`);
+    }
+    mac.activatePlainva();
+  }).timeout(PROBE_TIMEOUT_MS);
 });

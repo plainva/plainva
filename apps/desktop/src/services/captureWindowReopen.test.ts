@@ -40,7 +40,8 @@ function platform(opts: { tray: boolean }) {
     unminimize: async () => { w.minimized = false; },
     // makeKeyAndOrderFront: orders the window in, does not unhide the application.
     show: async () => { w.visible = true; },
-    // tao's set_focus: only a window on screen and not minimised is made key.
+    // tao's set_focus (0.37.1, platform_impl/macos/window.rs:675-683): only a
+    // window on screen and not minimised is made key.
     setFocus: async () => { log.push("focus"); if (onScreen(w) && !w.minimized) focus(w); },
   });
   const api: CaptureWindowApi = {
@@ -143,6 +144,40 @@ describe("the opener on its own", () => {
     world.log.length = 0;
     await openCaptureWindow(world.api);
     expect(world.log).toEqual(["show-app", "focus"]);
+  });
+
+  it("never brings back a window that was closed and waits, hidden, to be destroyed (macOS, finding 2026-12-19)", async () => {
+    const world = platform({ tray: false });
+    // Closed a moment ago: hidden, still listed, destroyed in a moment (src-tauri/src/window_retire.rs).
+    const old: FakeWindow = { label: CAPTURE_WINDOW_LABEL, visible: false, minimized: false, focused: false, text: "", closing: true };
+    world.windows.set(CAPTURE_WINDOW_LABEL, old);
+    let polls = 0;
+    world.api.retiring = async () => world.windows.get(CAPTURE_WINDOW_LABEL) === old;
+    world.api.wait = async () => {
+      // The backend destroys it after its wait.
+      if (++polls === 4) world.windows.delete(CAPTURE_WINDOW_LABEL);
+    };
+    await openCaptureWindow(world.api);
+    expect(old.visible).toBe(false);
+    expect(world.log).toEqual(["show-app", "create"]);
+    expect(world.capture()).not.toBe(old);
+    expect(world.capture()).toMatchObject({ visible: true, focused: true, text: "" });
+  });
+
+  it("does not wait when the backend cannot say whether a window waits to go", async () => {
+    const world = platform({ tray: false });
+    let waits = 0;
+    world.api.retiring = async () => {
+      throw new Error("no answer");
+    };
+    const wait = world.api.wait;
+    world.api.wait = async (ms) => {
+      waits += 1;
+      await wait(ms);
+    };
+    await openCaptureWindow(world.api);
+    expect(waits).toBe(0);
+    expect(world.capture()).toMatchObject({ visible: true, focused: true });
   });
 
   it("waits for a window on its way out instead of focusing nothing", async () => {

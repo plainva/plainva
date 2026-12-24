@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fixtureFiles, summarizeFixture } from "../scripts/perf/fixtureVault.js";
-import { environmentName, judge, lookupBaseline, medianBaseline, runRatio, toBaseline } from "../scripts/perf/core-gate.js";
+import { environmentName, judge, lookupBaseline, medianBaseline, runRatio, toBaseline, verdictHeader } from "../scripts/perf/core-gate.js";
 import type { CoreResult } from "../scripts/perf/coreBenchmark.js";
 
 /**
@@ -117,6 +117,27 @@ describe("the core gate's verdict", () => {
     const other = { ...run(1000, {}), fixture: { ...run(1000, {}).fixture, digest: "e" } };
     expect(() => medianBaseline([...runs, other])).toThrow(/different fixtures/);
     expect(() => medianBaseline([])).toThrow();
+  });
+
+  it("names the runner's CPU in its first line, and judges nothing by it", () => {
+    expect.hasAssertions();
+    const on = (cpu: string) => ({ ...run(1000, {}), meta: { ...run(1000, {}).meta, cpu } });
+    expect(verdictHeader("github-ubuntu-latest", on("Intel(R) Xeon(R) 6975P-C"), baseline)).toBe(
+      'Performance budget (core), 10000 notes, environment "github-ubuntu-latest", runner CPU Intel(R) Xeon(R) 6975P-C, calibration 1000 ms (baseline 1000 ms):',
+    );
+    expect(judge(baseline, on("AMD EPYC 9V45 96-Core Processor"))).toEqual(judge(baseline, on("Intel(R) Xeon(R) 6975P-C")));
+  });
+
+  it("keeps the single walks and passes of a round for reading, and judges their medians alone", () => {
+    expect.hasAssertions();
+    const round = (walks: number[], passes: number[]) => ({
+      calibrationMs: 1000, fsWalkMs: [...walks].sort((a, b) => a - b)[1], warmIndexMs: [...passes].sort((a, b) => a - b)[1],
+      saveP50Ms: 8, saveP95Ms: 12, searchMs: 20, listTasksMs: 400,
+    });
+    const bare = [round([500, 480, 520], [400, 410, 390]), round([450, 600, 500], [400, 400, 400]), round([500, 500, 500], [380, 420, 400])];
+    const withSamples = bare.map((r, i) => ({ ...r, fsWalkSamplesMs: [[500, 480, 520], [450, 600, 500], [500, 500, 500]][i], warmIndexSamplesMs: [[400, 410, 390], [400, 400, 400], [380, 420, 400]][i] }));
+    expect(runRatio({ ...run(1000, {}), rounds: withSamples }, "warmIndexMs")).toBe(runRatio({ ...run(1000, {}), rounds: bare }, "warmIndexMs"));
+    expect(judge(baseline, { ...run(1000, {}), rounds: withSamples })).toEqual(judge(baseline, { ...run(1000, {}), rounds: bare }));
   });
 
   it("fails an index that grew by more than 25 %", () => {

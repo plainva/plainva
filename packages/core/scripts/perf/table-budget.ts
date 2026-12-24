@@ -34,12 +34,13 @@
  * measurement in the phone's WebView first.
  */
 import { runtimeRefusal } from "./calibratedRuntime.js";
-import { growsLinearly, judgedTimes, timed } from "./scanTiming.js";
+import { grown, growsLinearly, judgedTimes, matchedFactor, STEP_TIMES, stageReadBound, stageStep, stepShare, stepWithin, timed, type StageCount } from "./scanTiming.js";
+import { CUT_MARGIN } from "../../src/blockStage.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as path from "node:path";
-import { readFileSync } from "node:fs";
-import { forgetScans, READER_READING, TABLE_CELL_WEIGHT, TABLE_LITERAL_WEIGHT, TABLE_MARKER_WEIGHT, TABLE_READ_BUDGET, TABLE_LINK_WEIGHT, TABLE_REFERENCE_WEIGHT, TABLE_ROW_WEIGHT, TABLE_SYNTAX_WEIGHT, TABLE_WORD_WEIGHT, opensNoContainers, overBudgetInlineRanges, boundMarkdownInRanges, unitedRanges, tableLineStart, tableMarkerCost, tableMarkerCount, tableReadCost, tableRowParts } from "../../src/inlineParseBudget.js";
+import { appendFileSync, readFileSync } from "node:fs";
+import { forgetScans, noteBlockStageStats, READER_READING, TABLE_CELL_WEIGHT, TABLE_LITERAL_WEIGHT, TABLE_MARKER_WEIGHT, TABLE_READ_BUDGET, TABLE_LINK_WEIGHT, TABLE_REFERENCE_WEIGHT, TABLE_ROW_WEIGHT, TABLE_SYNTAX_WEIGHT, TABLE_WORD_WEIGHT, opensNoContainers, overBudgetInlineRanges, boundMarkdownInRanges, unitedRanges, tableLineStart, tableMarkerCost, tableMarkerCount, tableReadCost, tableRowParts } from "../../src/inlineParseBudget.js";
 import { prepareReaderSource } from "../../src/noteSource.js";
 import { toHast } from "mdast-util-to-hast";
 import { markdownAstSchema } from "../../src/markdown-ast.js";
@@ -784,18 +785,110 @@ function scanAgrees(name: string, rows: number): string | null {
  * Whether the scan's time grows with the note and not faster: the table of
  * `name` at its rows and at eight times as many (a long row eight times as
  * long), each the fastest of its runs, measured again where the first do not
- * pass (`judgedTimes`, `scanTiming.ts`). `null` where it does, else the times.
+ * pass (`judgedTimes`, `scanTiming.ts`). Both sides are read alike by the block
+ * stage (`matchedFactor`): where the note at its rows is read in windows that
+ * held what they read and the note eight times as large in windows that grew,
+ * both sides are doubled until they match, and the step between is counted
+ * (`stageStep`) and timed (`stepWithin`). At every size counted, the lines
+ * the stage read are within what its reading allows (`stageReadBound`, for a
+ * note of one block, which is what the hunt makes): counted, so that a stage
+ * that reads the square of its lines is found on any runner. Where no factor
+ * reads both sides alike, or the step is not where the counts put it, that
+ * is what did not hold — never a pass. `null` where all hold, else what did
+ * not. `onStep` hears what was timed at the step, also where it did not hold.
  */
-function scanIsLinear(name: string, rows: number): string | null {
+export function scanIsLinear(name: string, rows: number, onStep?: (step: StepTimed) => void): string | null {
+  const long = name.startsWith("gen:") && settingsOf(Number(name.split(":")[1]), Number(name.split(":")[2])).long;
+  // A long row grows in its length, every other table in its rows. Each size is read once: the counts at the
+  // factor and at the step share their readings (review of tabellen-suche-956860, F7).
+  const once = <K,>(map: Map<K, StageCount>, key: K, read: () => StageCount) => {
+    let count = map.get(key);
+    if (!count) map.set(key, (count = read()));
+    return count;
+  };
+  const byRows = new Map<number, StageCount>();
+  const byLength = new Map<number, StageCount>();
+  const countRows = (at: number) => once(byRows, at, () => noteBlockStageStats(shapeTable(name, at)));
+  const textAt = (factor: number) => (long ? shapeTable(name, rows, factor) : shapeTable(name, rows * factor));
+  const countAt = (factor: number) => (long ? once(byLength, factor, () => noteBlockStageStats(textAt(factor))) : countRows(rows * factor));
+  const factor = matchedFactor(countAt);
+  if (factor === null) {
+    const grownAt = [1, 8, 64].map((f) => `${f} x ${grown(countAt(f)) ? "grown" : "not grown"}`).join(", ");
+    return `no factor under 64 reads the note and the note eight times as large alike in the block stage (${grownAt}): the stage does not grow once for good`;
+  }
+  const overBound = (count: StageCount, what: string) =>
+    count.lines <= stageReadBound(count, CUT_MARGIN) ? null : `the block stage read ${count.lines} lines for a note of ${count.noteLines} at ${what} (at most ${stageReadBound(count, CUT_MARGIN)}: ${count.windows} windows, ${count.regrows} grown)`;
+  const counted = overBound(countAt(factor), `${factor} x its size`) ?? overBound(countAt(8 * factor), `${8 * factor} x its size`);
+  if (counted) return counted;
   // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
   const time = (text: string) => () =>
     timed(() => {
       forgetScans();
       overBudgetInlineRanges(text);
     });
-  const long = name.startsWith("gen:") && settingsOf(Number(name.split(":")[1]), Number(name.split(":")[2])).long;
-  const judged = judgedTimes(time(shapeTable(name, rows)), time(long ? shapeTable(name, rows, 8) : shapeTable(name, rows * 8)), growsLinearly);
-  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (the fastest of ${judged.runs} runs each)`;
+  // The step itself, counted on both sides of it (the rows at which a window first grows), and timed: a stage that
+  // grows dearer a line without reading more lines is found there (F4).
+  if (factor > 1 && !long) {
+    const step = stageStep(countRows, rows * (factor / 2), rows * factor);
+    if (!step) return `the block stage's step is not between ${rows * (factor / 2)} and ${rows * factor} rows, where its counts put it (grown there: ${grown(countRows(rows * (factor / 2)))}, ${grown(countRows(rows * factor))})`;
+    const atStep = overBound(countRows(step.below), `${step.below} rows, under the stage's step`) ?? overBound(countRows(step.at), `${step.at} rows, its step`);
+    if (atStep) return atStep;
+    const across = judgedTimes(time(shapeTable(name, step.below)), time(shapeTable(name, step.at)), stepWithin);
+    onStep?.({ name, factor, below: step.below, at: step.at, belowMs: across.a, atMs: across.b, runs: across.runs });
+    if (!across.ok) return `the scan took ${Math.round(across.a)} ms at ${step.below} rows and ${Math.round(across.b)} ms at ${step.at} rows, the stage's step (at most ${STEP_TIMES} times and 50 ms; the fastest of ${across.runs} runs each)`;
+  }
+  const judged = judgedTimes(time(textAt(factor)), time(textAt(8 * factor)), growsLinearly);
+  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms at ${factor} x its size and ${Math.round(judged.b)} ms at ${8 * factor} x (the fastest of ${judged.runs} runs each)`;
+}
+
+/** What the search timed at the block stage's step of a table (`scanIsLinear`): the rows on both sides, the fastest time of each. */
+export interface StepTimed {
+  name: string;
+  factor: number;
+  below: number;
+  at: number;
+  belowMs: number;
+  atMs: number;
+  runs: number;
+}
+
+/**
+ * Where a step is worth a look for the bound of `stepWithin` (coordination, 2026-12-21): a ratio of 6 or more, or
+ * more than 60 % of what the bound allows. A report, not a check: the step's verdict is `stepWithin`'s alone.
+ */
+export const STEP_REPORT_RATIO = 6;
+export const STEP_REPORT_SHARE = 0.6;
+
+/** A step's line in the search's log: rows, times, their ratio and the share of the bound taken (no verdict). */
+export function stepLine(step: StepTimed): string {
+  const ratio = step.atMs / step.belowMs;
+  const share = stepShare(step.belowMs, step.atMs);
+  const mark = ratio >= STEP_REPORT_RATIO || share > STEP_REPORT_SHARE ? ` — over the report's mark (ratio ${STEP_REPORT_RATIO} or ${Math.round(STEP_REPORT_SHARE * 100)} % of the bound): for a proposal, the bound stays` : "";
+  return `step     ${step.name} at ${step.factor} x: ${step.below} / ${step.at} rows, ${step.belowMs.toFixed(1)} / ${step.atMs.toFixed(1)} ms (fastest of ${step.runs}), ratio ${ratio.toFixed(2)}, ${Math.round(share * 100)} % of the bound${mark}`;
+}
+
+/**
+ * The steps a search timed, in the job's summary (`GITHUB_STEP_SUMMARY`): a table of each, and the largest ratio and
+ * share — what the bound of `stepWithin` is measured against on the runner. Nothing where no step was timed outside
+ * a workflow; a line that no table had a step where none was.
+ */
+export function reportSteps(steps: StepTimed[], env: NodeJS.ProcessEnv = process.env): void {
+  if (!env.GITHUB_STEP_SUMMARY) return;
+  if (steps.length === 0) {
+    appendFileSync(env.GITHUB_STEP_SUMMARY, "No table of this search had a step of the block stage to time.\n\n");
+    return;
+  }
+  const rows = steps.map((step) => {
+    const ratio = step.atMs / step.belowMs;
+    const share = stepShare(step.belowMs, step.atMs);
+    return `| ${step.name} | ${step.factor} | ${step.below} / ${step.at} | ${step.belowMs.toFixed(1)} / ${step.atMs.toFixed(1)} | ${ratio.toFixed(2)} | ${Math.round(share * 100)} % |`;
+  });
+  const most = Math.max(...steps.map((step) => step.atMs / step.belowMs));
+  const mostShare = Math.max(...steps.map((step) => stepShare(step.belowMs, step.atMs)));
+  appendFileSync(
+    env.GITHUB_STEP_SUMMARY,
+    `**The block stage's step, ${steps.length} ${steps.length === 1 ? "table" : "tables"} (a report; the bound is ${STEP_TIMES} times and 50 ms)**: largest ratio ${most.toFixed(2)}, largest share of the bound ${Math.round(mostShare * 100)} %\n\n| table | factor | rows under / at | ms under / at | ratio | of the bound |\n|---|---|---|---|---|---|\n${rows.join("\n")}\n\n`,
+  );
 }
 
 /**
@@ -818,9 +911,9 @@ function scanFits(name: string, rows: number): string | null {
  * reads it where the scan is sure (`scanAgrees`), and cost the scan time in
  * its size, not more (`scanIsLinear`). Stops after m minutes; a table that
  * does not pass is printed with its seed, its number and its settings, and
- * the run fails.
+ * the run fails. A run the minutes cut short has no verdict (`huntVerdict`).
  */
-function hunt(args: string[]): boolean {
+export function hunt(args: string[], env: NodeJS.ProcessEnv = process.env): HuntOutcome {
   const at = (flag: string, fallback: number) => (args.includes(flag) ? Number(args[args.indexOf(flag) + 1]) : fallback);
   const count = at("--hunt", 50);
   const minutes = at("--minutes", 20);
@@ -828,6 +921,11 @@ function hunt(args: string[]): boolean {
   const started = performance.now();
   let tried = 0;
   const failed: string[] = [];
+  const steps: StepTimed[] = [];
+  const onStep = (step: StepTimed) => {
+    steps.push(step);
+    console.log(stepLine(step));
+  };
   console.log(`hunt     ${count} generated tables, seed ${seed}, at most ${minutes} min; budget ${TABLE_READ_BUDGET}`);
   for (let k = 0; k < count && performance.now() - started < minutes * 60_000; k++) {
     const name = `gen:${seed}:${k}`;
@@ -835,14 +933,57 @@ function hunt(args: string[]): boolean {
     const run = passes(name, rows, true);
     tried++;
     const long = settingsOf(seed, k).long;
-    const why = !run.ok ? run.why : run.slowest > HUNT_PARSE_MS ? `a parse took ${run.slowest} ms` : (scanAgrees(name, Math.min(rows, 20)) ?? scanIsLinear(name, rows) ?? (long ? scanFits(name, rows) : null));
+    const why = !run.ok ? run.why : run.slowest > HUNT_PARSE_MS ? `a parse took ${run.slowest} ms` : (scanAgrees(name, Math.min(rows, 20)) ?? scanIsLinear(name, rows, onStep) ?? (long ? scanFits(name, rows) : null));
     if (why) {
       failed.push(name);
       console.log(`FAIL     ${name} at ${rows} rows: ${why}; ${JSON.stringify(settingsOf(seed, k))}; first row ${JSON.stringify(shapeOf(name).row(0).slice(0, 200))}`);
     }
   }
-  console.log(`hunt     ${tried} tables in ${Math.round((performance.now() - started) / 1000)} s: ${failed.length ? `${failed.length} FAILED (${failed.join(", ")}) — take each into SHAPES and calibrate anew` : "every table passes"}`);
-  return failed.length === 0;
+  const verdict = huntVerdict({ asked: count, tried, failed, seconds: Math.round((performance.now() - started) / 1000), minutes });
+  console.log(verdict.line);
+  reportHunt(verdict, env);
+  reportSteps(steps, env);
+  return verdict.outcome;
+}
+
+/**
+ * The verdict where the overview of a run shows it, not only in the log: a line in the job's summary
+ * (`GITHUB_STEP_SUMMARY`) and, for a run that is not green, an annotation whose title says which of the two it is —
+ * a table that failed, or no verdict because the time ran out (both end the job red).
+ */
+export function reportHunt(verdict: { outcome: HuntOutcome; line: string }, env: NodeJS.ProcessEnv = process.env): void {
+  const said = verdict.line.replace(/^hunt\s+/, "");
+  const title = verdict.outcome === "fail" ? "Table budget search: a table failed" : verdict.outcome === "no-verdict" ? "Table budget search: no verdict, the time ran out" : "Table budget search: every table passes";
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `**${title}**\n\n${said}\n\n`);
+  // A workflow command escapes its data, and its properties besides `:` and `,` (the runner's own rules).
+  const data = (text: string) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  const property = (text: string) => data(text).replace(/:/g, "%3A").replace(/,/g, "%2C");
+  if (env.GITHUB_ACTIONS && verdict.outcome !== "pass") console.log(`::error title=${property(title)}::${data(said)}`);
+}
+
+/** What a hunt found: every table asked for read and passed, a table that failed, or no verdict. */
+export type HuntOutcome = "pass" | "fail" | "no-verdict";
+
+/**
+ * The verdict of a hunt. A table that failed is a finding, however many were
+ * read. Without one, the hunt passes only if it read every table it was asked
+ * for: one the minutes ran out before was never read, and a table not read is
+ * never a pass (as for the note budget: a missing number is never green). The
+ * line names how many were read of how many, and says that the time did not
+ * suffice — that is no finding at a table, and the run is not green either.
+ */
+export function huntVerdict(run: { asked: number; tried: number; failed: string[]; seconds: number; minutes: number }): { outcome: HuntOutcome; line: string } {
+  const read = `${run.tried} of ${run.asked} tables read in ${run.seconds} s`;
+  if (run.failed.length > 0) {
+    return { outcome: "fail", line: `hunt     ${read}: ${run.failed.length} FAILED (${run.failed.join(", ")}) — take each into SHAPES and calibrate anew` };
+  }
+  if (run.tried < run.asked) {
+    return {
+      outcome: "no-verdict",
+      line: `hunt     ${read}: NO VERDICT — ${run.minutes} min did not suffice to read every table (${run.asked - run.tried} never read); no table failed, and this is no finding at a table, but the run is not green`,
+    };
+  }
+  return { outcome: "pass", line: `hunt     ${read}: every table passes` };
 }
 
 /**
@@ -877,7 +1018,9 @@ export async function runTableBudget(args: string[]): Promise<void> {
     return;
   }
   if (args.includes("--hunt")) {
-    if (!hunt(args)) process.exitCode = 1;
+    // A table that failed fails the run (1); a hunt the minutes cut short has no verdict (2), never a pass.
+    const outcome = hunt(args);
+    if (outcome !== "pass") process.exitCode = outcome === "fail" ? 1 : 2;
     return;
   }
   if (args.includes("--calibrate")) calibrate(args);

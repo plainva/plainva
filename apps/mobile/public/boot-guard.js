@@ -62,10 +62,78 @@
     return !!(root && root.firstElementChild);
   }
 
+  /* The words a parse failure quotes its input with (V8 and JSC). Kept equal
+     to MARKERS in packages/core/src/parseErrorText.ts by a test
+     (apps/desktop/src/bootGuard.test.ts): this file cannot import it. A boot
+     error that carries one may quote a stored secret's start, and "Copy
+     details" puts it where a report to us takes it (follow-up N2b of
+     geheimnis-im-parse-fehler). */
+  var PARSE_EXCERPT_MARKERS = [
+    " is not valid JSON",
+    "Unexpected token '",
+    " in JSON at position",
+    'Unexpected identifier "',
+    "Unrecognized token '",
+    "Invalid escape character ",
+    '" is not a valid unicode escape',
+  ];
+
+  /* The word the core cuts an excerpt to (REDACTED in parseErrorText.ts;
+     the same test keeps the two equal). */
+  var REDACTED = "[REDACTED]";
+
+  /* Two markers count only in the form a JSON parse failure gives them, as in
+     the core: V8's "Unexpected token '" with its one character and excerpt
+     ("Unexpected token 'G', \"...\""); alone it is a script's syntax error -
+     most often a bundle part that came back as HTML ("Unexpected token '<'")
+     - and stays readable: it is the failure this file is for. The old V8's
+     " in JSON at position" only after "Unexpected token X". */
+  var V8_HEAD = "Unexpected token '";
+  var V8_HEAD_FORM = /^(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])(?:$|', (?:\x22|\.\.\.\x22)|',(?: \.{0,3})?$)/;
+  var OLD_TAIL = " in JSON at position";
+  var OLD_HEAD_FORM = /Unexpected token (?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S])$/;
+
+  function quotesInput(text) {
+    for (var i = 0; i < PARSE_EXCERPT_MARKERS.length; i++) {
+      var marker = PARSE_EXCERPT_MARKERS[i];
+      var at = text.indexOf(marker);
+      while (at !== -1) {
+        if (marker === V8_HEAD) {
+          if (V8_HEAD_FORM.test(text.slice(at + marker.length, at + marker.length + 9))) return true;
+        } else if (marker === OLD_TAIL) {
+          if (OLD_HEAD_FORM.test(text.slice(Math.max(0, at - 19), at))) return true;
+        } else {
+          return true;
+        }
+        at = text.indexOf(marker, at + 1);
+      }
+    }
+    return false;
+  }
+
+  /* Only the frames of a stack: V8's "    at ..." lines, JSC's "fn@url:1:2".
+     V8 repeats the message in the stack's first line; that line goes too. */
+  function framesOnly(stack) {
+    var lines = String(stack).split("\n");
+    var kept = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (/^\s+at\s\S/.test(lines[i]) || /^[^\s\x22\x27]*@?[^\s\x22\x27]+:\d+:\d+$/.test(lines[i])) kept.push(lines[i]);
+    }
+    return kept.join("\n");
+  }
+
   function describe(value) {
+    if (value && (value.stack || value.message)) {
+      var name = String(value.name);
+      if (quotesInput(name + "\n" + String(value.message) + "\n" + String(value.stack))) {
+        if (quotesInput(name)) name = REDACTED;
+        var frames = value.stack ? framesOnly(value.stack) : "";
+        return frames && !quotesInput(frames) ? name + "\n" + frames : name;
+      }
+    }
     if (value && value.stack) return String(value.name) + ": " + String(value.message) + "\n" + String(value.stack);
     if (value && value.message) return String(value.name) + ": " + String(value.message);
-    return String(value);
+    return quotesInput(String(value)) ? REDACTED : String(value);
   }
 
   /* One readable surface, independent of React, the theme and the app CSS —

@@ -1,5 +1,6 @@
 import { FatalSyncProtocolError } from "../settingsSync/errors.js";
-import { classifySyncError, syncErrorMessage } from "../sync/errorKind.js";
+import { classifySyncError } from "../sync/errorKind.js";
+import { signInVerdict } from "../sync/signInVerdict.js";
 import { parseRetryAfterMs } from "../sync/httpRetry.js";
 import { WorkspaceProtocolError } from "./errors.js";
 
@@ -19,10 +20,8 @@ export function isWorkspaceSyncAborted(error: unknown, signal?: AbortSignal): bo
 export function classifyWorkspaceSyncFailure(error: unknown): WorkspaceSyncFailureKind {
   if (error instanceof WorkspaceProtocolError || error instanceof FatalSyncProtocolError) return "integrity";
   if (error instanceof Error && error.cause instanceof WorkspaceProtocolError) return "integrity";
-  const text = syncErrorMessage(error);
-  const status = typeof (error as { status?: unknown })?.status === "number"
-    ? (error as { status: number }).status : Number(/\b(4\d\d|5\d\d)\b/.exec(text)?.[1]);
-  if (status === 401 || /invalid[_ -]?grant|token.*(?:revoked|expired)|unauthori[sz]ed/i.test(text)) return "authentication";
+  // The one sign-in verdict for every account (finding 2026-12-18).
+  if (signInVerdict(error) === "rejected") return "authentication";
   return classifySyncError(error) === "transient" ? "transient" : "fatal";
 }
 

@@ -61,9 +61,10 @@ describe("WebDAV writes into the spelling the server holds (issue #112)", () => 
   it("creates only the missing level below the decomposed folder (ensureDir)", async () => {
     await target.pull();
     await target.push(op("write", `${NFC}/Sub/new.md`));
+    // The listing showed the decomposed folder: only the level below it is
+    // made, before the PUT (sync throughput, lever A3), in the spelling the
+    // server holds.
     expect(writes()).toEqual([
-      `PUT ${NFD}/Sub/new.md`,
-      `MKCOL ${NFD}`,
       `MKCOL ${NFD}/Sub`,
       `PUT ${NFD}/Sub/new.md`,
     ]);

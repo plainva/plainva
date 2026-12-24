@@ -42,6 +42,9 @@ import {
   mailSecretKey,
   parseMessage,
   quotedOriginalStart,
+  replyAddress,
+  replyFieldText,
+  replyTarget,
   sanitizeEmailHtml,
   setMailPlatform,
   FORWARD_SEPARATOR,
@@ -258,6 +261,8 @@ describe("a message without a plain-text part, as each backend delivers it", () 
           subject: "Rechnung Oktober",
           from: { emailAddress: { name: "Anna Beispiel", address: "anna@example.org" } },
           toRecipients: [{ emailAddress: { address: "me@outlook.com" } }],
+          // Only where the request names it (`$select`): Graph leaves out a property it was not asked for.
+          ...(url.includes("replyTo") ? { replyTo: [{ emailAddress: { name: "Support, Plainva", address: "help@example.org" } }, { emailAddress: { name: "Nur ein Name" } }] } : {}),
           receivedDateTime: "2026-10-09T07:30:00Z",
           body: wantsText ? { contentType: "text", content: TEXT } : { contentType: "html", content: HTML },
           hasAttachments: false,
@@ -273,12 +278,20 @@ describe("a message without a plain-text part, as each backend delivers it", () 
   });
 
   it("Microsoft Graph: the body arrives as HTML, and a reply, a forward and the filed note have its text", async () => {
-    const message = await fetchMessage("/vault", graphAccount, "INBOX", "AAMk-html-1");
+    const message = await fetchMessage("/vault", graphAccount, "INBOX", { id: "AAMk-html-1", uidValidity: 0 });
     // The request is the one the app sends today — no Prefer header — and the
     // message therefore has an HTML part and no text part.
     expect(requests.some((request) => request.url.includes("/me/messages/AAMk-html-1") && !("Prefer" in request.headers))).toBe(true);
     expect(message.text).toBeNull();
     expect(message.html).toBe(HTML);
+    // What a reply reads: Graph's own fields, never the shown text.
+    expect(message.fromList).toEqual([{ name: "Anna Beispiel", address: "anna@example.org" }]);
+    expect(message.toList).toEqual([{ address: "me@outlook.com" }]);
+    // Where a reply goes: Graph's replyTo, asked for by name, read as From is (review mail-reply-to-1, F5).
+    expect(message.replyToList).toEqual([{ name: "Support, Plainva", address: "help@example.org" }]);
+    expect(replyAddress(replyTarget(message).mailboxes)).toBe("help@example.org");
+    expect(replyFieldText(replyTarget(message))).toBe("help@example.org");
+    expect(buildReplyNoteContent(message, "2026-10-09")).toMatch(/^to: help@example\.org$/m);
 
     expect(buildReplyBody(message, "Anna:")).toBe("\n\nAnna:\n> Hallo Marco,\n> \n> anbei die Rechnung für Oktober.\n");
     expect(buildForwardBody(message)).toContain(`\n\n${TEXT}\n`);

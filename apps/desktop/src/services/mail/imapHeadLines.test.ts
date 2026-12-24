@@ -70,10 +70,13 @@ describe("the head of an IMAP message on the desktop", () => {
   it("reads the subject and the names of an opened message from the lines as sent", async () => {
     const raw: RawImapMessage = { uid: 2, subject: WORD, from: `${ANNA} <a@example.test>`, to: `${BEN} <b@example.test>, c@example.test`, dateTs: 2, text: "Hallo", html: null, attachments: [], headLines: b64(LINES) };
     setMailPlatform({ transport: { fetchMessage: async () => raw } as unknown as MailTransport, http: { api: fetch, token: fetch } });
-    const message = await fetchMessage("vault", account, "INBOX", "2");
+    const message = await fetchMessage("vault", account, "INBOX", { id: "2", uidValidity: 1 });
     expect(message.subject).toBe("Grüße");
     expect(message.from).toBe("Anna <a@example.test>");
     expect(message.to).toBe("Ben <b@example.test>, c@example.test");
+    // What a reply reads: the mailboxes, out of the same lines with the phone's reader (`headerMailboxes`).
+    expect(message.fromList).toEqual([{ name: "Anna", address: "a@example.test" }]);
+    expect(message.toList).toEqual([{ name: "Ben", address: "b@example.test" }, { address: "c@example.test" }]);
     expect(message).not.toHaveProperty("headLines");
   });
 
@@ -81,8 +84,38 @@ describe("the head of an IMAP message on the desktop", () => {
     const lines = b64(`From: "Beispiel, Anna" <a@example.test>\r\nSubject: Hallo\r\n`);
     const raw: RawImapMessage = { uid: 3, subject: "Hallo", from: "Beispiel, Anna <a@example.test>", to: "me@example.test", dateTs: 2, text: "Hallo", html: null, attachments: [], headLines: lines };
     setMailPlatform({ transport: { fetchMessage: async () => raw } as unknown as MailTransport, http: { api: fetch, token: fetch } });
-    const message = await fetchMessage("vault", account, "INBOX", "3");
+    const message = await fetchMessage("vault", account, "INBOX", { id: "3", uidValidity: 1 });
     expect(message).toMatchObject({ subject: "Hallo", from: "Beispiel, Anna <a@example.test>", to: "me@example.test" });
+    // The shown text carries the name unquoted; the reply reads the mailbox, whose name keeps its comma.
+    expect(message.fromList).toEqual([{ name: "Beispiel, Anna", address: "a@example.test" }]);
+    // The lines hold no To: the reply reads the shown text the safe way (`storedMailboxes`).
+    expect(message).not.toHaveProperty("toList");
+  });
+
+  it("gives a reply no sender where the lines hold From twice: the two readers take different lines", async () => {
+    const lines = b64(`From: first@x.example\r\nTo: me@example.test\r\nfrom: "Second" <second@y.example>\r\nSubject: Hallo\r\n`);
+    const raw: RawImapMessage = { uid: 4, subject: "Hallo", from: "Second <second@y.example>", to: "me@example.test", dateTs: 2, text: "Hallo", html: null, attachments: [], headLines: lines };
+    setMailPlatform({ transport: { fetchMessage: async () => raw } as unknown as MailTransport, http: { api: fetch, token: fetch } });
+    const message = await fetchMessage("vault", account, "INBOX", { id: "4", uidValidity: 1 });
+    expect(message.fromList).toEqual([]);
+    expect(message.toList).toEqual([{ address: "me@example.test" }]);
+  });
+
+  it("counts a From written with a blank before its colon as a From, as the phone does: twice gives no sender", async () => {
+    // What the Rust client hands on (`named` in mail_imap.rs takes `From :` as mail-parser does).
+    const lines = b64(`From : first@x.example\r\nFrom: "Second" <second@y.example>\r\nSubject: Hallo\r\n`);
+    const raw: RawImapMessage = { uid: 4, subject: "Hallo", from: "Second <second@y.example>", to: "", dateTs: 2, text: "Hallo", html: null, attachments: [], headLines: lines };
+    setMailPlatform({ transport: { fetchMessage: async () => raw } as unknown as MailTransport, http: { api: fetch, token: fetch } });
+    expect((await fetchMessage("vault", account, "INBOX", { id: "4", uidValidity: 1 })).fromList).toEqual([]);
+  });
+
+  it("shows the sender a reply goes to where the transport read none (a line of blanks ends mail-parser's head, not the phone's)", async () => {
+    const lines = b64(`Subject: Hallo\r\nFrom: Ada <ada@x.example>\r\n`);
+    const raw: RawImapMessage = { uid: 4, subject: "Hallo", from: "", to: "", dateTs: 2, text: "Hallo", html: null, attachments: [], headLines: lines };
+    setMailPlatform({ transport: { fetchMessage: async () => raw } as unknown as MailTransport, http: { api: fetch, token: fetch } });
+    const message = await fetchMessage("vault", account, "INBOX", { id: "4", uidValidity: 1 });
+    expect(message.from).toBe("Ada <ada@x.example>");
+    expect(message.fromList).toEqual([{ name: "Ada", address: "ada@x.example" }]);
   });
 
   it("keeps the transport's own reading where the lines do not read or name no such field", async () => {

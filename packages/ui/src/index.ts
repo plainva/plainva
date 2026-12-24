@@ -7,6 +7,7 @@
 // Pure helpers and view-models
 export * from "./components/DriveDestinationDialog";
 export * from "./lib/bookmarksFile";
+export * from "./lib/clipboardOnAction";
 export * from "./lib/deleteThreshold";
 export * from "./lib/transactionTurns";
 export * from "./lib/calendarGrid";
@@ -30,6 +31,7 @@ export * from "./lib/newCatalog";
 export * from "./lib/dayIcons";
 export * from "./lib/pendingNew";
 export * from "./lib/deviceSignIn";
+export * from "./lib/storedSignInRead";
 export * from "./lib/indexMdGenerate";
 export * from "./lib/indexMd";
 export * from "./lib/okfConversion";
@@ -196,6 +198,7 @@ export * from "./lib/systemMenuFocus";
 export * from "./lib/propertyPanel";
 export * from "./hooks/useKeptResolution";
 export * from "./lib/errorText";
+export * from "./lib/folderListFailure";
 export * from "./lib/moveOutcome";
 export * from "./lib/connectionErrorText";
 export * from "./lib/workspaceSyncFailureText";

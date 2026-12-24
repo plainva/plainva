@@ -117,6 +117,11 @@ The pass without changes is almost all file system (two SQL statements, ten thou
 `stat`s), which the loop does not see: on this machine it moved between 0.5 and 6.7 s for the same
 code while other work read the disk. It is divided by a plain walk of the vault folder
 (`fsWalkMs`: every folder listed, every entry stat'ed) measured right before each pass instead.
+Each round of the `perf-core` artifact keeps its three walks and three passes as well
+(`fsWalkSamplesMs`, `warmIndexSamplesMs`, in the order they ran), and the artifact names the CPU
+model the runner handed out under its label (`runnerClass`, also in the verdict's first line): on
+one model the walk, the divisor, spread far more within a run than on the others. Both are for
+reading; the verdict judges the medians, as before.
 
 Small times move by more than their tolerance for nothing, so a metric fails only when it is also
 worse by its floor in absolute terms (2 s cold index, 50 ms warm pass, 0.5 ms / 3 ms save p50 /
@@ -739,7 +744,10 @@ definition, tags, formulas, highlights, entities, CJK, emoji, long words, CRLF, 
 in quotes, lists and callouts) and chooses the weights over all of them, and the performance
 workflow runs `--hunt` daily on `main` and by hand (on every push until 2026-11-27): 200 generated tables of a seed drawn anew, each at the budget
 under 128 MB in every reading, at most 20 minutes; a table that does not pass names its seed and
-shape, and goes into the fixed shapes. `--check` also compares with the scan of `origin/main`
+shape, and goes into the fixed shapes. A hunt the 20 minutes cut short has no verdict and is not
+green (exit 2, "NO VERDICT"; `huntVerdict`): a table it never read is never a pass, and its last
+line names how many tables it read of how many. That is no finding at a table; the minutes or the
+number of tables change only on a proposal with numbers. `--check` also compares with the scan of `origin/main`
 (read through `git show`): every shape this scan reads as a table at more rows than main does must
 pass at the budget.
 
@@ -959,7 +967,42 @@ judged (`judgedTimes`, `scanTiming.ts`; the same for the note's search and for t
 the note's budget against without it). More runs only lower each side's fastest towards its true
 time, so a scan that grows with the square of its note stays found (`scan-timing.test.ts`). Until
 2026-12-15 each side had two runs and one judgement: the daily search found a table at 28 ms and
-731 ms at eight times the size (run 48860876875) that passed in the second attempt and the day before.
+731 ms at eight times the size (run 48860876875, 2026-12-11) that passed in the second attempt and the
+day before; it found `gen:553999:92` at 23 and 741 ms (run 49671865653, 2026-12-16), and with eight
+runs a side `gen:956860:90` again at 26 and 630 ms (run 50268754458, 2026-12-18). Each was taken for
+the runner's noise, and none was: each is a note that is one container block with no line to cut at
+(a table in a quote in a list item), which the block stage reads in one window at the table's budget
+and, above some 270 KB, in a window that grows: read again with twice its lines until it holds the
+note (`readNoteBlocks`), some 2.7 times the note's lines, and linear on either side of that step
+(`gen:956860:90`: 13 ms at 169 KB, 24 ms at 267 KB, 107 ms at 286 KB, 374 ms at 1.35 MB, 736 ms at
+2.73 MB). Judged across the step, eight times the rows took some 26 times the time and passed only by
+the 200 ms the rule allows. Nobody notices it: the editor's scan runs in its worker, whose deadline is
+30 s, and what is written does not depend on it. Since 2026-12-18 the hunt judges two sizes the stage
+reads alike (`matchedFactor`, `scanTiming.ts`): where the table at its rows is read in windows that
+held what they read and the table at eight times in windows that grew, both sides are doubled until
+they match. And it counts what no time can be trusted with: at both sides judged, and just under and
+at the rows at which a window first grows (`stageStep`), the lines the stage read are at most three
+times the note's lines and twice `CUT_MARGIN` and one for each window (`stageReadBound`, which says
+why), so that a window that grows by lines instead of a factor, or a stage that reads every window
+twice, is found on any runner without a clock (`stage-count.test.ts`). The most the hunt's seeds read
+(2026-12-18): one block of 2 089 lines read 2.86 times; a note behind lines of some 8 KB each, read in
+windows of about a line each, 7.8 times its lines, linear as well (`gen:956860:40`: 535 KB in 0.70 s,
+4.3 MB in 5.7 s), where the bound allows 14.6. The bound holds for a note of one block, which is all
+the hunt makes (`stage-count.test.ts` reads the notes of four seeds: one block of more than two lines,
+and in 27 of 800 two lines of definitions after it, which the window that ends the note reads): in a note of several blocks a
+window that grows in the middle reads up to just under four times what it moves on by (four tables of
+`gen:956860:90` joined: 7 556 lines read where the bound allows 7 392). Where no factor under 64 reads
+both sides alike, or the step is not between the sizes the counts put it at, the hunt reports the table
+instead of measuring (until 2026-12-21 it timed the scan at 64 and 512 times the table, and passed a
+missing step). And at the step the scan is timed as well: one row more than a note read in one window
+may take at most eight times as long and 50 ms (`stepWithin`), so that a
+stage that grows dearer a line without reading more lines is found too. Over the 1 000 tables of five
+seeds (k 0 to 199 of 956860, 553999, 1, 202278 and 771435) 17 have such a step; the ratio was 1.38 to
+5.84 and the most a step took was 41 % of the bound (the fastest of eight runs, on one machine,
+2026-12-21). The hunt prints each step it timed — rows, both times, the ratio and the share of the
+bound — and lists them in the job's summary (`stepLine`, `reportSteps`): a report beside the
+verdict, never judged by it; a ratio of 6 or more, or more than 60 % of the bound, is marked for a
+proposal, and the bound stays until one is decided.
 
 **What the budget costs against `origin/main`** (the fourth review, `review-tables-5/cap.mts`;
 the maintainer decided on 2026-11-15 to keep the margin of about 30 %). The table gives the most
@@ -2246,6 +2289,8 @@ to loaded on demand that has an answer of its own until the load:
 | The AI's session in the start (`desktopAiLoader`, `mobileAiLoader`) | `null`: what a window without the AI sees | every surface of the AI that opens asks for the session itself (the desktop's tab, the phone's AI screens); a routine, a confirmation, a write of the AI exist only in a session |
 | The switch at the phone's settings row (`SettingsScreen`) | an empty summary | a drawing |
 | A parked suggestion's block count on the phone (`NoteScreen`) | 0 in the banner | a drawing; resuming waits for the reconcile |
+| The text of a paste that carries HTML and no text, both shells (`pasteWithoutText` in `smartPaste.ts`, the parser `pastedHtmlText.ts`; issue #214) | nothing inserted | the insert waits for the parser and is then always the same text; without it (failed load) nothing is inserted, as before the fix, and the next such paste loads anew — `htmlOnlyPaste.test.ts` |
+| Paste from the app's menu into a CodeMirror editor, desktop (`insertIntoEditable` in `editableField.ts`, the part `codeMirrorSelectAll.ts`; issue #214) | the platform's `insertText`, which wrote nothing in WebKitGTK | the insert waits for the part and then always goes through the editor; a failed load writes nothing, takes no other way and is said (`contextMenu.pasteFailed`) — `menuPasteIntoEditor.test.ts`, `menuPasteLoadFails.test.ts` |
 
 The rest waits: the sync's and the workspace's modules, the mail transport, the PIM service, the intent directory's
 policy and the note's mail actions are awaited before their first use.

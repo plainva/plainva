@@ -34,6 +34,7 @@ import { contentSha256Of } from "../vault/localText.js";
 import { ConflictSessions, conflictDiagnostic, type ConflictSessionGate } from "../vault/conflictSession.js";
 import { isAppleDoubleCompanion, isSystemJunkPath } from "../vault/systemJunk.js";
 import { ownRemovalStamps, type IndexedRowStamp } from "../vault/indexedRowStamp.js";
+import { SYNC_BACKOFF_CAP_MS } from "./retryPause.js";
 
 // Re-exported so every existing import keeps working: the rule moved out
 // (N1/S2) because the PIM worker asks the same question, not because callers
@@ -216,7 +217,7 @@ export interface SyncProgress {
 }
 
 /** Upper bound for the adaptive pull backoff (a failing server is retried at most this slowly). */
-const MAX_BACKOFF_MS = 5 * 60 * 1000;
+const MAX_BACKOFF_MS = SYNC_BACKOFF_CAP_MS;
 
 /**
  * How many incremental (cursor) pulls to run between full listings for change-token
@@ -353,6 +354,20 @@ export function pickProbeSample<T extends { state: { remote_id: string | null } 
  */
 const DEFAULT_DOWNLOAD_CONCURRENCY = 4;
 const DEFAULT_DOWNLOAD_BUFFER_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The phone's download window (sync throughput, lever A1): as many downloads
+ * in flight as on the desktop, under a smaller byte budget. With two, the
+ * phone's first pull of a Drive vault ran at about half the desktop's rate
+ * while the network sat idle (measured with scripts/perf/sync-throughput.ts:
+ * 11.6 against 20.6 notes a second at 150 ms a request). The budget, not the
+ * number of requests, bounds the memory: a batch of large attachments still
+ * stops new downloads at 8 MiB buffered.
+ */
+export const PHONE_DOWNLOAD_WINDOW = {
+  downloadConcurrency: DEFAULT_DOWNLOAD_CONCURRENCY,
+  downloadBufferBytes: 8 * 1024 * 1024,
+} as const;
 
 export interface SyncWorkerOptions {
   downloadConcurrency?: number;

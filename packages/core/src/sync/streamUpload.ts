@@ -1,5 +1,5 @@
 import type { SyncContentRef, SyncUploader } from "./ISyncTarget.js";
-import { fetchWithRetry } from "./httpRetry.js";
+import { fetchWithRetry, type HttpRetryOptions } from "./httpRetry.js";
 
 /**
  * Bridges the native streaming uploader into the ordinary request path.
@@ -37,6 +37,8 @@ export function streamUpload(
     offset?: number;
     length?: number;
   },
+  /** The account's brake (lever A4) and the rest of the retry options. */
+  retry: HttpRetryOptions = {},
 ): Promise<Response> {
-  return fetchWithRetry(async () => nativeUploadResponse(await uploader(args)), "write");
+  return fetchWithRetry(async () => nativeUploadResponse(await uploader(args)), "write", retry);
 }

@@ -1,6 +1,7 @@
 import { accountServices, type CloudAccountRecord, type CloudProviderFamily, type CloudServiceId } from "./cloudAccounts";
 import type { OAuthFamily } from "./oauthScopes";
 import { tokenCoversService, type StoredAccountToken } from "./tokenBroker";
+import { withoutParseExcerpt } from "@plainva/core";
 
 /**
  * Which cloud account card may answer for ONE subsystem account — a calendar
@@ -108,6 +109,7 @@ export async function describeBrokerLookup(
     }
     return `a shared sign-in is stored (${withToken}/${candidates.length}) but could not be used for this service — reconnect the account with "one login for all services".`;
   } catch (err) {
-    return `the cloud account list could not be read (${err instanceof Error ? err.message : String(err)}).`;
+    // Its words without what a parse failure quoted: a failure to read a sign-in may quote it (H-F3).
+    return `the cloud account list could not be read (${withoutParseExcerpt(err instanceof Error ? err.message : String(err))}).`;
   }
 }

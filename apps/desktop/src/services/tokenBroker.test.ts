@@ -305,4 +305,60 @@ describe("createTokenBroker", () => {
     // Nothing was cached, so the next attempt is a real one.
     await expect(broker.getAccessToken("calendar")).resolves.toBe("AT");
   });
+
+  it("a forced renewal mints a new token without cancelling the pulls beside it (finding 2026-12-18)", async () => {
+    const s = setup({ expiresIn: 3600 });
+    const first = await s.broker.getAccessToken("calendar");
+    // One calendar got a 401 and forces; another one is mid-renewal of its own.
+    s.closeGate();
+    const forced = s.broker.getAccessToken("calendar", undefined, { force: true });
+    const beside = s.broker.getAccessToken("calendar", undefined, { force: true });
+    const plain = s.broker.getAccessToken("calendar");
+    s.openGate();
+    const tokens = await Promise.all([forced, beside, plain]);
+    // Everyone got the same fresh token; none failed with "sign-in changed".
+    expect(new Set(tokens).size).toBe(1);
+    expect(tokens[0]).not.toBe(first);
+    expect(s.refresh).toHaveBeenCalledTimes(2);
+  });
+
+  // Review F1: on the phone the native Google sign-in holds a token of its
+  // own; a renewal begun without force may hand back the one just refused.
+  it("a forced request does not ride on a renewal begun without force where a native token is kept", async () => {
+    let native = "AT-stale";
+    const forget = vi.fn(() => { native = "AT-fresh"; });
+    let release: (() => void) | null = null;
+    let calls = 0;
+    const broker = createTokenBroker({
+      store: { read: async () => ({ clientId: "cid", refreshToken: "RT" }), write: async () => {} },
+      scopeFor: () => "s",
+      onForget: forget,
+      refresh: async () => {
+        calls += 1;
+        const answer = native;
+        if (calls === 1) await new Promise<void>((r) => { release = r; });
+        return { accessToken: answer, expiresIn: 3600 };
+      },
+    });
+    const plain = broker.getAccessToken("calendar");
+    await vi.waitFor(() => expect(release).not.toBeNull());
+    const forced = broker.getAccessToken("calendar", undefined, { force: true });
+    const forcedBeside = broker.getAccessToken("calendar", undefined, { force: true });
+    release!();
+    expect(await plain).toBe("AT-stale");
+    expect(await forced).toBe("AT-fresh");
+    expect(await forcedBeside).toBe("AT-fresh");
+    expect(forget).toHaveBeenCalledTimes(1);
+    expect(calls).toBe(2);
+  });
+
+  it("a forced renewal skips the cached token", async () => {
+    const s = setup({ expiresIn: 3600 });
+    const first = await s.broker.getAccessToken("files");
+    const again = await s.broker.getAccessToken("files", undefined, { force: true });
+    expect(again).not.toBe(first);
+    // And caches what it got.
+    expect(await s.broker.getAccessToken("files")).toBe(again);
+    expect(s.refresh).toHaveBeenCalledTimes(2);
+  });
 });

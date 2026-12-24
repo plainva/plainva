@@ -222,11 +222,13 @@ describe("IMAP over a raw socket", () => {
       imapServer((tag, cmd, args) => {
         if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
         if (cmd === "EXAMINE") return `* 2 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH UNSEEN")) return `* SEARCH 7${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH")) return `* SEARCH 5 7${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH"))
+        // By sequence number (plan mail-abruf): the unread count and the newest page.
+        if (cmd === "SEARCH" && args.toUpperCase().startsWith("UNSEEN")) return `* SEARCH 2${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "FETCH" && args.startsWith("1:2 "))
           return (
-            `* 2 FETCH (UID 7 FLAGS (\\Seen) BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}` +
+            `* 1 FETCH (UID 5 FLAGS () BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}` +
+            header +
+            `)${CRLF}* 2 FETCH (UID 7 FLAGS (\\Seen) BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}` +
             header +
             `)${CRLF}${tag} OK done${CRLF}`
           );
@@ -240,10 +242,95 @@ describe("IMAP over a raw socket", () => {
 
     expect(page.total).toBe(2);
     expect(page.unseen).toBe(1);
-    expect(page.messages).toHaveLength(1);
+    expect(page.messages.map((m) => m.uid)).toEqual([7, 5]);
     expect(page.messages[0]).toMatchObject({ uid: 7, subject: "Angebot", seen: true, flagged: false });
     expect(page.messages[0].from).toContain("ada@example.com");
     expect(page.messages[0].dateTs).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ["leaves a message out", (h: (seq: number, uid: number) => string) => h(2, 7)],
+    ["answers UIDs that do not rise with the numbers", (h: (seq: number, uid: number) => string) => h(1, 7) + h(2, 5)],
+  ])("reads the page by every UID when a FETCH by sequence number %s (plan mail-abruf)", async (_case, answer) => {
+    const header = `Subject: Angebot${CRLF}From: Ada <ada@example.com>${CRLF}${CRLF}`;
+    const line = (seq: number, uid: number) => `* ${seq} FETCH (UID ${uid} FLAGS () BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}${header})${CRLF}`;
+    const commands: string[] = [];
+    const sock = new ScriptedSocket(
+      "* OK ready" + CRLF,
+      imapServer((tag, cmd, args) => {
+        commands.push(`${cmd} ${args}`.trim());
+        if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
+        if (cmd === "EXAMINE") return `* 2 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "SEARCH") return `* SEARCH 1${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "FETCH") return answer(line) + `${tag} OK done${CRLF}`;
+        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH ALL")) return `* SEARCH 5 7${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH")) return line(1, 5) + line(2, 7) + `${tag} OK done${CRLF}`;
+        return `${tag} OK${CRLF}`;
+      }),
+    );
+    setMailSocket(sock);
+
+    const page = await pageEnvelopes(await ImapConnection.connect(creds), "INBOX", 0, 30);
+
+    expect(commands.some((c) => /^UID SEARCH ALL/i.test(c))).toBe(true);
+    expect({ total: page.total, unseen: page.unseen, uids: page.messages.map((m) => m.uid) }).toEqual({ total: 2, unseen: 1, uids: [7, 5] });
+  });
+
+  // A later page (`beforeUid` 60, five rows above it) of a mailbox of ten, UIDs 10, 20, …, 100 at numbers 1 to 10.
+  const laterPage = async (answer: { uids: (lo: number, hi: number) => string; envelopes: (lo: number, hi: number) => string }) => {
+    const header = `Subject: Angebot${CRLF}From: Ada <ada@example.com>${CRLF}${CRLF}`;
+    const line = (seq: number, uid: number) => `* ${seq} FETCH (UID ${uid} FLAGS () BODY[HEADER.FIELDS (SUBJECT FROM DATE)] {${header.length}}${CRLF}${header})${CRLF}`;
+    const commands: string[] = [];
+    const sock = new ScriptedSocket(
+      "* OK ready" + CRLF,
+      imapServer((tag, cmd, args) => {
+        commands.push(`${cmd} ${args}`.trim());
+        if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
+        if (cmd === "EXAMINE") return `* 10 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "SEARCH") return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
+        const range = /^(\d+):(\d+) /.exec(args);
+        if (cmd === "FETCH" && range && /\(UID\)$/.test(args)) return answer.uids(Number(range[1]), Number(range[2])) + `${tag} OK done${CRLF}`;
+        if (cmd === "FETCH" && range) {
+          const lo = Number(range[1]);
+          const hi = Number(range[2]);
+          return answer.envelopes(lo, hi).replace(/\* (\d+) FETCH \(UID (\d+)\)\r\n/g, (_m, seq, uid) => line(Number(seq), Number(uid))) + `${tag} OK done${CRLF}`;
+        }
+        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH ALL")) return `* SEARCH 10 20 30 40 50 60 70 80 90 100${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH")) {
+          const wanted = args.split(" ")[1].split(",").map(Number);
+          return wanted.map((uid) => line(uid / 10, uid)).join("") + `${tag} OK done${CRLF}`;
+        }
+        return `${tag} OK${CRLF}`;
+      }),
+    );
+    setMailSocket(sock);
+    const page = await pageEnvelopes(await ImapConnection.connect(creds), "INBOX", 5, 30, 60);
+    return { commands, uids: page.messages.map((m) => m.uid), total: page.total };
+  };
+  const uidLines = (lo: number, hi: number, skip?: number) => {
+    let out = "";
+    for (let seq = lo; seq <= hi; seq++) if (seq !== skip) out += `* ${seq} FETCH (UID ${seq * 10})${CRLF}`;
+    return out;
+  };
+
+  it("reads a later page by every UID when the boundary search's FETCH (UID) leaves a number out (review of mail-abruf, F11)", async () => {
+    const page = await laterPage({ uids: (lo, hi) => uidLines(lo, hi, 3), envelopes: (lo, hi) => uidLines(lo, hi) });
+    expect(page.commands.some((c) => /^UID SEARCH ALL/i.test(c))).toBe(true);
+    expect(page.uids).toEqual([50, 40, 30, 20, 10]);
+  });
+
+  it("reads a later page by every UID when the server moved the numbers without telling, and no row of the page above comes back (review of mail-abruf, F1)", async () => {
+    // The boundary search sees 10…100; the page read after it answers numbers 1 to 5 with the UIDs one place up,
+    // as if a message had gone without an EXPUNGE: 60 is a row of the page above.
+    const page = await laterPage({ uids: (lo, hi) => uidLines(lo, hi), envelopes: (lo, hi) => uidLines(lo + 1, hi + 1).replace(/\* (\d+) FETCH/g, (_m, seq) => `* ${Number(seq) - 1} FETCH`) });
+    expect(page.commands.some((c) => /^UID SEARCH ALL/i.test(c))).toBe(true);
+    expect(page.uids).toEqual([50, 40, 30, 20, 10]);
+  });
+
+  it("reads the same later page by sequence numbers when the server keeps to the rules", async () => {
+    const page = await laterPage({ uids: (lo, hi) => uidLines(lo, hi), envelopes: (lo, hi) => uidLines(lo, hi) });
+    expect(page.commands.some((c) => /^UID SEARCH ALL/i.test(c))).toBe(false);
+    expect(page.uids).toEqual([50, 40, 30, 20, 10]);
   });
 
   it("takes the list preview from the SECOND literal of the same FETCH (B3)", async () => {
@@ -259,9 +346,8 @@ describe("IMAP over a raw socket", () => {
       imapServer((tag, cmd, args) => {
         if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
         if (cmd === "EXAMINE") return `* 1 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH UNSEEN")) return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH")) return `* SEARCH 9${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH")) {
+        if (cmd === "SEARCH" && args.toUpperCase().startsWith("UNSEEN")) return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "FETCH" && args.startsWith("1:1 ")) {
           fetched = args;
           return (
             `* 1 FETCH (UID 9 FLAGS () BODY[TEXT]<0> {${text.length}}${CRLF}` +
@@ -304,9 +390,8 @@ describe("IMAP over a raw socket", () => {
       imapServer((tag, cmd, args) => {
         if (cmd === "LOGIN") return `${tag} OK ok${CRLF}`;
         if (cmd === "EXAMINE") return `* 1 EXISTS${CRLF}* OK [UIDVALIDITY 42] .${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH UNSEEN")) return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("SEARCH")) return `* SEARCH 9${CRLF}${tag} OK done${CRLF}`;
-        if (cmd === "UID" && args.toUpperCase().startsWith("FETCH")) {
+        if (cmd === "SEARCH" && args.toUpperCase().startsWith("UNSEEN")) return `* SEARCH${CRLF}${tag} OK done${CRLF}`;
+        if (cmd === "FETCH" && args.startsWith("1:1 ")) {
           fetched = args;
           return (
             `* 1 FETCH (UID 9 FLAGS () BODY[HEADER.FIELDS (SUBJECT FROM DATE MESSAGE-ID IN-REPLY-TO REFERENCES)] {${header.length}}${CRLF}` +
@@ -591,7 +676,7 @@ function mailboxServer(messages: Record<number, Uint8Array>, chunk = 0): Scripte
   return sock;
 }
 
-const inbox = { mailbox: "INBOX", uid: 7 };
+const inbox = { mailbox: "INBOX", uid: 7, uidValidity: 42 };
 
 /**
  * A mail is bytes until one of its parts says what they mean (finding
@@ -699,6 +784,7 @@ describe("8-bit mail over the socket (finding 2026-10-09)", () => {
     expect(message.subject).toBe("Voilà");
     expect(row.from).toBe("Jürgen Müller <jm@example.org>");
     expect(message.from).toBe("Jürgen Müller <jm@example.org>");
+    expect(message.fromList).toEqual([{ name: "Jürgen Müller", address: "jm@example.org" }]);
     expect(message.text).toBe("Schöne Grüße aus Köln." + CRLF);
 
     // Raw Latin-1 in a header is nobody's rule. It is read as UTF-8 like every
@@ -1186,7 +1272,7 @@ describe("mail as it is really built (finding 2026-10-12)", () => {
     ]);
     const transport = createSocketMailTransport();
     for (const uid of [5, 6, 7]) {
-      const message = await transport.fetchMessage(creds, { mailbox: "INBOX", uid });
+      const message = await transport.fetchMessage(creds, { mailbox: "INBOX", uid, uidValidity: 42 });
       expect([uid, message.html]).toEqual([uid, `<p>${SENTENCE}</p>`]);
       expect([uid, message.text]).toEqual([uid, uid === 6 ? null : SENTENCE]);
     }
@@ -1283,6 +1369,21 @@ describe("the opened message's unsubscribe way and files", () => {
       const plain = await createSocketMailTransport().fetchMessage(creds, inbox);
       expect([field, plain.listUnsubscribe, plain.listUnsubscribePost]).toEqual([field, undefined, undefined]);
     }
+  });
+
+  it("hands on Reply-To as mailboxes read as From's are, none where it is written twice, nothing where the mail has none", async () => {
+    const replyTo = `Reply-To: "Liste, Plainva" <list@example.org>, =?UTF-8?Q?a=40evil.example=2C?= <b@example.org>${CRLF}`;
+    mailboxServer({ 7: latin1(`${HEAD}Subject: Neu${CRLF}${replyTo}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`) });
+    expect((await createSocketMailTransport().fetchMessage(creds, inbox)).replyToList).toEqual([
+      { name: "Liste, Plainva", address: "list@example.org" },
+      { name: "a@evil.example,", address: "b@example.org" },
+    ]);
+    await releaseSocketSessions();
+    mailboxServer({ 7: latin1(`${HEAD}Subject: Neu${CRLF}${replyTo}Reply-To: c@example.org${CRLF}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`) });
+    expect((await createSocketMailTransport().fetchMessage(creds, inbox)).replyToList).toEqual([]);
+    await releaseSocketSessions();
+    mailboxServer({ 7: latin1(`${HEAD}Subject: Neu${CRLF}Content-Type: text/plain; charset=utf-8${CRLF}${CRLF}Text${CRLF}`) });
+    expect((await createSocketMailTransport().fetchMessage(creds, inbox)).replyToList).toBeUndefined();
   });
 
   it("lists a named picture of a multipart/mixed as a file, with or without a disposition", () => {

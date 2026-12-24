@@ -1,13 +1,16 @@
 import { firstAngleValue } from "@plainva/core";
-import { refreshOneDriveAccessToken } from "@plainva/core";
+import { parseAddressList } from "./addressList";
+import { inGraphMailboxSlot, refreshOneDriveAccessToken, SignInLookupError } from "@plainva/core";
+import { graphCall } from "./graphCall";
 import { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
+import { mailIdentity } from "../lib/accountProfile";
 export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import type { MailAccountConfig } from "./mailAccounts";
 import { getMailRefreshToken, listMailAccounts, saveMailRefreshToken } from "./mailAccounts";
 import { mailHttp } from "./transport";
-import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailMessage, MailAttachmentInfo, MailFolderRole } from "./types";
+import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailMessage, MailAddress, MailAttachmentInfo, MailFolderRole } from "./types";
 import type { MailAttachment } from "./mailOut";
-import { NO_STORED_SIGN_IN } from "../lib/authErrors";
+import { logSignInVerdict, NO_STORED_SIGN_IN } from "../lib/authErrors";
 import { buildGraphRules, isPlainvaRule, type GraphMessageRule } from "./graphRules";
 import type { MailRule } from "./rules";
 import type { SkipReason } from "./sieveRules";
@@ -38,6 +41,8 @@ interface GraphMailRuntime {
   folderIds: Map<string, string>;
   /** Cached Graph folder id -> special-use role (well-known lookup). */
   roleByFolderId?: Map<string, MailFolderRole>;
+  /** The key of the mailbox this runtime reads in the shared gate (`gateKeyFor`). */
+  gateKey: string;
 }
 
 const runtimes = new Map<string, Promise<GraphMailRuntime>>();
@@ -105,6 +110,7 @@ function buildRuntime(
 
   return {
     folderIds: new Map(),
+    gateKey: gateKeyFor(account),
     async getAccessToken(force?: boolean): Promise<string> {
       // The broker caches and single-flights across every service of the
       // account, so nothing is cached a second time here.
@@ -121,9 +127,17 @@ async function runtimeFor(vaultPath: string, account: MailAccountConfig): Promis
   const existing = runtimes.get(key);
   if (existing) return existing;
   const pending = (async () => {
-    const refreshToken = await getMailRefreshToken(vaultPath, account.id);
+    const refreshToken = await getMailRefreshToken(vaultPath, account.id).catch((error: unknown) => { throw new SignInLookupError(error); });
     // A broker-backed account carries no mail-side refresh token by design.
-    const viaBroker = mailTokenResolver ? await mailTokenResolver(vaultPath, account.id).catch(() => undefined) : undefined;
+    // A lookup that failed is no answer (finding 2026-12-18): with a sign-in
+    // of its own the mailbox goes on with it, as before; without one the
+    // failure is said as what it is, never as "no stored sign-in".
+    const viaBroker = mailTokenResolver
+      ? await mailTokenResolver(vaultPath, account.id).catch((error: unknown) => {
+          if (refreshToken) return undefined;
+          throw new SignInLookupError(error);
+        })
+      : undefined;
     if (!refreshToken && !viaBroker) {
       // Distinguish a never-connected mailbox from one whose per-service
       // credential was cleared but whose account sign-in cannot be read.
@@ -137,6 +151,7 @@ async function runtimeFor(vaultPath: string, account: MailAccountConfig): Promis
     return await pending;
   } catch (error) {
     if (runtimes.get(key) === pending) runtimes.delete(key);
+    logSignInVerdict("mail graph", error);
     throw error;
   }
 }
@@ -181,40 +196,41 @@ export function forgetAllGraphMailRuntimes(): void {
 // ---- Request helper (JSON, 401 retry, throttling) ------------------------
 
 /**
- * Graph enforces a MailboxConcurrency limit (a handful of simultaneous
- * requests per mailbox) and answers 429 "ApplicationThrottled" when a client
- * exceeds it. A screen that opens folders and messages at once trips that
- * easily, so requests pass through a small gate AND back off when Graph asks
- * them to. Reported from a device on 2026-07-26; the desktop had the same
- * exposure and inherits the fix.
+ * Graph enforces a MailboxConcurrency limit and answers 429
+ * "ApplicationThrottled" when a client exceeds it. A screen that opens folders
+ * and messages at once trips that easily, so requests pass through a small
+ * gate AND back off when Graph asks them to. Reported from a device on
+ * 2026-07-26; the desktop had the same exposure and inherits the fix.
+ *
+ * The limit is Microsoft's per app AND MAILBOX: "4 concurrent requests" for
+ * the Outlook resources (Microsoft Graph throttling limits, "Outlook service
+ * limits": <https://learn.microsoft.com/graph/throttling-limits#outlook-service-limits>).
+ * So the gate is one per mailbox, not one for the whole app: a second mailbox
+ * never waited for the first's folder list before (plan `mail-abruf`,
+ * 2026-12-18). It holds every mail request to Graph (JSON, the raw .eml and
+ * the upload's chunks and cancel), served in the order they wait. A request
+ * met by a 429 waits it out in its slot (`graphCall.ts`; why, in
+ * `graphMailboxGate.ts`). The calendar of the same account does NOT pass
+ * through it yet: `GraphPimTarget` keeps its own four slots, so one mailbox
+ * can still see eight requests at once. Joining them needs a key the calendar
+ * account knows too (follow-up `graph-sperre-kalender`).
  */
-const MAX_IN_FLIGHT = 3;
-let inFlight = 0;
-const waiting: (() => void)[] = [];
 
-async function gate<T>(fn: () => Promise<T>): Promise<T> {
-  if (inFlight >= MAX_IN_FLIGHT) await new Promise<void>((resolve) => waiting.push(resolve));
-  inFlight++;
-  try {
-    return await fn();
-  } finally {
-    inFlight--;
-    waiting.shift()?.();
-  }
+/** The mailbox's key in the gate: the one rule for a mailbox's identity
+ *  (`mailIdentity`), so two vaults (or two runtimes) reading the same mailbox
+ *  share the limit the mailbox has; an account without an address has its own. */
+function gateKeyFor(account: MailAccountConfig): string {
+  return account.user.trim() ? mailIdentity(account) : `id:${account.id}`;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Seconds Graph asks us to wait, capped so a bad header cannot hang the UI. */
-function retryDelayMs(res: Response, attempt: number): number {
-  const header = Number(res.headers.get("Retry-After"));
-  const seconds = Number.isFinite(header) && header > 0 ? Math.min(header, 30) : 2 ** attempt;
-  return seconds * 1000;
-}
-
 async function graphJson<T>(rt: GraphMailRuntime, method: string, path: string, body?: unknown): Promise<T> {
-  const call = async (token: string): Promise<Response> =>
-    mailHttp().api(`${GRAPH}${path}`, {
+  return graphCall(
+    mailHttp().api,
+    rt,
+    `${GRAPH}${path}`,
+    (token) => ({
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -222,19 +238,14 @@ async function graphJson<T>(rt: GraphMailRuntime, method: string, path: string, 
         ...(path.includes("$search") || path.includes("$count") ? { ConsistencyLevel: "eventual" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-  return gate(async () => {
-    let res = await call(await rt.getAccessToken());
-    if (res.status === 401) res = await call(await rt.getAccessToken(true));
-    for (let attempt = 0; res.status === 429 && attempt < 3; attempt++) {
-      await sleep(retryDelayMs(res, attempt));
-      res = await call(await rt.getAccessToken());
+    }),
+    async (res) => {
+      if (!res.ok) throw new Error(`Graph mail ${method} ${path} failed: ${res.status} ${await res.text().catch(() => "")}`.trim());
+      if (res.status === 204) return undefined as T;
+      const text = await res.text();
+      return (text ? JSON.parse(text) : undefined) as T;
     }
-    if (!res.ok) throw new Error(`Graph mail ${method} ${path} failed: ${res.status} ${await res.text().catch(() => "")}`.trim());
-    if (res.status === 204) return undefined as T;
-    const text = await res.text();
-    return (text ? JSON.parse(text) : undefined) as T;
-  });
+  );
 }
 
 // ---- Folder id resolution ------------------------------------------------
@@ -314,14 +325,22 @@ async function listFoldersInternal(rt: GraphMailRuntime): Promise<GraphFolder[]>
   let frontier: { folder: GraphFolderRaw; path: string }[] = roots.map((f) => ({ folder: f, path: f.displayName }));
   let depth = 0;
   while (frontier.length && depth < 6) {
+    // The children of one level are asked for together (the gate keeps them
+    // within the mailbox's limit) and taken in the order of their parents, so
+    // the list is the one the folder-by-folder walk built (plan `mail-abruf`):
+    // one wait per LEVEL instead of one per folder with children.
+    const children = await Promise.all(
+      frontier.map(({ folder }) =>
+        folder.childFolderCount && folder.childFolderCount > 0
+          ? graphCollect(rt, `/me/mailFolders/${folder.id}/childFolders?${select}`)
+          : Promise.resolve<GraphFolderRaw[]>([])
+      )
+    );
     const next: typeof frontier = [];
-    for (const { folder, path } of frontier) {
+    frontier.forEach(({ folder, path }, i) => {
       all.push({ id: folder.id, displayName: path });
-      if (folder.childFolderCount && folder.childFolderCount > 0) {
-        const kids = await graphCollect(rt, `/me/mailFolders/${folder.id}/childFolders?${select}`);
-        for (const kid of kids) next.push({ folder: kid, path: `${path}/${kid.displayName}` });
-      }
-    }
+      for (const kid of children[i]) next.push({ folder: kid, path: `${path}/${kid.displayName}` });
+    });
     frontier = next;
     depth++;
   }
@@ -476,6 +495,21 @@ interface GraphMessageEnvelope {
   conversationId?: string;
 }
 
+/**
+ * Graph's recipients as mailboxes (`MailMessage.fromList`): the name apart from the address, as Graph gives them;
+ * one without an address is left out, a name that only repeats the address is none. Pure.
+ */
+export function graphMailboxes(list: ReadonlyArray<{ emailAddress?: { name?: string; address?: string } } | undefined>): MailAddress[] {
+  const out: MailAddress[] = [];
+  for (const entry of list) {
+    const address = (entry?.emailAddress?.address ?? "").trim();
+    if (!address) continue;
+    const name = (entry?.emailAddress?.name ?? "").trim();
+    out.push(name && name !== address ? { name, address } : { address });
+  }
+  return out;
+}
+
 function addressLabel(who: GraphMessageEnvelope["from"]): string {
   const ea = who?.emailAddress;
   if (!ea) return "";
@@ -497,7 +531,12 @@ export async function graphListEnvelopes(
     `/me/mailFolders/${encodeURIComponent(folderId)}/messages` +
     `?$select=id,subject,from,receivedDateTime,isRead,flag,bodyPreview,conversationId,hasAttachments&$orderby=receivedDateTime desc` +
     `&$top=${limit}&$skip=${offset}&$count=true`;
-  const data = await graphJson<{ value: GraphMessageEnvelope[]; "@odata.count"?: number }>(rt, "GET", q);
+  // The folder carries its own unread count (no need to page every message);
+  // asked for alongside the page, not after it (plan `mail-abruf`).
+  const [data, folder] = await Promise.all([
+    graphJson<{ value: GraphMessageEnvelope[]; "@odata.count"?: number }>(rt, "GET", q),
+    graphJson<{ unreadItemCount?: number }>(rt, "GET", `/me/mailFolders/${encodeURIComponent(folderId)}?$select=unreadItemCount`),
+  ]);
   const messages = (data.value ?? []).map((m) => ({
     id: m.id,
     subject: m.subject ?? "",
@@ -509,8 +548,6 @@ export async function graphListEnvelopes(
     threadId: m.conversationId ?? undefined,
     hasAttachments: m.hasAttachments,
   }));
-  // The folder carries its own unread count (no need to page every message).
-  const folder = await graphJson<{ unreadItemCount?: number }>(rt, "GET", `/me/mailFolders/${encodeURIComponent(folderId)}?$select=unreadItemCount`);
   return { total: data["@odata.count"] ?? messages.length + offset, unseen: folder.unreadItemCount ?? 0, messages };
 }
 
@@ -519,6 +556,7 @@ interface GraphMessageFull {
   subject?: string;
   from?: GraphMessageEnvelope["from"];
   toRecipients?: Array<{ emailAddress?: { name?: string; address?: string } }>;
+  replyTo?: Array<{ emailAddress?: { name?: string; address?: string } }>;
   receivedDateTime?: string;
   body?: { contentType?: string; content?: string };
   hasAttachments?: boolean;
@@ -538,7 +576,7 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
   const m = await graphJson<GraphMessageFull>(
     rt,
     "GET",
-    `/me/messages/${encodeURIComponent(id)}?$select=id,subject,from,toRecipients,receivedDateTime,body,hasAttachments,internetMessageId,internetMessageHeaders`
+    `/me/messages/${encodeURIComponent(id)}?$select=id,subject,from,toRecipients,replyTo,receivedDateTime,body,hasAttachments,internetMessageId,internetMessageHeaders`
   );
   const isHtml = (m.body?.contentType ?? "").toLowerCase() === "html";
   const content = m.body?.content ?? "";
@@ -557,6 +595,9 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
     subject: m.subject ?? "",
     from: addressLabel(m.from),
     to,
+    // What a reply goes to: Graph's own fields, never the shown text above (it carries a name unquoted).
+    fromList: graphMailboxes(m.from ? [m.from] : []),
+    toList: graphMailboxes(m.toRecipients ?? []),
     dateTs: m.receivedDateTime ? Date.parse(m.receivedDateTime) : 0,
     text: isHtml ? null : content,
     html: isHtml ? content : null,
@@ -566,17 +607,26 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
     // `internetMessageHeaders`, which has to be asked for by name (S23).
     listUnsubscribe: headerValue(m, "List-Unsubscribe"),
     listUnsubscribePost: headerValue(m, "List-Unsubscribe-Post"),
+    // Where a reply goes, where the mail names it: Graph's own mailboxes, as `fromList`.
+    ...(m.replyTo?.length ? { replyToList: graphMailboxes(m.replyTo) } : {}),
   };
 }
 
 /** Raw MIME (.eml) of a message, base64 — the "+ .eml beilegen" capture. */
 export async function graphFetchRaw(vaultPath: string, account: MailAccountConfig, _mailbox: string, id: string): Promise<string> {
   const rt = await runtimeFor(vaultPath, account);
-  const res = await mailHttp().api(`${GRAPH}/me/messages/${encodeURIComponent(id)}/$value`, {
-    headers: { Authorization: `Bearer ${await rt.getAccessToken()}` },
-  });
-  if (!res.ok) throw new Error(`Graph mail raw fetch failed: ${res.status}`);
-  const buf = new Uint8Array(await res.arrayBuffer());
+  // Through the mailbox's gate like every other mail request (it went around
+  // it before, and without the 401 and 429 handling).
+  const buf = await graphCall(
+    mailHttp().api,
+    rt,
+    `${GRAPH}/me/messages/${encodeURIComponent(id)}/$value`,
+    (token) => ({ headers: { Authorization: `Bearer ${token}` } }),
+    async (res) => {
+      if (!res.ok) throw new Error(`Graph mail raw fetch failed: ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    }
+  );
   let bin = "";
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
   return btoa(bin);
@@ -665,15 +715,9 @@ export async function graphListFlaggedEnvelopes(
 
 // ---- Outgoing (compose send / draft) -------------------------------------
 
+/** Graph's recipients: the address of every mailbox of the field, read as the SMTP path reads it (`parseAddressList`). */
 export function toRecipients(to: string): Array<{ emailAddress: { address: string } }> {
-  return to
-    .split(/[,;]/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .map((raw) => {
-      const m = firstAngleValue(raw);
-      return { emailAddress: { address: (m ?? raw).trim() } };
-    });
+  return parseAddressList(to).filter((mailbox) => mailbox.address).map((mailbox) => ({ emailAddress: { address: mailbox.address } }));
 }
 
 export function graphAttachments(attachments: MailAttachment[]): Array<Record<string, unknown>> {
@@ -699,6 +743,9 @@ export async function graphSendMail(
    * because Graph rejects a `from` the mailbox has no SendAs right for. */
   from = ""
 ): Promise<void> {
+  // A recipient field with a line break is refused as the SMTP path refuses it (`buildMimeMessage`, `validate_headers`
+  // in mail_smtp.rs), never sent to fewer recipients than it names (review mail-antwort-nachzug-3-2, F11).
+  if ([to, cc, bcc, from].some((field) => /[\r\n\0]/.test(field))) throw new Error("Invalid mail header");
   const rt = await runtimeFor(vaultPath, account);
   const message: Record<string, unknown> = {
     subject,
@@ -891,7 +938,7 @@ async function uploadInSession(rt: GraphMailRuntime, draftId: string, attachment
   if (!uploadUrl) throw failed("the upload session came back without an address");
 
   const put = (start: number, end: number) =>
-    gate(() =>
+    inGraphMailboxSlot(rt.gateKey, () =>
       mailHttp().api(uploadUrl, {
         method: "PUT",
         headers: { "Content-Type": "application/octet-stream", "Content-Range": `bytes ${start}-${end - 1}/${size}` },
@@ -930,8 +977,9 @@ async function uploadInSession(rt: GraphMailRuntime, draftId: string, attachment
       if (start >= size) return;
     }
   } catch (e) {
-    // Cancelled without a token, as the session's own address asks.
-    await mailHttp().api(uploadUrl, { method: "DELETE" }).catch(() => undefined);
+    // Cancelled without a token, as the session's own address asks; in a slot
+    // of the mailbox's gate like the chunks.
+    await inGraphMailboxSlot(rt.gateKey, () => mailHttp().api(uploadUrl, { method: "DELETE" })).catch(() => undefined);
     throw e;
   }
 }

@@ -189,6 +189,27 @@ describe("graphMail request shaping", () => {
     expect(body.message.toRecipients).toEqual([{ emailAddress: { address: "b@c.de" } }]);
   });
 
+  it("refuses a recipient field with a line break as SMTP does, never sends to fewer than it names (mail-antwort-nachzug-3-2, F11)", async () => {
+    for (const [to, cc] of [["a@x.org\nb@y.org", "c@z.org"], ["a@x.org", "c@z.org\r\nd@z.org"], ["a@x.org\0", ""]]) {
+      await expect(graphSendMail("/vault", account, to!, "Hi", "<p>x</p>", [], cc!)).rejects.toThrow("Invalid mail header");
+    }
+    expect(calls.some((c) => c.url.endsWith("/sendMail"))).toBe(false);
+  });
+
+  it("refuses a line break in every field it sends, a CR alone too (mail-antwort-nachzug-4-1, T-F11)", async () => {
+    const cases: [string, string, string, string][] = [
+      ["a@x.org\rb@y.org", "", "", ""],
+      ["a@x.org", "c@z.org\r", "", ""],
+      ["a@x.org", "", "d@z.org\ne@z.org", ""],
+      ["a@x.org", "", "", "me@x.org\nevil@x.example"],
+      ["a@x.org", "", "", "me@x.org\r"],
+    ];
+    for (const [to, cc, bcc, from] of cases) {
+      await expect(graphSendMail("/vault", account, to, "Hi", "<p>x</p>", [], cc, bcc, from), JSON.stringify([to, cc, bcc, from])).rejects.toThrow("Invalid mail header");
+    }
+    expect(calls.some((c) => c.url.endsWith("/sendMail"))).toBe(false);
+  });
+
   it("moves a message to a folder resolved by displayName", async () => {
     await graphMove("/vault", account, "Posteingang", "AAMkmsg1==", "Gelöschte Elemente");
     const move = calls.find((c) => c.url.includes("/move"));
