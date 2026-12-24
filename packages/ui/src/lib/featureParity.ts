@@ -875,6 +875,30 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-11-20",
   },
   {
+    id: "mail-header-limits",
+    title: "A mail with an unusually large header is read in full",
+    area: "pim",
+    kind: "gap",
+    desktop: "partial",
+    desktopReason:
+      "The desktop reads a message with mail-parser 1.0.6, whose header limits " +
+      "(a header block over 1 MiB, more than 65 536 fields or 262 144 values in " +
+      "a message) bound the memory a message costs: the fields past a limit are " +
+      "skipped: the date stays empty, a file whose part lost its head is " +
+      "missing, and a text whose Content-Transfer-Encoding comes before the " +
+      "limit and its Content-Type after it is shown wrong (sender, recipients " +
+      "and subject are read again from the header lines as sent). The reader " +
+      "says the message was not read in full " +
+      "(MailMessage.headLimit, mail.headLimit; the assistant is told the same). " +
+      "The phone's reader (parseMessage in net/mime.ts) has no such limits and " +
+      "reads the whole head: measured 2026-12-24, 4.5 MB of empty fields in " +
+      "1.7 s. The aim is one explicit limit both shells read alike; counting " +
+      "mail-parser's values the same way in TypeScript is a strand of its own " +
+      "(review sec-0-9-11-1, F1; open-items plan since 2026-12-24).",
+    mobile: "yes",
+    verified: "2026-12-24",
+  },
+  {
     id: "mail-reply-field-name",
     title: "The reply field keeps the sender's name (\"Name <addr>\")",
     area: "pim",

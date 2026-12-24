@@ -4,6 +4,8 @@ import { UndoSendQueue, secondsLeft, UNDO_SEND_MS } from "../mail/undoSend";
 import { toast } from "../services/toastStore";
 import { readProviderTaskAnchor, type ProviderTaskAnchor } from "./providerTask";
 import i18n from "../i18n";
+import { markTaskDeletionSessionStart } from "./taskDeletionSession";
+import type { TaskDeletionDetail } from "./taskSync";
 
 /**
  * Deleting a task in Plainva also deletes it at the provider (E4b), after a
@@ -54,6 +56,8 @@ export interface TaskDeletionOrder {
   provider?: string;
   identity?: string;
   account?: string;
+  /** The vault the order was confirmed in, as `pendingTaskDeletions` hands it out. */
+  vault?: string;
 }
 
 /** The note as it was, so "undo" gives back the work and not just the file. */
@@ -173,6 +177,7 @@ export function cancelInFlightTaskDeletion(): void {
 
 export function initTaskDeletion(d: TaskDeletionDeps): void {
   deps = d;
+  markTaskDeletionSessionStart();
 }
 
 /** Reads the anchors of notes about to be deleted. Must run BEFORE the files
@@ -261,7 +266,9 @@ export function taskDeletionsInFlight(): TaskDeletionOrder[] {
 /** The orders the reconciler of the open vault should carry out this cycle. */
 export function pendingTaskDeletions(): TaskDeletionOrder[] {
   const vault = deps?.vault;
-  return [...armed.values()].filter((a) => a.vault === vault).map((a) => a.order);
+  // Each order names its vault: a reconcile that outlives a switch of vaults
+  // still resolves it in the vault it was confirmed in (review F7).
+  return [...armed.values()].filter((a) => a.vault === vault).map((a) => ({ ...a.order, ...(vault !== undefined ? { vault } : {}) }));
 }
 
 /**
@@ -271,9 +278,28 @@ export function pendingTaskDeletions(): TaskDeletionOrder[] {
  * drops it — a task that is gone is done, and a conflict must not turn into an
  * endless loop against a note the user has already removed.
  */
-export function resolveTaskDeletion(order: TaskDeletionOrder, outcome: "done" | "conflict" | "dropped" | "retry"): void {
+export function resolveTaskDeletion(order: TaskDeletionOrder, outcome: "done" | "conflict" | "dropped" | "retry", detail?: TaskDeletionDetail): void {
   if (outcome === "retry") return;
-  armed.delete(armedKey(deps?.vault, order));
+  armed.delete(armedKey(order.vault ?? deps?.vault, order));
+  // A deletion the person confirmed that does not happen is said, in both
+  // shells (review F4, B4): the handbook promises it.
+  if (!detail) return;
+  const name = noteName(order.notePath);
+  const message =
+    detail.why === "changed"
+      ? i18n.t("tasks.deleteNotDoneChanged", { name })
+      : i18n.t("tasks.deleteNotDoneOtherNote", { name, other: otherNoteName(detail.path, name) });
+  reportVisible("tasks:delete-not-done", new Error(`task deletion not carried out: ${detail.why}`), message);
+}
+
+function noteName(path: string): string {
+  return (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+}
+
+/** The other note by its name, or by its path in the vault where the names are the same (review F4: duplicates in other folders). */
+function otherNoteName(path: string, name: string): string {
+  const own = noteName(path);
+  return own === name ? path.replace(/\.md$/i, "") : own;
 }
 
 /** Test seam: drops everything waiting. */
