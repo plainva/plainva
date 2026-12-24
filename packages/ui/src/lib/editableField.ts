@@ -5,13 +5,15 @@
  *
  *  - `<input>`/`<textarea>`: mutate the value through the native value setter and
  *    dispatch an `input` event, so React-controlled fields update their state.
- *  - contenteditable (the CodeMirror editor): use execCommand insertText/delete,
- *    which fire the beforeinput/input events CodeMirror already handles.
+ *  - contenteditable: execCommand delete, which fires the beforeinput/input events
+ *    CodeMirror already handles; paste into a CodeMirror editor's own text goes
+ *    through the editor (`insertIntoEditable`), any other field through execCommand.
  */
 
-// The editor's own "Select all" loads with the first editor a menu stands over (performance plan L5).
+// The editor's own "Select all" and paste load with the first editor a menu stands over (performance plan L5).
 let codeMirror: typeof import("./codeMirrorSelectAll") | null = null;
 const loadCodeMirror = () => loadPart(() => import("./codeMirrorSelectAll")).then((module) => (codeMirror = module));
+import type { ClipboardText } from "../components/editorClipboard";
 import { markdownToPlainText } from "./markdownToPlainText";
 import { loadPart } from "./partLoad";
 
@@ -93,13 +95,30 @@ function focusAndRestore(t: EditableTarget): void {
   }
 }
 
-/** Insert text at the (restored) selection, replacing it. */
-export function insertIntoEditable(t: EditableTarget, text: string): void {
-  focusAndRestore(t);
+/**
+ * Insert text at the (restored) selection, replacing it. Rejects where the field took nothing (the caller says so).
+ * A CodeMirror editor's own text goes through the editor (`pasteIntoCodeMirror`, issue #214) with the decision of a
+ * paste from the keyboard - given the clipboard's HTML, a copy out of Plainva as its Markdown (issue #209) - and waits for that
+ * part if it is not loaded yet: the platform's `insertText` wrote nothing in WebKitGTK. One way per field, never
+ * both: `execCommand` also answers `false` where a `beforeinput` listener took the text itself.
+ */
+export async function insertIntoEditable(t: EditableTarget, data: string | ClipboardText): Promise<void> {
+  const text = typeof data === "string" ? data : data.plain;
   if (t.kind === "contenteditable") {
-    document.execCommand("insertText", false, text);
+    const root = t.el.closest<HTMLElement>(".cm-editor");
+    if (root) {
+      const formats = typeof data === "string" ? { plain: data, html: "" } : data;
+      const pasted = (codeMirror ?? (await loadCodeMirror())).pasteIntoCodeMirror(root, t.el, formats);
+      if (pasted === "inserted" || pasted === "gone") return;
+      if (pasted === "refused") throw new Error("the editor takes no text now");
+      // A field that only lies in an editor (a widget's) is not the editor's text: the platform's way.
+    }
+    if (!t.el.isConnected) return;
+    t.el.focus();
+    if (!document.execCommand("insertText", false, text)) throw new Error("the field took no text");
     return;
   }
+  focusAndRestore(t);
   const el = t.el as HTMLInputElement | HTMLTextAreaElement;
   const start = el.selectionStart ?? el.value.length;
   const end = el.selectionEnd ?? el.value.length;
@@ -118,7 +137,7 @@ function codeMirrorRoot(t: EditableTarget): HTMLElement | null {
   return t.kind === "contenteditable" ? t.el.closest<HTMLElement>(".cm-editor") : null;
 }
 
-/** Whether the target is a CodeMirror editor, which copies, cuts and pastes itself from the menu (issue #209). */
+/** Whether the target lies in a CodeMirror editor, whose own text copies and cuts itself from the menu (issue #209). */
 export function editableIsEditor(t: EditableTarget): boolean {
   return codeMirrorRoot(t) !== null;
 }
@@ -134,18 +153,7 @@ export async function copyFromEditable(t: EditableTarget, cut: boolean): Promise
   if (!root) return false;
   const module = codeMirror ?? (await loadCodeMirror());
   // False also where the editor's copy could not run: the menu then writes the selected text, as before (review 1, F6).
-  return (await module.copyInCodeMirror(root, cut)) === true;
-}
-
-/**
- * Paste from the app's menu (issue #209). Over a CodeMirror editor with the decision a paste from
- * the keyboard makes (a copy out of Plainva as its Markdown); false where the target is no editor.
- */
-export async function pasteIntoEditable(t: EditableTarget): Promise<boolean> {
-  const root = codeMirrorRoot(t);
-  if (!root) return false;
-  const module = codeMirror ?? (await loadCodeMirror());
-  return module.pasteInCodeMirror(root);
+  return (await module.copyInCodeMirror(root, t.el, cut)) === true;
 }
 
 /** Remove the (restored) selection from the field. */

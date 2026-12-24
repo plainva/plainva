@@ -958,6 +958,24 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-08-19",
   },
   {
+    id: "clipboard-template-token",
+    title: "A template's {{clipboard}} reads the text another program copied",
+    area: "platform",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "Both shells read through the same way (readClipboardOnAction, issue #214). On the " +
+      "desktop under Linux WebKitGTK refuses every script read, so the desktop hands in the " +
+      "system's reader there. The phone reads through its web view: WKWebView asks the person " +
+      "(\"Paste\"); whether Android's WebView reads another app's text there or refuses has not " +
+      "been seen on a device (21.12.2026, none attached). A refusal leaves the token unresolved " +
+      "and says so, nothing is lost. Named follow-up vorlage-zwischenablage-telefon in the " +
+      "maintainer's open-items plan (section 3.190, item 8): try it on Android, and give the " +
+      "phone a reader of its own if the WebView refuses.",
+    verified: "2026-12-21",
+  },
+  {
     id: "compare-merge",
     title: "Merging two versions line by line in the comparison view",
     area: "platform",

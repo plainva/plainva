@@ -72,6 +72,8 @@ const source: ForwardSource = {
   accountId: "i1",
   mailbox: "INBOX",
   messageId: "7",
+  // The epoch the original was read in: an IMAP original carried without one asks for nothing (`useCarriedFiles`).
+  uidValidity: 42,
   files: [
     { index: 0, name: "Angebot.pdf", mime: "application/pdf", size: 400 * 1024 },
     // A calendar file that came with the mail — typed the way a server types

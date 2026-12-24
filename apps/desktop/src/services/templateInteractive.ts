@@ -3,6 +3,7 @@ import i18n from "@plainva/ui/i18n";
 import { appTemplateAnswers } from "./appDialogs";
 import { readEditorSelection } from "./editorSelection";
 import { templateVaultOf } from "./dailyNotes";
+import { readClipboardText } from "./clipboardRead";
 
 /**
  * The interactive half of the template pipeline (plan Vorlagen-Engine, P3):
@@ -53,7 +54,7 @@ export async function applyTemplateInteractive(
     vault: vaultPath ? await templateVaultOf(vaultPath) : null,
     person: {
       selection: () => readEditorSelection(),
-      readClipboard: () => navigator.clipboard.readText(),
+      readClipboard: () => readClipboardText(),
       clipboardLabel: i18n.t("templatePicker.clipboardLabel", { defaultValue: "Zwischenablage" }),
     },
     ask: (fields) => appTemplateAnswers({ title: dialogTitle, fields }),

@@ -3,10 +3,11 @@ import { Scissors, Copy, ClipboardPaste, Download, FilePlus2, Sparkles, TextSele
 import { ICON, MenuItem, MenuSeparator, MenuSurface } from "@plainva/ui";
 import { useImageExplainer } from "@plainva/ui";
 import { useContextMenu, closeContextMenu, type ImageContextTarget } from "../services/contextMenuStore";
-import { copyFromEditable, editableIsEditor, insertIntoEditable, deleteEditableSelection, pasteIntoEditable, selectAllInEditable } from "@plainva/ui";
+import { copyFromEditable, editableIsEditor, insertIntoEditable, deleteEditableSelection, selectAllInEditable, type ClipboardText } from "@plainva/ui";
 import { toast } from "@plainva/ui";
 import { loadPart } from "@plainva/ui/partLoad";
 import { errorText } from "@plainva/ui";
+import { readClipboardFormats, readClipboardText } from "../services/clipboardRead";
 
 /**
  * The app's own right-click menu (webview hardening, 2026-07-07). The native
@@ -59,19 +60,14 @@ export function ContextMenuHost() {
   };
   const onPaste = () => {
     if (!editable) return;
-    // An editor pastes with the decision of a paste from the keyboard (issue #209).
-    if (editableIsEditor(editable)) {
-      pasteIntoEditable(editable)
-        .then((done) => (done ? undefined : readClipboard().then((text) => {
-          if (text) insertIntoEditable(editable, text);
-        })))
-        .catch(() => toast.error(t("contextMenu.pasteFailed")));
-      return;
-    }
-    readClipboard()
-      .then((text) => {
-        if (text) insertIntoEditable(editable, text);
-      })
+    // An editor reads the clipboard's HTML too, and pastes with the decision of a paste from the keyboard: a copy
+    // out of Plainva as its Markdown (issue #209). Every other field takes the text.
+    const read: Promise<string | ClipboardText> = editableIsEditor(editable) ? readClipboardFormats() : readClipboardText();
+    read
+      // The read can take until its deadline: a field that left the page by then (another
+      // note opened) gets nothing, or the insert would land in whatever has the focus now.
+      // A field that took nothing is said, as a refused read is.
+      .then((data) => ((typeof data === "string" ? data : data.plain) && editable.el.isConnected ? insertIntoEditable(editable, data) : undefined))
       .catch(() => toast.error(t("contextMenu.pasteFailed")));
   };
 
@@ -151,11 +147,6 @@ async function writeClipboard(text: string): Promise<void> {
   }
   // Fallback for webviews that reject the async clipboard API; copies the live selection.
   if (!document.execCommand("copy")) throw new Error("copy failed");
-}
-
-async function readClipboard(): Promise<string> {
-  if (navigator.clipboard?.readText) return navigator.clipboard.readText();
-  throw new Error("clipboard read unavailable");
 }
 
 async function copyImageToClipboard(image: ImageContextTarget): Promise<void> {

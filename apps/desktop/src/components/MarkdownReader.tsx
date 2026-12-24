@@ -240,13 +240,14 @@ export const EmbeddedNote: React.FC<{ target: string; depth: number; onOpenPath?
     onOpenPath?.(result.path, false);
     if (result.anchor && !result.error) requestAnchorJump(result.path, result.anchor);
   };
-  if (!result) return <div className="embedded-note">{t("editor.loading")}</div>;
+  // Still loading: a print of the note around it waits (services/printWhenReady.ts).
+  if (!result) return <div className="embedded-note" data-reader-pending="embed">{t("editor.loading")}</div>;
   if (result.file && result.path) return <FileEmbedCard path={result.path} size={result.file.size} onOpen={(p) => onOpenPath?.(p, false)} />;
   const base = result.path?.toLowerCase().endsWith(".base");
   return <div className={base ? "embedded-note embedded-note--base" : "embedded-note"}>
     {result.error ? <p role="status">{result.error}</p> : base && result.path
       // A boundary of its own (review of L5, 2026-11-25): a database that fails to load or draw takes its embed, never the tab.
-      ? <AreaBoundary area="embed:base" size="section" resetKey={result.path}><Suspense fallback={<div className="embedded-note">{t("editor.loading")}</div>}><BaseViewer activePath={result.path} onOpenPath={onOpenPath} embedded hostPath={hostPath} /></Suspense></AreaBoundary>
+      ? <AreaBoundary area="embed:base" size="section" resetKey={result.path}><Suspense fallback={<div className="embedded-note" data-reader-pending="embed">{t("editor.loading")}</div>}><BaseViewer activePath={result.path} onOpenPath={onOpenPath} embedded hostPath={hostPath} /></Suspense></AreaBoundary>
       : <MarkdownReader content={result.content ?? ""} onOpenPath={onOpenPath} embedDepth={depth + 1} sourcePath={result.path} />}
     {result.path && <Button variant="ghost" size="sm" onClick={open}>{t("noteEmbed.openSource")}: {target}</Button>}
   </div>;
@@ -353,6 +354,8 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({ content, onOpenP
   // one frame.
   const hasMath = /\$\$[\s\S]+?\$\$|(?<![\\$])\$(?!\s)[^$\n]+?(?<!\s)\$(?!\d)/.test(content);
   const [mathPlugins, setMathPlugins] = React.useState<{ remark: unknown; rehype: unknown } | null>(null);
+  // KaTeX could not load: the formulas stay as written, and nothing waits for them any more.
+  const [mathFailed, setMathFailed] = React.useState(false);
   React.useEffect(() => {
     if (!hasMath || mathPlugins) return;
     let alive = true;
@@ -360,7 +363,10 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({ content, onOpenP
       .then(([math]) => {
         if (alive) setMathPlugins(math);
       })
-      .catch((e) => console.warn("[MarkdownReader] loading KaTeX failed", e));
+      .catch((e) => {
+        console.warn("[MarkdownReader] loading KaTeX failed", e);
+        if (alive) setMathFailed(true);
+      });
     return () => {
       alive = false;
     };
@@ -431,6 +437,8 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({ content, onOpenP
   return (
     <div
       className="markdown-reader"
+      // Not drawn whole yet: the formulas' renderer still loads. A print waits for it (services/printWhenReady.ts).
+      data-reader-pending={hasMath && !mathPlugins && !mathFailed ? "math" : undefined}
       // A tag pill (finding 2026-09-19) opens the notes with the tag - the same
       // event the live editor raises, so the shell has one way in.
       onClick={(e) => {

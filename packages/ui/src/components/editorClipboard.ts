@@ -616,27 +616,6 @@ export async function writeNoteCopy(markdown: string, vault: string, lead = 0): 
   remember(formats.copy);
 }
 
-/** Read the clipboard's text and HTML through the clipboard API; the HTML is "" where it cannot be read. */
-export async function readClipboardText(): Promise<ClipboardText> {
-  const clipboard = navigator.clipboard;
-  if (clipboard?.read) {
-    try {
-      const items = await clipboard.read();
-      let plain = "";
-      let html = "";
-      for (const item of items) {
-        if (!plain && item.types.includes("text/plain")) plain = await (await item.getType("text/plain")).text();
-        if (!html && item.types.includes("text/html")) html = await (await item.getType("text/html")).text();
-      }
-      return { plain, html };
-    } catch {
-      // A web view that reads only text: below.
-    }
-  }
-  if (!clipboard?.readText) throw new Error("clipboard read unavailable");
-  return { plain: await clipboard.readText(), html: "" };
-}
-
 /** Tests: this window forgets the copy it holds in memory, as a second window or a restarted app does not know it. */
 export function forgetCopyInThisWindowForTests(): void {
   remembered.copy = null;

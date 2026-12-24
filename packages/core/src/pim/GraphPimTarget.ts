@@ -82,7 +82,8 @@ const GRAPH_DELTA_LINK_READS = 4;
  * four link properties at once, so without a gate one cycle could hold
  * sixteen. The worker builds one target per account and cycle, which makes
  * this the account's cap for the cycle. Mail keeps its own gate per mailbox;
- * one gate for mail and calendar together is a follow-up.
+ * one gate for mail and calendar together is the follow-up
+ * `graph-sperre-kalender` (`graphMailboxGate.ts`).
  */
 export const GRAPH_CONCURRENT_REQUESTS = 4;
 

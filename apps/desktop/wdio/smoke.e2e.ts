@@ -1,5 +1,5 @@
 import { browser, $ } from "@wdio/globals";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import * as mac from "./macos";
@@ -42,6 +42,7 @@ const en = JSON.parse(readFileSync(resolve(process.cwd(), "../../packages/ui/src
   shortcuts: { openSettings: string };
   settings: { sectionBehavior: string };
   common: { close: string };
+  contextMenu: { paste: string; pasteFailed: string };
   quickCapture: { section: string; recording: string; failedTaken: string; failedInvalid: string };
 };
 
@@ -237,7 +238,66 @@ describe("Plainva native smoke", () => {
     );
   });
 
-  it("S2b a copy in the live preview names itself on the system's clipboard and pastes back as its Markdown (issue #209)", async () => {
+  /**
+   * "Paste" in the app's own menu reads text another program put on the clipboard (issue #214).
+   * WebKitGTK refuses every script read of the clipboard while the web view's setting
+   * `javascript-can-access-clipboard` is off, as it is in this app: the menu said "Could not paste
+   * from the clipboard" and pasted nothing, while Ctrl+V worked. Linux only: there the read goes to
+   * `read_clipboard_text`; the Mac and Windows read through the web view as before.
+   * `xclip -quiet` is the other program: it owns the clipboard in the foreground until it is ended.
+   */
+  it("S2b pastes another program's text from the app's menu (Linux)", async function () {
+    if (process.platform !== "linux") this.skip();
+    const foreign = `from another program ${Date.now()}`;
+    const owner = spawn("xclip", ["-selection", "clipboard", "-quiet"], { stdio: ["pipe", "ignore", "ignore"] });
+    try {
+      owner.stdin.end(foreign);
+      await browser.pause(500);
+      const editor = $(".cm-content");
+      await editor.click();
+      // The app opens its own menu over the editor only with spell checking off (its default;
+      // webviewHardening.ts leaves the right click to the system's menu while the editor carries
+      // spellcheck="true"), and wdio.conf seeds the switch on for S3. The editor here is as with the
+      // switch off, for this one event, and as before right after it. The page gets the right click's
+      // event, the one the app's listener opens its menu on: a WebDriver right click reached no page
+      // under WebKitWebDriver (run 50920861293). The click on Paste, and the clipboard behind it, stays
+      // a real click. ContextMenuHost.test.tsx opens the menu the same way and finds this XPath in it.
+      const activation = await browser.execute(() => {
+        const content = document.querySelector(".cm-content");
+        if (!content) throw new Error("no editor");
+        const before = content.getAttribute("spellcheck");
+        content.setAttribute("spellcheck", "false");
+        try {
+          const box = content.getBoundingClientRect();
+          content.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, button: 2, clientX: box.left + 20, clientY: box.top + 10 }));
+        } finally {
+          if (before === null) content.removeAttribute("spellcheck");
+          else content.setAttribute("spellcheck", before);
+        }
+        const nav = navigator as Navigator & { userActivation?: { isActive: boolean } };
+        return nav.userActivation ? "present" : "absent";
+      });
+      // What the menu's reader may lean on at this WebKitGTK (review of issue 214, F3): measured, not asserted.
+      console.log(`S2b: navigator.userActivation is ${activation} in this web view`);
+      // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
+      const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
+      await paste.waitForExist({ timeout: 10_000 });
+      await paste.click();
+      await waitFor(
+        async () => ((await editor.getText()) ?? "").includes(foreign),
+        10_000,
+        async () => {
+          const said = await browser.execute((failed: string) => document.body.innerText.includes(failed), en.contextMenu.pasteFailed);
+          return `the menu's paste never reached the editor${said ? `; the app said "${en.contextMenu.pasteFailed}"` : ""}`;
+        },
+      );
+      await waitFor(() => fileHolds(note(), foreign), 20_000, () => `the pasted text never reached ${note()}`);
+    } finally {
+      owner.kill();
+    }
+  });
+
+  it("S2c a copy in the live preview names itself on the system's clipboard and pastes back as its Markdown (issue #209)", async () => {
     // The real clipboard of WKWebView: a copy by a real Cmd+C goes to the macOS
     // pasteboard, and the HTML there must still carry the copy's id for a paste
     // to give the Markdown back. WebView2 and WebKitGTK are proven in the
@@ -264,7 +324,7 @@ describe("Plainva native smoke", () => {
       10_000,
       () => `the pasteboard's HTML after Cmd+C carries no copy id: ${html.slice(0, 300) || "(no HTML)"}`,
     );
-    console.log(`S2b: the pasteboard's HTML begins ${JSON.stringify(html.slice(0, 160))}`);
+    console.log(`S2c: the pasteboard's HTML begins ${JSON.stringify(html.slice(0, 160))}`);
     await browser.execute(() => {
       const v = (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: any } } }).cmTile.root.view; // eslint-disable-line @typescript-eslint/no-explicit-any
       v.focus();

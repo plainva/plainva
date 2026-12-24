@@ -34,6 +34,15 @@ import i18n from "../i18n";
  * 3. **The provider call belongs to the reconciler, not to this module.** It
  *    owns the target, the etag and the CalDAV href, and it retries next cycle.
  *    This module records the intent for the specific provider task.
+ *
+ * 4. **Once the window has closed, the order outlives the session**
+ *    (`aufgaben-loeschung-ueber-neustart`). Only what decision 2 lets through
+ *    is kept: a window that ended with the session never got this far. The
+ *    order is written to the task's state row on the device
+ *    (`recordConfirmedTaskDeletions`), so that quitting, reloading or a crash
+ *    between the window and the provider call does not turn it into a
+ *    tombstone: the gap is no longer seconds — an account whose sign-in was
+ *    refused, or no network, holds it for hours or days.
  */
 
 /** One task whose note was deleted and whose provider copy should follow. */
@@ -53,9 +62,27 @@ interface PendingDeletion {
   content: string;
 }
 
+/** One window's batch, with the deps of the vault it was confirmed in. */
+interface PendingBatch {
+  items: PendingDeletion[];
+  deps: TaskDeletionDeps | null;
+}
+
 export interface TaskDeletionDeps {
+  /**
+   * Which vault these deps belong to. An order is carried out only by the
+   * reconcile of the vault it was confirmed in: a window that opens another
+   * vault leaves it waiting, and it never reaches the other vault's accounts.
+   */
+  vault?: string;
   /** Restores a note on undo. Injected so this module stays free of the vault. */
   writeTextFile(path: string, content: string): Promise<void>;
+  /**
+   * Keeps the orders whose window has closed on the device, so they survive
+   * the end of the session (decision 4; `recordConfirmedTaskDeletions`). A
+   * failure keeps them for the session alone, as before.
+   */
+  recordArmed?(orders: TaskDeletionOrder[]): Promise<void>;
   /** Pokes the reconciler once the window has closed. */
   runTaskSync?(): void;
   /** Re-index the restored notes so the tree and the databases see them again. */
@@ -65,18 +92,18 @@ export interface TaskDeletionDeps {
 /** Identity of an order. JSON rather than a joined string: a CalDAV list id is
  *  an href and a uid travels through exports, so no single separator is safe —
  *  and a NUL byte, the usual trick, makes the source file count as binary. */
-function orderKey(o: TaskDeletionOrder): string {
-  return JSON.stringify([o.list, o.uid]);
+function armedKey(vault: string | undefined, o: TaskDeletionOrder): string {
+  return JSON.stringify([vault ?? null, o.list, o.uid]);
 }
 
 /**
  * Orders whose window has closed and that the reconciler has not carried out
- * yet. Session-scoped like the file sync's confirmed-deletion memo: if the app
- * closes between the window and the next cycle, the task stays at the provider.
- * That is the harmless direction, and persisting it would mean a schema change
- * for a gap measured in seconds.
+ * yet, in this session. The lasting copy is the mark on the task's state row
+ * (decision 4); this map carries an order whose mark could not be written —
+ * no state row for the task, or a store that refused — through the session,
+ * which is what it did for every order before. Keyed by vault and task.
  */
-const armed = new Map<string, TaskDeletionOrder>();
+const armed = new Map<string, { order: TaskDeletionOrder; vault: string | undefined }>();
 
 let deps: TaskDeletionDeps | null = null;
 let toastId: number | null = null;
@@ -95,10 +122,21 @@ function dropNotice(): void {
   toastId = null;
 }
 
-const queue = new UndoSendQueue<PendingDeletion[]>(async (batch) => {
-  for (const p of batch) armed.set(orderKey(p.order), p.order);
+const queue = new UndoSendQueue<PendingBatch>(async (batch) => {
+  const vault = batch.deps?.vault;
+  for (const p of batch.items) armed.set(armedKey(vault, p.order), { order: p.order, vault });
   dropNotice();
-  deps?.runTaskSync?.();
+  // Written before the reconcile is poked: a reconcile that carried the order
+  // out first would find its tombstone overwritten by the mark.
+  const record = batch.deps?.recordArmed;
+  if (record) {
+    try {
+      await record(batch.items.map((p) => p.order));
+    } catch (e) {
+      console.warn("[taskDeletion] keeping the confirmed deletion on the device failed; it is kept for this session", e);
+    }
+  }
+  batch.deps?.runTaskSync?.();
 });
 
 /**
@@ -173,7 +211,8 @@ export function requestTaskDeletion(
       ...(a.anchor.account ? { account: a.anchor.account } : {}),
     },
   }));
-  const entry = queue.enqueue(batch);
+  const own = deps;
+  const entry = queue.enqueue({ items: batch, deps: own });
   const t = i18n.t.bind(i18n);
   toastId = toast.progress(
     t("tasks.deletingWithUndo", { count: batch.length, seconds: secondsLeft(entry) }),
@@ -181,18 +220,18 @@ export function requestTaskDeletion(
       label: t("common.undo"),
       run: () => {
         if (!queue.cancel(entry.id)) return;
-        void restore(batch);
+        void restore(batch, own);
       },
     }
   );
 }
 
-async function restore(batch: PendingDeletion[]): Promise<void> {
+async function restore(batch: PendingDeletion[], own: TaskDeletionDeps | null): Promise<void> {
   dropNotice();
   const restored: string[] = [];
   for (const p of batch) {
     try {
-      await deps?.writeTextFile(p.order.notePath, p.content);
+      await own?.writeTextFile(p.order.notePath, p.content);
       restored.push(p.order.notePath);
     } catch (e) {
       // "Undo" said the note comes back: one that did not is named (stability plan R4).
@@ -200,7 +239,7 @@ async function restore(batch: PendingDeletion[]): Promise<void> {
       reportVisible("tasks:undo-delete", e, i18n.t("errors.background.taskNoteNotRestored", { name, reason: errorText(e) }));
     }
   }
-  if (restored.length > 0) deps?.onRestored?.(restored);
+  if (restored.length > 0) own?.onRestored?.(restored);
   const t = i18n.t.bind(i18n);
   toast.info(t("tasks.deleteCancelled", { count: batch.length }));
 }
@@ -214,12 +253,15 @@ async function restore(batch: PendingDeletion[]): Promise<void> {
  * as an orphan: present in the vault, ignored by every later cycle.
  */
 export function taskDeletionsInFlight(): TaskDeletionOrder[] {
-  return (queue.current()?.payload ?? []).map((p) => p.order);
+  const current = queue.current()?.payload;
+  if (!current || current.deps?.vault !== deps?.vault) return [];
+  return current.items.map((p) => p.order);
 }
 
-/** The orders the reconciler should carry out this cycle. */
+/** The orders the reconciler of the open vault should carry out this cycle. */
 export function pendingTaskDeletions(): TaskDeletionOrder[] {
-  return [...armed.values()];
+  const vault = deps?.vault;
+  return [...armed.values()].filter((a) => a.vault === vault).map((a) => a.order);
 }
 
 /**
@@ -229,9 +271,9 @@ export function pendingTaskDeletions(): TaskDeletionOrder[] {
  * drops it — a task that is gone is done, and a conflict must not turn into an
  * endless loop against a note the user has already removed.
  */
-export function resolveTaskDeletion(order: TaskDeletionOrder, outcome: "done" | "conflict" | "retry"): void {
+export function resolveTaskDeletion(order: TaskDeletionOrder, outcome: "done" | "conflict" | "dropped" | "retry"): void {
   if (outcome === "retry") return;
-  armed.delete(orderKey(order));
+  armed.delete(armedKey(deps?.vault, order));
 }
 
 /** Test seam: drops everything waiting. */

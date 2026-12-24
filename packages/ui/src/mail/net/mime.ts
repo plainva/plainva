@@ -2,6 +2,7 @@ import { htmlToPlainText } from "@plainva/core";
 import type { MailAddress, MailAttachmentInfo } from "../types";
 import { parseAddressList } from "../addressList";
 import { decoderOrUtf8 } from "./charsets";
+import { readHeaderBlock } from "./headerLines";
 
 /**
  * The MIME reading side of the mobile mail client (mail feinplan G2).
@@ -33,8 +34,8 @@ export interface ParsedPart {
 
 export interface ParsedMessage {
   headers: Map<string, string>;
-  /** The header fields the message holds more than once (`repeatedHeaders`); `headers` keeps the first of each. */
-  repeated: ReadonlySet<string>;
+  /** The header fields that are not certain (`uncertainFields`): written more than once, or read otherwise by a lenient reader; `headers` keeps the first of each. */
+  uncertain: ReadonlySet<string>;
   text: string | null;
   html: string | null;
   attachments: MailAttachmentInfo[];
@@ -78,7 +79,10 @@ function withoutCutSequence(bytes: Uint8Array): Uint8Array {
  * reads it, too — nothing is guessed here that the other shell does not guess.
  */
 export function decodeHeaderBlock(bytes: Uint8Array): string {
-  return dec("utf-8").decode(bytes);
+  // A byte-order mark in front stays: a decoder would drop it, and the first line would then read as a field that
+  // the desktop's reader, which reads the bytes, does not take for one (`headerLines.ts`).
+  const mark = bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf;
+  return (mark ? "\ufeff" : "") + dec("utf-8").decode(mark ? bytes.subarray(3) : bytes);
 }
 
 /**
@@ -91,87 +95,72 @@ function headersOf(block: string): Map<string, string> {
 }
 
 /**
- * Splits a raw message, or one part of it, into its header block and body.
+ * Splits a raw message, or one part of it, into its header block and body, by the rule both shells read a header
+ * with (`readHeaderBlock` in `headerLines.ts`): the header ends at the first line made of nothing but SP, TAB, CR and
+ * FF, where the desktop's mail-parser ends it.
  *
- * The header lines end at the first empty line, and a block that BEGINS with
- * one has none (finding 2026-10-12). A part may be written that way (RFC 2046,
- * 5.1) and is plain text then. The first empty line used to be looked for
- * anywhere in the block: the paragraph in front of it was taken for the header
- * and was missing from the text, and a text of one line was missing whole. The
- * desktop's parser reads such a part the same way; `mail_imap.rs` holds it
- * with the messages `imapClient.test.ts` holds this with. By the same rule,
- * header lines a generator wrote behind such an empty line are the part's
- * text: the old search took them for its header, the desktop's parser never
- * did. One exception: in a multipart/digest such a part is an enclosed
- * message (5.1.5) — `parseMessage` reads it so, as the desktop's parser does.
+ * A block that BEGINS with such a line has none (finding 2026-10-12). A part may be written that way (RFC 2046,
+ * 5.1) and is plain text then. The first empty line used to be looked for anywhere in the block: the paragraph in
+ * front of it was taken for the header and was missing from the text, and a text of one line was missing whole.
+ * The desktop's parser reads such a part the same way; `mail_imap.rs` holds it with the messages
+ * `imapClient.test.ts` holds this with. By the same rule, header lines a generator wrote behind such an empty line
+ * are the part's text: the old search took them for its header, the desktop's parser never did. One exception: in
+ * a multipart/digest such a part is an enclosed message (5.1.5) — `parseMessage` reads it so, as the desktop's
+ * parser does.
+ *
+ * Where the header ends is decided by `readHeaderBlock` (`headerLines.ts`), the same rule as the desktop's: where
+ * mail-parser 1.0.5 ends it (mail-kopf-feldname, 2026-12-21). A line of blanks under a field folds into it, as it
+ * did here before (review mail-antwort-nachzug-2, F3: a mail whose subject was followed by such a line kept its
+ * Reply-To and its text), and a line of blanks under no field, a line of carriage returns or a form feed ends the
+ * header; `\r\r\n` used to be no end here, so a line of the text could read as a field of the header. An end that
+ * is not a clean empty line (`\r\n` or `\n`) is no proof: a field named in the lines up to the next clean one,
+ * by any reading, makes that field uncertain (`uncertainFields`), and an uncertain `From` shows no sender.
  */
 export function splitHeaders(raw: string): { head: string; body: string } {
-  const none = /^\r?\n/.exec(raw);
-  if (none) return { head: "", body: raw.slice(none[0].length) };
-  const m = /\r?\n\r?\n/.exec(raw);
-  if (!m) return { head: raw, body: "" };
-  return { head: raw.slice(0, m.index), body: raw.slice(m.index + m[0].length) };
+  const { head, body } = readHeaderBlock(raw);
+  // The head without the line end of its last line, as it always was here (by hand: a pattern for the CRs before it
+  // would run quadratic on a long run of CRs).
+  let end = head.length;
+  if (head.endsWith("\n")) {
+    end--;
+    while (end > 0 && head[end - 1] === "\r") end--;
+  }
+  return { head: head.slice(0, end), body };
 }
 
 /**
- * The names (lower case) of the fields a header block holds more than once. The two readers of a header do not agree
- * which of two lines counts: `parseHeaders` keeps the first, the desktop's mail-parser shows the last. Pure.
+ * The names (lower case) of the fields of a header that are not certain: written more than once, or read a
+ * different number of times by a lenient reader than by the rule (`readHeaderBlock`). `block` is the text from the
+ * start of the header on, decoded (`decodeHeaderBlock`), as far as the count reads. Pure.
  */
-export function repeatedHeaders(head: string): Set<string> {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const line of unfoldedLines(head)) {
-    const i = line.indexOf(":");
-    if (i <= 0) continue;
-    const key = line.slice(0, i).trim().toLowerCase();
-    if (seen.has(key)) repeated.add(key);
-    seen.add(key);
-  }
-  return repeated;
+export function uncertainFields(block: string): Set<string> {
+  return readHeaderBlock(block).uncertain;
 }
 
 /**
  * The mailboxes of one address field of a header (`headerMailboxes`), the same rule in both shells: undefined where
- * the header has no such field, and NONE where it has it more than once (RFC 5322 allows one `From`, `To`,
- * `Reply-To`): which line a reply would go to would then depend on the reader, and the shells show different ones.
- * A reply to such a mail has no recipient there, visibly. Pure.
+ * the header has no such field, and NONE where the field is uncertain (`uncertainFields`): written more than once
+ * (RFC 5322 allows one `From`, `To`, `Reply-To`), or read otherwise by a lenient reader. Which line a reply would
+ * go to would then depend on the reader. A reply to such a mail has no recipient there, visibly. Pure.
  */
-export function fieldMailboxes(headers: ReadonlyMap<string, string>, repeated: ReadonlySet<string>, field: string): MailAddress[] | undefined {
-  if (repeated.has(field)) return [];
+export function fieldMailboxes(headers: ReadonlyMap<string, string>, uncertain: ReadonlySet<string>, field: string): MailAddress[] | undefined {
+  if (uncertain.has(field)) return [];
   return headers.has(field) ? headerMailboxes(headers.get(field)) : undefined;
 }
 
 /**
- * The lines of a header block, each fold joined into one blank. A line may end in more than one CR before its LF
- * (`\r\r\n`, a mail converted to CRLF twice): those CRs belong to the line end, not to the value, so a folded
- * address field still reads (review mail-antwort-nachzug-3-2, F10). A CR anywhere else stays in the value, and an
- * address field with it reads as no mailbox (`parseAddressList`).
+ * The sender a message shows, the same rule in both shells: the `From` field as written (`headerAddresses`), and
+ * nothing where the field is uncertain (`uncertainFields`), so no reader shows a sender that another reading of the
+ * same bytes would not give — the one a receiving server checked may be the other line. The surfaces show "Unknown
+ * sender" for nothing (`senderOrUnknown`). Pure.
  */
-function unfoldedLines(head: string): string[] {
-  // The CRs before a line feed go in one pass: a regular expression for them would run quadratic on a long run of CRs.
-  let text = "";
-  let crs = 0;
-  for (const c of head) {
-    if (c === "\r") { crs++; continue; }
-    if (c !== "\n") text += "\r".repeat(crs);
-    crs = 0;
-    text += c;
-  }
-  text += "\r".repeat(crs);
-  return text.replace(/\n[ \t]+/g, " ").split("\n");
+export function shownSender(headers: ReadonlyMap<string, string>, uncertain: ReadonlySet<string>): string {
+  return uncertain.has("from") ? "" : headerAddresses(headers.get("from"));
 }
 
-/** Header map with unfolded values; later duplicates are kept as the first. */
+/** Header map with unfolded values, by the rule both shells share (`readHeaderBlock`); of a repeated field the first. */
 export function parseHeaders(head: string): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const line of unfoldedLines(head)) {
-    const i = line.indexOf(":");
-    if (i <= 0) continue;
-    const key = line.slice(0, i).trim().toLowerCase();
-    const value = line.slice(i + 1).trim();
-    if (!out.has(key)) out.set(key, value);
-  }
-  return out;
+  return readHeaderBlock(head).fields;
 }
 
 /** One encoded word: its charset (an RFC 2231 language cut off), its encoding, its data. */
@@ -587,7 +576,8 @@ function splitMultipart(body: string, marker: string): string[] {
  * the phone than on the desktop, whose parser reads the body this way.
  */
 export function parseMessage(raw: Uint8Array | string): ParsedMessage {
-  const { head, body } = splitHeaders(wireOf(raw));
+  const wire = wireOf(raw);
+  const { head, body, counted } = readHeaderBlock(wire);
   const headers = headersOf(head);
   const parts: ParsedPart[] = [];
   /**
@@ -669,7 +659,7 @@ export function parseMessage(raw: Uint8Array | string): ParsedMessage {
     .filter((p) => p.bytes !== null)
     .map((p) => ({ index: p.index, name: p.name ?? "attachment", mime: p.mime, size: p.bytes?.length ?? 0 }));
 
-  return { headers, repeated: repeatedHeaders(decodeHeaderBlock(wireBytes(head))), text, html, attachments, parts };
+  return { headers, uncertain: uncertainFields(decodeHeaderBlock(wireBytes(wire.slice(0, counted)))), text, html, attachments, parts };
 }
 
 /** A part as it is read: its header, and its body in `wireOf` form. */

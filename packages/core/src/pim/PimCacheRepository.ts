@@ -2,6 +2,7 @@ import { scrubKeptParseExcerpts, withoutParseExcerpt } from "../parseErrorText.j
 import { BatchStatement, IDatabaseAdapter } from "../db/IDatabaseAdapter.js";
 import type { PimAttendee, PimAttendeeStatus, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
 import { isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
+import type { SignInVerdict } from "../sync/signInVerdict.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
 
 /**
@@ -25,6 +26,26 @@ import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
 /** An error as it is kept: never with the piece of input a parse failure quoted. */
 function keptError(error: string | null | undefined): string | null {
   return typeof error === "string" ? withoutParseExcerpt(error) : null;
+}
+
+const SIGN_IN_VERDICTS: readonly SignInVerdict[] = ["rejected", "transient", "config", "unknown"];
+
+/** A stored verdict as it reads: one of the four words, else none (an older build's row, or damage). */
+function storedVerdict(raw: string | null | undefined): SignInVerdict | null {
+  return SIGN_IN_VERDICTS.includes(raw as SignInVerdict) ? (raw as SignInVerdict) : null;
+}
+
+/**
+ * Whether a kept failure is a sign-in the provider refused (review B-1). The
+ * verdict the run gave it decides where one was stored: the kept text is cut
+ * and has lost the HTTP status, so judged again it could read otherwise. A
+ * row of an older build carries none and is read from its text, as before;
+ * either way only a failure kept as `fatal` counts.
+ */
+export function keptSignInRefused(state: { lastError: string | null; lastErrorKind: SyncErrorKind | null; lastErrorVerdict?: SignInVerdict | null } | null | undefined): boolean {
+  if (!state || state.lastErrorKind !== "fatal") return false;
+  if (state.lastErrorVerdict) return state.lastErrorVerdict === "rejected";
+  return isSignInFailure(state.lastError ?? "");
 }
 
 export interface PimAccountRow {
@@ -82,6 +103,17 @@ export interface PimTaskFields {
    * without etags) and is taken in again.
    */
   deletedOn?: number;
+  /**
+   * Only in the row of a task whose note was deleted in Plainva with the
+   * deletion confirmed and its undo window over (`aufgaben-loeschung-ueber-neustart`):
+   * the order to delete the task at the provider, kept on the device so it
+   * survives the end of the session. `on` is when the window closed (ms),
+   * `note` the path of the deleted note, `listed` the task as the cache
+   * listed it at that moment - the state the person deleted it at: the
+   * provider task is deleted only while it still is that. An older build
+   * ignores the field.
+   */
+  confirmedDeletion?: { on: number; note: string; listed: { etag?: string; title: string; due: string | null; completed: boolean } };
 }
 
 /** Reconcile bookkeeping of one remote task <-> vault note pair. A row with
@@ -154,7 +186,7 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
     accountColumn: "account_id",
     columns: ["account_id", "list_id", "uid", "title", "notes", "due", "completed", "etag", "updated_ts", "href"],
   },
-  { name: "pim_state", accountColumn: "account_id", columns: ["account_id", "scope", "cursor", "last_sync_ts", "last_error", "last_error_kind", "auth_revision"] },
+  { name: "pim_state", accountColumn: "account_id", columns: ["account_id", "scope", "cursor", "last_sync_ts", "last_error", "last_error_kind", "auth_revision", "last_error_verdict"] },
   {
     name: "pim_task_state",
     accountColumn: "account_id",
@@ -284,7 +316,9 @@ export class PimCacheRepository {
     if (!raw) return null;
     try {
       const plan = JSON.parse(raw) as Partial<PimSignInPlan>;
-      if (!Number.isFinite(plan.refusals) || !Number.isFinite(plan.next)) return null;
+      // A count below one is damage, not a plan (review F-B): read as one, it
+      // would ask hourly until it climbed back to one.
+      if (!Number.isInteger(plan.refusals) || plan.refusals! < 1 || !Number.isFinite(plan.next)) return null;
       return { refusals: plan.refusals!, next: plan.next!, revision: typeof plan.revision === "string" ? plan.revision : null };
     } catch {
       return null;
@@ -310,7 +344,7 @@ export class PimCacheRepository {
   async shownScopeState(accountId: string, scope: string): ReturnType<PimCacheRepository["getScopeState"]> {
     const state = await this.getScopeState(accountId, scope);
     if (!state || !this.isFailureHeldBack(accountId)) return state;
-    return { ...state, lastError: null, lastErrorKind: null };
+    return { ...state, lastError: null, lastErrorKind: null, lastErrorVerdict: null };
   }
 
   /**
@@ -982,13 +1016,13 @@ export class PimCacheRepository {
   async setScopeState(
     accountId: string,
     scope: string,
-    opts: { cursor?: string | null; lastSyncTs?: number; lastError?: string | null; lastErrorKind?: SyncErrorKind | null; authRevision?: string | null }
+    opts: { cursor?: string | null; lastSyncTs?: number; lastError?: string | null; lastErrorKind?: SyncErrorKind | null; lastErrorVerdict?: SignInVerdict | null; authRevision?: string | null }
   ): Promise<void> {
     const cursor =
       opts.cursor === undefined ? (await this.getScopeState(accountId, scope))?.cursor ?? null : opts.cursor;
     await this.db.execute(
-      `INSERT OR REPLACE INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [accountId, scope, cursor, opts.lastSyncTs ?? Date.now(), keptError(opts.lastError), opts.lastErrorKind ?? null, opts.authRevision ?? null]
+      `INSERT OR REPLACE INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision, last_error_verdict) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      [accountId, scope, cursor, opts.lastSyncTs ?? Date.now(), keptError(opts.lastError), opts.lastErrorKind ?? null, opts.authRevision ?? null, opts.lastError == null ? null : opts.lastErrorVerdict ?? null]
     );
   }
 
@@ -1006,14 +1040,15 @@ export class PimCacheRepository {
   async recordScopeFailure(
     accountId: string,
     scope: string,
-    opts: { lastError: string; lastErrorKind?: SyncErrorKind | null; authRevision?: string | null; cursor?: string | null }
+    opts: { lastError: string; lastErrorKind?: SyncErrorKind | null; lastErrorVerdict?: SignInVerdict | null; authRevision?: string | null; cursor?: string | null }
   ): Promise<void> {
     const keepCursor = opts.cursor === undefined;
     await this.db.execute(
-      `INSERT INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision) VALUES (?, ?, ?, NULL, ?, ?, ?)
+      `INSERT INTO pim_state (account_id, scope, cursor, last_sync_ts, last_error, last_error_kind, auth_revision, last_error_verdict) VALUES (?, ?, ?, NULL, ?, ?, ?, ?)
        ON CONFLICT(account_id, scope) DO UPDATE SET last_error = excluded.last_error, last_error_kind = excluded.last_error_kind,
+         last_error_verdict = excluded.last_error_verdict,
          auth_revision = excluded.auth_revision${keepCursor ? "" : ", cursor = excluded.cursor"}`,
-      [accountId, scope, opts.cursor ?? null, keptError(opts.lastError), opts.lastErrorKind ?? null, opts.authRevision ?? null]
+      [accountId, scope, opts.cursor ?? null, keptError(opts.lastError), opts.lastErrorKind ?? null, opts.authRevision ?? null, opts.lastErrorVerdict ?? null]
     );
   }
 
@@ -1046,10 +1081,11 @@ export class PimCacheRepository {
       last_sync_ts: number | null;
       last_error: string;
       last_error_kind: string | null;
+      last_error_verdict: string | null;
       label: string | null;
       provider: string;
     }>(
-      `SELECT s.account_id, s.scope, s.last_sync_ts, s.last_error, s.last_error_kind, a.label, a.provider
+      `SELECT s.account_id, s.scope, s.last_sync_ts, s.last_error, s.last_error_kind, s.last_error_verdict, a.label, a.provider
        FROM pim_state s JOIN pim_accounts a ON a.id = s.account_id
        WHERE a.enabled = 1 AND s.last_error IS NOT NULL
          AND (s.scope = 'account' OR s.scope = 'tasklists' OR s.scope LIKE 'events:%' OR s.scope LIKE 'tasks:%' OR s.scope LIKE 'tasknotes:%')
@@ -1065,7 +1101,7 @@ export class PimCacheRepository {
     for (const r of rows) {
       const base = { accountId: r.account_id, accountLabel: r.label ?? "", provider: r.provider as PimProviderId, since: r.last_sync_ts, error: r.last_error };
       if (r.scope === "account") {
-        if (failedAccounts.has(r.account_id)) out.push({ ...base, signIn: r.last_error_kind === "fatal" && isSignInFailure(r.last_error) });
+        if (failedAccounts.has(r.account_id)) out.push({ ...base, signIn: keptSignInRefused({ lastError: r.last_error, lastErrorKind: r.last_error_kind === "fatal" ? "fatal" : null, lastErrorVerdict: storedVerdict(r.last_error_verdict) }) });
         continue;
       }
       // The account's own line already says its calendars and lists are stale.
@@ -1095,22 +1131,23 @@ export class PimCacheRepository {
   async getScopeState(
     accountId: string,
     scope: string
-  ): Promise<{ cursor: string | null; lastSyncTs: number | null; lastError: string | null; lastErrorKind: SyncErrorKind | null; authRevision: string | null } | null> {
+  ): Promise<{ cursor: string | null; lastSyncTs: number | null; lastError: string | null; lastErrorKind: SyncErrorKind | null; lastErrorVerdict: SignInVerdict | null; authRevision: string | null } | null> {
     const row = await this.db.queryOne<{
       cursor: string | null;
       last_sync_ts: number | null;
       last_error: string | null;
       last_error_kind: string | null;
+      last_error_verdict: string | null;
       auth_revision: string | null;
     }>(
-      `SELECT cursor, last_sync_ts, last_error, last_error_kind, auth_revision FROM pim_state WHERE account_id = ? AND scope = ?`,
+      `SELECT cursor, last_sync_ts, last_error, last_error_kind, last_error_verdict, auth_revision FROM pim_state WHERE account_id = ? AND scope = ?`,
       [accountId, scope]
     );
     if (!row) return null;
     // Anything but the two known words reads as unknown, so a row written by an
     // older build is retried rather than parked.
     const kind = row.last_error_kind === "fatal" || row.last_error_kind === "transient" ? row.last_error_kind : null;
-    return { cursor: row.cursor, lastSyncTs: row.last_sync_ts, lastError: row.last_error, lastErrorKind: kind, authRevision: row.auth_revision ?? null };
+    return { cursor: row.cursor, lastSyncTs: row.last_sync_ts, lastError: row.last_error, lastErrorKind: kind, lastErrorVerdict: storedVerdict(row.last_error_verdict), authRevision: row.auth_revision ?? null };
   }
 }
 

@@ -1,0 +1,114 @@
+{
+ "fetchMessage": {
+  "result": "Unterlagen|1",
+  "log": [
+   "EXAMINE \"INBOX\"",
+   "UID FETCH 7 (BODY.PEEK[])",
+   "LOGOUT"
+  ],
+  "held": [
+   7,
+   8
+  ]
+ },
+ "fetchRaw": {
+  "result": "468",
+  "log": [
+   "EXAMINE \"INBOX\"",
+   "UID FETCH 7 (BODY.PEEK[])",
+   "LOGOUT"
+  ],
+  "held": [
+   7,
+   8
+  ]
+ },
+ "fetchAttachment": {
+  "result": "JVBERi0=",
+  "log": [
+   "EXAMINE \"INBOX\"",
+   "UID FETCH 7 (BODY.PEEK[])",
+   "LOGOUT"
+  ],
+  "held": [
+   7,
+   8
+  ]
+ },
+ "fetchAttachments": {
+  "result": "[{\"index\":2,\"contentBase64\":\"JVBERi0=\"}]",
+  "log": [
+   "EXAMINE \"INBOX\"",
+   "UID FETCH 7 (BODY.PEEK[])",
+   "LOGOUT"
+  ],
+  "held": [
+   7,
+   8
+  ]
+ },
+ "setSeen": {
+  "result": "",
+  "log": [
+   "SELECT \"INBOX\"",
+   "UID STORE 7 +FLAGS (\\Seen)",
+   "LOGOUT"
+  ],
+  "held": [
+   7,
+   8
+  ]
+ },
+ "setFlagged": {
+  "result": "",
+  "log": [
+   "SELECT \"INBOX\"",
+   "UID STORE 7 -FLAGS (\\Flagged)",
+   "LOGOUT"
+  ],
+  "held": [
+   7,
+   8
+  ]
+ },
+ "setJunk": {
+  "result": "",
+  "log": [
+   "SELECT \"INBOX\"",
+   "UID STORE 7 +FLAGS ($Junk)",
+   "UID STORE 7 -FLAGS ($NotJunk)",
+   "LOGOUT"
+  ],
+  "held": [
+   7,
+   8
+  ]
+ },
+ "moveMessage": {
+  "result": "",
+  "log": [
+   "SELECT \"INBOX\"",
+   "CAPABILITY",
+   "UID MOVE 7 \"Trash\"",
+   "LOGOUT"
+  ],
+  "held": [
+   8
+  ]
+ },
+ "deleteMessage": {
+  "result": "",
+  "log": [
+   "SELECT \"INBOX\"",
+   "CAPABILITY",
+   "UID FETCH 7 (UID FLAGS)",
+   "UID STORE 7 +FLAGS (\\Deleted)",
+   "UID EXPUNGE 7",
+   "UID FETCH 7 (UID FLAGS)",
+   "LOGOUT"
+  ],
+  "held": [
+   8
+  ]
+ }
+}

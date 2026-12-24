@@ -53,8 +53,9 @@ describe("copy and paste on the phone (issue #209)", () => {
   it("builds the shared session, hands an ordinary paste on to it and copies a passage from the bar with the editor's formats", () => {
     expect.hasAssertions();
     expect(host).toMatch(/createEditorSession\(/);
-    // A paste that is neither a file nor a link over a selection returns false: the session's paste takes it.
-    expect(host).toMatch(/handlePaste: \(event, view\) => \{[\s\S]*?return true;\s*\}\s*return false;\s*\},/);
+    // A paste that is neither a file nor a link over a selection goes on to the session's paste; only one with HTML
+    // and no text is taken before it (`pasteWithoutText`, issue 214), and a copy out of Plainva always carries its text.
+    expect(host).toMatch(/handlePaste: \(event, view\) => \{[\s\S]*?return true;\s*\}\s*(?:\/\/[^\n]*\n\s*)?return pasteWithoutText\(event, view\);\s*\},/);
     expect(host).toMatch(/writeNoteCopy\(selected, vault\.vaultId, selFrom - from\)/);
     // Its copies are filed under the vault's id, the key "Forget this vault" clears (`forgetVaultMemories`).
     expect(host).toMatch(/copyVault: vault\.vaultId,/);

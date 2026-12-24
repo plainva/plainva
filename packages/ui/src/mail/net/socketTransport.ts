@@ -37,6 +37,15 @@ export async function releaseSocketSessions(user?: string): Promise<void> {
   await pool.release(user === undefined ? undefined : accountMarker(user));
 }
 
+/**
+ * A UID names a message only within the epoch it was read under: checked in
+ * the session that acts, after SELECT or EXAMINE and before the UID command,
+ * as the desktop does (`same_epoch` in `mail_imap.rs`).
+ */
+function sameEpoch(expected: number, selected: number): void {
+  if (expected !== selected) throw new Error(MAIL_MAILBOX_CHANGED);
+}
+
 export function createSocketMailTransport(): MailTransport {
   return {
     bulkAction: (creds, args) => withConn(creds, c => c.bulkAction(args)),
@@ -47,7 +56,7 @@ export function createSocketMailTransport(): MailTransport {
 
     fetchMessage: (creds, args) =>
       withConn(creds, async (c) => {
-        await c.examine(args.mailbox);
+        sameEpoch(args.uidValidity, (await c.examine(args.mailbox)).uidValidity);
         return c.fetchMessage(args.uid);
       }),
 
@@ -55,13 +64,13 @@ export function createSocketMailTransport(): MailTransport {
     // Graph answer (`rawFetchContract.test.ts` holds the three together).
     fetchRaw: (creds, args) =>
       withConn(creds, async (c) => {
-        await c.examine(args.mailbox);
+        sameEpoch(args.uidValidity, (await c.examine(args.mailbox)).uidValidity);
         return bytesToBase64(await c.fetchRaw(args.uid));
       }),
 
     fetchAttachment: (creds, args) =>
       withConn(creds, async (c) => {
-        await c.examine(args.mailbox);
+        sameEpoch(args.uidValidity, (await c.examine(args.mailbox)).uidValidity);
         return c.fetchAttachment(args.uid, args.index);
       }),
 
@@ -70,8 +79,7 @@ export function createSocketMailTransport(): MailTransport {
     // message, and its files must not land on a draft that forwards this one.
     fetchAttachments: (creds, args) =>
       withConn(creds, async (c) => {
-        const { uidValidity } = await c.examine(args.mailbox);
-        if (args.uidValidity && uidValidity && args.uidValidity !== uidValidity) throw new Error(MAIL_MAILBOX_CHANGED);
+        sameEpoch(args.uidValidity, (await c.examine(args.mailbox)).uidValidity);
         return c.fetchAttachments(args.uid, args.indexes);
       }),
 
@@ -91,19 +99,19 @@ export function createSocketMailTransport(): MailTransport {
 
     setSeen: (creds, args) =>
       withConn(creds, async (c) => {
-        await c.select(args.mailbox);
+        sameEpoch(args.uidValidity, await c.select(args.mailbox));
         await c.store(args.uid, "\\Seen", args.seen);
       }),
 
     setFlagged: (creds, args) =>
       withConn(creds, async (c) => {
-        await c.select(args.mailbox);
+        sameEpoch(args.uidValidity, await c.select(args.mailbox));
         await c.store(args.uid, "\\Flagged", args.flagged);
       }),
 
     moveMessage: (creds, args) =>
       withConn(creds, async (c) => {
-        await c.select(args.mailbox);
+        sameEpoch(args.uidValidity, await c.select(args.mailbox));
         await c.move(args.uid, args.target);
       }),
 
@@ -112,7 +120,7 @@ export function createSocketMailTransport(): MailTransport {
     // best-effort so a refusal there does not undo the mark that just worked.
     setJunk: (creds, args) =>
       withConn(creds, async (c) => {
-        await c.select(args.mailbox);
+        sameEpoch(args.uidValidity, await c.select(args.mailbox));
         const [add, remove] = args.junk ? ["$Junk", "$NotJunk"] : ["$NotJunk", "$Junk"];
         await c.store(args.uid, add, true);
         await c.store(args.uid, remove, false).catch(() => { /* silent: best-effort, see above; the mark that counts is set */ });
@@ -148,8 +156,8 @@ export function createSocketMailTransport(): MailTransport {
 
     deleteMessage: (creds, args) =>
       withConn(creds, async (c) => {
-        const [result] = await c.bulkAction({ mailbox: args.mailbox, uids: [args.uid], action: { kind: "delete" } });
-        if (result.status !== "done") throw new Error(result.reason === "unsupported" ? "MAIL_BULK_UNSUPPORTED" : "The mail server did not confirm the deletion");
+        const [result] = await c.bulkAction({ mailbox: args.mailbox, uids: [args.uid], uidValidity: args.uidValidity, action: { kind: "delete" } });
+        if (result.status !== "done") throw new Error(result.reason === "changed" ? MAIL_MAILBOX_CHANGED : result.reason === "unsupported" ? "MAIL_BULK_UNSUPPORTED" : "The mail server did not confirm the deletion");
       }),
 
     searchEnvelopes: (creds, args) =>

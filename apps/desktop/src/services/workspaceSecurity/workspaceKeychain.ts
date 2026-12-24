@@ -4,6 +4,7 @@ import {
   aeadEncrypt,
   aeadNonce,
   canonicalJson,
+  keptStrings,
   utf8Decode,
   wipeBytes,
   type KdfParams,
@@ -135,12 +136,18 @@ export const WORKSPACE_FALLBACK_PASSPHRASE_MIN_LENGTH = 10;
 export const WORKSPACE_MINIMUM_CLIENT_VERSION = "0.4.1";
 
 export async function getWorkspaceSecurityStatus(vaultPath: string): Promise<WorkspaceSecurityPublicStatus | null> {
-  return (await getSettingsStore()).get<WorkspaceSecurityPublicStatus>(workspaceSecurityStatusKey(vaultPath)).then((status) => status ?? null);
+  const store = await getSettingsStore();
+  const status = (await store.get<WorkspaceSecurityPublicStatus>(workspaceSecurityStatusKey(vaultPath))) ?? null;
+  // A status kept by a version that kept a parse failure's words is shown cut
+  // (finding 2026-12-19, second line). Reading never writes (review K1): a
+  // write-back after the read would put the read state over a newer one saved
+  // meanwhile. The stored value is cut by its next save.
+  return keptStrings(status);
 }
 
 export async function saveWorkspaceSecurityStatus(vaultPath: string, status: WorkspaceSecurityPublicStatus): Promise<void> {
   const store = await getSettingsStore();
-  await store.set(workspaceSecurityStatusKey(vaultPath), status);
+  await store.set(workspaceSecurityStatusKey(vaultPath), keptStrings(status));
   await store.save();
   window.dispatchEvent(new CustomEvent("plainva-workspace-security-changed"));
 }
