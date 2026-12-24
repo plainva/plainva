@@ -1,11 +1,11 @@
 import { readAsTextChanged, withoutReadAsText } from "./readAsText";
 import { Decoration, ViewPlugin, EditorView, ViewUpdate, DecorationSet, WidgetType } from "@codemirror/view";
 import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type Text } from "@codemirror/state";
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
-import { setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
-import { findCellLines, type CellLines } from "./tableCellCarry";
-import { lineBelow, tableContainersAt, tableInRange, type SyntaxTree } from "./tableContainers";
+import { ABOVE_LIMIT, setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
+import { findCellLines, type CellLines, type TableLength } from "./tableCellCarry";
+import { lineBelow, linesAbove, tableContainersAt, tableInRange, type SyntaxTree } from "./tableContainers";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
 import { formatRelativeDate, DATE_TOKEN_RE } from "../services/dynamicDate";
@@ -24,7 +24,7 @@ import { BLOCK_ID_MARKER, scanTasks, setChecklistTaskDone } from "@plainva/core"
 import { minimalDocChange } from "../lib/textDiff";
 import { isLineFolded, listFoldRange, toggleFoldAtLine } from "./foldingExtension";
 import { frontmatterLines, frontmatterLinesOf } from "./editorFrontmatter";
-import { blockDecorationsFromScratch, incrementalBlockField, nodeScopedDiscovery, selectionTouches, walkSubtree, type BlockEntry, type BlockFieldConfig, type BlockKind } from "./incrementalBlocks";
+import { blockDecorationsFromScratch, incrementalBlockField, nodeScopedDiscovery, selectionTouches, walkSubtree, type BlockEntry, type BlockFieldConfig, type BlockKind, type BlockRescan } from "./incrementalBlocks";
 
 const HIDE = Decoration.replace({});
 /** The info string of a fenced code block ("js"), shown as the block's label. */
@@ -397,9 +397,14 @@ function alignToCss(a: TableAlign): "left" | "center" | "right" | "start" {
 // (`serializeTableInPlace`: unchanged lines stay, the indentation is kept).
 // No `selection` is set so the caret stays outside the table and the widget
 // keeps rendering (a caret inside the range would flip it back to raw markdown).
-function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel, tree?: SyntaxTree) {
+// False, and nothing written, where the range is no longer a table that can be
+// written in place (`serializeTableInPlace` refuses, F3).
+function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel, tree?: SyntaxTree): boolean {
   const safeTo = Math.min(to, view.state.doc.length);
-  view.dispatch({ changes: { from, to: safeTo, insert: tableInRange(view.state, from, safeTo, tree).write(model) }, userEvent: "input" });
+  const text = tableInRange(view.state, from, safeTo, tree).write(model);
+  if (text === null) return false;
+  view.dispatch({ changes: { from, to: safeTo, insert: text }, userEvent: "input" });
+  return true;
 }
 
 // Renders a GFM table as a real <table>. Clicking a cell opens a native field
@@ -562,28 +567,72 @@ export function carriedCellNow(
   kind: "header" | "body",
   colIndex: number,
 ): { table: { from: number; to: number }; model: TableModel; row: number; current: string; tree: SyntaxTree } | "unfinished" | null {
-  const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at);
-  if (!lines) return null;
-  const head = state.doc.line(lines.table + 1).from;
-  // The cell is gone only where the tree is read to the line below its row
-  // and holds no table there; a table found is read to the line below its
-  // end. One tree for finding and reading (strand wackler-tabelle-im-container).
-  const lineAfter = (line: number) => (line + 2 <= state.doc.lines ? state.doc.line(line + 2).to : state.doc.length);
-  let tree = treeUpTo(state, lineAfter(Math.max(lines.row, lines.table + 1)));
-  if (!tree) return "unfinished";
-  let table = tableStartingAt(state, head, tree);
-  while (table) {
-    const need = lineAfter(state.doc.lineAt(table.to).number - 1);
-    if (tree.length >= need) break;
-    tree = treeUpTo(state, need);
-    if (!tree) return "unfinished";
-    table = tableStartingAt(state, head, tree);
+  // Each table's end as the widget reads it, in the text before as well: a
+  // row without a pipe is one of its rows (strand tabellenende-wie-markdown).
+  // The text before gets a state of its own, with the same parser, only when
+  // a table there is asked about. Each length is found and read in one tree,
+  // read far enough (`tableReadIn`); where it is not yet, nothing is proven.
+  let stateBefore: EditorState | null = null;
+  const unfinished = new Error("the tree has not reached the table");
+  const lengthIn = (of: () => EditorState): TableLength => (head) => {
+    const s = of();
+    if (head + 1 > s.doc.lines) return null;
+    const read = tableReadIn(s, head, head + 1);
+    if (read === "unfinished") throw unfinished;
+    return read ? s.doc.lineAt(read.table.to).number - head : null;
+  };
+  const lengths = {
+    before: lengthIn(() => {
+      if (!stateBefore) {
+        const lang = state.facet(language);
+        stateBefore = EditorState.create({ doc: before, extensions: lang ? lang.extension : [] });
+      }
+      return stateBefore;
+    }),
+    after: lengthIn(() => state),
+  };
+  let lines: CellLines | null;
+  try {
+    lines = findCellLines(before.toJSON(), state.doc.toJSON(), at, lengths);
+  } catch (error) {
+    if (error === unfinished) return "unfinished";
+    throw error;
   }
+  if (!lines) return null;
+  // The cell is gone only where the tree is read to the line below its row
+  // and holds no table there (strand wackler-tabelle-im-container).
+  const read = tableReadIn(state, lines.table, Math.max(lines.row, lines.table + 1));
+  if (read === "unfinished") return "unfinished";
+  const table = read?.table ?? null;
+  const tree = read?.tree;
   const model = table ? tableInRange(state, table.from, table.to, tree).model : null;
   const row = lines.row - lines.table - 2;
   const current = model ? (kind === "header" ? model.headers[colIndex] : model.rows[row]?.[colIndex]) : undefined;
-  if (!table || !model || current === undefined) return null;
+  if (!table || !model || !tree || current === undefined) return null;
   return { table, model, row, current, tree };
+}
+
+/**
+ * The table whose head is line `head` (0-based) of `state`, found and read in
+ * one tree: the tree read to the line below `last` and, where a table is
+ * found, to the line below its end (what ends it is read there). Null where
+ * that tree holds no table at the head; "unfinished" where the tree is not
+ * read that far yet.
+ */
+function tableReadIn(state: EditorState, head: number, last: number): { table: { from: number; to: number }; tree: SyntaxTree } | "unfinished" | null {
+  const lineAfter = (line: number) => (line + 2 <= state.doc.lines ? state.doc.line(line + 2).to : state.doc.length);
+  const at = state.doc.line(head + 1).from;
+  let tree = treeUpTo(state, lineAfter(last));
+  if (!tree) return "unfinished";
+  let table = tableStartingAt(state, at, tree);
+  while (table) {
+    const need = lineAfter(state.doc.lineAt(table.to).number - 1);
+    if (tree.length >= need) return { table, tree };
+    tree = treeUpTo(state, need);
+    if (!tree) return "unfinished";
+    table = tableStartingAt(state, at, tree);
+  }
+  return null;
 }
 
 /**
@@ -678,8 +727,8 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     opened?.finish(false);
     if (!typed) return;
     if (changedElsewhere) { tellCarryOver("kept-elsewhere", carried.text); return; }
-    replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
-    tellCarryOver("written", carried.text);
+    const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
+    tellCarryOver(written ? "written" : "gone", carried.text);
   };
   queueMicrotask(attempt);
 }
@@ -863,8 +912,8 @@ class TableWidget extends WidgetType {
         const value = changed ? editTextToTableCell(input.value) : original;
         renderCell(cell, value); // remove the field, restore the rendered cell
         cell.style.minWidth = heldWidth;
-        if (changed) {
-          replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value));
+        if (changed && !replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value))) {
+          tellCarryOver("gone", input.value);
         }
       };
       input.addEventListener("input", () => fitFieldHeight(input));
@@ -1049,39 +1098,77 @@ interface TableInfo {
 function tableAt(state: EditorState, node: { from: number; to: number }, tree?: SyntaxTree): BlockEntry<TableInfo> {
   const startLine = state.doc.lineAt(node.from).number;
   let endLine = state.doc.lineAt(Math.min(node.to, state.doc.length)).number;
-  // lezer folds the line directly below the table (when no blank line
-  // separates them) into the Table node. Trim back to the last real table
-  // row (one containing a pipe) so the caret being on that following line
-  // doesn't mark the table active (which would flip it to raw markdown).
-  while (endLine > startLine + 1 && !state.doc.line(endLine).text.includes("|")) endLine--;
-  // The table ends where Markdown ends it (`tableSourceLines`): lezer also
-  // counts a lazy line or a row indented four or more, which the reading view
+  // The table ends where Markdown ends it (`tableSourceLines`), never further
+  // than lezer's node. A line without a pipe below a row is one more row to
+  // GFM, and to lezer as well (strand tabellenende-wie-markdown: it is not cut
+  // off here). lezer also counts a lazy line, a row indented four or more, or
+  // a line that micromark reads as an HTML block, which the reading view
   // shows as text below the table (strand tabelle-im-container).
   const first = state.doc.line(startLine).from;
-  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first, tree), lineBelow(state, state.doc.line(endLine).to));
+  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first, tree), lineBelow(state, state.doc.line(endLine).to), linesAbove(state, first));
   if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
   return { from: state.doc.line(startLine).from, to: state.doc.line(endLine).to, info: {} };
 }
 
+const tableDiscovery = nodeScopedDiscovery<TableInfo>(
+  (state) => {
+    const out: BlockEntry<TableInfo>[] = [];
+    syntaxTree(state).iterate({
+      enter: (node) => {
+        if (node.name !== "Table") return;
+        out.push(tableAt(state, node));
+        return false;
+      },
+    });
+    return out;
+  },
+  (state, top, out) => walkSubtree(top, (node) => {
+    if (node.name !== "Table") return;
+    out.push(tableAt(state, node));
+    return false;
+  }),
+);
+
+/**
+ * A table's drawing also hangs on the lines above it, up to the first blank
+ * line (`linesAbove`, its start proven as Markdown reads it). A table in a
+ * top-level node behind the rescanned stretch, with no blank line between,
+ * is found again: what an edit above it changed may start it, or end it.
+ */
+function tablesBelowTheRescan(state: EditorState, plan: BlockRescan, blocks: readonly BlockEntry<TableInfo>[]): readonly BlockEntry<TableInfo>[] {
+  const reach: Array<{ from: number; to: number }> = [];
+  for (const range of plan.ranges) {
+    if (range.to >= state.doc.length) continue;
+    const first = state.doc.lineAt(range.to).number;
+    let last = first;
+    // The walk above a table reads at most one past ABOVE_LIMIT lines.
+    while (last <= state.doc.lines && last - first <= ABOVE_LIMIT + 1 && state.doc.line(last).text.trim() !== "") last++;
+    reach.push({ from: range.to, to: last <= state.doc.lines ? state.doc.line(last).from : state.doc.length });
+  }
+  if (!reach.length) return blocks;
+  return blocks.map((block) => {
+    if (!reach.some((r) => block.from >= r.from && block.from <= r.to)) return block;
+    let found: BlockEntry<TableInfo> | null = null;
+    syntaxTree(state).iterate({
+      from: block.from,
+      to: state.doc.lineAt(block.from).to,
+      enter: (node) => {
+        if (found) return false;
+        if (node.name !== "Table" || state.doc.lineAt(node.from).from !== block.from) return;
+        found = tableAt(state, node);
+        return false;
+      },
+    });
+    return found ?? block;
+  });
+}
+
 const tableKind: BlockKind<TableInfo, { reveal: boolean }> = {
-  ...nodeScopedDiscovery<TableInfo>(
-    (state) => {
-      const out: BlockEntry<TableInfo>[] = [];
-      syntaxTree(state).iterate({
-        enter: (node) => {
-          if (node.name !== "Table") return;
-          out.push(tableAt(state, node));
-          return false;
-        },
-      });
-      return out;
-    },
-    (state, top, out) => walkSubtree(top, (node) => {
-      if (node.name !== "Table") return;
-      out.push(tableAt(state, node));
-      return false;
-    }),
-  ),
+  discoverAll: tableDiscovery.discoverAll,
+  discover(state, prev, plan) {
+    const next = tableDiscovery.discover(state, prev, plan);
+    return { blocks: tablesBelowTheRescan(state, plan, next.blocks) };
+  },
   decorate(state, ctx, block) {
     // The caret on one of its lines shows the table's source.
     if (ctx.reveal && selectionTouches(state.selection, block.from, block.to)) return null;

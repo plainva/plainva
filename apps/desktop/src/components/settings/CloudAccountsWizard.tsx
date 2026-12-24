@@ -43,6 +43,8 @@ import {
   SignInNothingGrantedError,
   SignInWrongAccountError,
   filesCarrier,
+  defaultCloudFolderName,
+  shownCloudFolder,
 } from "@plainva/ui";
 import {
   runConnectSequence,
@@ -109,6 +111,8 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
   const [result, setResult] = useState<ConnectResult>({});
   const [bound, setBound] = useState<CloudAccountRecord[] | null>(null);
   const [rootFolder, setRootFolder] = useState("");
+  /** The default folder picked at the root: stored empty, as an earlier version bound it, and chosen all the same. */
+  const [defaultPicked, setDefaultPicked] = useState(false);
   const [showFolderPicker, setShowFolderPicker] = useState(false);
   /**
    * Asked once, right after the files service is connected (K10): cancelling
@@ -338,7 +342,7 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
 
   // The steps of the whole way, as the phone's setup draws them: provider,
   // services, sign in, set up (the folder), done.
-  const setUpDone = allDone && (!needsFolder || !!rootFolder);
+  const setUpDone = allDone && (!needsFolder || !!rootFolder || defaultPicked);
   const stepState = (n: 1 | 2 | 3 | 4 | 5): WizardStepItem["state"] => {
     if (n <= 2) return step > n ? "done" : step === n ? "active" : "pending";
     if (n === 3) return allDone ? "done" : step === 3 ? "active" : "pending";
@@ -534,7 +538,7 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
         {allDone && result.filesProvider === "webdav" && <SettingCardNote>{t("cloudAccounts.cloudFolderInUrl")}</SettingCardNote>}
         {allDone && needsFolder && (
           <SettingRow label={t("cloudAccounts.cloudFolder")}>
-            <TextInput value={rootFolder} readOnly style={{ width: 160 }} />
+            <TextInput value={rootFolder || (defaultPicked ? shownCloudFolder(result.filesProvider ?? "", "") : "")} readOnly style={{ width: 160 }} />
             <Button variant="secondary" onClick={() => setShowFolderPicker(true)} data-testid="cloudacct-choose-folder">
               {t("connectRun.chooseFolder")}
             </Button>
@@ -572,8 +576,10 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
           createFolder={(p) => createSyncFolderFromSlots(vaultPath, result.filesProvider!, p)}
           rootLabel={providerName}
           allowRoot={result.filesProvider === "s3"}
+          rootDefault={defaultCloudFolderName(result.filesProvider)}
           onSelect={(picked) => {
             setShowFolderPicker(false);
+            setDefaultPicked(picked === "");
             // A pick that is not stored says so, as on the phone (device finding 2026-10-27).
             void saveSyncRootFolder(vaultPath, result.filesProvider!, picked)
               .then(() => getSyncRootFolder(vaultPath, result.filesProvider!).then(setRootFolder))

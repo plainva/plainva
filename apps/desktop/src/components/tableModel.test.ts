@@ -74,6 +74,15 @@ describe("parseMarkdownTable / serializeTable", () => {
     expect(parseMarkdownTable("| not | a |\n| table | here |")).toBeNull();
     expect(parseMarkdownTable("just text")).toBeNull();
   });
+  it("reads the blanks after a list marker as Markdown counts them (tabellenende-wie-markdown)", () => {
+    // ` \t` after `-` is three columns: rows at four are the item's, rows at two are lazy.
+    expect(parseMarkdownTable("- \t| a | b |\n    | - | - |\n    | 0 | 1 |")?.rows).toEqual([["0", "1"]]);
+    expect(parseMarkdownTable("- \t| a | b |\n  | - | - |\n  | 0 | 1 |")).toBeNull();
+    // Five blanks or more: the text is indented code in the item, no table.
+    const five = "-     | a | b |\n      | - | - |\n      | 0 | 1 |";
+    expect(parseMarkdownTable(five)).toBeNull();
+    expect(JSON.stringify(parseMarkdownTree(five))).not.toContain('"table"');
+  });
 });
 
 describe("planTableInsertion", () => {
@@ -201,6 +210,7 @@ describe("serializeTableInPlace: a table written back where it stands", () => {
   const write = (old: string, op: (m: NonNullable<ReturnType<typeof parseMarkdownTable>>) => NonNullable<ReturnType<typeof parseMarkdownTable>>) => {
     const next = op(parseMarkdownTable(old)!);
     const out = serializeTableInPlace(old, next);
+    if (out === null) throw new Error("the table is written");
     expect(parseMarkdownTable(out)).toEqual(parseMarkdownTable(serializeTable(next)));
     return out;
   };
@@ -251,13 +261,15 @@ describe("serializeTableInPlace: a table written back where it stands", () => {
     expect(parseMarkdownTable("| a | b |\n| --- | --- |\n| 1 | 2 |")).not.toBeNull();
   });
 
-  it("an old text that is no table: the table written fresh, each line with the indentation of the old line at its place (review of 15.12., F4)", () => {
-    // No writer reaches this today (each reads the table it writes over); it is
-    // held so that a writer that does never loses what the model holds.
+  it("an old text that is no table: nothing is written, also in a container, whose marks a table written anew would lose (strand tabellenende-wie-markdown, F3)", () => {
+    // No writer reaches this today (each reads the table it writes over); a
+    // writer that does writes nothing rather than the table without its `>`.
     const m = parseMarkdownTable("| a | b |\n| --- | --- |\n| 1 | 2 |")!;
-    expect(serializeTableInPlace("  kein Tisch", m)).toBe("  | a | b |\n  | --- | --- |\n  | 1 | 2 |");
-    expect(serializeTableInPlace("\t| a |\n\t  nichts", m)).toBe("\t| a | b |\n\t  | --- | --- |\n\t  | 1 | 2 |");
-    expect(serializeTableInPlace("", m)).toBe(serializeTable(m));
+    expect(serializeTableInPlace("  kein Tisch", m)).toBeNull();
+    expect(serializeTableInPlace("\t| a |\n\t  nichts", m)).toBeNull();
+    expect(serializeTableInPlace("", m)).toBeNull();
+    expect(serializeTableInPlace("> | a | b |\n> nichts", m, [{ kind: "quote" }])).toBeNull();
+    expect(serializeTableInPlace("> - | a | b |\n>   | --- |", m, [{ kind: "quote" }])).toBeNull();
   });
 
   it("a table whose first line starts behind a > or a list marker keeps it: the mark is never a cell, every line keeps what stands before it, a second write changes nothing (tabelle-im-container)", () => {
@@ -323,10 +335,10 @@ describe("a table ends where Markdown ends it (review of 18.12., tabelle-im-cont
     "    | 3 |", "\t| 3 |", "  \t| 3 |",
   ];
   // In a container a table is read only where its end is proven (round 2,
-  // G1 to G3): a line below starting with `<`, and a first row indented by a
-  // tab after its `>` (`>\t`), make no table. Every other line is read as
-  // Markdown reads it.
-  const refused = (pre: string, line: string) => pre !== "" && (pre === ">\t" || line.trimStart().startsWith("<"));
+  // G3): a first row indented by a tab after its `>` (`>\t`) makes no table.
+  // Every other line, also one starting with `<`, is read as Markdown reads it
+  // (micromark decides on HTML blocks, tabellenende-wie-markdown).
+  const refused = (pre: string) => pre === ">\t";
   for (const pre of ["", "> ", ">", "> > ", ">\t"]) {
     it(`below a table ${pre ? `in a quote marked ${JSON.stringify(pre)}` : "outside a container"}`, () => {
       const differ: string[] = [];
@@ -334,7 +346,7 @@ describe("a table ends where Markdown ends it (review of 18.12., tabelle-im-cont
         const src = [`${pre}| a | b |`, `${pre}| - | - |`, `${pre}| 1 | 2 |`, `${pre}${line}`].join("\n");
         const ours = tableSourceLines(src, [])?.length ?? 0;
         const md = markdownRows(`${src}\n`) + 1;
-        const want = refused(pre, line) ? 0 : md;
+        const want = refused(pre) ? 0 : md;
         if (ours !== want) differ.push(`${JSON.stringify(line)}: Markdown ${md} lines, the table ${ours}`);
       }
       expect(differ).toEqual([]);
@@ -347,7 +359,7 @@ describe("a table ends where Markdown ends it (review of 18.12., tabelle-im-cont
         const ours = tableSourceLines(rows.join("\n"), [], below)?.length ?? 0;
         const md = markdownRows(`${rows.join("\n")}\n${below}\n`) + 1;
         // Outside a container the line below is not asked about (as on main).
-        const want = pre === "" ? 3 : refused(pre, line) || md !== 3 ? 0 : 3;
+        const want = pre === "" ? 3 : refused(pre) || md !== 3 ? 0 : 3;
         if (ours !== want) differ.push(`${JSON.stringify(line)}: Markdown ${md} lines, the table ${ours}`);
       }
       expect(differ).toEqual([]);
@@ -371,7 +383,7 @@ describe("a table ends where Markdown ends it (review of 18.12., tabelle-im-cont
       expect(m.rows).toEqual([["1", "2"]]);
       for (const next of [insertColumn(m, 0), deleteColumn(m, 0), insertRow(m, m.rows.length), setCell(m, "body", 0, 0, "Z")]) {
         const written = serializeTableInPlace(old, next, outer);
-        expect(written.split("\n").slice(-1)[0]).toBe(`${pre}[^1]: see a | b`);
+        expect(written!.split("\n").slice(-1)[0]).toBe(`${pre}[^1]: see a | b`);
       }
     }
   });

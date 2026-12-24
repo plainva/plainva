@@ -9,7 +9,7 @@ import { syntaxTree } from "@codemirror/language";
  * (strand wackler-tabelle-im-container). Drawing reads `syntaxTree(state)`.
  */
 export type SyntaxTree = ReturnType<typeof syntaxTree>;
-import { parseMarkdownTable, serializeTableInPlace, type TableContainer, type TableModel } from "./tableModel";
+import { ABOVE_LIMIT, parseMarkdownTable, serializeTableInPlace, type TableContainer, type TableModel } from "./tableModel";
 
 const QUOTE_MARK = /^ {0,3}>[ \t]?/;
 const LIST_ITEM_START = /^((?:[-*+]|\d{1,9}[.)]))([ \t]*)/;
@@ -85,13 +85,29 @@ export function lineBelow(state: EditorState, at: number): string | null {
 }
 
 /**
+ * The lines above the one `at` stands on, nearest first, up to the first
+ * blank line of the note (not included) and at most one past `ABOVE_LIMIT`:
+ * what proves where a table starts (`tableSourceLines`).
+ */
+export function linesAbove(state: EditorState, at: number): string[] {
+  const out: string[] = [];
+  for (let n = state.doc.lineAt(at).number - 1; n >= 1 && out.length <= ABOVE_LIMIT; n--) {
+    const text = state.doc.line(n).text;
+    if (text.trim() === "") break;
+    out.push(text);
+  }
+  return out;
+}
+
+/**
  * The one reading of a table's source range [from, to] that the widget, both
  * table menus and every writer share: its model, read without what belongs
  * to its containers, and the text that writes a model back in its place.
  */
-export function tableInRange(state: EditorState, from: number, to: number, tree?: SyntaxTree): { model: TableModel | null; write: (next: TableModel) => string } {
+export function tableInRange(state: EditorState, from: number, to: number, tree?: SyntaxTree): { model: TableModel | null; write: (next: TableModel) => string | null } {
   const outer = tableContainersAt(state, from, tree);
   const src = state.sliceDoc(from, to);
   const after = lineBelow(state, to);
-  return { model: parseMarkdownTable(src, outer, after), write: (next) => serializeTableInPlace(src, next, outer, after) };
+  const before = linesAbove(state, from);
+  return { model: parseMarkdownTable(src, outer, after, before), write: (next) => serializeTableInPlace(src, next, outer, after, before) };
 }

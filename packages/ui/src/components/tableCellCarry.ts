@@ -178,15 +178,28 @@ export interface CellLines {
 }
 
 /**
+ * How many lines the table whose head is at a line has, as the editor reads
+ * it (the widget and the writer: `tableSourceLines`, with its containers), or
+ * null where the editor reads no table there. A table ends where Markdown
+ * ends it, also behind a row without a pipe (strand tabellenende-wie-markdown).
+ */
+export type TableLength = (head: number) => number | null;
+
+/**
  * Where the table and the row of a cell are in `after`, proven as the module
  * comment says, or null when they are not proven (gone, or not certain).
+ * `lengths` give each table's end as the editor reads it in the text before
+ * and now; without them (or where they read no table) a table runs over the
+ * lines that hold a pipe.
  */
-export function findCellLines(before: readonly string[], after: readonly string[], at: CellLines): CellLines | null {
-  return provenAgainstAllTables(before, after, at, alignedCell(before, after, at));
+export function findCellLines(before: readonly string[], after: readonly string[], at: CellLines, lengths?: { before: TableLength; after: TableLength }): CellLines | null {
+  const linesBefore = (head: number) => tableLines(before, head, lengths?.before(head));
+  const linesAfter = (head: number) => tableLines(after, head, lengths?.after(head));
+  return provenAgainstAllTables(before, after, at, alignedCell(before, after, at, linesAfter), linesBefore, linesAfter);
 }
 
 /** Where both alignments put the cell's table and row, as the module comment says, or null. */
-function alignedCell(before: readonly string[], after: readonly string[], at: CellLines): CellLines | null {
+function alignedCell(before: readonly string[], after: readonly string[], at: CellLines, linesAfter: (head: number) => string[]): CellLines | null {
   const ids = new Map<string, number>();
   const a = idsOf(before, ids), b = idsOf(after, ids);
   const lines = [at.table, at.table + 1, at.row];
@@ -212,7 +225,7 @@ function alignedCell(before: readonly string[], after: readonly string[], at: Ce
     // A head cell stays on the head; a body row stays below the delimiter and
     // inside the table (round 5: both alignments put an open row on an equal
     // row of a table further down, and the head on the own one).
-    if (at.row === at.table ? row !== head : row < head + 2 || row >= head + tableLines(after, head).length) return null;
+    if (at.row === at.table ? row !== head : row < head + 2 || row >= head + linesAfter(head).length) return null;
     const here = { table: head, row };
     if (found && (found.table !== here.table || found.row !== here.row)) return null;
     found = here;
@@ -226,10 +239,15 @@ function isDelimiterRow(line: string): boolean {
   return cells.length > 0 && cells.every((c) => /^:?-+:?$/.test(c));
 }
 
-/** The lines of the table whose head is at `head`: the head and every following line that is not blank and holds a pipe. */
-function tableLines(lines: readonly string[], head: number): string[] {
+/**
+ * The lines of the table whose head is at `head`: `length` lines where the
+ * editor's reading gives them, otherwise the head and every following line
+ * that is not blank and holds a pipe.
+ */
+function tableLines(lines: readonly string[], head: number, length?: number | null): string[] {
   const out: string[] = [];
-  for (let i = head; i < lines.length && lines[i].trim() !== "" && lines[i].includes("|"); i++) {
+  const end = length != null ? Math.min(lines.length, head + length) : lines.length;
+  for (let i = head; i < end && (length != null || (lines[i].trim() !== "" && lines[i].includes("|"))); i++) {
     // The delimiter row counts by its alignments only (G6).
     out.push(i === head + 1 ? `\u0000${delimiterForm(lines[i])}` : lines[i]);
   }
@@ -299,13 +317,20 @@ const tableKey = (lines: readonly string[]) => lines.map(rowKey).join("\n");
  *    that is not accounted for: the own one changed beside an untouched copy.
  *  - A changed candidate is the own one only where the alignment found it.
  */
-function provenAgainstAllTables(before: readonly string[], after: readonly string[], at: CellLines, found: CellLines | null): CellLines | null {
-  const own = tableLines(before, at.table);
+function provenAgainstAllTables(
+  before: readonly string[],
+  after: readonly string[],
+  at: CellLines,
+  found: CellLines | null,
+  linesBefore: (head: number) => string[],
+  linesAfter: (head: number) => string[],
+): CellLines | null {
+  const own = linesBefore(at.table);
   const ownHead = rowKey(before[at.table]);
   const othersBefore = tableHeads(before)
     .filter((head) => head !== at.table)
-    .map((head) => tableLines(before, head));
-  const tables = tableHeads(after).map((head) => ({ head, lines: tableLines(after, head) }));
+    .map(linesBefore);
+  const tables = tableHeads(after).map((head) => ({ head, lines: linesAfter(head) }));
   if (othersBefore.some((t) => rowKey(t[0]) === ownHead) || tables.filter((t) => rowKey(t.lines[0]) === ownHead).length > 1) return null;
   const accounted = new Set(othersBefore.map(tableKey));
   let best: { head: number; lines: string[] } | null = null;
