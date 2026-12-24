@@ -126,8 +126,12 @@ function pasteFailed(): void {
   toast.error(i18n.t("contextMenu.pasteFailed"));
 }
 
-/** The `<input>` types a paste writes its text into. */
-const TEXT_INPUT_TYPES = new Set(["text", "search", "url", "tel", "email"]);
+/**
+ * The `<input>` types a paste writes its text into: those with a selection API (the HTML standard's `selectionStart`
+ * and `setSelectionRange`). Not `email`: it has none (`selectionStart` is null, `setSelectionRange` throws), so the
+ * text could not go to the selection and no `input` event would follow (review 1 of the follow-ups, H1).
+ */
+const TEXT_INPUT_TYPES = new Set(["text", "search", "url", "tel"]);
 
 /**
  * An HTML-only paste (`htmlOnlyPaste`) into an `<input>` or `<textarea>` (review of issue 214, F2): the platform
@@ -136,7 +140,8 @@ const TEXT_INPUT_TYPES = new Set(["text", "search", "url", "tel", "email"]);
  * with an `input` event (`insertFromPaste`) so a controlled field takes it. Only where no handler took the paste
  * before (`defaultPrevented`) and the field takes text (not read-only, not disabled). Returns whether it took the
  * event. Limits, by name: the platform's own undo of the field does not hold this insert (as with the menu's paste
- * into a field), and a load that fails says so as in the editor.
+ * into a field), a load that fails says so as in the editor, and an address field (`type="email"`, the address when
+ * connecting an account) still takes nothing from an HTML-only paste, as before: it has no selection to put it at.
  */
 export function pasteWithoutTextIntoField(event: ClipboardEvent, load: () => Promise<HtmlTextPart> = loadHtmlText): boolean {
   if (event.defaultPrevented) return false;

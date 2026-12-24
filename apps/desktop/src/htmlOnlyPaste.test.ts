@@ -10,6 +10,8 @@ import { createEditorSession, htmlOnlyPaste, installFieldHtmlOnlyPaste, pasteWit
 import uiI18n from "@plainva/ui/i18n";
 import { createComposeSession } from "@plainva/ui/mail";
 import { pastedHtmlText } from "../../../packages/ui/src/lib/pastedHtmlText";
+import { act, createElement, useState } from "react";
+import { createRoot } from "react-dom/client";
 
 // Issue #214: a paste that carries HTML and no text (WebKitGTK can hand one on
 // from Firefox under Wayland) inserted nothing and said nothing — CodeMirror
@@ -312,6 +314,71 @@ describe("a paste with HTML and no text outside the note editor", () => {
     }
     expect(load).not.toHaveBeenCalled();
     expect(input.value).toBe("ab");
+  });
+
+  it("a selection in the field is replaced, and maxlength counts the room the replaced selection leaves", async () => {
+    const input = field(document.createElement("input"), "abcd");
+    input.setSelectionRange(1, 3);
+    pasteWithoutTextIntoField(pasteOn(input, { "text/html": "<p>one</p>" }).event, ready);
+    await settle();
+    expect(input.value).toBe("aoned");
+    expect(input.selectionStart).toBe(4);
+    const short = field(document.createElement("input"), "abcd");
+    short.maxLength = 5;
+    short.setSelectionRange(1, 3);
+    pasteWithoutTextIntoField(pasteOn(short, { "text/html": "<p>onetwo</p>" }).event, ready);
+    await settle();
+    expect(short.value).toBe("aoned");
+  });
+
+  it("an address field and a password field take nothing: no selection API there, and never a password (review 1, H1)", async () => {
+    const load = vi.fn(ready);
+    for (const type of ["email", "password"]) {
+      const input = Object.assign(document.body.appendChild(document.createElement("input")), { type, value: "old@x.test" });
+      const paste = pasteOn(input, { "text/html": "<p>new@y.test</p>" });
+      expect(pasteWithoutTextIntoField(paste.event, load), type).toBe(false);
+      expect(paste.took(), type).toBe(false);
+      await settle();
+      expect(input.value, type).toBe("old@x.test");
+    }
+    expect(load).not.toHaveBeenCalled();
+  });
+
+  it("a React-controlled field takes the text into its state, and keeps it when it draws again", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const stop = installFieldHtmlOnlyPaste();
+    const host = document.body.appendChild(document.createElement("div"));
+    let state = "";
+    let redraw: () => void = () => {};
+    function Field() {
+      const [value, setValue] = useState("old@x.test");
+      const [, setRound] = useState(0);
+      redraw = () => setRound((n) => n + 1);
+      state = value;
+      return createElement("input", { type: "text", value, onChange: (e: { target: HTMLInputElement }) => setValue(e.target.value) });
+    }
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(createElement(Field)));
+      const input = host.querySelector("input")!;
+      input.focus();
+      input.setSelectionRange(0, 3);
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: dataOf({ "text/html": "<p>new@y.test</p>" }) });
+      input.dispatchEvent(event);
+      // The parser loads on the first such paste: the real one, as both shells load it.
+      await act(async () => {
+        for (let i = 0; i < 50 && input.value === "old@x.test"; i++) await new Promise((r) => setTimeout(r, 10));
+      });
+      expect(event.defaultPrevented).toBe(true);
+      expect(input.value).toBe("new@y.test@x.test");
+      expect(state).toBe("new@y.test@x.test");
+      await act(async () => redraw());
+      expect(input.value).toBe("new@y.test@x.test");
+    } finally {
+      await act(async () => root.unmount());
+      stop();
+    }
   });
 
   it("inserts nothing into a field that left the page or turned read-only before the parser came", async () => {
