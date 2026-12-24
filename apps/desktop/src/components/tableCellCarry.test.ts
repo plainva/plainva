@@ -1049,3 +1049,45 @@ describe("a cell carried over while the tree has not reached its table (strand w
     }
   });
 });
+
+describe("a second carrying over while one waits for the tree (strand wackler-tabelle-im-container)", () => {
+  it("replaces the waiting one: the later text goes into the cell, the earlier one is held, nothing written twice", async () => {
+    const prose = Array.from({ length: 10 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+    const doc = `${prose}\n\n${NOTE}`;
+    const s = session(doc);
+    let spy: { mockRestore(): void } | null = null;
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkornbrot");
+      let now = Date.now();
+      spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+      const first = "Sync\n" + doc;
+      s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: first } });
+      // The carrying over runs in a microtask; no timer may run yet.
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(getDiagnostics().map((d) => d.message), "the first carrying over waits").toContain("table cell carrying over waits for the tree");
+      spy.mockRestore();
+      spy = null;
+      // In the same tick, before the waiting one runs again: the tree is
+      // whole, the same cell is opened anew, typed in and carried over again.
+      forceFullParse(s.view);
+      type(openCell(s, 0, 0, 0), "Roggenbrot");
+      const second = "Mehr\n" + first;
+      s.view.dispatch({ changes: { from: 0, insert: "Mehr\n" } });
+      for (let i = 0; i < 10 && outcome() === null; i++) await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 120));
+      const f = field(s);
+      if (f) f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await flush();
+      const final = s.view.state.doc.toString();
+      expect(final, "the later text in its cell, nothing else changed").toBe(second.replace("| Brot | 3 |", "| Roggenbrot | 3 |"));
+      expect(final.includes("Vollkornbrot"), "the earlier text is written nowhere").toBe(false);
+      const held = toastStore.get().filter((t) => t.action).map((t) => String(t.message));
+      expect(held.some((m) => m.includes("Vollkornbrot")), "the earlier text is held to copy").toBe(true);
+      expect(held.some((m) => m.includes("Roggenbrot")), "the later one is not").toBe(false);
+    } finally {
+      spy?.mockRestore();
+      s.destroy();
+    }
+  });
+});

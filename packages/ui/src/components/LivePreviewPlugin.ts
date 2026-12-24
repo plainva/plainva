@@ -432,40 +432,53 @@ const openCellFields = new WeakMap<HTMLElement, () => void>();
 const currentUpdate = new WeakMap<EditorView, { before: Text; state: EditorState }>();
 const generations = new WeakMap<EditorView, number>();
 /**
- * Carryings over that wait for the tree to reach their table: each runs again
- * after the editor's next update (the tree moving on is one), or after a short
- * while where none comes (the editor stops parsing ahead of the view).
+ * The carrying over that waits for the tree to reach its table, one per
+ * editor: it runs again after the editor's next update (the tree moving on is
+ * one), or after a short while where none comes (the editor stops parsing
+ * ahead of the view). A field carried over later replaces it: the waiting one
+ * then writes nothing and holds what was typed, so no cell gets two texts
+ * and none is lost unseen.
  */
-const waitingCarries = new WeakMap<EditorView, Set<() => void>>();
+const waitingCarry = new WeakMap<EditorView, { run: () => void; giveUp: () => void }>();
 const currentUpdateTracker = ViewPlugin.define((view) => {
   generations.set(view, (generations.get(view) ?? 0) + 1);
   return {
     update(update: ViewUpdate) {
       currentUpdate.set(update.view, { before: update.startState.doc, state: update.state });
-      const waiting = waitingCarries.get(update.view);
-      if (!waiting?.size) return;
-      const again = [...waiting];
-      waiting.clear();
+      const waiting = waitingCarry.get(update.view);
       // Not inside the update: a carrying over may write.
-      for (const run of again) queueMicrotask(run);
+      if (waiting) queueMicrotask(waiting.run);
     },
   };
 });
 
-/** Runs `attempt` again once the editor moved on (`waitingCarries`). */
-function waitForTheTree(view: EditorView, attempt: () => void) {
+/** Runs `attempt` again once the editor moved on (`waitingCarry`); `giveUp` where a later one replaces it. */
+function waitForTheTree(view: EditorView, attempt: () => void, giveUp: () => void) {
   logDiagnostic("editor", "table cell carrying over waits for the tree");
-  let ran = false;
-  const once = () => {
-    if (ran) return;
-    ran = true;
-    waitingCarries.get(view)?.delete(once);
-    attempt();
+  let done = false;
+  const entry = {
+    run: () => {
+      if (done || waitingCarry.get(view) !== entry) return;
+      done = true;
+      waitingCarry.delete(view);
+      attempt();
+    },
+    giveUp: () => {
+      if (done) return;
+      done = true;
+      giveUp();
+    },
   };
-  let waiting = waitingCarries.get(view);
-  if (!waiting) waitingCarries.set(view, (waiting = new Set()));
-  waiting.add(once);
-  setTimeout(once, 50);
+  waitingCarry.set(view, entry);
+  setTimeout(entry.run, 50);
+}
+
+/** The waiting carrying over of `view`, if any, replaced by a later one: it writes nothing and holds its text. */
+function replaceWaitingCarry(view: EditorView) {
+  const older = waitingCarry.get(view);
+  if (!older) return;
+  waitingCarry.delete(view);
+  older.giveUp();
 }
 
 /** What an open cell field holds when its table is drawn anew. */
@@ -592,6 +605,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   const typed = carried.text !== tableCellToEditText(carried.shown);
   const headLine = before.lineAt(oldFrom).number - 1;
   const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
+  replaceWaitingCarry(view);
   const attempt = () => {
     // Every update since — one or several — is in the text now.
     if (generations.get(view) !== generation || !view.dom.isConnected) return;
@@ -606,7 +620,9 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     // The tree has not reached the table yet: nothing is proven, the
     // carrying over waits for it (never "gone" for a table not yet read).
     if (now === "unfinished") {
-      waitForTheTree(view, attempt);
+      waitForTheTree(view, attempt, () => {
+        if (typed) tellCarryOver("gone", carried.text);
+      });
       return;
     }
     if (!now) {
