@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyJunk, isJunkFolder, pickJunkFolder, planJunkAction, type JunkItem } from "@plainva/ui/mail";
+import { applyJunk, isJunkFolder, JunkMoveError, pickJunkFolder, planJunkAction, type JunkItem } from "@plainva/ui/mail";
 
 /**
  * Spam and not-spam (S12).
@@ -118,5 +118,34 @@ describe("applying it", () => {
     const move = vi.fn(async () => {});
     expect(await applyJunk(many, "Junk", true, { setJunk: async () => {}, move })).toEqual({ moved: 3, flagged: 3 });
     expect(move).toHaveBeenNthCalledWith(3, { mailbox: "Andere", uid: "3" }, "Junk");
+  });
+});
+
+describe("a move that fails partway (plan mail-aktion-nach-fehler, B3)", () => {
+  it("names what moved before it, says the failure's own words, and tries nothing after it", async () => {
+    const items: JunkItem[] = [{ mailbox: "INBOX", uid: "9" }, { mailbox: "INBOX", uid: "8" }, { mailbox: "INBOX", uid: "7" }];
+    const refused = new Error("NO [CANNOT] the move was refused");
+    const tried: string[] = [];
+    const run = applyJunk(items, "Junk", true, {
+      setJunk: async () => {},
+      move: async (item) => {
+        tried.push(item.uid);
+        if (item.uid === "8") throw refused;
+      },
+    });
+    const error = await run.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(JunkMoveError);
+    const partial = error as JunkMoveError;
+    expect(partial.done).toEqual([{ mailbox: "INBOX", uid: "9" }]);
+    expect(partial.result).toEqual({ moved: 1, flagged: 2 });
+    expect(partial.failure).toBe(refused);
+    expect(partial.message).toBe(refused.message);
+    expect(tried).toEqual(["9", "8"]);
+  });
+
+  it("a failure at the first move names nothing as moved", async () => {
+    const error = await applyJunk([{ mailbox: "INBOX", uid: "1" }], "Junk", false, { move: async () => { throw "offline"; } }).catch((e: unknown) => e);
+    expect((error as JunkMoveError).done).toEqual([]);
+    expect((error as JunkMoveError).message).toBe("offline");
   });
 });

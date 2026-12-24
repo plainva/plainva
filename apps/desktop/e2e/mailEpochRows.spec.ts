@@ -212,3 +212,27 @@ for (const renumbered of [false, true]) {
     }
   });
 }
+
+// Plan `mail-aktion-nach-fehler`, B3: Spam on three picked rows, and the move of
+// the second fails. The first lies in the junk folder now and leaves the list;
+// the second and the third were not moved, stay in the list and stay picked.
+test('Spam on a pick whose second move fails: the moved row leaves the list, the rest stays picked', async ({ page }) => {
+  await page.addInitScript((list) => {
+    const w = window as any;
+    w.__withJunk = true;
+    w.__envelopes = list;
+    w.__moveFailUid = 8;
+  }, [row(9, 'Erste', 5, 0), row(8, 'Zweite', 5, 60_000), row(7, 'Dritte', 5, 120_000)]);
+  await openMail(page);
+  const rows = page.getByTestId('mail-envelope');
+  await expect(rows).toHaveCount(3);
+  for (const n of [0, 1, 2]) await rows.nth(n).click({ modifiers: ['ControlOrMeta'] });
+  await expect(page.getByTestId('mail-bulkbar')).toBeVisible();
+  await page.getByTestId('mail-bulkbar').getByRole('button', { name: 'Spam' }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__movedUids ?? [])).toEqual([9]);
+  await expect(rows).toHaveCount(2);
+  await expect(rows.filter({ hasText: 'Erste' })).toHaveCount(0);
+  await expect(page.locator('[data-testid="mail-envelope"][aria-selected="true"]')).toHaveCount(2);
+  await expect(page.getByTestId('mail-bulkbar')).toBeVisible();
+  await expect(page.locator('.pv-toast').last()).toContainText('refused');
+});

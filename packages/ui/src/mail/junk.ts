@@ -90,6 +90,10 @@ export interface JunkResult {
  * rejects the keyword costs nothing but a caught error.
  *
  * A failing move is the real failure and propagates; a failing keyword is not.
+ * It propagates as a `JunkMoveError` that names the messages moved before it
+ * (plan `mail-aktion-nach-fehler`, B3): they lie in the target folder now, and a
+ * list that went on showing them offered actions at numbers that are gone. The
+ * rest is not tried: the next move would most likely fail the same way.
  */
 export async function applyJunk(
   items: readonly JunkItem[],
@@ -99,6 +103,7 @@ export async function applyJunk(
 ): Promise<JunkResult> {
   let moved = 0;
   let flagged = 0;
+  const done: JunkItem[] = [];
   for (const item of items) {
     if (ops.setJunk) {
       try {
@@ -109,8 +114,29 @@ export async function applyJunk(
         // message where it belongs, and the message to the person stays honest.
       }
     }
-    await ops.move(item, target);
+    try {
+      await ops.move(item, target);
+    } catch (cause) {
+      throw new JunkMoveError(cause, done, { moved, flagged });
+    }
+    done.push(item);
     moved++;
   }
   return { moved, flagged };
+}
+
+/**
+ * A move of `applyJunk` failed: `done` lies in the target folder already, the
+ * rest where it was. Its message is the failure's own, so a shell says what it
+ * said before (`mailErrorText` reads the message).
+ */
+export class JunkMoveError extends Error {
+  constructor(
+    readonly failure: unknown,
+    readonly done: readonly JunkItem[],
+    readonly result: JunkResult,
+  ) {
+    super(failure instanceof Error ? failure.message : String(failure));
+    this.name = "JunkMoveError";
+  }
 }

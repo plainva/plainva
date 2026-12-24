@@ -197,7 +197,10 @@ export async function installMailMock(page: Page): Promise<void> {
           // The uid must be a NUMBER here: the Rust command takes u32, and a
           // composite row id reached it as null (reported live 2026-07-30).
           if (typeof args.uid !== 'number') throw new Error("invalid args 'uid' for command 'mail_move_message'");
+          // A test lets the move of one message fail (`__moveFailUid`), as a server refusing it.
+          if ((window as any).__moveFailUid === args.uid) throw new Error('NO [CANNOT] the move was refused');
           (window as any).__moved = { user: args.user, mailbox: args.mailbox, uid: args.uid, target: args.target };
+          ((window as any).__movedUids ||= []).push(args.uid);
           return null;
         }
         if (cmd === 'mail_set_junk') {

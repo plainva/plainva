@@ -5,7 +5,7 @@ import { firstAngleValue } from "@plainva/core";
 import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, IconButton, mailRowActions, plainvaProducer, Row, RowList, SearchField, Switch, toast, useStableHandler, useWeekStartDay } from "@plainva/ui";
 import { mailRowDate } from "./mail/mailRowDate";
 import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
-import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
+import { applyMailBulk, JunkMoveError, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { actionRef, mailRef, otherEpoch, pickOf, pickRows, pickedRow as rowPicked, unifiedId, type RowPick, type RowPicks } from "@plainva/ui/mail";
 import { mailListView, shownSource } from "./mail/mailListView";
 import { useFloatingSelectionSpace } from "../hooks/useFloatingSelectionSpace";
@@ -1088,17 +1088,20 @@ export function MailListScreen({
    * item was read off the row's address; the folder on screen stood in for a
    * plain number, where the same number names another message.
    */
-  const reportJunk = async (messages: readonly MailEnvelope[], onDone: (ids: string[]) => void) => {
+  const reportJunk = async (messages: readonly MailEnvelope[], onDone: (ids: string[]) => void): Promise<string[]> => {
     const account = accountById(accountId);
-    if (!vault || !account || messages.length === 0) return;
+    if (!vault || !account || messages.length === 0) return [];
     const groups = groupByOrigin(messages.map((m) => m.id), accountById);
     // The junk folder below is the open mailbox's: a row of another mailbox
     // (the merged list) is never reported into it.
-    if (groups.length === 0 || groups.some((g) => g.account.id !== account.id)) return;
+    if (groups.length === 0 || groups.some((g) => g.account.id !== account.id)) return [];
+    const done: string[] = [];
+    const idsOf = (g: (typeof groups)[number]) => g.uids.map((uid) => unifiedId({ accountId: account.id, mailbox: g.mailbox, uid }));
+    let at = 0;
     try {
-      const done: string[] = [];
       let asked = false;
-      for (const g of groups) {
+      for (; at < groups.length; at++) {
+        const g = groups[at]!;
         const out = await runJunkAction({
           vault,
           account,
@@ -1112,7 +1115,7 @@ export function MailListScreen({
           if (out.kind === "noTarget") toast.error(t("mail.junkNoFolder"));
           continue;
         }
-        done.push(...messages.filter((m) => { const at = parseUnifiedId(m.id); return at?.mailbox === g.mailbox; }).map((m) => m.id));
+        done.push(...idsOf(g));
         const folder = mailFolderLabel(out.folder, folders[0]?.delimiter);
         toast.success(
           out.direction === "notJunk"
@@ -1123,10 +1126,19 @@ export function MailListScreen({
         );
       }
       if (done.length > 0) onDone(done);
+      return [];
     } catch (e) {
+      // A move failed partway (plan `mail-aktion-nach-fehler`, B3): what moved
+      // before it — in this folder and the ones before — lies in the target
+      // folder now and leaves the list, as on the desktop; what was not moved
+      // stays, and is what the caller keeps picked.
+      const moved = e instanceof JunkMoveError ? e.done.map((item) => unifiedId({ accountId: account.id, mailbox: item.mailbox, uid: item.uid })) : [];
+      const gone = [...done, ...moved];
+      if (gone.length > 0) onDone(gone);
       // The words the core gives a mail failure, a renumbered folder included —
       // never the raw code (`MAIL_MAILBOX_CHANGED`).
-      toast.error(describeError(e));
+      toast.error(describeError(e instanceof JunkMoveError ? e.failure : e));
+      return groups.slice(at).flatMap(idsOf).filter((id) => !moved.includes(id));
     }
   };
 
@@ -1288,16 +1300,19 @@ export function MailListScreen({
 
   const bulkJunk = async () => {
     setBulkBusy(true);
+    let notMoved: string[] = [];
     try {
-      await reportJunk(chosen, (ids) => {
+      notMoved = await reportJunk(chosen, (ids) => {
         patchRows((prev) => prev.filter((m) => !ids.includes(m.id)));
       });
     } finally {
       setBulkBusy(false);
-      // What no row acts at is reported and stays picked, as after any bulk action.
+      // What no row acts at is reported and stays picked, as after any bulk
+      // action; so does what a failed move left where it was.
       const refused = refusedPicks(selection ?? []);
       if (refused.length) setBulkReport(refused);
-      setSelection(refused.length ? new Set(refused.map((r) => r.id)) : null);
+      const keep = new Set([...refused.map((r) => r.id), ...notMoved]);
+      setSelection(keep.size ? keep : null);
     }
   };
 

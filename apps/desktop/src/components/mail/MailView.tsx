@@ -46,7 +46,7 @@ import { attachMailLinks, LinkTargetText, MailPlainText, mailtoDraft, messageJun
 import { addEmlToMailNote, captureMailAsNote, loadMailAccountAliases, mailCaptureNotice, mailDayKey, writeReplyNote } from "@plainva/ui/mail";
 import { fetchAttachment, formatAttachmentSize, forwardSource, saveMailAttachment, type ForwardSource, type MailAttachmentInfo } from "@plainva/ui/mail";
 import { AUTO_READ_DELAY_MS, applyManualSeen, retainOnlyOpen, shouldScheduleAutoRead } from "@plainva/ui/mail";
-import { buildReplyBody, replyAddress, replyAllRecipients, replyTarget, senderMailboxes, shownSenderMailbox, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, readInboxesTogether, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
+import { buildReplyBody, replyAddress, replyAllRecipients, replyTarget, senderMailboxes, shownSenderMailbox, buildForwardBody, classifyFolderRole, applyJunk, JunkMoveError, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, readInboxesTogether, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
 import { appConfirm } from "../../services/appDialogs";
 import {
   clampMailColumns,
@@ -1902,6 +1902,8 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       }
       setActionBusy(true);
       const refused: MailBulkReportItem[] = [];
+      // What is not moved yet when a move fails (plan `mail-aktion-nach-fehler`, B3).
+      const notMoved = new Set(runs.flatMap(({ g }) => g.uids.map((uid) => unifiedId({ accountId: g.account.id, mailbox: g.mailbox, uid }))));
       try {
         for (const { g, report, target } of runs) {
           // A message no row acts at (two epochs at its address) is named in
@@ -1915,12 +1917,23 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
           }
           const uids = g.uids.filter((uid) => !refusedHere.includes(uid));
           if (uids.length === 0) continue;
+          const moved = (done: readonly string[]) => {
+            void forgetCachedMessages(dbAdapter, g.account.id, g.mailbox, [...done]);
+            for (const uid of done) {
+              removeFromList(addressOf(uid));
+              notMoved.delete(addressOf(uid));
+            }
+          };
           const result = await applyJunk(uids.map((uid) => ({ mailbox: g.mailbox, uid })), target, report, {
             setJunk: async (item, junk) => setMessageJunk(vaultPath, account, item.mailbox, await rowRef(account, item.mailbox, item.uid), junk),
             move: async (item, to) => moveMessage(vaultPath, account, item.mailbox, await rowRef(account, item.mailbox, item.uid), to),
+          }).catch((e: unknown) => {
+            // The messages moved before the failure lie in the target folder now: they leave the list.
+            if (!(e instanceof JunkMoveError)) throw e;
+            moved(e.done.map((item) => item.uid));
+            throw e.failure;
           });
-          void forgetCachedMessages(dbAdapter, g.account.id, g.mailbox, uids);
-          for (const uid of uids) removeFromList(addressOf(uid));
+          moved(uids);
           const folder = mailFolderLabel(target, delimiter);
           toast.info(
             report
@@ -1934,9 +1947,11 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
         toast.error(mailErrorText(e, t));
       } finally {
         setActionBusy(false);
-        // What was refused stays picked, as after any bulk action.
+        // What was refused stays picked, as after any bulk action; so does what
+        // was picked and a failed move left where it was (the reader's button
+        // picks nothing).
         setBulkReport(refused);
-        setSelectedIds(new Set(refused.map((r) => r.id)));
+        setSelectedIds((picked) => new Set([...refused.map((r) => r.id), ...[...notMoved].filter((id) => picked.has(id))]));
       }
     },
     [vaultPath, account, boxes, actionBusy, foldersAnswered, originGroups, removeFromList, delimiter, t, dbAdapter, rowRef, heldRow, pickFor, shownRows]
