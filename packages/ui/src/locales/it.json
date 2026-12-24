@@ -4609,6 +4609,7 @@
     "title": "Seleziona la cartella del vault",
     "loading": "Caricamento...",
     "useFolder": "Usa questa cartella",
+    "useDefaultFolder": "Usa la cartella «{{name}}»",
     "goUp": ".. (Sali di livello)",
     "emptyFolder": "Cartella vuota",
     "newFolder": "Nuova cartella",

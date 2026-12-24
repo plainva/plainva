@@ -4494,6 +4494,7 @@
     "title": "Vault Ordner auswählen",
     "loading": "Laden...",
     "useFolder": "Diesen Ordner verwenden",
+    "useDefaultFolder": "Ordner „{{name}}“ verwenden",
     "goUp": ".. (Nach oben)",
     "emptyFolder": "Leerer Ordner",
     "newFolder": "Neuer Ordner",

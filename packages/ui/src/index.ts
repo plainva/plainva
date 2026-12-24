@@ -200,6 +200,7 @@ export * from "./lib/propertyPanel";
 export * from "./hooks/useKeptResolution";
 export * from "./lib/errorText";
 export * from "./lib/folderListFailure";
+export * from "./lib/defaultCloudFolder";
 export * from "./lib/moveOutcome";
 export * from "./lib/connectionErrorText";
 export * from "./lib/workspaceSyncFailureText";

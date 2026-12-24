@@ -4494,6 +4494,7 @@
     "title": "Select Vault Folder",
     "loading": "Loading...",
     "useFolder": "Use this folder",
+    "useDefaultFolder": "Use folder “{{name}}”",
     "goUp": ".. (Go up)",
     "emptyFolder": "Empty folder",
     "newFolder": "New folder",

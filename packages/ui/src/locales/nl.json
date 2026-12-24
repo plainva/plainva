@@ -4494,6 +4494,7 @@
     "title": "Vault-map selecteren",
     "loading": "Laden...",
     "useFolder": "Deze map gebruiken",
+    "useDefaultFolder": "Map ‘{{name}}’ gebruiken",
     "goUp": ".. (Omhoog)",
     "emptyFolder": "Lege map",
     "newFolder": "Nieuwe map",

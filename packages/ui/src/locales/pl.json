@@ -4724,6 +4724,7 @@
     "title": "Wybierz folder vaultu",
     "loading": "Ładowanie...",
     "useFolder": "Użyj tego folderu",
+    "useDefaultFolder": "Użyj folderu „{{name}}”",
     "goUp": ".. (W górę)",
     "emptyFolder": "Pusty folder",
     "newFolder": "Nowy folder",
