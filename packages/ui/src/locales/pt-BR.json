@@ -6044,6 +6044,8 @@
     "deleteCancelled_many": "Exclusão desfeita — {{count}} notas voltaram.",
     "deletingWithUndo_other": "{{count}} tarefas excluídas. Também serão excluídas no provedor em {{seconds}} s.",
     "deleteCancelled_other": "Exclusão desfeita — {{count}} notas voltaram.",
+    "deleteNotDoneChanged": "“{{name}}” não foi excluída no provedor: a tarefa mudou lá desde então.",
+    "deleteNotDoneOtherNote": "“{{name}}” não foi excluída no provedor: a nota “{{other}}” ainda pertence a esta tarefa.",
     "metadata": {
       "created": "Criada",
       "start": "Início",

@@ -5776,6 +5776,8 @@
     "providerAnchorFailed": "タスクはプロバイダーで作成されましたが、ノートに関連付けられませんでした — それ以外は、次回の同期でこのタスク用に2件目のノートが作成されます。",
     "deletingWithUndo_other": "{{count}} 件のタスクを削除しました。{{seconds}} 秒後にプロバイダーからも削除します。",
     "deleteCancelled_other": "削除を取り消しました — {{count}} 件のノートが戻りました。",
+    "deleteNotDoneChanged": "「{{name}}」はプロバイダー側で削除されませんでした: その後、タスクがプロバイダー側で変更されています。",
+    "deleteNotDoneOtherNote": "「{{name}}」はプロバイダー側で削除されませんでした: ノート「{{other}}」がまだこのタスクに属しています。",
     "metadata": {
       "created": "作成日",
       "start": "開始日",

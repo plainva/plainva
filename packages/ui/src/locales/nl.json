@@ -5910,6 +5910,8 @@
     "deleteCancelled_one": "Verwijderen ongedaan gemaakt — de notitie is terug.",
     "deletingWithUndo_other": "{{count}} taken verwijderd. Worden over {{seconds}} s ook bij de aanbieder verwijderd.",
     "deleteCancelled_other": "Verwijderen ongedaan gemaakt — {{count}} notities zijn terug.",
+    "deleteNotDoneChanged": "‘{{name}}’ is niet bij de aanbieder verwijderd: de taak is daar sindsdien gewijzigd.",
+    "deleteNotDoneOtherNote": "‘{{name}}’ is niet bij de aanbieder verwijderd: de notitie ‘{{other}}’ hoort nog bij deze taak.",
     "metadata": {
       "created": "Aangemaakt",
       "start": "Start",

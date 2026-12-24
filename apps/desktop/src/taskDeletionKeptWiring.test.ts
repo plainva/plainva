@@ -27,3 +27,19 @@ describe("both shells keep a confirmed task deletion over the end of the session
     expect(bound.map((p) => p.value.getText()), `bound to ${vault}`).toEqual([vault]);
   });
 });
+
+/**
+ * `aufgaben-loeschung-nachzug` (review B4, F4): a confirmed deletion that does
+ * not happen is said in both shells. The reconcile names why; each shell hands
+ * that on to the deletion module, which shows it.
+ */
+describe("both shells say when a confirmed task deletion is not carried out", () => {
+  it.each(SHELLS)("$rel hands the reason on", ({ rel }) => {
+    const file = code(rel);
+    const resolved = file.propertiesOf("onDeletionResolved");
+    expect(resolved, `onDeletionResolved is wired once — ${file.where}`).toHaveLength(1);
+    const calls = file.within(resolved).callsOf("resolveTaskDeletion");
+    expect(calls, `it resolves the order — ${file.where}`).toHaveLength(1);
+    expect(calls[0]!.args.map((a) => a.getText()).slice(1), `with the outcome and the reason`).toEqual(["outcome", "detail"]);
+  });
+});

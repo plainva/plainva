@@ -6178,6 +6178,8 @@
     "deleteCancelled_many": "Cofnięto usunięcie — wróciło {{count}} notatek.",
     "deletingWithUndo_other": "Usunięto {{count}} zadania. Za {{seconds}} s zostaną usunięte także u dostawcy.",
     "deleteCancelled_other": "Cofnięto usunięcie — wróciło {{count}} notatek.",
+    "deleteNotDoneChanged": "„{{name}}” nie zostało usunięte u dostawcy: zadanie zmieniło się tam od tego czasu.",
+    "deleteNotDoneOtherNote": "„{{name}}” nie zostało usunięte u dostawcy: notatka „{{other}}” nadal należy do tego zadania.",
     "metadata": {
       "created": "Utworzono",
       "start": "Początek",
