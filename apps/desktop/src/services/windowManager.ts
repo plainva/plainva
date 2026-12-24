@@ -1,7 +1,7 @@
 import { buildWindowQuery, windowStatePrefix, type VaultWindowRole, type WindowPreset } from "./windowContext";
 import { getSettingsStore } from "./settingsStore";
 import { getWindowBus } from "./windowBus";
-import { flushWindowDrafts, forgetDraftWindow } from "./windowDraftFlush";
+import { flushWindowDrafts, forgetDraftWindow, noteDraftWindow } from "./windowDraftFlush";
 import { setPendingSearchJump } from "@plainva/ui";
 import { forgetComposeDraft, stashComposeDraft, type ComposeSnapshot } from "./mail/composeHandoff";
 import { isVirtualPath } from "../components/graph/virtualPaths";
@@ -9,8 +9,8 @@ import { heldVaults, releaseHolder } from "./vaultRuntimes";
 import { vaultNestingConflict, vaultNestingMessage } from "./vaultNesting";
 import { detectMac } from "../components/WindowControls";
 import { loadPart } from "@plainva/ui/partLoad";
-import { bringWindowForward } from "./windowForward";
-import { retireWindow, windowClosedByPage } from "./windowRetire";
+import { bringWindowForward, type ForwardableWindow } from "./windowForward";
+import { retireWindow, windowClosedByPage, windowRetiring } from "./windowRetire";
 
 /**
  * Opening, focusing and remembering auxiliary windows (multi-window P0).
@@ -326,6 +326,9 @@ export function forgetWindowLayout(vaultPath: string, label: string): void {
 /** Remembers what is open so the next start can restore it (plan P4/E5). */
 export function persistWindows(vaultPath: string): void {
   if (typeof window === "undefined") return;
+  // An adopted window whose vault is not known yet (`adoptLiveAuxWindows`)
+  // belongs to no list until it says which.
+  if (!vaultPath) return;
   // Compose windows are deliberately not remembered: what they hold is unsaved
   // text that lives in memory. Restoring one after a restart would reopen an
   // EMPTY composer — a window that lies about having kept something.
@@ -462,8 +465,26 @@ export async function openAuxWindow(params: {
     ...auxWindowChrome(detectMac()),
   });
 
+  attachAuxWindow(record, win, params.onClosed);
+  return record;
+}
+
+/** The part of a window the registry needs: its close, and bringing it forward. */
+interface AttachableWindow extends ForwardableWindow {
+  onCloseRequested(handler: (event: { preventDefault(): void }) => void | Promise<void>): Promise<() => void>;
+  destroy(): Promise<void>;
+}
+
+/**
+ * Takes a window into the registry and handles its close (review of
+ * 2026-12-20, F10): the one way for a window this page opened and for one an
+ * earlier page opened and this page adopted (`adoptLiveAuxWindows`). One
+ * handler, one close path.
+ */
+function attachAuxWindow(record: AuxWindowRecord, win: AttachableWindow, onClosed?: () => void): void {
+  const label = record.label;
   open.set(label, record);
-  persistWindows(params.vaultPath);
+  persistWindows(record.vaultPath);
 
   // A window can also be closed by the OS (Alt+F4, the system menu), so the
   // registry follows the window rather than the code path that closed it.
@@ -488,13 +509,13 @@ export async function openAuxWindow(params: {
     // Its CURRENT vault, not the one it opened with: since stage D a window can
     // switch, and persisting the old list would leave the record it just lost
     // in place while the list it actually belongs to keeps a stale entry.
-    const shown = open.get(label)?.vaultPath ?? params.vaultPath;
+    const shown = open.get(label)?.vaultPath ?? record.vaultPath;
     open.delete(label);
     persistWindows(shown);
     // And let go of the runtime: a vault only this window held has no reason to
     // keep indexing, watching and syncing for a window that is gone.
     releaseHolder(label);
-    params.onClosed?.();
+    onClosed?.();
     // On macOS the window is hidden first and destroyed a moment later, not
     // destroyed here at once (src/services/windowRetire.ts). `nextLabel` hands
     // its label to no fresh window, not even after a reload of this page, and
@@ -512,8 +533,127 @@ export async function openAuxWindow(params: {
   // The claim is made only after `onCloseRequested` resolved: a claim without
   // the listener would leave a close that nobody handles.
   void handled.then(() => (detectMac() ? claimClose(label) : undefined)).catch(() => {});
+}
 
-  return record;
+/** The role a window's label names (`nextLabel`), or null for a window that is no auxiliary one. */
+function roleOfLabel(label: string): VaultWindowRole | null {
+  const m = /^(aux|compose|full)-\d+$/.exec(label);
+  return m ? (m[1] as VaultWindowRole) : null;
+}
+
+let adoption: Promise<AuxWindowRecord[]> | null = null;
+
+/**
+ * The central page was reloaded while auxiliary windows lived on (review of
+ * 2026-12-20, F10): a developer reload, a web view that crashed and came back,
+ * an update applied without a restart. The windows an earlier page opened are
+ * still there, their pages still running, but this page started with an empty
+ * registry: nobody asked before their close, wrote what they buffered, or let
+ * go of their vault after it.
+ *
+ * Each living auxiliary window is taken in through the same core as a fresh
+ * one (`attachAuxWindow`), except one that is retiring (hidden, waiting to be
+ * destroyed, macOS). Until it has spoken (`announceOwnerReady`) an adopted
+ * window counts as holding work and as one that buffers drafts: its close
+ * asks it first, and a window that does not answer goes after
+ * `CLOSE_ANSWER_TIMEOUT_MS`, as any window that hung. Its vault is unknown
+ * until it says which; until then it is in no stored list.
+ *
+ * Once per page: later callers get the same answer. `restoreAuxWindows` waits
+ * for it, so a window that lives is never restored a second time under its
+ * own label.
+ *
+ * A named gap: between the reload and this call (the page loading its first
+ * modules) a close of such a window is not this page's. On macOS the backend
+ * hides and destroys it itself (`window_retire.rs`), elsewhere it closes as
+ * the OS closes it; what its editors typed stays in the draft journal up to
+ * their last snapshot.
+ */
+export function adoptLiveAuxWindows(): Promise<AuxWindowRecord[]> {
+  adoption ??= (async () => {
+    let living: Array<AttachableWindow & { label: string }>;
+    try {
+      const { getAllWebviewWindows } = await loadPart(() => import("@tauri-apps/api/webviewWindow"));
+      living = (await getAllWebviewWindows()) as unknown as Array<AttachableWindow & { label: string }>;
+    } catch {
+      return [];
+    }
+    const adopted: AuxWindowRecord[] = [];
+    for (const win of living) {
+      const role = roleOfLabel(win.label);
+      if (!role || open.has(win.label)) continue;
+      if (await windowRetiring(win.label).catch(() => false)) continue;
+      const geometry = await boundsOf(win);
+      // Checked again after the awaits: a window this page opened meanwhile is already its own.
+      if (open.has(win.label)) continue;
+      const record: AuxWindowRecord = {
+        label: win.label,
+        role,
+        vaultPath: "",
+        content: null,
+        ...(geometry.bounds ? { bounds: geometry.bounds } : {}),
+        ...(geometry.alwaysOnTop ? { alwaysOnTop: true } : {}),
+      };
+      reserveLabel(win.label);
+      holdsWork.add(win.label);
+      noteDraftWindow(win.label);
+      attachAuxWindow(record, win);
+      adopted.push(record);
+    }
+    return adopted;
+  })();
+  return adoption;
+}
+
+/** Where an adopted window stands and whether it is pinned; nothing where the backend does not say. */
+async function boundsOf(win: unknown): Promise<{ bounds?: AuxWindowRecord["bounds"]; alwaysOnTop?: boolean }> {
+  const w = win as {
+    outerPosition?: () => Promise<{ x: number; y: number }>;
+    outerSize?: () => Promise<{ width: number; height: number }>;
+    isAlwaysOnTop?: () => Promise<boolean>;
+  };
+  const out: { bounds?: AuxWindowRecord["bounds"]; alwaysOnTop?: boolean } = {};
+  try {
+    if (w.outerPosition && w.outerSize) {
+      const [pos, size] = await Promise.all([w.outerPosition(), w.outerSize()]);
+      out.bounds = { x: pos.x, y: pos.y, width: size.width, height: size.height };
+    }
+  } catch {
+    /* a window that does not say where it is keeps its place unremembered */
+  }
+  try {
+    if (w.isAlwaysOnTop) out.alwaysOnTop = (await w.isAlwaysOnTop()) === true;
+  } catch {
+    /* unpinned as far as the list knows */
+  }
+  return out;
+}
+
+/**
+ * Tells the auxiliary windows that this page now handles them: each says
+ * again which vault it shows, what it has open and whether it holds work,
+ * over the requests it already uses (`ownerReady.ts`). Called once the
+ * requests are answered here (`installOwnerAppBus`) and the windows adopted.
+ */
+export async function announceOwnerReady(): Promise<void> {
+  try {
+    const bus = await getWindowBus();
+    await bus.broadcast("owner-ready", {}, null);
+  } catch {
+    /* no bus: no other window */
+  }
+}
+
+/**
+ * An adopted window says what it is (`window-adopt`). The vault only fills a
+ * record that has none yet: a `hold-vault` that came first, after a switch in
+ * that window, knows better than the address it was opened with.
+ */
+export function noteAdoptedWindow(label: string, vaultPath: string | null): void {
+  const rec = open.get(label);
+  if (!rec || rec.vaultPath || !vaultPath) return;
+  rec.vaultPath = vaultPath;
+  persistWindows(vaultPath);
 }
 
 /**
@@ -638,6 +778,9 @@ export function isReachable(
 export async function restoreAuxWindows(vaultPath: string): Promise<AuxWindowRecord[]> {
   const saved = readPersistedWindows(vaultPath).filter((w) => w.role === "aux" || w.role === "full");
   if (saved.length === 0) return [];
+  // A window an earlier page opened lives on after a reload: it is adopted,
+  // never opened a second time under its own label (F10).
+  await adoptLiveAuxWindows();
 
   let monitors: { position: { x: number; y: number }; size: { width: number; height: number } }[] = [];
   try {
@@ -649,6 +792,7 @@ export async function restoreAuxWindows(vaultPath: string): Promise<AuxWindowRec
 
   const opened: AuxWindowRecord[] = [];
   for (const rec of saved) {
+    if (open.has(rec.label)) continue;
     const bounds = rec.bounds && isReachable(rec.bounds, monitors) ? rec.bounds : undefined;
     reserveLabel(rec.label);
     try {
@@ -889,4 +1033,5 @@ export function resetWindowRegistryForTest(): void {
   }
   holdsWork.clear();
   for (const waiting of [...closeAnswers.values()]) waiting.settle(false);
+  adoption = null;
 }

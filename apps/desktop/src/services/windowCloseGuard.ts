@@ -83,6 +83,18 @@ function report(): Promise<void> {
   })();
 }
 
+/**
+ * Says again whether this window holds work: the central page asks after it
+ * was reloaded and adopted this window (`ownerReady.ts`, F10). A window that
+ * holds nothing says so, and its close then goes without asking back.
+ */
+export function reportCloseHold(): Promise<void> {
+  const label = currentWindowParams().label;
+  // Asked again before the close: a reloaded page counts this window as holding until it hears otherwise.
+  if (label) ensureListener(label);
+  return report();
+}
+
 async function closeThisWindow(): Promise<void> {
   try {
     const { getCurrentWindow } = await loadPart(() => import("@tauri-apps/api/window"));

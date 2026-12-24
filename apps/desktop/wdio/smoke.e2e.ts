@@ -848,6 +848,7 @@ describe("Plainva native smoke", () => {
         await entry.waitForExist({ timeout: 10_000 });
         await entry.click();
         const before = await labels();
+        const handlesBefore = await browser.getWindowHandles();
         await $('[data-testid="editor-menu-btn"]').click();
         const item = $('[data-testid="editor-menu-new-window"]');
         await item.waitForExist({ timeout: 10_000 });
@@ -862,8 +863,18 @@ describe("Plainva native smoke", () => {
           async () => `S10: no window opened (windows: ${await appWindows()})`,
         );
         probe.window = opened;
-        await waitFor(async () => (await browser.getWindowHandles()).includes(opened), 20_000, async () => `S10: the driver never saw ${opened}`);
-        await browser.switchToWindow(opened);
+        // The driver's handle: the label on macOS, a handle of its own on
+        // WebKitGTK, so found as S5 finds it -- the one that is new.
+        let handle = "";
+        await waitFor(
+          async () => {
+            handle = (await browser.getWindowHandles()).find((h) => !handlesBefore.includes(h) && h !== CAPTURE_WINDOW) ?? "";
+            return handle !== "";
+          },
+          20_000,
+          async () => `S10: the driver never saw ${opened}`,
+        );
+        await browser.switchToWindow(handle);
         await $(".cm-content").waitForExist({ timeout: 20_000 });
         await typeIntoEditor(` ${reloadMarker}`);
         // At once: what was typed is in the window, and the reload meets it there.
