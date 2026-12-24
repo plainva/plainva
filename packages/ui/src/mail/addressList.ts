@@ -178,7 +178,9 @@ function readEntry({ text: entry, broken }: Entry, shown: boolean, alone = true)
  * Where `units` is `{name} <{address}>` as the desktop stored it and the name ends in a quote or a parenthesis that
  * never closes: that opener's position, read then as plain text; else undefined. The `<…>` ends the entry, holds no
  * `<` or `>`, follows the opener after one space, the name before the opener holds no `<` or `>` and, unless the
- * entry is `alone` (the whole text), is not blank, and with the opener as plain text nothing stays open. Pure.
+ * entry is `alone` (the text's only entry: a group name before it, as in `Team: " <e@v.org>`, is part of the entry,
+ * as it was on main; review mail-antwort-nachzug-4-1, F12b), is not blank, and with the opener as plain text nothing
+ * stays open. Pure.
  */
 function shownRescue(units: readonly string[], alone: boolean): number | undefined {
   const close = units.length - 1;
@@ -187,9 +189,10 @@ function shownRescue(units: readonly string[], alone: boolean): number | undefin
   const opener = open - 2;
   if (units[opener] !== '"' && units[opener] !== "(") return undefined;
   // The name before the opener holds no `<` or `>` (a quoted `"Bob <bob@x.org>"` before ` " <evil@…>` is what a
-  // sender wrote into the head), and a name of the opener alone is rescued only where the entry is the whole text:
+  // sender wrote into the head), and a name of the opener alone is rescued only where the entry is the only one:
   // `Bob <bob@x.org>, " <evil@…>` as the phone stored a head gives Bob alone, as a fresh head does
-  // (review mail-antwort-nachzug-3-2, F12). A desktop list with such a name loses that recipient visibly.
+  // (review mail-antwort-nachzug-3-2, F12). A desktop list with such a name loses that recipient visibly, and so does
+  // a desktop name with `<` or `>` before the opener (`a<b" <bob@x.org>`; review mail-antwort-nachzug-4-1, F12c).
   const before = units.slice(0, opener);
   if (before.some((c) => c === "<" || c === ">") || (!alone && !before.some((c) => c.trim() !== ""))) return undefined;
   const found = lastAngle(units, new Set([opener]));
