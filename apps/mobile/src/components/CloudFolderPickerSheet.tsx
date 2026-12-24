@@ -37,6 +37,7 @@ export function CloudFolderPickerSheet({
   onPick,
   onClose,
   allowRoot = false,
+  rootDefault,
 }: {
   title: string;
   listFolders: (path: string) => Promise<string[]>;
@@ -51,9 +52,18 @@ export function CloudFolderPickerSheet({
    * Whether the root itself is a valid pick, as on the desktop's
    * `SyncFolderPickerModal`: an S3 bucket root (empty prefix), or the connect
    * form's "browse" (`OnlineVaultSetup` there). An account's files never go to
-   * the root of a OneDrive or Dropbox unseen (review of 2026-12-21, B4).
+   * the root of a OneDrive or Dropbox unseen (review of 2026-12-21, B4);
+   * their root offers the default folder instead (`rootDefault`).
    */
   allowRoot?: boolean;
+  /**
+   * The default folder an empty pick binds (Drive, OneDrive, Dropbox:
+   * `defaultCloudFolderName`): at the root the confirm button names it and
+   * hands on the empty folder, as an earlier version bound it, as on the
+   * desktop's picker (review of 2026-12-24, F-1). Never together with
+   * `allowRoot`.
+   */
+  rootDefault?: string;
 }) {
   const { t } = useTranslation();
   const [path, setPath] = useState("");
@@ -109,7 +119,13 @@ export function CloudFolderPickerSheet({
   // desktop (review of 2026-12-20, F1): picking a folder that could not be
   // read, or one whose listing is still on its way, connects to a folder
   // nobody has seen.
-  const usable = !loading && !error && listed?.path === path && (allowRoot || path !== "");
+  const atRootDefault = rootDefault !== undefined && path === "";
+  // The default folder itself, picked at the root by its name, is handed on
+  // as the button at the root hands it (""), so both are stored alike and an
+  // earlier vault's empty folder is never told apart from it (review of
+  // 2026-12-24, condition b).
+  const handedOn = rootDefault !== undefined && path === rootDefault ? "" : path;
+  const usable = !loading && !error && listed?.path === path && (allowRoot || atRootDefault || path !== "");
 
   return (
     <div className="m-sheet-backdrop m-sheet-backdrop--dialog" onClick={close}>
@@ -168,8 +184,8 @@ export function CloudFolderPickerSheet({
           <Button variant="ghost" onClick={close}>
             {t("common.cancel")}
           </Button>
-          <Button variant="primary" disabled={!usable} onClick={() => onPick(path)}>
-            {t("webDavPicker.useFolder")}
+          <Button variant="primary" disabled={!usable} onClick={() => onPick(handedOn)}>
+            {atRootDefault ? t("webDavPicker.useDefaultFolder", { name: rootDefault }) : t("webDavPicker.useFolder")}
           </Button>
         </div>
       </div>

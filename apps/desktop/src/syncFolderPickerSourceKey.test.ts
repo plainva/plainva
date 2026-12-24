@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
+import ts from "typescript";
 
 /**
  * Every place that renders `SyncFolderPickerModal` says what it lists
@@ -38,27 +39,47 @@ function sources(dir: string): string[] {
 }
 
 /**
- * How a file reaches the modal, read from its imports, not from the text of
- * an element (review of 2026-12-21, F4): `names` are the local names a static
+ * How a file reaches the modal, read from its imports by the TypeScript
+ * parser, not from the text of an element (review of 2026-12-21, F4) nor by a
+ * pattern over the text (review of 2026-12-24, M12: a pattern missed an
+ * import with its extension, one in backticks, and grabbed the wrong line
+ * after an import without a semicolon): `names` are the local names a value
  * import binds (`{ SyncFolderPickerModal as Picker }` included); `other` says
  * the file reaches it some other way (a dynamic import, a re-export, a
- * namespace), where no element of a known name can be read.
+ * namespace or default import), where no element of a known name can be read.
  */
+const MODAL_MODULE = /(^|\/)SyncFolderPickerModal(\.tsx?|\.js)?$/;
+
 function importsOf(text: string): { names: string[]; other: boolean } {
   const names: string[] = [];
   let other = false;
-  const from = /(import|export)\s+(type\s+)?([^;]*?)\s+from\s+["']([^"']*\/SyncFolderPickerModal)["']/g;
-  for (const m of text.matchAll(from)) {
-    if (m[2]) continue;
-    const clause = m[3];
-    if (m[1] === "export" || /\*/.test(clause)) { other = true; continue; }
-    const braces = /\{([^}]*)\}/.exec(clause);
-    for (const part of (braces?.[1] ?? "").split(",")) {
-      const binding = /^\s*(?:type\s+)?SyncFolderPickerModal(?:\s+as\s+(\w+))?\s*$/.exec(part);
-      if (binding && !/^\s*type\s/.test(part)) names.push(binding[1] ?? "SyncFolderPickerModal");
+  const file = ts.createSourceFile("caller.tsx", text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const named = (node: ts.Expression | undefined): boolean =>
+    !!node && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) && MODAL_MODULE.test(node.text);
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportDeclaration(node) && named(node.moduleSpecifier)) {
+      const clause = node.importClause;
+      if (clause && !clause.isTypeOnly) {
+        if (clause.name) other = true;
+        const bindings = clause.namedBindings;
+        if (bindings && ts.isNamespaceImport(bindings)) other = true;
+        if (bindings && ts.isNamedImports(bindings)) {
+          for (const element of bindings.elements) {
+            if (element.isTypeOnly) continue;
+            if ((element.propertyName ?? element.name).text === "SyncFolderPickerModal") names.push(element.name.text);
+          }
+        }
+      }
+    } else if (ts.isExportDeclaration(node) && named(node.moduleSpecifier)) {
+      if (!node.isTypeOnly) other = true;
+    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      // A dynamic import of the modal, by a string, by backticks, or built from parts that name it.
+      const [first] = node.arguments;
+      if (first && (named(first) || /SyncFolderPickerModal/.test(first.getText(file)))) other = true;
     }
-  }
-  if (/import\(\s*["'][^"']*\/SyncFolderPickerModal["']\s*\)/.test(text)) other = true;
+    ts.forEachChild(node, visit);
+  };
+  visit(file);
   return { names, other };
 }
 
@@ -139,6 +160,19 @@ describe("the callers of SyncFolderPickerModal", () => {
     }
   });
 
+  it("give each cloud picker the default folder of its root, so no OneDrive, Drive or Dropbox root is a pick of its own", () => {
+    // Review of 2026-12-24, F-1 (d): at the root of those three an empty
+    // folder binds the default folder; the button names it whatever
+    // `allowRoot` says, and only through `defaultCloudFolderName`.
+    for (const { file, text } of callers) {
+      for (const element of elementsOf(text)) {
+        const cloud = file in PROVIDER_REASON;
+        if (cloud) expect(element, `${file}: a cloud picker without rootDefault={defaultCloudFolderName(…)}`).toMatch(/\brootDefault=\{defaultCloudFolderName\(/);
+        else expect(element, `${file}: rootDefault on a picker of the vault`).not.toMatch(/\brootDefault=/);
+      }
+    }
+  });
+
   it("finds a caller by its import, under another name too, and reads a sourceKey of undefined as none (self-test)", () => {
     const renamed = `import { SyncFolderPickerModal as Picker } from "./SyncFolderPickerModal";\nconst a = <Picker sourceKey={undefined} listFolders={f} />;`;
     expect(importsOf(renamed)).toEqual({ names: ["Picker"], other: false });
@@ -148,6 +182,11 @@ describe("the callers of SyncFolderPickerModal", () => {
     expect(importsOf(`const M = lazy(() => import("../SyncFolderPickerModal"));`).other).toBe(true);
     expect(importsOf(`export { SyncFolderPickerModal } from "./SyncFolderPickerModal";`).other).toBe(true);
     expect(importsOf(`import type { SyncFolderPickerModal } from "./SyncFolderPickerModal";`)).toEqual({ names: [], other: false });
+    // M12 of the review of 2026-12-24: with the extension, in backticks, and after an import without a semicolon.
+    expect(importsOf(`import { SyncFolderPickerModal } from "./SyncFolderPickerModal.tsx";`).names).toEqual(["SyncFolderPickerModal"]);
+    expect(importsOf("const M = import(`./SyncFolderPickerModal.tsx`);").other).toBe(true);
+    expect(importsOf(`import { a } from "./a"\nimport { SyncFolderPickerModal as Picker } from "./SyncFolderPickerModal"\n`)).toEqual({ names: ["Picker"], other: false });
+    expect(importsOf(`import Picker from "./SyncFolderPickerModal";`).other).toBe(true);
   });
 
   it("reads an element up to its own end (self-test)", () => {

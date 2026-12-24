@@ -4379,6 +4379,7 @@
     "title": "选择仓库文件夹",
     "loading": "加载中…",
     "useFolder": "使用此文件夹",
+    "useDefaultFolder": "使用文件夹“{{name}}”",
     "goUp": "..（上一级）",
     "emptyFolder": "空文件夹",
     "newFolder": "新建文件夹",

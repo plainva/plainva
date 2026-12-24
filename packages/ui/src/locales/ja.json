@@ -4379,6 +4379,7 @@
     "title": "保管庫のフォルダーを選択",
     "loading": "読み込み中...",
     "useFolder": "このフォルダーを使用",
+    "useDefaultFolder": "フォルダー「{{name}}」を使用",
     "goUp": ".. （上へ）",
     "emptyFolder": "空のフォルダー",
     "newFolder": "新しいフォルダー",

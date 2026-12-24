@@ -27,7 +27,7 @@ import { TransferReviewStep, useInlineTransferReview } from "./components/Transf
 import { getConnectSecrets, rememberConnectSecrets } from "./services/connectSecrets";
 import { loadConnectQueue, runServices } from "./services/connectQueue";
 import { runConsentScope } from "./services/connectConsent";
-import { trimEndChars } from "@plainva/core";
+import { withPickedRoot } from "./services/pickedRoot";
 import { loadPart } from "@plainva/ui/partLoad";
 
 type ProviderId = MobileSyncProvider["provider"];
@@ -205,20 +205,7 @@ export function AddVaultScreen({
     if (p.provider === "webdav") {
       rememberConnectSecrets({ baseUrl: p.creds.url, user: p.creds.user, password: p.creds.pass });
     }
-    const withRoot: MobileSyncProvider =
-      p.provider === "webdav"
-        ? {
-            provider: "webdav",
-            creds: {
-              ...p.creds,
-              url: folder
-                ? trimEndChars(p.creds.url, "/") + "/" + folder.split("/").map(encodeURIComponent).join("/")
-                : p.creds.url,
-            },
-          }
-        : p.provider === "s3"
-          ? { provider: "s3", creds: { ...p.creds, prefix: folder || p.creds.prefix } }
-          : p;
+    const withRoot = withPickedRoot(p, folder);
     const run = createMode
       ? createProviderVault(vault, withRoot, {
           template: getVaultTemplates(i18n.language).find((d) => d.id === createTemplateId) ?? null,

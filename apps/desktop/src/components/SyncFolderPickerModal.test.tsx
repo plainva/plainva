@@ -93,6 +93,23 @@ describe("SyncFolderPickerModal", () => {
     expect(onSelect).toHaveBeenCalledWith("");
   });
 
+  it("names the default folder at the root of a OneDrive, Drive or Dropbox and binds it as before (review of 2026-12-24, F-1)", async () => {
+    const onSelect = vi.fn();
+    await render(<SyncFolderPickerModal listFolders={async (p) => (p === "" ? ["Plainva", "Other"] : [])} rootLabel="OneDrive" rootDefault="Plainva" onSelect={onSelect} onCancel={() => {}} />);
+    const named = () => [...container.querySelectorAll("button")].find((b) => b.textContent?.includes("Use folder “Plainva”")) as HTMLButtonElement | undefined;
+    expect(named()?.disabled, "the root: one click, as in v0.9.4").toBe(false);
+    await act(async () => named()!.click());
+    expect(onSelect, "the empty folder, stored as an earlier version stored it").toHaveBeenLastCalledWith("");
+    await act(async () => rowByText("Plainva").click());
+    expect(named(), "inside a folder the button is the plain one").toBeUndefined();
+    await act(async () => useButton().click());
+    expect(onSelect, "the folder named Plainva at the root is the default folder: handed on as the button hands it").toHaveBeenLastCalledWith("");
+    await act(async () => rowByText(".. (Go up)").click());
+    await act(async () => rowByText("Other").click());
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenLastCalledWith("Other");
+  });
+
   it("navigating into a Drive folder and picking it returns the nested path", async () => {
     const listFolders = vi.fn(async (path: string) => (path === "" ? ["Apps"] : path === "Apps" ? ["Plainva"] : []));
     const onSelect = vi.fn();

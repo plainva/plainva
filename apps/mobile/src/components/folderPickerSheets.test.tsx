@@ -347,6 +347,28 @@ describe("the folder pickers after the second review", () => {
     expect(onPick).toHaveBeenCalledWith("");
   });
 
+  it("CloudFolderPickerSheet: the root of a OneDrive, Drive or Dropbox names the default folder and binds it as before (review of 2026-12-24, F-1)", async () => {
+    // An empty account, and one that holds a folder that is itself named "Plainva".
+    const onPick = vi.fn();
+    await act(async () => root.render(<CloudFolderPickerSheet title="Folder" listFolders={async () => []} onPick={onPick} onClose={() => {}} rootDefault="Plainva" />));
+    expect(button("Use this folder"), "the root offers no folder of its own").toBeUndefined();
+    expect(button("Use folder “Plainva”")!.disabled, "an empty account: one tap, as in v0.9.4").toBe(false);
+    await act(async () => button("Use folder “Plainva”")!.click());
+    expect(onPick, "the empty folder, stored as an earlier version stored it").toHaveBeenLastCalledWith("");
+    await act(async () => root.render(<CloudFolderPickerSheet key="two" title="Folder" listFolders={async (p) => (p === "" ? ["Plainva", "Other"] : [])} onPick={onPick} onClose={() => {}} rootDefault="Plainva" />));
+    await act(async () => button("Plainva")!.click());
+    expect(button("Use this folder")!.disabled).toBe(false);
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick, "the folder named Plainva at the root is the default folder: handed on as the button hands it").toHaveBeenLastCalledWith("");
+    await act(async () => goUp().click());
+    await act(async () => button("Other")!.click());
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick).toHaveBeenLastCalledWith("Other");
+    // The root wins over allowRoot: the button names the default folder there all the same.
+    await act(async () => root.render(<CloudFolderPickerSheet key="three" title="Folder" listFolders={async () => []} onPick={onPick} onClose={() => {}} rootDefault="Plainva" allowRoot />));
+    expect(button("Use folder “Plainva”")).toBeDefined();
+  });
+
   it("CloudFolderPickerSheet: a parent that builds listFolders anew on every render lists nothing again (F4)", async () => {
     let calls = 0;
     const mount = () =>

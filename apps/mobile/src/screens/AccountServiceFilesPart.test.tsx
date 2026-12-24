@@ -60,6 +60,7 @@ afterEach(() => {
 });
 
 const button = (text: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+const goUp = () => [...container.querySelectorAll("button.m-row")][0] as HTMLButtonElement;
 const part = (active: string) => <FilesPart vaultId="one" vault={{ vaultId: active } as MobileVault} on />;
 
 describe("FilesPart: the cloud folder pick", () => {
@@ -95,12 +96,26 @@ describe("FilesPart: the cloud folder pick", () => {
     expect(sync.changed).toEqual([]);
   });
 
-  it("does not offer the root of a OneDrive as the vault's folder (B4)", async () => {
+  it("offers the root of a OneDrive only as the default folder it binds (B4; review of 2026-12-24, F-1)", async () => {
     await act(async () => root.render(part("one")));
     await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
-    expect(button("Use this folder")!.disabled).toBe(true);
+    expect(button("Use this folder"), "the root is no folder of its own").toBeUndefined();
     await act(async () => button("OneFolder")!.click());
     expect(button("Use this folder")!.disabled).toBe(false);
+    await act(async () => goUp().click());
+    await act(async () => button("Use folder “Plainva”")!.click());
+    // Stored empty, as an earlier version stored it: the target resolves the default folder.
+    expect(sync.changed).toEqual([{ vaultId: "one", path: "" }]);
+  });
+
+  it("does not bring a pick back by itself when the page returns to the vault it was opened in (review of 2026-12-24, F-5)", async () => {
+    await act(async () => root.render(part("one")));
+    await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    expect(button("OneFolder")).toBeDefined();
+    await act(async () => root.render(<FilesPart vaultId="two" vault={{ vaultId: "two" } as MobileVault} on />));
+    await act(async () => root.render(part("one")));
+    expect(button("OneFolder"), "the sheet stays closed").toBeUndefined();
+    expect(sync.changed).toEqual([]);
   });
 
   it("lists and creates through the vault's stored slot, so the one Microsoft sign-in opens them (B1)", async () => {

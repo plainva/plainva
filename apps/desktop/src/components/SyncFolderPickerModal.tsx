@@ -22,6 +22,13 @@ interface SyncFolderPickerModalProps {
   /** Whether the root itself is a valid pick (S3: empty prefix = bucket root). */
   allowRoot?: boolean;
   /**
+   * The default folder an empty pick binds (Drive, OneDrive, Dropbox:
+   * `defaultCloudFolderName`): at the root the confirm button names it and
+   * hands on the empty folder, as an earlier version bound it (review of
+   * 2026-12-24, F-1). Never together with `allowRoot`.
+   */
+  rootDefault?: string;
+  /**
    * Optional "new folder" row (2026-07-13): creates `path` at the current level
    * (the core adapters' ISyncTarget.createFolder) and descends into it, so the
    * fresh folder is the selection. The create-online-vault flow relies on it.
@@ -50,6 +57,7 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
   listFolders,
   rootLabel,
   allowRoot = false,
+  rootDefault,
   createFolder,
   onSelect,
   onCancel,
@@ -111,7 +119,12 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
   }, [load, sourceKey]);
 
   const currentPath = segments.join("/");
-  const canUse = !loading && !error && (allowRoot || segments.length > 0);
+  const atRootDefault = rootDefault !== undefined && segments.length === 0;
+  // The default folder itself, picked at the root by its name, is handed on
+  // as the button at the root hands it (""), as on the phone's sheet (review
+  // of 2026-12-24, condition b).
+  const handedOn = rootDefault !== undefined && currentPath === rootDefault ? "" : currentPath;
+  const canUse = !loading && !error && (allowRoot || atRootDefault || segments.length > 0);
 
   // "New folder" row (2026-07-13): create at the current level, then descend
   // into it — the fresh folder IS the selection the footer button confirms.
@@ -153,9 +166,9 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
             variant="primary"
             icon={<Check size={ICON.ui} />}
             disabled={!canUse}
-            onClick={() => onSelect(currentPath)}
+            onClick={() => onSelect(handedOn)}
           >
-            {t("webDavPicker.useFolder")}
+            {atRootDefault ? t("webDavPicker.useDefaultFolder", { name: rootDefault }) : t("webDavPicker.useFolder")}
           </Button>
         </>
       }

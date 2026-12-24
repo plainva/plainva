@@ -4609,6 +4609,7 @@
     "title": "Seleccionar carpeta del vault",
     "loading": "Cargando...",
     "useFolder": "Usar esta carpeta",
+    "useDefaultFolder": "Usar la carpeta «{{name}}»",
     "goUp": ".. (Subir)",
     "emptyFolder": "Carpeta vacía",
     "newFolder": "Nueva carpeta",

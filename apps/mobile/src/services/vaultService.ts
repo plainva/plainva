@@ -1,4 +1,4 @@
-import { closeWaitNoteName, parkClosingSyncPlace, type SyncStateBinding, waitForClosingVault, waitWithDeadline, type CloseWaitStep, templateNotesOf, followTemplateNotes, clearPinboardCache, followDailyNaming, logDiagnostic, reportBackground, reportingTo, logIndexDiagnostics, vaultFolderKind, markFreshNote, planAutoRefresh, RESUME_REFRESH_LIMITS, runVaultRefresh, type AutoRefreshMarks } from "@plainva/ui";
+import { closeWaitNoteName, parkClosingSyncPlace, type SyncStateBinding, waitForClosingVault, waitWithDeadline, type CloseWaitStep, templateNotesOf, followTemplateNotes, clearPinboardCache, followDailyNaming, logDiagnostic, logDiagnosticCounted, reportBackground, reportingTo, logIndexDiagnostics, vaultFolderKind, markFreshNote, planAutoRefresh, RESUME_REFRESH_LIMITS, runVaultRefresh, type AutoRefreshMarks } from "@plainva/ui";
 import {
   type BackupVaultAdapter,
   ConflictError,
@@ -2003,7 +2003,8 @@ export const vaultOps = {
       try {
         return await count;
       } catch (error) {
-        logDiagnostic("folder", `counts per subfolder from the index failed, counted from the folder instead: ${errorText(error)}`);
+        // Counted: a listing that keeps failing (every folder opened) is one line with its count (review of 2026-12-24, F-6).
+      logDiagnosticCounted("folder", `counts per subfolder from the index failed, counted from the folder instead: ${errorText(error)}`);
         return null;
       }
     };

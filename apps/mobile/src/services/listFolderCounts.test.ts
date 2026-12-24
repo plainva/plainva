@@ -11,7 +11,7 @@ import { vaultOps, type MobileVault } from "./vaultService";
 type Entry = { name: string; path: string; isDirectory: boolean };
 const tree: Record<string, Entry[]> = {
   "": [{ name: "Alpha", path: "Alpha", isDirectory: true }, { name: "Top.md", path: "Top.md", isDirectory: false }],
-  Alpha: [{ name: "One.md", path: "Alpha/One.md", isDirectory: false }, { name: "Two.md", path: "Alpha/Two.md", isDirectory: false }],
+  Alpha: [{ name: "One.md", path: "Alpha/One.md", isDirectory: false }, { name: "Two.md", path: "Alpha/Two.md", isDirectory: false }, { name: "pic.png", path: "Alpha/pic.png", isDirectory: false }],
 };
 
 function vault(queryService: unknown): MobileVault {
@@ -30,7 +30,8 @@ describe("listing a folder when the index cannot count", () => {
       countAttachmentsPerSubfolder: async () => { throw new Error("database is locked"); },
     };
     const listed = await vaultOps.listFolder(vault(broken), "");
-    expect(listed.folders).toEqual([{ name: "Alpha", count: 2, files: 0 }]);
+    // The attachment in Alpha is counted from the folder too (review of 2026-12-24, M4).
+    expect(listed.folders).toEqual([{ name: "Alpha", count: 2, files: 1 }]);
     expect(listed.notes.map((n) => n.path)).toEqual(["Top.md"]);
     expect(getDiagnostics().some((d) => d.message.includes("counts per subfolder from the index failed") && d.message.includes("database is locked"))).toBe(true);
   });
@@ -48,6 +49,6 @@ describe("listing a folder when the index cannot count", () => {
       countNotesPerSubfolder: async () => new Map([["Alpha", 40]]),
       countAttachmentsPerSubfolder: async () => { throw new Error("no such table"); },
     };
-    expect((await vaultOps.listFolder(vault(half), "")).folders).toEqual([{ name: "Alpha", count: 40, files: 0 }]);
+    expect((await vaultOps.listFolder(vault(half), "")).folders).toEqual([{ name: "Alpha", count: 40, files: 1 }]);
   });
 });
