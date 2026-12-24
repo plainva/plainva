@@ -987,7 +987,22 @@ why), so that a window that grows by lines instead of a factor, or a stage that 
 twice, is found on any runner without a clock (`stage-count.test.ts`). The most the hunt's seeds read
 (2026-12-18): one block of 2 089 lines read 2.86 times; a note behind lines of some 8 KB each, read in
 windows of about a line each, 7.8 times its lines, linear as well (`gen:956860:40`: 535 KB in 0.70 s,
-4.3 MB in 5.7 s), where the bound allows 14.6.
+4.3 MB in 5.7 s), where the bound allows 14.6. The bound holds for a note of one block, which is all
+the hunt makes (`stage-count.test.ts` reads the notes of four seeds: one block of more than two lines,
+and in 27 of 800 two lines of definitions after it, which the window that ends the note reads): in a note of several blocks a
+window that grows in the middle reads up to just under four times what it moves on by (four tables of
+`gen:956860:90` joined: 7 556 lines read where the bound allows 7 392). Where no factor under 64 reads
+both sides alike, or the step is not between the sizes the counts put it at, the hunt reports the table
+instead of measuring (until 2026-12-21 it timed the scan at 64 and 512 times the table, and passed a
+missing step). And at the step the scan is timed as well: one row more than a note read in one window
+may take at most eight times as long and 50 ms (`stepWithin`), so that a
+stage that grows dearer a line without reading more lines is found too. Over the 1 000 tables of five
+seeds (k 0 to 199 of 956860, 553999, 1, 202278 and 771435) 17 have such a step; the ratio was 1.38 to
+5.84 and the most a step took was 41 % of the bound (the fastest of eight runs, on one machine,
+2026-12-21). The hunt prints each step it timed — rows, both times, the ratio and the share of the
+bound — and lists them in the job's summary (`stepLine`, `reportSteps`): a report beside the
+verdict, never judged by it; a ratio of 6 or more, or more than 60 % of the bound, is marked for a
+proposal, and the bound stays until one is decided.
 
 **What the budget costs against `origin/main`** (the fourth review, `review-tables-5/cap.mts`;
 the maintainer decided on 2026-11-15 to keep the margin of about 30 %). The table gives the most
@@ -2274,7 +2289,7 @@ to loaded on demand that has an answer of its own until the load:
 | The AI's session in the start (`desktopAiLoader`, `mobileAiLoader`) | `null`: what a window without the AI sees | every surface of the AI that opens asks for the session itself (the desktop's tab, the phone's AI screens); a routine, a confirmation, a write of the AI exist only in a session |
 | The switch at the phone's settings row (`SettingsScreen`) | an empty summary | a drawing |
 | A parked suggestion's block count on the phone (`NoteScreen`) | 0 in the banner | a drawing; resuming waits for the reconcile |
-| The text of a paste that carries HTML and no text, both shells (`pasteWithoutText` in `smartPaste.ts`, the parser `pastedHtmlText.ts`; issue #214) | nothing inserted | the insert waits for the parser and is then always the same text; without it (failed load) nothing is inserted, as before the fix, and the next such paste loads anew — `htmlOnlyPaste.test.ts` |
+| The text of a paste that carries HTML and no text, both shells: the note editor, the mail composer, an `<input>` of type text, search, url or tel, or a `<textarea>` (`pasteWithoutText`, `pasteWithoutTextIntoField` in `smartPaste.ts`, the parser `pastedHtmlText.ts`; issue #214) | nothing inserted | the insert waits for the parser and is then always the same text; without it (failed load) nothing is inserted, the paste says so (`contextMenu.pasteFailed`), and the next such paste loads anew; an address field (`type="email"`) still takes nothing, it has no selection API — `htmlOnlyPaste.test.ts` |
 | Paste from the app's menu into a CodeMirror editor, desktop (`insertIntoEditable` in `editableField.ts`, the part `codeMirrorSelectAll.ts`; issue #214) | the platform's `insertText`, which wrote nothing in WebKitGTK | the insert waits for the part and then always goes through the editor; a failed load writes nothing, takes no other way and is said (`contextMenu.pasteFailed`) — `menuPasteIntoEditor.test.ts`, `menuPasteLoadFails.test.ts` |
 
 The rest waits: the sync's and the workspace's modules, the mail transport, the PIM service, the intent directory's
