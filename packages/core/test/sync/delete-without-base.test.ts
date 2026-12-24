@@ -133,6 +133,24 @@ const CONFIRMED = { confirmed: true } as never;
 /** The device's own files, without its backups. */
 const own = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([k]) => !k.startsWith(".plainva")));
 
+describe("Google Drive: an upload that expects no file at its name (drive-ziel-ueberschrieben)", () => {
+  it("is refused where a live file lies; an id remembered for a file deleted since is no file, and the upload creates it", async () => {
+    for (const m of ["log", "warn", "info"] as const) vi.spyOn(console, m).mockImplementation(() => undefined);
+    const drive = driveApiFake();
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, drive.fetchFn);
+    const op = (operation: "write" | "delete", content?: string): SyncOperation =>
+      ({ id: 1, file_path: "a.md", operation, ...(content ? { content: enc.encode(content) } : {}), retry_count: 0, next_retry_at: 0, queued_at: 0, expectedRemote: { kind: "absent" } });
+    drive.put("a.md", enc.encode(THEIRS));
+    await expect(t.push(op("write", "mine\n"))).rejects.toThrow(/never saw/);
+    expect(text(drive.files().get("a.md")!)).toBe(THEIRS);
+    // The refused deletion leaves the id remembered; another device deletes the file then.
+    await expect(t.push(op("delete"))).rejects.toThrow(/never saw/);
+    drive.removePath("a.md");
+    await t.push(op("write", "mine\n"));
+    expect(text(drive.files().get("a.md")!)).toBe("mine\n");
+  });
+});
+
 describe("what the queue records of a deletion or a move: whether this device knew the path at the remote (remote_known)", () => {
   async function recorded(db: Awaited<ReturnType<typeof realSqlite>>) {
     const rows = await db.query<{ operation: string; file_path: string; new_path: string | null; remote_known: number | null }>(
@@ -233,6 +251,28 @@ describe("a deletion or a move of a file this device never synced (loeschen-ohne
           expect(listings.filter((l) => l === "full")).toHaveLength(1);
           expect(listings.slice(-2)).toEqual(["changes", "changes"]);
         }
+      });
+
+      it("a full listing for a refused deletion that cannot pull the file lists in full again, until the file is here (review F3)", async () => {
+        const srv = server(kind);
+        const target = srv.target();
+        const download = target.download.bind(target);
+        let failOnce = false;
+        target.download = async (p: string) => {
+          if (failOnce && p === "Note 1.md") { failOnce = false; throw new Error("network: the download broke off"); }
+          return download(p);
+        };
+        const d = await device(target);
+        await d.first();
+        await d.cycle();
+        await d.app.writeTextFile("Note 1.md", "");
+        await d.app.deleteItem("Note 1.md", false, CONFIRMED);
+        await srv.put("Note 1.md", THEIRS);
+        failOnce = true;
+        await d.settle();
+        await d.cycle();
+        expect(failOnce).toBe(false);
+        expect(own(await d.files())).toEqual({ "Note 1.md": THEIRS });
       });
 
       it("renaming a new note before it is synced leaves another device's note of the old name, and uploads this one at the new name", async () => {
@@ -381,6 +421,85 @@ describe("a deletion or a move of a file this device never synced (loeschen-ohne
         expect(own(await d.files())).toEqual({});
       });
 
+      it("a new note renamed onto a name another device holds, its old name held too: neither of that device's notes is replaced (drive-ziel-ueberschrieben)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "mine\n");
+        await d.app.renameItem("Note 1.md", "Note 2.md");
+        await srv.put("Note 1.md", "theirs 1\n");
+        await srv.put("Note 2.md", "theirs 2\n");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toMatchObject({ "Note 1.md": "theirs 1\n", "Note 2.md": "theirs 2\n" });
+        expect(Object.values(await d.files())).toContain("mine\n");
+      });
+
+      it("a new folder renamed onto a folder another device holds, with a note of the same name in it: that note is not replaced (drive-ziel-ueberschrieben)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.createDir("P");
+        await d.app.writeTextFile("P/plan.md", "mine\n");
+        await d.app.renameItem("P", "Q");
+        await srv.put("P/theirs-p.md", "tp\n");
+        await srv.put("Q/plan.md", "theirs plan\n");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toMatchObject({ "P/theirs-p.md": "tp\n", "Q/plan.md": "theirs plan\n" });
+        expect(Object.values(await d.files())).toContain("mine\n");
+      });
+
+      it("a new note renamed there and back while another device made its name: compared with that note, not stuck as a move (review F2)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "mine\n");
+        await d.app.renameItem("Note 1.md", "Tmp.md");
+        await d.app.renameItem("Tmp.md", "Note 1.md");
+        await srv.put("Note 1.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()["Note 1.md"]).toBe(THEIRS);
+        expect(Object.values(await d.files())).toContain("mine\n");
+        expect(await d.db.query("SELECT operation, file_path FROM offline_queue")).toEqual([]);
+      });
+
+      it("a new note renamed there and back, its name taken by another device's note that goes again: this one is uploaded (review F2)", async () => {
+        const srv = server(kind);
+        const t = srv.target();
+        const other = srv.target();
+        const push = t.push.bind(t);
+        let gone = false;
+        t.push = async (op: SyncOperation) => {
+          try { return await push(op); } catch (err) {
+            if (!gone && op.operation === "write" && op.file_path === "Note 1.md") { gone = true; await other.push({ ...op, operation: "delete", content: undefined, expectedRemote: undefined }); }
+            throw err;
+          }
+        };
+        const d = await device(t);
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "mine\n");
+        await d.app.renameItem("Note 1.md", "Tmp.md");
+        await d.app.renameItem("Tmp.md", "Note 1.md");
+        await srv.put("Note 1.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(gone).toBe(true);
+        expect(srv.files()["Note 1.md"]).toBe("mine\n");
+        expect(own(await d.files())).toEqual({ "Note 1.md": "mine\n" });
+      });
+
+      it("a move of another device's folder onto a folder of files there is refused: its files would go up without condition (review F4)", async () => {
+        for (const m of ["log", "warn", "info"] as const) vi.spyOn(console, m).mockImplementation(() => undefined);
+        const srv = server(kind);
+        await srv.put("Theirs/a.md", THEIRS);
+        await srv.put("Q/plan.md", "theirs plan\n");
+        const t = srv.target();
+        const move = (to: string): SyncOperation =>
+          ({ id: 1, file_path: "Theirs", new_path: to, operation: "rename", retry_count: 0, next_retry_at: 0, queued_at: 0, expectedRemote: { kind: "absent" } });
+        await expect(t.push(move("Q"))).rejects.toThrow(/destination/);
+        // A folder without a file at the destination is no refusal: the source stays, this device's files go up.
+        await expect(t.push(move("Empty"))).resolves.toEqual({ renameSourceMissing: true });
+        expect(srv.files()).toMatchObject({ "Theirs/a.md": THEIRS, "Q/plan.md": "theirs plan\n" });
+      });
+
       it("a move and a deletion queued by an older version (nothing recorded) go as they did: the synced notes move and go at the server", async () => {
         const srv = server(kind);
         const d = await device(srv.target());
@@ -412,6 +531,20 @@ describe("a deletion or a move of a file this device never synced (loeschen-ohne
         await d.settle(); await d.settle();
         expect(srv.files()).toEqual({ "keep.md": "k\n" });
         expect(own(await d.files())).toEqual({ "keep.md": "k\n" });
+      });
+
+      it("a synced note renamed twice on a server that sent no ETag (a base without a marker) ends under the last name only (review P12)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("x.md", "x\n");
+        await d.settle();
+        await d.db.execute("UPDATE sync_state SET base_etag = NULL");
+        await d.app.renameItem("x.md", "y.md");
+        await d.app.renameItem("y.md", "z.md");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toEqual({ "z.md": "x\n" });
+        expect(own(await d.files())).toEqual({ "z.md": "x\n" });
       });
 
       it("a synced note renamed twice, renamed and deleted, renamed there and back, renamed and edited", async () => {

@@ -428,10 +428,11 @@ export class WebDavSyncTarget implements ISyncTarget {
       const caseOnly = foldsToSameName(op.file_path, op.new_path);
       // A source this device never knew at the remote is another device's
       // (loeschen-ohne-basis): it stays, and the engine uploads this device's
-      // file at the new name — unless a file lies there (A1). A folder only
-      // where it holds a file.
+      // file at the new name — unless a file, or a folder holding one, lies
+      // there (A1; review F4: a folder's files go up without condition). A
+      // folder source only where it holds a file.
       if (op.expectedRemote?.kind === "absent" && (await this.stat(op.file_path) || await this.folderHoldsFiles(op.file_path))) {
-        if (!caseOnly && await this.stat(op.new_path)) throw new RemoteChangedError(op.new_path, "the destination exists");
+        if (!caseOnly && (await this.stat(op.new_path) || await this.folderHoldsFiles(op.new_path))) throw new RemoteChangedError(op.new_path, "the destination exists");
         return { renameSourceMissing: true };
       }
       const res = await this.request("MOVE", url, {

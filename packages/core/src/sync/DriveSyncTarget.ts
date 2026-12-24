@@ -637,10 +637,6 @@ export class DriveSyncTarget implements ISyncTarget {
   }
 
   /**
-   * True when the item `id` is a folder with a file anywhere below it — any
-   * file, conflict copies included, which the sync's listing leaves out.
-   */
-  /**
    * Whether `id` is a file, not a folder. One put into the trash since counts
    * too: it is not deleted for good from there either.
    */
@@ -651,6 +647,10 @@ export class DriveSyncTarget implements ISyncTarget {
     return ((await res.json()) as DriveFile).mimeType !== FOLDER_MIME;
   }
 
+  /**
+   * True when the item `id` is a folder with a file anywhere below it — any
+   * file, conflict copies included, which the sync's listing leaves out.
+   */
   private async folderHoldsFiles(id: string): Promise<boolean> {
     let pageToken: string | undefined;
     do {
@@ -827,7 +827,18 @@ export class DriveSyncTarget implements ISyncTarget {
       const mimeType = mimeTypeForPath(op.file_path);
       const existingId = await this.findFileId(op.file_path);
 
-      if (existingId) {
+      // An upload that expects no file at its name (a new file of this
+      // device, `absent`) finds one there: another device's, created under
+      // this name meanwhile. Drive has no conditional write, so it is asked
+      // right before, as for a deletion — the window of one request — and the
+      // upload is refused, as the other services refuse it themselves; the
+      // next reconcile compares the two (drive-ziel-ueberschrieben). Looked
+      // up afresh: an id remembered from before may name a file deleted or
+      // put into the trash since, which is no file there.
+      if (existingId && op.expectedRemote?.kind === "absent") {
+        this.uncachePath(op.file_path);
+        if (await this.findFileId(op.file_path)) throw new RemoteChangedError(op.file_path, "a file this device never saw");
+      } else if (existingId) {
         // Update content of an existing file (uploadType=media). A streamed
         // write sends the very same request with its body coming off disk.
         const res = await this.authedFetch(

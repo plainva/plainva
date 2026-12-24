@@ -123,6 +123,12 @@ describe("WebDAV", () => {
     await expect(t.push(move("a.md", "b.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
     expect(text(dav.files.get("a.md")!.bytes)).toBe("theirs");
     expect(text(dav.files.get("b.md")!.bytes)).toBe("also theirs");
+    // Nor onto a folder that holds a file (review F4); an empty one is no refusal.
+    await dav.fetch(`${dav.url}F/`, { method: "MKCOL" });
+    await expect(t.push(move("a.md", "F", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    await dav.fetch(`${dav.url}F/plan.md`, { method: "PUT", body: bytes("theirs plan") });
+    await expect(t.push(move("a.md", "F", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    expect(text(dav.files.get("F/plan.md")!.bytes)).toBe("theirs plan");
   });
 
   it("a folder this device never saw moves only while it holds no file; one with a file stays", async () => {
@@ -266,6 +272,8 @@ describe("OneDrive", () => {
 
   function drive() {
     const items = new Map<string, { body: Uint8Array; cTag: string; eTag: string; id: string }>();
+    /** Folders that hold nothing: an item of their own, with the `folder` facet. */
+    const folders = new Set<string>();
     const requests: { method: string; url: string; headers: Record<string, string>; body?: string }[] = [];
     let seq = 0;
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -296,6 +304,10 @@ describe("OneDrive", () => {
         for (const k of below(p)) { items.set(`${to}${k.slice(p.length)}`, items.get(k)!); items.delete(k); }
         return json(200, { id: `id-${to}`, name: to, folder: {} });
       }
+      if (!current && folders.has(p)) {
+        if (method === "GET") return json(200, { id: `id-${p}`, name: p, folder: { childCount: 0 } });
+        if (method === "DELETE") { folders.delete(p); return new Response(null, { status: 204 }); }
+      }
       if (method === "GET") return current ? json(200, itemJson(p)) : json(404, { error: { code: "itemNotFound" } });
       if (method === "DELETE") {
         if (!current) return json(404, { error: { code: "itemNotFound" } });
@@ -317,8 +329,15 @@ describe("OneDrive", () => {
       throw new Error(`unexpected ${method} ${url}`);
     };
     const t = new OneDriveSyncTarget({ clientId: "cid", refreshToken: "r", accessToken: "a" } as any, fetchFn as any);
-    return { items, requests, t, store };
+    return { items, folders, requests, t, store };
   }
+
+  it("an empty folder this device never saw is deleted: a folder is no file of another device (loeschen-ohne-basis)", async () => {
+    const { folders, t } = drive();
+    folders.add("Empty");
+    await expect(t.push(del("Empty", UNSEEN))).resolves.toBeUndefined();
+    expect(folders.has("Empty")).toBe(false);
+  });
 
   it("asks for the item, compares its cTag, and deletes on its eTag", async () => {
     const { items, t, store, requests } = drive();
@@ -386,6 +405,14 @@ describe("Dropbox", () => {
         const p = strip(arg.path);
         return files.has(p) ? json(200, meta(p)) : json(409, { error_summary: "path/not_found/.." });
       }
+      if (endpoint === "files/list_folder") {
+        // A folder is the files below its path; none there, no folder.
+        const p = strip(arg.path);
+        const below = [...files.keys()].filter((k) => k.startsWith(`${p}/`));
+        if (files.has(p)) return json(409, { error_summary: "path/not_folder/.." });
+        if (below.length === 0) return json(409, { error_summary: "path/not_found/.." });
+        return json(200, { entries: below.map(meta), cursor: "c", has_more: false });
+      }
       if (endpoint === "files/delete_v2") {
         const p = strip(arg.path);
         const f = files.get(p);
@@ -433,8 +460,12 @@ describe("Dropbox", () => {
     await expect(t.push(move("a.md", "b.md", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
     put("c.md", "also theirs");
     await expect(t.push(move("a.md", "c.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    // Nor onto a folder that holds a file (review F4).
+    put("F/plan.md", "theirs plan");
+    await expect(t.push(move("a.md", "F", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
     expect(text(files.get("a.md")!.body)).toBe("theirs");
     expect(files.has("b.md")).toBe(false);
+    expect(text(files.get("F/plan.md")!.body)).toBe("theirs plan");
     expect(calls.some((c) => c.endpoint === "files/delete_v2" || c.endpoint === "files/move_v2")).toBe(false);
   });
 
@@ -510,6 +541,25 @@ describe("Google Drive", () => {
     await expect(t.push(move("a.md", "b.md", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
     expect([...files.keys()]).toEqual(["a.md"]);
     expect(requests.some((r) => r.method === "DELETE" || r.method === "PATCH")).toBe(false);
+  });
+
+  it("an id remembered for a file another device has deleted since is no file: the deletion is done", async () => {
+    quiet();
+    const { files, t, put } = drive();
+    put("a.md", "m1");
+    await expect(t.push(del("a.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    files.delete("a.md");
+    await expect(t.push(del("a.md", UNSEEN))).resolves.toBeUndefined();
+  });
+
+  it("an upload that expects no file does not replace one there: Drive is asked right before (drive-ziel-ueberschrieben)", async () => {
+    quiet();
+    const { files, t, put, requests } = drive();
+    put("a.md", "m1");
+    const write: SyncOperation = { id: 1, file_path: "a.md", operation: "write", content: bytes("mine"), retry_count: 0, next_retry_at: 0, queued_at: 0, expectedRemote: UNSEEN };
+    await expect(t.push(write)).rejects.toBeInstanceOf(RemoteChangedError);
+    expect(files.get("a.md")!.md5).toBe("m1");
+    expect(requests.some((r) => r.method === "PATCH" || r.method === "POST")).toBe(false);
   });
 
   it("a move never puts a second file of the destination's name beside it; a change of letter case still goes", async () => {

@@ -129,6 +129,11 @@ export class SyncEngine {
     return wished;
   }
 
+  /** The full listing the wish asked for did not answer it (a file could not be pulled): the next pull lists in full again. */
+  keepFullListingWish(): void {
+    this.fullListingWished = true;
+  }
+
   /** Paths the worker took and could not reconcile (not listed, the cycle ended early): asked for again. */
   keepRefusedPaths(paths: Iterable<string>): void {
     for (const path of paths) this.reconcileAgain.add(path);
@@ -884,12 +889,33 @@ export class SyncEngine {
           const uploadExpects = op.expectedRemote?.kind === "absent" && this.stateRepo
             ? expectedRemoteOf(await this.stateRepo.getSyncState(op.new_path))
             : op.expectedRemote;
+          const movedFrom = op.file_path;
           op = { ...op, operation: "write", file_path: op.new_path, new_path: undefined, content, expectedRemote: uploadExpects };
           pushedSha = await sha256Bytes(content);
           if (this.stateRepo) {
             await this.stateRepo.setPendingPushSha(op.file_path, pushedSha);
           }
-          result = await this.target.push(op);
+          try {
+            result = await this.target.push(op);
+          } catch (err) {
+            if (!isRemoteChanged(err)) throw err;
+            // The new name holds a file this upload did not expect — another
+            // device's (loeschen-ohne-basis, review F2). The move retires, and
+            // the new name goes as an upload of its own, which the next
+            // cycle's reconcile compares with that file first, as any refused
+            // upload (above): merged, or kept as a conflict copy. Not retried
+            // as a move: it would only meet the same file, until it needed a
+            // person, and the name would never be compared meanwhile. The
+            // upload is queued, not only left to that reconcile: it outlives
+            // a restart before it.
+            console.warn(`[SyncEngine] not uploading ${op.file_path} for the move from ${movedFrom}: ${(err as Error).message}; it is compared with the remote copy first`);
+            if (this.stateRepo) await this.stateRepo.clearPendingPushSha(op.file_path);
+            await this.queue.markSynced(op.id, movedFrom, op.file_path);
+            await this.queue.queueWrite(op.file_path);
+            this.reconcileAgain.add(op.file_path);
+            consecutiveFailures = 0;
+            continue;
+          }
         }
         const syncedPath = op.operation === "rename" && op.new_path ? op.new_path : op.file_path;
         console.log(`[SyncEngine] pushed ${op.operation} ${op.file_path}`);
@@ -1013,6 +1039,12 @@ export class SyncEngine {
     }
   }
 
+  /** Does the queue still hold deletions of paths below `folder`? */
+  private async ownDeletionsBelow(folder: string): Promise<boolean> {
+    const prefix = folder + "/";
+    return (await this.queue.getPendingDeletePaths()).some((path) => path.startsWith(prefix));
+  }
+
   /**
    * A deletion the remote refused because its marker moved (A1), asked once
    * more: if the remote still holds the very bytes this device saw last — a
@@ -1021,12 +1053,6 @@ export class SyncEngine {
    * other answer leaves the deletion refused (false), and the file comes
    * back here (F44 no. 3).
    */
-  /** Does the queue still hold deletions of paths below `folder`? */
-  private async ownDeletionsBelow(folder: string): Promise<boolean> {
-    const prefix = folder + "/";
-    return (await this.queue.getPendingDeletePaths()).some((path) => path.startsWith(prefix));
-  }
-
   private async deleteWhereOnlyTheMarkerMoved(op: SyncOperation): Promise<boolean> {
     // The bytes this device saw last: its base, or — for a file whose upload
     // went out but whose answer never came (the push journal) — those of that

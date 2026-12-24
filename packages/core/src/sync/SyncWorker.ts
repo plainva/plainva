@@ -2482,7 +2482,8 @@ export class SyncWorker {
       // Another device's file the last push left at the remote, which this
       // device skipped while its deletion or move waited: a listing of
       // changes only would not carry it (loeschen-ohne-basis). Taken in every
-      // cycle, so a wish never outlives the listing that answers it.
+      // cycle; a full listing that could not pull every file gives it back
+      // (below), so a wish lasts until a listing has answered it.
       const pushWantsFull = this.engine.takeFullListingWish?.() ?? false;
       const doFullListing =
         !this.cursor ||
@@ -3284,6 +3285,10 @@ export class SyncWorker {
           if (pullResult.nextCursor) this.cursor = pullResult.nextCursor;
           this.cyclesSinceFull++;
         }
+      } else if (pushWantsFull) {
+        // The cursor stays where it was, and may lie after the file the wish
+        // is for: the next pull lists in full again (review F3).
+        this.engine.keepFullListingWish?.();
       }
 
       // The cursor pull saw changes it could not resolve on its own (a brand-new
