@@ -4494,6 +4494,7 @@
     "title": "Vault Ordner auswählen",
     "loading": "Laden...",
     "useFolder": "Diesen Ordner verwenden",
+    "useDefaultFolder": "Ordner „{{name}}“ verwenden",
     "goUp": ".. (Nach oben)",
     "emptyFolder": "Leerer Ordner",
     "newFolder": "Neuer Ordner",
@@ -5909,6 +5910,8 @@
     "deleteCancelled_one": "Löschen rückgängig gemacht — die Notiz ist zurück.",
     "deletingWithUndo_other": "{{count}} Aufgaben gelöscht. Werden in {{seconds}} s auch beim Anbieter gelöscht.",
     "deleteCancelled_other": "Löschen rückgängig gemacht — {{count}} Notizen sind zurück.",
+    "deleteNotDoneChanged": "„{{name}}“ wurde beim Anbieter nicht gelöscht: Die Aufgabe hat sich dort seither geändert.",
+    "deleteNotDoneOtherNote": "„{{name}}“ wurde beim Anbieter nicht gelöscht: Die Notiz „{{other}}“ gehört noch zu dieser Aufgabe.",
     "metadata": {
       "created": "Erstellt",
       "start": "Beginn",
