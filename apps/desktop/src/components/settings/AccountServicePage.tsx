@@ -51,7 +51,7 @@ import type { PimRuntime } from "../../services/pim/pimRuntime";
 import { SyncFolderPickerModal } from "../SyncFolderPickerModal";
 import { MailSendingCard } from "../mail/MailSendingCard";
 import { AccountMark } from "./cloudAccountsShared";
-import { errorText } from "@plainva/ui";
+import { defaultCloudFolderName, errorText, shownCloudFolder } from "@plainva/ui";
 
 /**
  * One service of ONE account (plan "Verbinden", V3 - level 3): only what
@@ -191,7 +191,7 @@ function FilesPart({ vaultPath, record, on }: { vaultPath: string; record: Cloud
     <>
       <SettingCard label={t("cloudAccounts.filesGroup")}>
         <SettingRow label={t("cloudAccounts.cloudFolder")}>
-          <TextInput value={rootFolder} readOnly style={{ width: 180 }} data-testid="account-files-folder" />
+          <TextInput value={shownCloudFolder(provider, rootFolder)} readOnly style={{ width: 180 }} data-testid="account-files-folder" />
           {provider !== "webdav" && (
             <Button variant="secondary" disabled={opening} onClick={() => {
               if (provider !== "drive") { setShowPicker(true); return; }
@@ -233,6 +233,7 @@ function FilesPart({ vaultPath, record, on }: { vaultPath: string; record: Cloud
           createFolder={(path) => createSyncFolderFromSlots(vaultPath, provider, path)}
           rootLabel={record.label || provider}
           allowRoot={provider === "s3"}
+          rootDefault={defaultCloudFolderName(provider)}
           onSelect={(picked) => {
             setShowPicker(false);
             void saveSyncRootFolder(vaultPath, provider, picked).then(() => reload(), settingNotSaved("sync:root-folder"));

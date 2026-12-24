@@ -1,5 +1,6 @@
 import { selectAll } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
+import { pasteTextIntoView } from "./pasteText";
 
 /**
  * "Select all" in a CodeMirror editor through the editor's own command (Sammelplan § 3.141 Nr. 1): the platform's
@@ -40,6 +41,6 @@ export function pasteIntoCodeMirror(root: HTMLElement, field: HTMLElement, text:
   // `editable` is what CodeMirror writes into the field's contenteditable.
   if (view.state.readOnly || !view.state.facet(EditorView.editable)) return "refused";
   view.focus();
-  view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+  pasteTextIntoView(view, text);
   return "inserted";
 }
