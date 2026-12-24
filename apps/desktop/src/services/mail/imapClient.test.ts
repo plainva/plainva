@@ -676,7 +676,7 @@ function mailboxServer(messages: Record<number, Uint8Array>, chunk = 0): Scripte
   return sock;
 }
 
-const inbox = { mailbox: "INBOX", uid: 7 };
+const inbox = { mailbox: "INBOX", uid: 7, uidValidity: 42 };
 
 /**
  * A mail is bytes until one of its parts says what they mean (finding
@@ -1272,7 +1272,7 @@ describe("mail as it is really built (finding 2026-10-12)", () => {
     ]);
     const transport = createSocketMailTransport();
     for (const uid of [5, 6, 7]) {
-      const message = await transport.fetchMessage(creds, { mailbox: "INBOX", uid });
+      const message = await transport.fetchMessage(creds, { mailbox: "INBOX", uid, uidValidity: 42 });
       expect([uid, message.html]).toEqual([uid, `<p>${SENTENCE}</p>`]);
       expect([uid, message.text]).toEqual([uid, uid === 6 ? null : SENTENCE]);
     }

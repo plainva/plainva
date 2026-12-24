@@ -14,7 +14,7 @@ import {
   readableAddress,
   replyAddress,
   replyAllRecipients,
-  repeatedHeaders,
+  uncertainFields,
   replyRecipient,
   senderMailboxes,
   shownTextMailboxes,
@@ -178,7 +178,7 @@ describe("the mailboxes a reply reads, on every way a message is read", () => {
   it("a field written twice gives no mailbox: the readers differ in which line they take", () => {
     const block = 'From: "First" <first@x.example>\r\nTo: a@x.org,\r\n b@y.org\r\nfrom: second@y.example\r\nSubject: Hi\r\n';
     const headers = parseHeaders(block);
-    const repeated = repeatedHeaders(block);
+    const repeated = uncertainFields(block);
     expect([...repeated]).toEqual(["from"]);
     expect(fieldMailboxes(headers, repeated, "from")).toEqual([]);
     expect(fieldMailboxes(headers, repeated, "to")).toEqual([{ address: "a@x.org" }, { address: "b@y.org" }]);
@@ -293,7 +293,7 @@ describe("the follow-up of the second review round (mail-antwort-nachzug-3-2)", 
     expect(to("To: Bob <bob@y.org>,\r\r\n\tCarl <carl@z.org>")).toEqual(["bob@y.org", "carl@z.org"]);
     expect(to("To: a@x.org, b@y.org\rSubject: s")).toEqual([]);
     expect(parseHeaders("Subject: one\r\r\nTo: a@x.org").get("subject")).toBe("one");
-    expect(repeatedHeaders("To: a@x.org\r\r\nTo: b@y.org")).toEqual(new Set(["to"]));
+    expect(uncertainFields("To: a@x.org\r\r\nTo: b@y.org")).toEqual(new Set(["to"]));
   });
 
   it("a stored text rescues no address a sender wrote into the head behind a quote (F12)", () => {

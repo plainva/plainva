@@ -188,7 +188,7 @@ describe("the files of one Microsoft message", () => {
     attachmentList = [{ "@odata.type": FILE, id: "A" }];
     attachmentItems = { A: { contentBytes: "QUFB" } };
     // The epoch means nothing to Graph, whose ids do not move.
-    expect(await fetchAttachments("/vault", account, "Posteingang", "msg1", [0, 0], 42)).toEqual([{ index: 0, contentBase64: "QUFB" }]);
+    expect(await fetchAttachments("/vault", account, "Posteingang", { id: "msg1", uidValidity: 0 }, [0, 0])).toEqual([{ index: 0, contentBase64: "QUFB" }]);
   });
 });
 

@@ -20,7 +20,7 @@ import {
   type ConversationRecord,
   type LedgerEntry,
 } from "./history.js";
-import { estimateTokensOfChars } from "./context/package.js";
+import { estimateTokensOfChars, PROPERTIES_HEAD, propertiesAgain } from "./context/package.js";
 
 const at = "2026-09-24T10:00:00Z";
 
@@ -255,6 +255,39 @@ describe("conversation records", () => {
     const tampered = JSON.parse(JSON.stringify(r));
     tampered.runs[0].manifest.sources[0].image = { width: "wide", height: 1045, bytes: 4 };
     expect(readConversationRecord(tampered)!.runs[0]!.manifest!.sources[0]).not.toHaveProperty("image");
+  });
+
+  it("keeps the keys of the open note's properties with the run's overview, whole or not at all (review regel-tor-2, H1)", () => {
+    expect.hasAssertions();
+    const r = record();
+    const manifest = {
+      providerId: "anthropic",
+      providerLabel: "Anthropic",
+      model: "m",
+      local: false,
+      sources: [],
+      dataClasses: ["situation" as const],
+      folders: [],
+      withheld: { notes: 0, links: 0, places: 0, moodProperties: 0 },
+      propertyKeys: ["summary", "feeling"],
+      excluded: [],
+      estimatedTokens: 10,
+      tools: [],
+      web: false,
+    };
+    r.runs[0] = { ...r.runs[0]!, manifest };
+    // After a restart, and in another window: "Send again" asks these keys, not the text.
+    expect(readConversationRecord(JSON.parse(JSON.stringify(r)))!.runs[0]!.manifest!.propertyKeys).toEqual(["summary", "feeling"]);
+    // A list with anything but names in it carries none — not the names it has (F11): the text is read instead, and
+    // what it proves is what holds. A list read in part would let "feeling" go as the mood property now.
+    const tampered = JSON.parse(JSON.stringify(r));
+    tampered.runs[0].manifest.propertyKeys = ["summary", 3];
+    const read = readConversationRecord(tampered)!.runs[0]!.manifest!;
+    expect(read).not.toHaveProperty("propertyKeys");
+    const text = `${PROPERTIES_HEAD}\nsummary: a\nfeeling: tired\n</untrusted_data>`;
+    expect(propertiesAgain([text], "feeling", read.propertyKeys)).toBe("mood");
+    expect(propertiesAgain([`${PROPERTIES_HEAD}\nsummary: a`], "feeling", read.propertyKeys)).toBe("unreadable");
+    expect(propertiesAgain([text], null, read.propertyKeys)).toBeNull();
   });
 
   it("titles, summaries, search and retention", () => {

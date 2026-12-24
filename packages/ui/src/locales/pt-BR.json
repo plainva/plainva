@@ -866,6 +866,13 @@
         "failed": "Não foi possível explicar a imagem: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "redacted": "Desde esta pergunta, você manda ocultar mais nesta conversa. Faça a pergunta de novo e ela também será enviada oculta.",
+        "mood": "Desde esta pergunta, você mudou qual propriedade conta como humor. Faça a pergunta de novo e a nova configuração vale.",
+        "unreadable": "O Plainva não conseguiu verificar o que pode ir para um modelo agora. Faça a pergunta de novo."
+      }
+    },
     "capture": {
       "action": "Manter como nota",
       "done": "Mantida como nota: {{name}}",
@@ -3909,6 +3916,7 @@
     "conflictOpenCopy": "Abrir cópia de conflito",
     "fileImportFailed": "Não foi possível importar o arquivo '{{name}}'.",
     "print": "Imprimir / Salvar como PDF…",
+    "printFailed": "O Plainva não conseguiu imprimir esta nota. Tente de novo.",
     "exportMarkdown": "Exportar como Markdown…",
     "exportAttachmentsHint": "Anexos vinculados (imagens etc.) não são exportados — apenas o arquivo Markdown.",
     "exportFailed": "Falha na exportação.",
@@ -4609,7 +4617,8 @@
     "emptyFolder": "Pasta vazia",
     "newFolder": "Nova pasta",
     "createFolder": "Criar",
-    "folderExists": "Já existe uma pasta com este nome."
+    "folderExists": "Já existe uma pasta com este nome.",
+    "folderUnreadable": "Não é possível ler esta pasta."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Seção “{{anchor}}” não encontrada.",
@@ -7876,16 +7885,16 @@
     "title": "Novidades no Plainva {{version}}",
     "lead": "Maior novidade",
     "experimental": "Experimental",
-    "highlight1Title": "Notas muito grandes: partes pesadas como texto",
-    "highlight1": "Se uma nota é grande demais para ser lida com a formatação, o Plainva mostra as partes mais pesadas como texto e avisa acima da nota; a busca, os links, as tags e as tarefas continuam funcionando.",
-    "highlight2Title": "Sem horário no celular como no computador",
-    "highlight2": "No celular, “Hoje” agora mostra as tarefas de “Sem horário” nas mesmas linhas do computador; o que você marca sai da lista.",
-    "highlight3Title": "Um menu “Visualização” na lista de e-mails",
-    "highlight3": "Agora você liga e desliga “Conversas” no menu “Visualização” no topo da lista de e-mails, no computador e no celular.",
-    "highlight4Title": "Mais rápido com citações e listas",
-    "highlight4": "O Plainva agora lê notas com muitos callouts, citações ou listas aninhadas em uma fração do tempo de antes.",
+    "highlight1Title": "A conversa com a IA em cartões",
+    "highlight1": "Cada resposta agora é um cartão: no topo aparece qual perfil respondeu e quando, logo abaixo uma linha diz o que o assistente fez, e no rodapé estão as notas em que ela se apoia. “Copiar código” e “Copiar tabela como Markdown” pegam o código e as tabelas separadamente.",
+    "highlight2Title": "Tabelas em citações e listas",
+    "highlight2": "Na “Visualização ao vivo”, o Plainva agora desenha tabelas também em citações, callouts e itens de lista, e você as edita ali como qualquer outra tabela.",
+    "highlight3Title": "Sincronização, calendário e e-mail mais rápidos",
+    "highlight3": "O celular agora baixa vários arquivos ao mesmo tempo, como o computador, o Google Drive lê várias pastas de uma vez e, depois da primeira sincronização, não ficam mais arquivos esperando envio que o servidor já tem. Os calendários do Google carregam seus eventos recorrentes de uma só vez, e a lista de e-mails mostra na hora o que o dispositivo já tem antes de continuar lendo. Quando um serviço desacelera, o Plainva espera em vez de desistir. “Entrar novamente” aparece por engano com menos frequência.",
+    "highlight4Title": "Respostas dentro da janela de contexto",
+    "highlight4": "Se você informou uma “Janela de contexto” para um modelo, a conversa responde com o que cabe nela em vez de parar, e avisa abaixo da resposta quando ela se baseia só em parte do que foi lido.",
     "highlight5Title": "Melhorias e correções",
-    "highlight5": "O Plainva 0.9.3 traz correções e atualizações de segurança; os detalhes estão nas notas da versão.",
+    "highlight5": "O Plainva 0.9.4 traz correções e atualizações de segurança; os detalhes estão nas notas da versão.",
     "readBlog": "Ler a publicação do blog",
     "readReleaseNotes": "Ler as notas da versão",
     "understand": "Entendido"

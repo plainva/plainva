@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import ts from "typescript";
 import { code } from "@plainva/ui/testing/sourceFacts";
-import { mailListView } from "./mailListView";
+import { mailListView, shownSource } from "./mailListView";
 
 const base = {
   unified: false,
@@ -13,6 +13,20 @@ const base = {
 };
 
 describe("mail list view", () => {
+  // Review round 2, H4: a search and the star filter can stand at once. The
+  // rows an action acts at are the rows on screen — the hits — never the
+  // starred list behind them, whose row at the same address can be another
+  // message after a renumbering.
+  it("acts and shows from one list: a search over the starred list over the folder", () => {
+    const input = { ...base, rows: ["folder"], searchRows: ["hit"], flaggedRows: ["starred"] };
+    expect(shownSource(input)).toEqual(["hit"]);
+    expect(mailListView(input).sourceRows).toEqual(["hit"]);
+    expect(shownSource({ ...input, searchRows: null })).toEqual(["starred"]);
+    expect(shownSource({ ...input, unified: true, unifiedRows: ["merged"] })).toEqual(["merged"]);
+    expect(mailListView({ ...input, unified: true, unifiedRows: ["merged"] }).replaced).toBe(false);
+    expect(mailListView(input).replaced).toBe(true);
+  });
+
   it("keeps paging available when unknown attachment metadata leaves no confirmed matches", () => {
     const rows: Array<{ id: string; hasAttachments?: boolean }> = [{ id: "unknown" }, { id: "no", hasAttachments: false }];
     const view = mailListView({ ...base, rows, unifiedRows: [], total: 8, attachmentsOnly: true, hasAttachment: row => row.hasAttachments === true });

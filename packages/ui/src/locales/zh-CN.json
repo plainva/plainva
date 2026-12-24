@@ -774,6 +774,13 @@
         "failed": "无法解释图片：{{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "redacted": "自这个问题之后，你在本对话中设置了更多遮盖内容。重新提问，它也会以遮盖方式发送。",
+        "mood": "自这个问题之后，你更改了哪个属性算作心情。重新提问，新设置就会生效。",
+        "unreadable": "Plainva 无法检查现在可以发送给模型的内容。请重新提问。"
+      }
+    },
     "capture": {
       "action": "保留为笔记",
       "done": "已保留为笔记：{{name}}",
@@ -3715,6 +3722,7 @@
     "conflictOpenCopy": "打开冲突副本",
     "fileImportFailed": "无法导入文件“{{name}}”。",
     "print": "打印 / 另存为 PDF…",
+    "printFailed": "Plainva 无法打印这条笔记。请重试。",
     "exportMarkdown": "导出为 Markdown…",
     "exportAttachmentsHint": "链接的附件（图片等）不会随之导出——仅导出 Markdown 文件。",
     "exportFailed": "导出失败。",
@@ -4379,7 +4387,8 @@
     "emptyFolder": "空文件夹",
     "newFolder": "新建文件夹",
     "createFolder": "创建",
-    "folderExists": "已存在同名文件夹。"
+    "folderExists": "已存在同名文件夹。",
+    "folderUnreadable": "无法读取此文件夹。"
   },
   "dialogs": {
     "anchorNotFoundMsg": "未找到章节“{{anchor}}”。",
@@ -7548,16 +7557,16 @@
     "title": "Plainva {{version}} 新功能",
     "lead": "最大更新",
     "experimental": "实验性",
-    "highlight1Title": "超大笔记：较重部分以文本显示",
-    "highlight1": "如果一篇笔记太大，无法带格式阅读，Plainva 会把其中最重的部分以文本形式显示，并在笔记上方说明；搜索、链接、标签和任务照常可用。",
-    "highlight2Title": "手机上的“无具体时间”与桌面端一致",
-    "highlight2": "在手机上，“今天”现在以与桌面端相同的行显示“无具体时间”的任务；勾选的内容会离开列表。",
-    "highlight3Title": "邮件列表中的“视图”菜单",
-    "highlight3": "现在，无论在桌面端还是手机上，都在邮件列表顶部的“视图”菜单中开关“会话”。",
-    "highlight4Title": "引用和列表更快",
-    "highlight4": "对于包含大量标注、引用或嵌套列表的笔记，Plainva 现在只需以前的一小部分时间即可读取。",
+    "highlight1Title": "以卡片呈现 AI 对话",
+    "highlight1": "现在每个回答都是一张卡片：顶部显示由哪个配置在何时回答，下方一行说明助手做了什么，底部列出回答所依据的笔记。“复制代码”和“以 Markdown 复制表格”可以单独取出代码和表格。",
+    "highlight2Title": "引用和列表中的表格",
+    "highlight2": "在“实时预览”中，Plainva 现在也会把引用、标注和列表项中的表格绘制为表格，你可以像编辑其他表格一样在那里编辑它们。",
+    "highlight3Title": "更快的同步、日历和邮件",
+    "highlight3": "手机现在会像电脑一样同时获取多个文件，Google 云端硬盘可一次读取多个文件夹，首次同步后，服务器上已有的文件不会再留在待上传列表中。Google 日历一次性载入重复日程，邮件列表会先立即显示设备上已有的内容，再继续读取。服务限速时，Plainva 会等待而不是中止。“重新登录”被误报的情况更少了。",
+    "highlight4Title": "在上下文窗口内作答",
+    "highlight4": "如果你为某个模型设置了“上下文窗口”，对话会根据能放入窗口的内容作答而不是中止，并在回答仅基于部分已读内容时在回答下方注明。",
     "highlight5Title": "改进与问题修复",
-    "highlight5": "Plainva 0.9.3 带来了修复和安全更新，详情见发行说明。",
+    "highlight5": "Plainva 0.9.4 带来了修复和安全更新，详情见发行说明。",
     "readBlog": "阅读博客文章",
     "readReleaseNotes": "阅读发行说明",
     "understand": "知道了"
