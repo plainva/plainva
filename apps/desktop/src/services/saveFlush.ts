@@ -6,6 +6,8 @@ import { pendingWritePaths, waitForPendingWrites } from "./pendingWrites";
 export interface SaveFlushRequest {
   path: string;
   vaultPath?: string;
+  /** Asked before a deletion: an editor whose file is gone (its card is up) does not join. */
+  forDeletion?: boolean;
   waitUntil(write: Promise<void>): void;
 }
 
@@ -14,9 +16,9 @@ export interface SaveFlushRequest {
  * No listener means no open buffer; a slow or failed write is never converted
  * into a successful timeout. Multiple panes must all finish before a restore.
  */
-export async function requestSaveFlush(path: string, vaultPath?: string): Promise<void> {
+export async function requestSaveFlush(path: string, vaultPath?: string, forDeletion = false): Promise<void> {
   const writes: Promise<void>[] = [];
-  const detail: SaveFlushRequest = { path, vaultPath, waitUntil: (write) => { writes.push(write); } };
+  const detail: SaveFlushRequest = { path, vaultPath, forDeletion, waitUntil: (write) => { writes.push(write); } };
   window.dispatchEvent(new CustomEvent("plainva-flush-pending-save", { detail }));
   writes.push(waitForPendingWrites(path, vaultPath));
   const results = await Promise.allSettled(writes);
@@ -37,7 +39,7 @@ const under = (path: string, root: string) => path === root || path.startsWith(`
 export async function saveBeforeDeleting(root: string, vaultPath?: string): Promise<void> {
   const paths = new Set<string>([...dirtyStore.get()].filter((path) => under(path, root)));
   if (vaultPath) for (const path of pendingWritePaths(vaultPath)) if (under(path, root)) paths.add(path);
-  for (const path of paths) await requestSaveFlush(path, vaultPath);
+  for (const path of paths) await requestSaveFlush(path, vaultPath, true);
   // A note an editor left with a failed save: tried once now, awaited.
   if (vaultPath) await saveLeftNotesNow(vaultPath, root);
 }

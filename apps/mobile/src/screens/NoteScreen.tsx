@@ -864,6 +864,10 @@ export function NoteScreen({
     if (carryHeardRef.current) { carryHeardRef.current.push({ from: moved.from, to: moved.to }); return; }
     const to = movedPathOf(path, moved.from, moved.to);
     if (to === null || followingRef.current === path) return;
+    // The screen's card is up: what moves from its path is another note, and
+    // this text never goes after it (first review of the deletion, F1). The
+    // card stays at the old path.
+    if (isGoneUnder(vault, path)) return;
     followingRef.current = path;
     if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
     const text = liveText();

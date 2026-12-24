@@ -380,3 +380,21 @@ test('renamed on, but another note\'s text waits at the end of the trail: nothin
   // Its journal entry is not settled.
   expect((await rpc(page)).filter((r) => r.kind === 'draft-clear')).toEqual([]);
 });
+
+// Deleted in another window, a new note made there under the name and renamed
+// on: nothing of the text kept here goes into it, and the card stays at the
+// old path (first review of the deletion, F1).
+test('a kept tab of a note deleted in another window carries nothing into a new note of the name renamed there', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' behalten');
+  await page.evaluate(() => (window as any).__remove('Doc.md'));
+  await expect(page.getByTestId('editor-vanished')).toBeVisible({ timeout: 10000 });
+  await page.evaluate(() => { (window as any).mockFs['/test-vault/Doc.md'] = '# Fremd\n\nneue Notiz'; });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => (window as any).__move('Doc.md', 'Neu.md', true));
+  await page.waitForTimeout(3000);
+  expect(await file(page, 'Neu.md')).toBe('# Fremd\n\nneue Notiz');
+  expect((await rpc(page)).filter((r) => r.kind === 'editor-write')).toEqual([]);
+  await expect(page.getByTestId('editor-vanished')).toBeVisible();
+  await expect(page.locator('.cm-content').first()).toContainText('behalten');
+});

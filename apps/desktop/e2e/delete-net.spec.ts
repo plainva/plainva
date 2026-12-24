@@ -565,3 +565,59 @@ test('deleting a clean note closes its tab, as before', async ({ page }) => {
   await expect.poll(() => tabLabels(page)).not.toContain('Doc');
   await expect(page.getByTestId('editor-vanished')).toHaveCount(0);
 });
+
+// A tab with a card no longer holds the file at its path. When the note that
+// came under the name moves on, by the sync here, nothing of the kept text goes
+// after it, and the card stays at the old path (first review of the deletion, F1).
+test('a kept tab, a new note under the name and a sync move of it: nothing of the kept text goes into the moved note', async ({ page }) => {
+  await deletedWithForeignNewcomer(page);
+  await page.evaluate(() => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Moved.md'] = fs['/test-vault/Welcome.md'];
+    delete fs['/test-vault/Welcome.md'];
+    window.dispatchEvent(new CustomEvent('plainva-file-moved', { detail: { from: 'Welcome.md', to: 'Moved.md', vaultPath: '/test-vault' } }));
+  });
+  await page.waitForTimeout(3000);
+  expect(await mockFile(page, '/test-vault/Moved.md')).toBe(FOREIGN);
+  expect(await mockFile(page, '/test-vault/Welcome.md')).toBeUndefined();
+  await expect(page.getByTestId('editor-vanished')).toBeVisible();
+  await expect(page.locator('.cm-content').first()).toContainText('ungespeichert');
+});
+
+// A tab with a card holds its text in the tab and the journal; the folder
+// around it is still deleted, as on the phone (first review of the deletion, F2).
+test('a folder holding a kept tab of a note deleted outside can still be deleted', async ({ page }) => {
+  await openVault(page);
+  const tree = page.getByTestId('file-tree');
+  await tree.getByText('Archiv', { exact: true }).click();
+  await tree.getByText('R-0412', { exact: true }).click();
+  const editor = page.locator('.cm-content').first();
+  await expect(editor).toContainText('R-0412');
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await deleteOutside(page, '/test-vault/Archiv/R-0412.md');
+  await page.keyboard.type(' ungespeichert');
+  await expect(page.getByTestId('editor-vanished')).toBeVisible({ timeout: 10000 });
+  await deleteViaTree(page, 'Archiv');
+  await expect.poll(() => mockFile(page, '/test-vault/Archiv/Scan.md'), { timeout: 10000 }).toBeUndefined();
+  await expect(page.getByText(/could not be deleted|konnte nicht gelöscht/)).toHaveCount(0);
+  // Nothing was written back under the folder either.
+  await page.waitForTimeout(2000);
+  expect(await mockFile(page, '/test-vault/Archiv/R-0412.md')).toBeUndefined();
+});
+
+// A kept tab hears of a change to the other file under its name: nothing of
+// that file comes here, not its line ends either. Freed again, "Save here
+// again" writes the note as it was, with its own LF (first review of the
+// deletion, F4).
+test('a kept tab takes nothing of another file under its name: "Save here again" writes with the note\'s own line ends', async ({ page }) => {
+  await deletedWithForeignNewcomer(page);
+  await page.evaluate((text) => { (window as any).mockFs['/test-vault/Welcome.md'] = text.replace(/\n/g, '\r\n'); }, FOREIGN);
+  await tellChanged(page);
+  await page.waitForTimeout(1000);
+  await page.evaluate(() => { delete (window as any).mockFs['/test-vault/Welcome.md']; });
+  await tellChanged(page);
+  await page.getByTestId('editor-vanished-restore').click();
+  await expect.poll(() => mockFile(page, '/test-vault/Welcome.md')).toContain('ungespeichert');
+  expect(await mockFile(page, '/test-vault/Welcome.md')).not.toContain('\r');
+});

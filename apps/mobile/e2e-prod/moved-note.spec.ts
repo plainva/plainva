@@ -597,3 +597,38 @@ test.describe("a database or an image moved outside Plainva (issue 110)", () => 
     }
   });
 });
+
+// The screen's card is up: a new note that came under the name and then moved
+// gets nothing of the kept text, and the card stays (first review of the
+// deletion, F1; the desktop's tests are in delete-net.spec.ts).
+test.describe("a kept screen of a deleted note (first review of the deletion, F1)", () => {
+  test.beforeEach(async ({ page, context }) => {
+    test.setTimeout(90_000);
+    await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+    await context.addInitScript(() => localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" })));
+  });
+
+  test("a kept screen of a deleted note carries nothing into a new note of its name that then moves", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Still mine.");
+      await removeOutside(page, "4 blog/link-50.md");
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-file-removed", { detail: { path: "4 blog/link-50.md", vaultId: "local" } })));
+      await expect(page.getByTestId("note-vanished")).toBeVisible({ timeout: 20_000 });
+      const foreign = "# Someone else\n\nA different note under the same name.\n";
+      await page.evaluate(async (text) => {
+        await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/4 blog/moved.md", data: text, directory: "DATA", encoding: "utf8" });
+      }, foreign);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-file-moved", { detail: { from: "4 blog/link-50.md", to: "4 blog/moved.md", vaultId: "local" } })));
+      await page.waitForTimeout(3000);
+      expect(await readVaultFile(page, "4 blog/moved.md")).toBe(foreign);
+      const names = await page.evaluate(async () => (await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.readdir({ path: "vault/4 blog", directory: "DATA" })).files.map((f) => f.name).sort());
+      expect(names).toEqual(["moved.md", "other.md"]);
+      await expect(page.getByTestId("note-vanished")).toBeVisible();
+    } finally {
+      sql.close();
+    }
+  });
+});

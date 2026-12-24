@@ -44,6 +44,17 @@ describe("saveBeforeDeleting", () => {
     expect(asked).toEqual(["a.md"]);
   });
 
+  it("asks as a deletion, so an editor whose file is gone (its card is up) need not join (first review, F2)", async () => {
+    expect.hasAssertions();
+    const kinds: Array<boolean | undefined> = [];
+    const receive = (event: Event) => kinds.push((event as CustomEvent<SaveFlushRequest>).detail.forDeletion);
+    window.addEventListener("plainva-flush-pending-save", receive);
+    cleanup.push(() => window.removeEventListener("plainva-flush-pending-save", receive));
+    dirtyStore.set("f/b.md", true);
+    await saveBeforeDeleting("f", "/v");
+    expect(kinds).toEqual([true]);
+  });
+
   it("throws when a save fails, so nothing is deleted", async () => {
     expect.hasAssertions();
     editors(async () => { throw new Error("Permission denied (os error 13)"); });

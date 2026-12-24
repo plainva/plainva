@@ -2512,6 +2512,10 @@ export const Editor: React.FC<{
       if (!moved || moved.from !== activePathRef.current || (vaultPath && moved.vaultPath !== vaultPath)) return;
       // The chain told the same move already, and this editor is on its way.
       if (isCarrying(moved.from)) return;
+      // A tab with a card no longer holds the file at its path: what moves from
+      // there is another note, and this text never goes after it (first review
+      // of the deletion, F1). The card stays at the old path.
+      if (saveState.goneUnder) return;
       if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
       if (saveState.dirty) void carryAndFollow(moved.from, moved.to, false, false);
       else followMovedFile(moved.from, moved.to, false);
@@ -2547,6 +2551,11 @@ export const Editor: React.FC<{
         }
         return;
       }
+      // Moved from a path this tab no longer holds (its card is up): another
+      // note moved, not this one. The tab is claimed, so it stays with its
+      // card at the old path, and nothing is carried (first review of the
+      // deletion, F1).
+      if (saveState.goneUnder) { detail.claimed.add(path); return; }
       if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
       if (saveState.dirty) {
         detail.claimed.add(path);
@@ -2783,21 +2792,24 @@ export const Editor: React.FC<{
       }
       const capturedSession = sessionRef.current;
       void withPendingWrite(vaultPath ?? "", path, async () => {
-        if (!current() || sessionRef.current !== capturedSession) return;
+        // The file went while this editor held unsaved text: what lies there
+        // now may be another note (issue #209, second review H2). Nothing of
+        // this editor goes into it, not even as a conflict copy of it, and
+        // nothing of it comes here either: neither its conflict session nor
+        // its text shape, which a later "Save here again" would write with
+        // (first review of the deletion, F4).
+        if (!current() || sessionRef.current !== capturedSession || saveState.goneUnder) return;
         const conflict = await vaultAdapter.getConflictSession?.(path);
-        if (current()) setConflictInfo(conflict ? { conflictPath: conflict.workingCopyPath, working: true, foreignCopySnapshot: conflict.foreignCopySnapshot } : null);
+        if (!current() || saveState.goneUnder) return;
+        setConflictInfo(conflict ? { conflictPath: conflict.workingCopyPath, working: true, foreignCopySnapshot: conflict.foreignCopySnapshot } : null);
         const raw = await vaultAdapter.readTextFile(conflict?.workingCopyPath ?? path);
-        if (!current() || sessionRef.current !== capturedSession) return;
+        if (!current() || sessionRef.current !== capturedSession || saveState.goneUnder) return;
         // The shape is that of the file as it lies there NOW: another program
         // may have changed the line ends along with the text, and neither the
         // next save nor a conflict copy beside the file may turn them back.
         const reopened = openEditorText(path, raw);
         if (reopened) saveState.update({ shape: reopened.shape });
         const disk = editorTextOf(raw);
-        // The file went while this editor held unsaved text: what lies there
-        // now may be another note (issue #209, second review H2). Nothing of
-        // this editor goes into it, not even as a conflict copy of it.
-        if (saveState.goneUnder) return;
         const draft = capturedSession?.view.state.doc.toString() ?? contentRef.current;
         const revision = saveState.revision;
         const action = saveState.dirty
@@ -2865,6 +2877,11 @@ export const Editor: React.FC<{
     const handleFlushRequest = (e: Event) => {
       const request = (e as CustomEvent<SaveFlushRequest>).detail;
       if (request.path !== activePath || (request.vaultPath !== undefined && request.vaultPath !== vaultPath)) return;
+      // Before a deletion, a tab with a card has nothing to save: its file is
+      // gone, and its text lies in the tab and the journal. It does not hold
+      // the deletion up (first review of the deletion, F2; the phone's saver
+      // drops such an entry the same way).
+      if (request.forDeletion && saveState.goneUnder) return;
       const flush = async () => {
         if (saveState.transferFrozen) throw new Error("The note is being transferred to another window");
         // Asked to save now (Ctrl+S, a step that needs the note on disk, the

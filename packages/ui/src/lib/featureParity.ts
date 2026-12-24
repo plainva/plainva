@@ -790,7 +790,13 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     area: "editor",
     kind: "gap",
     desktop: "partial",
-    mobile: "yes",
+    mobile: "partial",
+    mobileReason:
+      "The note screen says it as the desktop's editor does, and the sync deletes through " +
+      "the chain there, so its card is right. The database and image screens " +
+      "(MissingFileState.tsx) still say \"removed outside Plainva\" for any file gone while " +
+      "they hold a change, because the chain's word does not reach them; the same follow-up " +
+      "strand as on the desktop (loeschen-mit-ungespeichertem-text-nachzug).",
     desktopReason:
       "Both shells say \"This file was deleted\" where the chain told the editor of the " +
       "deletion and \"removed outside Plainva\" where nothing of Plainva can have done it " +
