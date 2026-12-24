@@ -356,6 +356,8 @@ export function AddVaultScreen({
           onClose={() => setPickFor(null)}
           onPick={(folder) => connectAt(pickFor, folder)}
           title={t("settings.browseFolders")}
+          // The connect form's browse, like the desktop's OnlineVaultSetup.
+          allowRoot
         />
         </AreaBoundary>
       )}

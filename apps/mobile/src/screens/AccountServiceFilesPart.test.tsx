@@ -79,18 +79,28 @@ describe("FilesPart: the cloud folder pick", () => {
     expect(sync.changed).toEqual([]);
   });
 
-  it("a pick handler that holds another vault than the one it was opened for binds nothing, with the render guard in place", async () => {
+  it("is not drawn for another vault's account the page moves to, not even for one render, and binds nothing", async () => {
     // The page itself moves to another vault's account while the sheet is
-    // open: the vault on screen matches the page again, so the render guard
-    // lets the sheet stand, and its handler now holds the second vault.
+    // open: the vault on screen matches the page again, so `active` alone let
+    // the sheet stand with the first vault's provider (review of 2026-12-21).
+    // The pick handler refuses such a vault as well; this guard keeps the
+    // sheet from being drawn at all.
     await act(async () => root.render(part("one")));
     await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    const listedBefore = sync.listed;
     await act(async () => root.render(<FilesPart vaultId="two" vault={{ vaultId: "two" } as MobileVault} on />));
-    // The sheet still stands here (this test reaches the handler, not the guard).
-    await act(async () => button("OneFolder")!.click());
-    await act(async () => button("Use this folder")!.click());
-    expect(sync.changed).toEqual([]);
+    expect(button("OneFolder")).toBeUndefined();
     expect(button("Use this folder")).toBeUndefined();
+    expect(sync.listed).toBe(listedBefore);
+    expect(sync.changed).toEqual([]);
+  });
+
+  it("does not offer the root of a OneDrive as the vault's folder (B4)", async () => {
+    await act(async () => root.render(part("one")));
+    await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    expect(button("Use this folder")!.disabled).toBe(true);
+    await act(async () => button("OneFolder")!.click());
+    expect(button("Use this folder")!.disabled).toBe(false);
   });
 
   it("lists and creates through the vault's stored slot, so the one Microsoft sign-in opens them (B1)", async () => {

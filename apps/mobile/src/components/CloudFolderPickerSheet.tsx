@@ -36,6 +36,7 @@ export function CloudFolderPickerSheet({
   createFolder,
   onPick,
   onClose,
+  allowRoot = false,
 }: {
   title: string;
   listFolders: (path: string) => Promise<string[]>;
@@ -46,6 +47,13 @@ export function CloudFolderPickerSheet({
   createFolder?: (path: string) => Promise<void>;
   onPick: (path: string) => void;
   onClose: () => void;
+  /**
+   * Whether the root itself is a valid pick, as on the desktop's
+   * `SyncFolderPickerModal`: an S3 bucket root (empty prefix), or the connect
+   * form's "browse" (`OnlineVaultSetup` there). An account's files never go to
+   * the root of a OneDrive or Dropbox unseen (review of 2026-12-21, B4).
+   */
+  allowRoot?: boolean;
 }) {
   const { t } = useTranslation();
   const [path, setPath] = useState("");
@@ -101,7 +109,7 @@ export function CloudFolderPickerSheet({
   // desktop (review of 2026-12-20, F1): picking a folder that could not be
   // read, or one whose listing is still on its way, connects to a folder
   // nobody has seen.
-  const usable = !loading && !error && listed?.path === path;
+  const usable = !loading && !error && listed?.path === path && (allowRoot || path !== "");
 
   return (
     <div className="m-sheet-backdrop m-sheet-backdrop--dialog" onClick={close}>

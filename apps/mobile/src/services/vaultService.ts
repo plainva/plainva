@@ -1993,7 +1993,21 @@ export const vaultOps = {
       .sort();
     // Half an index counts half the notes (issue 143): while the first one is
     // built, the shallow count below says what lies in the folder itself.
-    const deep = v.queryService && !isIndexBuilding(v.vaultId) ? await v.queryService.countNotesPerSubfolder(folder) : null;
+    //
+    // The counts are a caption, the folders are the listing: an index query
+    // that fails falls back to the shallow count instead of failing the list,
+    // so a passing database error never takes the folder picker or the notes
+    // screen with it (review of 2026-12-21, F3; the desktop's vault pickers
+    // list the file system alone, `listVaultFolders`).
+    const fromIndex = async <T,>(count: Promise<T>): Promise<T | null> => {
+      try {
+        return await count;
+      } catch (error) {
+        logDiagnostic("folder", `counts per subfolder from the index failed, counted from the folder instead: ${errorText(error)}`);
+        return null;
+      }
+    };
+    const deep = v.queryService && !isIndexBuilding(v.vaultId) ? await fromIndex(v.queryService.countNotesPerSubfolder(folder)) : null;
     const shallowCount = async (path: string): Promise<number> => {
       try {
         return (await v.files.listDir(path)).filter((e) => !e.isDirectory && /\.md$/i.test(e.name)).length;
@@ -2004,7 +2018,7 @@ export const vaultOps = {
     // Attachments beside the notes (finding X10, review 2026-11-10): a folder
     // of pictures said "0 notes" and nothing else, as if it were empty. Same
     // predicate as the listing's own `attachments` below.
-    const deepFiles = deep && v.queryService ? await v.queryService.countAttachmentsPerSubfolder(folder) : null;
+    const deepFiles = deep && v.queryService ? await fromIndex(v.queryService.countAttachmentsPerSubfolder(folder)) : null;
     const shallowFiles = async (path: string): Promise<number> => {
       try {
         return (await v.files.listDir(path)).filter((e) => !e.isDirectory && !e.name.startsWith(".") && !/\.(md|base)$/i.test(e.name)).length;

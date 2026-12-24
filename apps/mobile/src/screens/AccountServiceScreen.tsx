@@ -288,10 +288,12 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
           try { await changeRemoteFolder(vault, selected.path, selected.id); } catch (error) { if (isStepNoticeError(error)) return; throw error; }
           await reload();
         }} />}
-      {folderPick && active && (
+      {folderPick && active && folderPick.forVault === vaultId && (
         <AreaBoundary key={`${vaultId}\n${folderPick.stored.provider}`} area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
         <CloudFolderPickerSheet
           title={t("mobile.changeCloudFolder")}
+          // Only an S3 bucket root, as on the desktop's AccountServicePage.
+          allowRoot={folderPick.stored.provider === "s3"}
           // The vault's stored slot, read the way its sync reads it: through
           // the one Microsoft sign-in where the slot keeps no token of its own
           // (review of 2026-12-20, B1; the desktop's AccountServicePage lists

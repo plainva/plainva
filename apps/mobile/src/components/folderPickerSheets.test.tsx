@@ -319,7 +319,7 @@ describe("the folder pickers after the second review", () => {
       : p === "Bad" ? Promise.reject(new Error("nope"))
       : p === "Slow" ? new Promise<string[]>((resolve) => { release = resolve; }) : Promise.resolve([]);
     const onPick = vi.fn();
-    await act(async () => root.render(<CloudFolderPickerSheet title="Folder" listFolders={listFolders} onPick={onPick} onClose={() => {}} />));
+    await act(async () => root.render(<CloudFolderPickerSheet title="Folder" listFolders={listFolders} onPick={onPick} onClose={() => {}} allowRoot />));
     expect(button("Use this folder")!.disabled).toBe(false);
     await act(async () => button("Bad")!.click());
     expect(button("Use this folder")!.disabled).toBe(true);
@@ -330,6 +330,21 @@ describe("the folder pickers after the second review", () => {
     expect(button("Use this folder")!.disabled).toBe(false);
     await act(async () => button("Use this folder")!.click());
     expect(onPick).toHaveBeenCalledWith("Slow");
+  });
+
+  it("CloudFolderPickerSheet: the root is a pick only where the caller allows it, as on the desktop (B4)", async () => {
+    const listFolders = async (p: string) => (p === "" ? ["Alpha"] : []);
+    const onPick = vi.fn();
+    await act(async () => root.render(<CloudFolderPickerSheet title="Folder" listFolders={listFolders} onPick={onPick} onClose={() => {}} />));
+    expect(button("Use this folder")!.disabled, "the root of a OneDrive or Dropbox").toBe(true);
+    await act(async () => button("Alpha")!.click());
+    expect(button("Use this folder")!.disabled).toBe(false);
+    await act(async () => goUp().click());
+    expect(button("Use this folder")!.disabled, "back at the root").toBe(true);
+    await act(async () => root.render(<CloudFolderPickerSheet title="Folder" listFolders={listFolders} onPick={onPick} onClose={() => {}} allowRoot />));
+    expect(button("Use this folder")!.disabled, "an S3 bucket root").toBe(false);
+    await act(async () => button("Use this folder")!.click());
+    expect(onPick).toHaveBeenCalledWith("");
   });
 
   it("CloudFolderPickerSheet: a parent that builds listFolders anew on every render lists nothing again (F4)", async () => {
