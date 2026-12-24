@@ -216,7 +216,13 @@ record of the secrets sync). Three things go along, each by its own rule:
   repair, or a removal, goes out above it and above all the device knows of
   the new name (`floors`). Not a password the slot brings unchanged onto a
   tombstone of another device: it goes out one revision above that
-  tombstone (`keptMark`, "Above a tombstone of another device" below).
+  tombstone (`keptMark`, "Above a tombstone of another device" below). Not
+  the tombstone of a removal this device made under the old name: the slot
+  listed there was connected after it, and the revision is the removed
+  account's; on `main` the slot's password goes out under the new name one
+  above what it knew there (search seed 703806: above the removal, a
+  password typed here climbed over one typed later on another device; the
+  cells "old name: own removal" in `secretsRepairCells.test.ts`).
 - **The version** (revision, time, device) of the entry the slot holds goes
   along only from a settled password: not a tombstone, not a record of a
   lost key, not held, not waiting to be confirmed. It goes nowhere the new

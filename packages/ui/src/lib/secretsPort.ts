@@ -887,7 +887,12 @@ async function carryRepairedKnowledge(
     // keeps its version under the new name; going out above the tombstone's
     // revision, it climbed over a password typed there meanwhile.
     const foreignTomb = !!known.tombstone && !known.removal && known.deviceId !== deviceId && !typedHere;
-    const floor = Math.max(foreignTomb ? 0 : known.entryRev, foreignTomb ? 0 : known.heldRev ?? 0, before.floors[former] ?? 0);
+    // Nor does the tombstone of a removal this device made under the old name (search seed 703806):
+    // the slot listed there was connected after it, and its revision is the removed account's. On
+    // `main` the slot's password goes out under the new name one above what it knew there; going out
+    // above the removal, a password typed here climbed over one typed later on another device.
+    const ownRemoval = !!known.tombstone && !!known.removal && known.deviceId === deviceId;
+    const floor = Math.max(foreignTomb || ownRemoval ? 0 : known.entryRev, foreignTomb || ownRemoval ? 0 : known.heldRev ?? 0, before.floors[former] ?? 0);
     if (floor > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: floor };
     const here = before.entries[id];
     const slotMarkHere = candidate.secret ? await pairMark(mark, candidate.binding, candidate.secret) : null;

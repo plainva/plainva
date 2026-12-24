@@ -2964,7 +2964,44 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       }
       if (process.env.SHOWCASE) expect(shown.join(" ## ")).toBe("show");
     });
-    it(`${kind ?? "calendar"}, search seed 601933: a device on 0.9.0 left a name with a repair and wrote its own tombstone there; updated, it repairs back typing a password in the same save: typed here, not received, as on main`, async () => {
+    it(`${kind ?? "calendar"}, search seed 703806: an account removed and added again empty under its name, then repaired; a password typed there before a newer one elsewhere goes out below that one, as on main`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "anna", kind, at: "a" };
+        const Y: Row = { id: "y", user: "anna", kind, at: "a" };
+        const d0 = device("D0", k("new"), [X, K(kind)], 0, "on");
+        const d1 = device("D1", "v090", [X, K(kind)], 0, "on");
+        const d2 = device("D2", k("new"), [X, K(kind)], 0, "on");
+        const fleet = [d0, d1, d2];
+        typeInto(d1, "x", "P1"); typeInto(d1, "k", "K");
+        await rr(fleet, 3);
+        // D0 removes X and connects an account of that user at that server anew, empty, in one gap.
+        await removeOnPurpose(d0, "x");
+        d0.rows.push({ ...Y });
+        for (const d of [d1, d2]) { await leftByProfile(d, "x"); d.rows.push({ ...Y }); }
+        await rr(fleet, 3);
+        // The new account is repaired onto another address; D0 takes the repair while its slot is empty.
+        repairAll(fleet, "y", "b");
+        await rr([d0], 1);
+        // A password arrives under the new name first (as in the search seed, from a device on 0.9.0).
+        typeInto(d1, "y", "R1"); await rr([d1, d2], 1);
+        // D0 types EARLY and has no round; D2 types LATER and sends it first.
+        typeInto(d0, "y", "EARLY");
+        typeInto(d2, "y", "LATER");
+        await rr([d2], 1);
+        await rr([d0], 1);
+        await rr(fleet, 6);
+        return [slotOf(d1, "y"), slotOf(d2, "y"), docAt(Y, "b").split(" ")[0]];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      if (process.env.SHOWCASE) expect(`here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+      expect(onMain, "on main the password typed later stays in the document and on D2 (the device on 0.9.0 keeps the one it typed)").toEqual(["R1", "LATER", "val(LATER)"]);
+      // The revision of D0's own removal under the old name was a floor under the new one: EARLY went out above LATER.
+      expect(here, `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual(onMain);
+    });
+    it(`${kind ?? "calendar"}, search seed 601933:a device on 0.9.0 left a name with a repair and wrote its own tombstone there; updated, it repairs back typing a password in the same save: typed here, not received, as on main`, async () => {
       const run = async (onMain: boolean) => {
         remote = null; clock = 0;
         const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);

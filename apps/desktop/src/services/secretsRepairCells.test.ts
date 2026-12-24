@@ -231,9 +231,10 @@ async function setUp(kind: Kind, old: Old, fresh: New): Promise<{ d: Device; x: 
       });
       await exportOnly(d);
       // The account came back (added again, or brought back by the profile), its password typed again.
+      // The revision of the removal is the removed account's: no floor under the new name (search
+      // seed 703806; above it, a password typed here climbed over one typed later elsewhere).
       d.rows.unshift({ ...x });
       d.slots.set("x", "P1");
-      known = Math.max(known, 2);
       break;
   }
   // The repair: X's address a -> b.
