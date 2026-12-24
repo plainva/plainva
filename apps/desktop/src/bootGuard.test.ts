@@ -2,6 +2,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { within } from "../../../packages/core/test/helpers/timeBudget";
 
 /**
  * The boot guard is the one file in this app that has to run on an engine which
@@ -164,7 +165,7 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
     const value = (name: string) => new Function(`return ${new RegExp(`const ${name} = (.*);`).exec(core)![1]}`)() as string;
     const coreMarkers = names.map(value);
     const own = new Function(`return ${/var PARSE_EXCERPT_MARKERS = (\[[\s\S]*?\]);/.exec(source)![1]}`)() as string[];
-    expect(coreMarkers.length).toBe(7);
+    expect(coreMarkers.length).toBe(8);
     expect([...own].sort()).toEqual([...coreMarkers].sort());
     // The word it shows instead is the core's own, not a copy of it.
     expect(new Function(`return ${/var REDACTED = (.*);/.exec(source)![1]}`)()).toBe(value("REDACTED"));
@@ -208,6 +209,78 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
         vi.clearAllTimers();
         vi.useRealTimers();
       }
+    }
+  });
+
+  // Follow-ups of geheimnis-im-parse-fehler-nachzug-2 (F-A2, F-G1, F-G4).
+  it("shows no line of the message as a frame, and no shortened unicode escape", () => {
+    const SECRET = "QVWXZ";
+    const cases: unknown[] = [
+      // F-G1: the raw excerpt holds a line break and a line that reads as a frame.
+      Object.assign(new SyntaxError(`Unexpected token 'x', "a\n${SECRET}:1:2\nb" is not valid JSON`), {
+        stack: `SyntaxError: Unexpected token 'x', "a\n${SECRET}:1:2\nb" is not valid JSON\n    at JSON.parse (<anonymous>)`,
+      }),
+      Object.assign(new SyntaxError(`Unexpected token 'x', "a\n   at ${SECRET}\n" is not valid JSON`), {
+        stack: `SyntaxError: Unexpected token 'x', "a\n   at ${SECRET}\n" is not valid JSON\n    at JSON.parse (<anonymous>)`,
+      }),
+      // F-A2: WebKit's unicode escape, shortened before its tail.
+      Object.assign(new SyntaxError(`JSON Parse error: "\\u${SECRET.slice(0, 4)}" is not a val`), { stack: "parse@[native code]" }),
+    ];
+    for (const error of cases) {
+      vi.useFakeTimers();
+      try {
+        const guard = runGuard();
+        guard.fire("error", { error });
+        const text = guard.overlay()?.textContent ?? "";
+        expect(text).toContain("SyntaxError");
+        expect(text).not.toContain(SECRET.slice(0, 4));
+      } finally {
+        vi.clearAllTimers();
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it("reads a stack with a very long line in linear time", () => {
+    const long = "a".repeat(400_000);
+    const error = Object.assign(new SyntaxError(`Unexpected token 'x', "QVWXZ" is not valid JSON`), {
+      stack: `SyntaxError: x\n${long}\n    at JSON.parse (<anonymous>)`,
+    });
+    // Only the timers: `within` reads the real clock (review N3: with the clock faked it measured nothing).
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const guard = runGuard();
+      // The old frame pattern took about 195 ms for 20 000 units and grew with the square.
+      within(2000, () => guard.fire("error", { error }));
+      const text = guard.overlay()?.textContent ?? "";
+      expect(text).toContain("at JSON.parse");
+      expect(text).not.toContain(long);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads a stack of many lines against a message of many lines in linear time", () => {
+    // Review N2/N3: each stack line was looked up in a list of the message's
+    // lines, quadratic in their number (25 000 lines 458 ms, 1 MB 12.7 s;
+    // here about 27 s, against 0.1 s read in one pass).
+    const quoted = Array.from({ length: 125_000 }, (_, i) => `q${i}:1:2`);
+    const frames = Array.from({ length: 125_000 }, (_, i) => `    at f${i} (a.js:1:2)`);
+    const error = Object.assign(new SyntaxError(`Unexpected token 'x', "QVWXZ" is not valid JSON\n${quoted.join("\n")}`), {
+      stack: `SyntaxError: x\n${quoted.join("\n")}\n${frames.join("\n")}\n    at JSON.parse (<anonymous>)`,
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const guard = runGuard();
+      within(500, () => guard.fire("error", { error }));
+      const text = guard.overlay()?.textContent ?? "";
+      expect(text).toContain("at JSON.parse");
+      expect(text).toContain("at f124999 (a.js:1:2)");
+      expect(text).not.toContain("q124999:1:2");
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
     }
   });
 
@@ -285,6 +358,22 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
     expect(source).toMatch(/showUnsupported\(missing/);
   });
 
+});
+
+describe("boot guard — one cut in both shells", () => {
+  // Review F-G3: the tests above run the same cases in both files; this keeps
+  // the part that decides what is shown character for character the same.
+  it("carries the same markers, frames and describe() in both files", () => {
+    const part = (path: string) => {
+      const source = readFileSync(path, "utf8");
+      const from = source.indexOf("  /* The words a parse failure quotes");
+      const to = source.indexOf("\n  /* One readable surface");
+      expect(from).toBeGreaterThan(0);
+      expect(to).toBeGreaterThan(from);
+      return source.slice(from, to);
+    };
+    expect(part(SHELLS[1].guard)).toBe(part(SHELLS[0].guard));
+  });
 });
 
 describe("boot guard (desktop) — what it says", () => {

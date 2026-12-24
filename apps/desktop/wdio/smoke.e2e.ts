@@ -252,7 +252,19 @@ describe("Plainva native smoke", () => {
     const owner = spawn("xclip", ["-selection", "clipboard", "-quiet"], { stdio: ["pipe", "ignore", "ignore"] });
     try {
       owner.stdin.end(foreign);
-      await browser.pause(500);
+      // xclip owns the clipboard only once it has started: a fixed pause raced it, and a menu that read the
+      // clipboard before then pasted nothing, as it should (run 51559380129, twice). Asked until it holds the text.
+      await waitFor(
+        async () => {
+          try {
+            return execFileSync("xclip", ["-o", "-selection", "clipboard"], { encoding: "utf8", timeout: 2_000 }) === foreign;
+          } catch {
+            return false;
+          }
+        },
+        10_000,
+        () => "xclip never held the other program's text on the clipboard",
+      );
       const editor = $(".cm-content");
       await editor.click();
       // The app opens its own menu over the editor only with spell checking off (its default;
@@ -282,13 +294,30 @@ describe("Plainva native smoke", () => {
       // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
       const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
       await paste.waitForExist({ timeout: 10_000 });
+      // Every toast from here on, kept: an error toast stands 8 s, less than the wait below.
+      await browser.execute(() => {
+        const w = window as unknown as { __s2bToasts: string[] };
+        w.__s2bToasts = [];
+        new MutationObserver((records) => {
+          for (const r of records) {
+            for (const node of Array.from(r.addedNodes)) {
+              const toast = node instanceof Element ? (node.matches(".pv-toast") ? node : node.querySelector(".pv-toast")) : null;
+              if (toast) w.__s2bToasts.push(`${toast.getAttribute("role")}: ${toast.textContent ?? ""}`);
+            }
+          }
+        }).observe(document.body, { childList: true, subtree: true });
+      });
       await paste.click();
       await waitFor(
         async () => ((await editor.getText()) ?? "").includes(foreign),
         10_000,
         async () => {
-          const said = await browser.execute((failed: string) => document.body.innerText.includes(failed), en.contextMenu.pasteFailed);
-          return `the menu's paste never reached the editor${said ? `; the app said "${en.contextMenu.pasteFailed}"` : ""}`;
+          const seen = await browser.execute(async () => {
+            const w = window as unknown as { __s2bToasts?: string[]; __TAURI_INTERNALS__?: { invoke(cmd: string): Promise<unknown> } };
+            const read = await Promise.resolve(w.__TAURI_INTERNALS__?.invoke("read_clipboard_text")).then((v) => JSON.stringify(v), (e) => `threw ${String(e)}`);
+            return { toasts: w.__s2bToasts ?? [], read };
+          });
+          return `the menu's paste never reached the editor; read_clipboard_text now gives ${seen.read} (the text: ${JSON.stringify(foreign)}); toasts since the click: ${seen.toasts.length ? seen.toasts.join(" | ") : "none"}`;
         },
       );
       await waitFor(() => fileHolds(note(), foreign), 20_000, () => `the pasted text never reached ${note()}`);

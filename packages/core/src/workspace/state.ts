@@ -4,7 +4,7 @@ import { isCommentDecisionProof, type CommentDecisionProof, type SuggestionDecis
 import type { BatchStatement } from "../db/IDatabaseAdapter.js";
 import { IDatabaseAdapter } from "../db/IDatabaseAdapter.js";
 import { runStatementsAtomic } from "../db/batch.js";
-import { keptErrorText, keptStrings } from "../parseErrorText.js";
+import { WORKSPACE_META_VERBATIM, keptErrorText, keptStrings } from "../parseErrorText.js";
 import type { OwedStructure } from "../vault/owedQueueEntries.js";
 import type { WorkspaceCommentAnchor } from "./commentAnchor.js";
 import type { PublicationManifest } from "./publication.js";
@@ -554,7 +554,7 @@ export class MemoryWorkspaceStateStore implements WorkspaceStateStore {
   private nextQueueId = 1;
 
   async loadMeta(): Promise<WorkspaceRuntimeMeta | null> { return this.meta ? clone(this.meta) : null; }
-  async saveMeta(meta: WorkspaceRuntimeMeta): Promise<void> { this.meta = clone(keptStrings(meta)); }
+  async saveMeta(meta: WorkspaceRuntimeMeta): Promise<void> { this.meta = clone(keptStrings(meta, WORKSPACE_META_VERBATIM)); }
   async clearWorkspaceState(): Promise<void> {
     this.meta = null;
     this.objects.clear();
@@ -1055,7 +1055,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
   async saveMeta(meta: WorkspaceRuntimeMeta): Promise<void> {
     await this.db.execute(
       `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`,
-      [JSON.stringify(keptStrings(meta))]
+      [JSON.stringify(keptStrings(meta, WORKSPACE_META_VERBATIM))]
     );
   }
   async clearWorkspaceState(): Promise<void> {
@@ -1336,7 +1336,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
   async reservePrepared(queueId: number, prepared: PreparedWorkspaceMutation, meta: WorkspaceRuntimeMeta): Promise<void> {
     await runStatementsAtomic(this.db, [
       { sql: `UPDATE workspace_queue SET prepared_json = ?, last_error = NULL WHERE id = ?`, params: [JSON.stringify(prepared), queueId] },
-      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta))] },
+      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta, WORKSPACE_META_VERBATIM))] },
     ]);
   }
   async discardQueue(queueId: number): Promise<void> {
@@ -1361,7 +1361,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
   async recordObservedOperation(operationHash: string, operationDocument: string, deviceId: string, sequence: number, meta: WorkspaceRuntimeMeta): Promise<void> {
     await runStatementsAtomic(this.db, [
       { sql: `INSERT OR IGNORE INTO workspace_operation (operation_hash,device_id,sequence,document_json) VALUES (?,?,?,?)`, params: [operationHash, deviceId, sequence, operationDocument] },
-      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta))] },
+      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta, WORKSPACE_META_VERBATIM))] },
     ]);
   }
   private async commitMutation(
@@ -1378,7 +1378,7 @@ export class SqlWorkspaceStateStore implements WorkspaceStateStore {
       },
       ...(setCurrent ? objectWrites(mutation.object) : []),
       ...trailing,
-      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta))] },
+      { sql: `INSERT INTO workspace_meta (id,state_json) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET state_json=excluded.state_json`, params: [JSON.stringify(keptStrings(meta, WORKSPACE_META_VERBATIM))] },
     ]);
   }
 }
