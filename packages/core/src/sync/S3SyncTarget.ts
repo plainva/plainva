@@ -91,9 +91,12 @@ function decodeXmlEntities(value: string): string {
  * (`Retry-After`). Naming a 503 as throttling sets the brake and nothing
  * else: a write is still repeated only after a 429, so a write met by a
  * `SlowDown` fails for this cycle. A HEAD carries no body, so its 503 is
- * never named.
+ * never named: there is no exclusion of HEAD, its empty body holds no
+ * `<Code>`. An error document names its code near the top; only the first
+ * {@link SLOW_DOWN_SEARCH_CHARS} characters are searched.
  */
 const S3_SLOW_DOWN_CODES = new Set(["SlowDown", "SlowDownRead", "SlowDownWrite"]);
+const SLOW_DOWN_SEARCH_CHARS = 64 * 1024;
 
 /** Whether the answer is a 503 whose S3 error `<Code>` names throttling; reads a copy of the body. */
 export async function s3SlowDown(response: Response): Promise<boolean> {
@@ -104,7 +107,7 @@ export async function s3SlowDown(response: Response): Promise<boolean> {
   } catch {
     return false;
   }
-  const code = /<Code>\s*([^<\s]+)\s*<\/Code>/.exec(text)?.[1];
+  const code = /<Code>\s*([^<\s]+)\s*<\/Code>/.exec(text.slice(0, SLOW_DOWN_SEARCH_CHARS))?.[1];
   return code !== undefined && S3_SLOW_DOWN_CODES.has(code);
 }
 

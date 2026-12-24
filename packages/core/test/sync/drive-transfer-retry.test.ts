@@ -13,8 +13,10 @@ import { realSqlite } from "../helpers/realSqlite.js";
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => { vi.restoreAllMocks(); await Promise.all(cleanups.splice(0).map(clean => clean())); });
+// A millisecond, not "0": a Retry-After of 0 asks for no wait, and a throttle
+// then backs off from a second (rateBrake.ts), which these runs do not wait for.
 function refusal(reasons: string[], status = 403) {
-  return Response.json({ error: { errors: reasons.map(reason => ({ reason })) } }, { status, headers: { "Retry-After": "0" } });
+  return Response.json({ error: { errors: reasons.map(reason => ({ reason })) } }, { status, headers: { "Retry-After": "0.001" } });
 }
 function driveFixture(timeout = 30000) {
   const files = ["a.md", "b.md"].map((name, index) => ({ id: "file-" + index, name, md5Checksum: "revision-1", mimeType: "text/markdown", parents: ["vault-root"] }));

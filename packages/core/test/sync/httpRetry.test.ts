@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { fetchWithRetry, parseRetryAfterMs, retryDelayMs } from "../../src/sync/httpRetry.js";
+import { fetchWithRetry, parseRetryAfterMs, retryDelayMs, waitAskedMs } from "../../src/sync/httpRetry.js";
 
 const res = (status: number, headers: Record<string, string> = {}) =>
   ({ status, headers: { get: (k: string) => headers[k] ?? null } }) as unknown as Response;
@@ -22,6 +22,11 @@ describe("httpRetry", () => {
     const now = Date.now();
     expect(parseRetryAfterMs(new Date(now + 5000).toUTCString(), now)).toBeGreaterThanOrEqual(4000);
     expect(parseRetryAfterMs("garbage")).toBeNull();
+    // A wait of 0 is no wait asked for: the backoff decides (follow-up 3 to A).
+    expect(waitAskedMs("0")).toBeNull();
+    expect(waitAskedMs(new Date(now - 5000).toUTCString(), now)).toBeNull();
+    expect(waitAskedMs("2")).toBe(2000);
+    expect(retryDelayMs(1, "0", { baseDelayMs: 1000, random: () => 0.5 })).toBe(500);
     expect(parseRetryAfterMs(null)).toBeNull();
   });
 

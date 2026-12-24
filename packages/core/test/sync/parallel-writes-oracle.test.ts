@@ -136,7 +136,7 @@ function server(kind: Kind) {
       folders: () => drive.folderPaths().filter((f) => !f.startsWith(".plainva")),
     };
   }
-  const box = dropboxApiFake({ writeMs: 2, retryAfter: "0" });
+  const box = dropboxApiFake({ writeMs: 2, retryAfter: "0.001" });
   return {
     fetch: box.fetchFn as Fetch,
     target: (f: Fetch): ISyncTarget => new DropboxSyncTarget({ appKey: "key", refreshToken: "r", accessToken: "a" } as never, f),
@@ -200,6 +200,10 @@ async function runCase(seed: number, kind: Kind, alongside: number, cutting: boo
   const attempts = new Map<string, number>();
   const writesAt = new Map<string, number>();
   let refusing = true;
+  /** A cycle in which the service fails every write (a real failure streak); no attempt counts. */
+  let burst = false;
+  /** What each write put at the server, per path, in order (a write sent twice shows up as a repeat). */
+  const serverWrites = new Map<string, string[]>();
   let cuts = 0;
   let requests = 0;
   let cutAfter = Infinity;
@@ -215,13 +219,19 @@ async function runCase(seed: number, kind: Kind, alongside: number, cutting: boo
       // The attempt counts what the server decided, not when: a write the
       // Dropbox fake refuses as busy (it depends on what else runs at that
       // moment) is no attempt, so both runs meet the same refusals.
+      if (burst) return new Response("", { status: 503 });
       const n = (attempts.get(p) ?? 0) + 1;
       const roll = hashOf(`${seed}:${p}:${n}`);
-      if (refusing && n <= 2 && roll < 0.12) { attempts.set(p, n); return new Response("", { status: 429, headers: { "Retry-After": "0" } }); }
+      if (refusing && n <= 2 && roll < 0.12) { attempts.set(p, n); return new Response("", { status: 429, headers: { "Retry-After": "0.001" } }); }
       if (refusing && n <= 2 && roll < 0.2) { attempts.set(p, n); return new Response("", { status: 503 }); }
       const res = await srv.fetch(input, init);
       if (!srv.busy(res)) attempts.set(p, n);
-      if (res.ok) writesAt.set(p, (writesAt.get(p) ?? 0) + 1);
+      if (res.ok) {
+        writesAt.set(p, (writesAt.get(p) ?? 0) + 1);
+        const body = init?.body;
+        const sent = body instanceof Uint8Array ? text(body) : typeof body === "string" ? body : body instanceof Blob ? await body.text() : "";
+        serverWrites.set(p, [...(serverWrites.get(p) ?? []), createHash("sha256").update(sent).digest("hex")]);
+      }
       if (process.env.PARALLEL_ORACLE_LOG) console.log(`[req ${alongside}] WRITE ${p} #${n} -> ${res.status}`);
       return res;
     }
@@ -268,15 +278,27 @@ async function runCase(seed: number, kind: Kind, alongside: number, cutting: boo
   start();
   await raw.initialize();
   await indexer.indexVaultFull("open");
+  /** Changes the other client made, and whether this device has had each in hand. */
+  const foreign = new Map<string, { path: string; seen: boolean; superseded: boolean }>();
+  const lookForForeign = async () => {
+    const all = Object.values(await filesIn(root, "", false)).join("\n");
+    for (const [tag, f] of foreign) if (!f.seen && all.includes(tag)) f.seen = true;
+  };
   const cycle = async () => {
     if (process.env.PARALLEL_ORACLE_LOG) console.log(`[cycle ${alongside}] requests ${requests} cutAfter ${cutAfter}`);
     await worker.runCycle().catch((e) => { if (process.env.PARALLEL_ORACLE_LOG) console.log(`[cycle ${alongside}] threw ${(e as Error).message}`); });
     (worker as unknown as { isRunning: boolean }).isRunning = true;
     for (const p of pulled.splice(0)) await indexer.indexPath(p);
     await queued;
+    await lookForForeign();
   };
 
-  const names = ["Inbox/One.md", "Inbox/Two.md", "Area/Three.md", "Area/Topic/Four.md", "Five.md", "Six.md", "Seven.md", "Eight.md", "Nine.md", "Ten.md", "Inbox/Eleven.md", "Twelve.md"];
+  // Names a service may take for one (a folder in two cases, two
+  // normalization forms) and system junk, besides the plain ones.
+  const names = [
+    "Inbox/One.md", "Inbox/Two.md", "Area/Three.md", "Area/Topic/Four.md", "Five.md", "Six.md", "Seven.md", "Eight.md", "Nine.md", "Ten.md", "Inbox/Eleven.md", "Twelve.md",
+    "area/Thirteen.md", "Caf\u00e9.md", "Cafe\u0301.md", ".DS_Store",
+  ];
   const pick = () => names[Math.floor(random() * names.length)]!;
   const rounds = 3 + Math.floor(random() * 3);
   for (let round = 0; round < rounds; round++) {
@@ -296,8 +318,19 @@ async function runCase(seed: number, kind: Kind, alongside: number, cutting: boo
       } else await app.writeTextFile(p, `${p} edited ${Math.floor(random() * 1000)}\n`).catch(() => undefined);
     }
     // Another client changes the server between cycles.
-    if (random() < 0.5) { const p = pick(); if (process.env.PARALLEL_ORACLE_LOG) console.log(`[step ${alongside}] elsewhere puts ${p}`); await srv.put(p, `from elsewhere ${round}\n`); }
-    if (random() < 0.2) { const p = pick(); if (process.env.PARALLEL_ORACLE_LOG) console.log(`[step ${alongside}] elsewhere removes ${p}`); await srv.remove(p); }
+    const supersede = (p: string) => { for (const f of foreign.values()) if (!f.seen && f.path.normalize("NFC").toLowerCase() === p.normalize("NFC").toLowerCase()) f.superseded = true; };
+    if (random() < 0.5) {
+      const p = pick();
+      const tag = `from elsewhere ${round} ${seed}`;
+      if (process.env.PARALLEL_ORACLE_LOG) console.log(`[step ${alongside}] elsewhere puts ${p}`);
+      supersede(p);
+      // System junk is never brought here, by design.
+      if (p !== ".DS_Store") foreign.set(`${tag} ${p}`, { path: p, seen: false, superseded: false });
+      await srv.put(p, `${tag} ${p}\n`);
+    }
+    if (random() < 0.2) { const p = pick(); if (process.env.PARALLEL_ORACLE_LOG) console.log(`[step ${alongside}] elsewhere removes ${p}`); supersede(p); await srv.remove(p); }
+    // Some cycles meet a service that fails every write (drawn in both variants).
+    burst = random() < 0.15;
     await queued;
     // Some cycles are cut off after a few requests, some engines start anew.
     // (Drawn in both variants, so the rounds stay the same.)
@@ -310,6 +343,7 @@ async function runCase(seed: number, kind: Kind, alongside: number, cutting: boo
       }
     }
     await cycle();
+    burst = false;
     cut = null;
     cutAfter = Infinity;
     if (random() < 0.2) start();
@@ -336,12 +370,39 @@ async function runCase(seed: number, kind: Kind, alongside: number, cutting: boo
     writes: Object.fromEntries([...writesAt.entries()].sort()),
     requests,
     cuts,
+    // A change of the other client this device never had in hand and that
+    // is gone: written over at the server.
+    lost: [...foreign.entries()].filter(([, f]) => !f.seen && !f.superseded).map(([tag]) => tag).sort(),
+    // The same bytes written to a path twice in a row: an upload sent again.
+    repeated: [...serverWrites.entries()].filter(([, w]) => w.some((h, i) => i > 0 && w[i - 1] === h)).map(([p]) => p).sort(),
   };
 }
 
 /** What a run left unsettled (see `consistency`), the queue and a stuck write included. */
-function unsettled(r: { consistent: string[]; left: string[]; stuck: Array<{ n: number }> }): string[] {
-  return [...r.consistent, ...r.left.map((l) => `left over: ${l}`), ...(r.stuck[0]?.n ? [`${r.stuck[0].n} waiting for a person`] : [])];
+function unsettled(r: { consistent: string[]; left: string[]; stuck: Array<{ n: number }>; lost: string[]; repeated: string[] }): string[] {
+  return [
+    ...r.consistent,
+    ...r.left.map((l) => `left over: ${l}`),
+    ...(r.stuck[0]?.n ? [`${r.stuck[0].n} waiting for a person`] : []),
+    ...r.lost.map((t) => `lost: ${t}`),
+    ...r.repeated.map((p) => `sent twice: ${p}`),
+  ];
+}
+
+/**
+ * What an unsettled entry is about, without its texts: its kind and its path
+ * as the services fold it (case and composition), so `area/x.md` here and
+ * `Area/x.md` there are one unsettled file, and a lost change of the other
+ * client is known by its path.
+ */
+function unsettledClass(entry: string): string {
+  const fold = (p: string) => p.normalize("NFC").toLowerCase();
+  for (const kind of ["lost: ", "sent twice: "]) {
+    if (entry.startsWith(kind)) return `${kind}${fold(entry.split(" ").pop()!)}`;
+  }
+  if (entry.startsWith("left over: ")) return fold(entry);
+  if (/^\d+ waiting for a person$/.test(entry)) return "waiting for a person";
+  return `unsettled: ${fold(entry.slice(0, entry.indexOf(": ")))}`;
 }
 
 /** Where two results differ, entry by entry. */
@@ -374,11 +435,10 @@ function differences(a: Record<string, unknown>, b: Record<string, unknown>): st
 
 describe("parallel writes against one after the other (sync throughput, B1)", () => {
   // Dropbox takes one write per account at a time and refuses the others
-  // (`too_many_write_operations`): sent together, writes run out of retries
-  // and land later than one at a time would. It stays at one write at a time
-  // (no `writeConcurrency`), and its case proves the new way unchanged there;
-  // a window that shrinks on refusals is B2.
-  const ALONGSIDE: Record<Kind, number> = { webdav: 8, drive: 8, dropbox: 1 };
+  // (`too_many_write_operations`): eight sent together meet those refusals,
+  // and still end as one at a time. (No service sends together for users yet:
+  // no `writeConcurrency`.)
+  const ALONGSIDE: Record<Kind, number> = { webdav: 8, drive: 8, dropbox: 8 };
   for (const kind of ["webdav", "drive", "dropbox"] as const) {
     const skip = !!process.env.PARALLEL_ORACLE_KIND && process.env.PARALLEL_ORACLE_KIND !== kind;
     it.skipIf(skip)(`${kind}: ${ALONGSIDE[kind]} at a time ends as one at a time`, async () => {
@@ -408,10 +468,15 @@ describe("parallel writes against one after the other (sync throughput, B1)", ()
         // and the two runs may part ways for good. Each run is then held to
         // how far it settled: `k` at a time may leave nothing unsettled that
         // one at a time with the same cuts does not leave too.
+        //
+        // Compared by class (the kind and the path as the services fold
+        // it), not by text: after another cut the same unsettled path holds
+        // the text of another step, or lies on the other side.
         {
           const one = unsettled(await runCase(seed, kind, 1, true));
           const many = unsettled(await runCase(seed, kind, k, true));
-          const only = many.filter((m) => !one.includes(m));
+          const oneClasses = new Set(one.map(unsettledClass));
+          const only = many.filter((m) => !oneClasses.has(unsettledClass(m)));
           if (only.length > 0) broken.push(`seed ${seed} (cut off): ${only.slice(0, 8).join(" | ")}`);
           if (process.env.PARALLEL_ORACLE_REPORT && one.length > 0) process.stdout.write(`[unsettled one at a time, cut off] ${kind} seed ${seed}: ${one.join(" | ").slice(0, 1500)}` + "\n");
         }

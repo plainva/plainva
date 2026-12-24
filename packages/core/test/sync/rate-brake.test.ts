@@ -59,6 +59,42 @@ describe("rate brake (sync throughput, lever A4)", () => {
     expect(brake.noteThrottled(null)).toBe(1000);
   });
 
+  it("reads a Retry-After of 0 on a throttle as none: the hold starts at 1 s and doubles (follow-up 3 to A)", async () => {
+    let t = 0;
+    const brake = new RateBrake(() => t, () => 0);
+    expect(brake.noteThrottled(0)).toBe(1000);
+    t += 1000;
+    expect(brake.noteThrottled(0)).toBe(2000);
+    // Through the request: a 429 with `Retry-After: 0` waits each time, also
+    // while the account is served meanwhile (which ends the doubling); before,
+    // it was asked again at once, up to 20 times.
+    const time = manualTime();
+    const paced = new RateBrake(time.now, () => 0);
+    let refusals = 0;
+    const call = vi.fn(async () => {
+      if (refusals < 3) { refusals++; paced.noteServed(); return res(429, { "Retry-After": "0" }); }
+      return res(200);
+    });
+    const out = fetchWithRetry(call, "write", { brake: paced, sleep: time.sleep });
+    const waits: number[] = [];
+    for (let i = 0; i < 3; i++) {
+      for (let j = 0; j < 20 && time.parked.length === 0; j++) await flush();
+      waits.push(time.parked[0]?.ms ?? 0);
+      time.advance(time.parked[0]?.ms ?? 0);
+    }
+    expect((await out).status).toBe(200);
+    expect(waits).toEqual([1000, 1000, 1000]);
+  });
+
+  it("holds nothing after a 503 whose Retry-After asks for no wait", async () => {
+    const time = manualTime();
+    const brake = new RateBrake(time.now, () => 0);
+    const out = fetchWithRetry(vi.fn().mockResolvedValue(res(503, { "Retry-After": "0" })), "write", { brake, sleep: time.sleep });
+    expect((await out).status).toBe(503);
+    expect(brake.remaining()).toBe(0);
+    expect(brake.windowSize()).toBe(4);
+  });
+
   it("caps a long Retry-After and never shortens a hold", () => {
     let t = 0;
     const brake = new RateBrake(() => t, () => 0);

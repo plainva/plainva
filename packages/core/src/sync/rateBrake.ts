@@ -10,8 +10,9 @@
  * of the same account hold while the service asked us to wait:
  *
  * - A throttling answer (429, what a provider names, such as Drive's 403
- *   `rateLimitExceeded`, and a 503 that carries `Retry-After`) sets a hold:
- *   until `Retry-After` when the service sent one, otherwise 1 s, doubled
+ *   `rateLimitExceeded` or an S3 503 `SlowDown`, and a 503 that carries
+ *   `Retry-After`) sets a hold: until `Retry-After` when the service sent
+ *   one that asks for a wait (a `0` asks for none), otherwise 1 s, doubled
  *   for each further throttle with no success in between, plus up to 1 s of
  *   jitter (Google's truncated exponential backoff), and never longer than
  *   {@link BRAKE_MAX_HOLD_MS}. A 503 without `Retry-After` may be one broken
@@ -212,7 +213,8 @@ export class RateBrake {
       this.servedThisStep = 0;
     }
     this.streak++;
-    const hold = retryAfterMs !== null
+    // A wait of 0 is no wait asked for (`waitAskedMs`): the hold backs off.
+    const hold = retryAfterMs !== null && retryAfterMs > 0
       ? Math.min(BRAKE_MAX_HOLD_MS, retryAfterMs)
       : Math.min(BRAKE_MAX_HOLD_MS, BRAKE_FIRST_HOLD_MS * 2 ** Math.min(this.streak - 1, 16) + Math.round(this.random() * BRAKE_JITTER_MS));
     this.holdUntil = Math.max(this.holdUntil, this.now() + hold);

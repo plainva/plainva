@@ -135,7 +135,9 @@ describe("parallel writes (sync throughput, B1)", () => {
     expect(sent()).toEqual(["write A.md", "write B.md"]);
     // B finishing first books nothing and sends nothing: A is first in the queue.
     target.release("B.md");
-    await new Promise((r) => setTimeout(r, 5));
+    // Turns of the event loop, not time: under load a wait of some
+    // milliseconds may pass before anything had its turn.
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
     expect(booked).toEqual([]);
     expect(target.started).toHaveLength(2);
     target.release("A.md");
@@ -192,6 +194,27 @@ describe("parallel writes (sync throughput, B1)", () => {
     expect(booked).toEqual(["Note.md", "note.md", "Other.md"]);
   });
 
+  it("does not send two writes whose folders are one name in two spellings at once: the queue decides which spelling comes first", async () => {
+    await writes("Notes/a.md", "notes/b.md", "Notes/c.md", "Other/d.md", "OTHER/e.md");
+    engine.pushConcurrency = 8;
+    const run = engine.processQueue();
+    await untilWaiting(1);
+    expect(sent()).toEqual(["write Notes/a.md"]);
+    target.release("Notes/a.md");
+    await untilWaiting(1);
+    expect(sent()).toEqual(["write Notes/a.md", "write notes/b.md"]);
+    // `Notes/c.md` waited for `notes/b.md`; it goes with `Other/d.md`, whose
+    // folder is another name, and `OTHER/e.md` waits for that one.
+    target.release("notes/b.md");
+    await untilWaiting(2);
+    expect(sent()).toEqual(["write Notes/a.md", "write Notes/c.md", "write Other/d.md", "write notes/b.md"]);
+    target.hold = false;
+    target.release("Notes/c.md");
+    target.release("Other/d.md");
+    await run;
+    expect(booked).toEqual(["Notes/a.md", "notes/b.md", "Notes/c.md", "Other/d.md", "OTHER/e.md"]);
+  });
+
   it("sends one write at a time when neither the engine nor the target says otherwise", async () => {
     await writes("A.md", "B.md", "C.md");
     target.hold = false;
@@ -233,12 +256,12 @@ describe("parallel writes (sync throughput, B1)", () => {
     target.hold = false;
     for (const p of ["D.md", "C.md", "B.md", "A.md"]) target.release(p);
     await run;
-    // A, B and C fail in a row (the limit is 3); each booking frees a place,
-    // so E and F go out meanwhile. Once C is booked nothing more is sent:
-    // G and H wait. D, E and F were on their way (a named limit: up to
-    // k - 1 more after the streak) and are booked.
-    expect(sent()).toEqual(["write A.md", "write B.md", "write C.md", "write D.md", "write E.md", "write F.md"]);
-    expect(booked).toEqual(["D.md", "E.md", "F.md"]);
+    // A fails: nothing new joins the window until a write goes through, so
+    // B and C are booked next and fail too (the limit is 3). D was on its
+    // way (a named limit: up to k - 1 more after the streak) and is booked;
+    // E to H wait.
+    expect(sent()).toEqual(["write A.md", "write B.md", "write C.md", "write D.md"]);
+    expect(booked).toEqual(["D.md"]);
     const rows = await db.query<{ file_path: string; retry_count: number }>(
       "SELECT file_path, retry_count FROM offline_queue ORDER BY file_path",
     );
@@ -246,9 +269,107 @@ describe("parallel writes (sync throughput, B1)", () => {
       { file_path: "A.md", retry_count: 1 },
       { file_path: "B.md", retry_count: 1 },
       { file_path: "C.md", retry_count: 1 },
+      { file_path: "E.md", retry_count: 0 },
+      { file_path: "F.md", retry_count: 0 },
       { file_path: "G.md", retry_count: 0 },
       { file_path: "H.md", retry_count: 0 },
     ]);
+  });
+
+  it("spends as many retries in a failure streak as one write after the other: a failure of what was on its way after the streak costs none", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md", "E.md", "F.md");
+    for (const p of ["A.md", "B.md", "C.md", "D.md"]) target.failPaths.add(p);
+    engine.pushConcurrency = 4;
+    const run = engine.processQueue();
+    await untilWaiting(4);
+    target.hold = false;
+    for (const p of ["A.md", "B.md", "C.md", "D.md"]) target.release(p);
+    await run;
+    // One at a time, A, B and C fail and the pass stops: D is never sent.
+    // Here D was on its way; its failure is not counted, as it would not
+    // have been tried.
+    const rows = await db.query<{ file_path: string; retry_count: number }>("SELECT file_path, retry_count FROM offline_queue ORDER BY file_path");
+    expect(rows).toEqual([
+      { file_path: "A.md", retry_count: 1 },
+      { file_path: "B.md", retry_count: 1 },
+      { file_path: "C.md", retry_count: 1 },
+      { file_path: "D.md", retry_count: 0 },
+      { file_path: "E.md", retry_count: 0 },
+      { file_path: "F.md", retry_count: 0 },
+    ]);
+  });
+
+  it("books a write as failed when its booking throws, and goes on with the window", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md");
+    const markSynced = SyncQueue.prototype.markSynced.bind(queue);
+    let broken = true;
+    vi.spyOn(queue, "markSynced").mockImplementation(async (id, path, newPath) => {
+      if (path === "B.md" && broken) {
+        broken = false;
+        throw new Error("database is locked");
+      }
+      booked.push(newPath ?? path);
+      return markSynced(id, path, newPath);
+    });
+    engine.pushConcurrency = 4;
+    target.hold = false;
+    await engine.processQueue();
+    expect(booked).toEqual(["A.md", "C.md", "D.md"]);
+    const rows = await db.query<{ file_path: string; retry_count: number; last_error: string }>("SELECT file_path, retry_count, last_error FROM offline_queue");
+    expect(rows).toEqual([{ file_path: "B.md", retry_count: 1, last_error: "database is locked" }]);
+  });
+
+  it("books a write as failed when the booking of a refused condition throws, and goes on with the window (K2)", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md");
+    target.refusePaths.add("B.md");
+    const deferToReconcile = SyncQueue.prototype.deferToReconcile.bind(queue);
+    let broken = true;
+    vi.spyOn(queue, "deferToReconcile").mockImplementation(async (...args: Parameters<SyncQueue["deferToReconcile"]>) => {
+      if (broken) {
+        broken = false;
+        throw new Error("database is locked");
+      }
+      return deferToReconcile(...args);
+    });
+    engine.pushConcurrency = 4;
+    target.hold = false;
+    await engine.processQueue();
+    expect(booked).toEqual(["A.md", "C.md", "D.md"]);
+    const rows = await db.query<{ file_path: string; retry_count: number; last_error: string }>("SELECT file_path, retry_count, last_error FROM offline_queue");
+    expect(rows).toEqual([{ file_path: "B.md", retry_count: 1, last_error: "database is locked" }]);
+  });
+
+  it("ends the pass with the error when a failure cannot be booked, after every upload on its way has ended", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md");
+    target.failPaths.add("A.md");
+    const lost = new Error("disk I/O error");
+    vi.spyOn(queue, "incrementRetry").mockRejectedValue(lost);
+    engine.pushConcurrency = 4;
+    const run = engine.processQueue();
+    let ended = false;
+    void run.then(() => { ended = true; }, () => { ended = true; });
+    await untilWaiting(4);
+    target.release("A.md");
+    for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
+    // B, C and D are still on their way: the pass waits for them.
+    expect(ended).toBe(false);
+    for (const p of ["B.md", "C.md", "D.md"]) target.release(p);
+    await expect(run).rejects.toBe(lost);
+    expect(target.inFlight).toBe(0);
+    // Sent and unbooked, as after an app exit: the journal covers them.
+    expect(booked).toEqual([]);
+    expect((await queue.getPendingOperations(Number.MAX_SAFE_INTEGER)).map((op) => op.file_path)).toEqual(["A.md", "B.md", "C.md", "D.md"]);
+  });
+
+  it("ends the pass with the error when a failure cannot be booked, one write at a time as before (A1)", async () => {
+    await writes("A.md", "B.md");
+    target.failPaths.add("A.md");
+    target.hold = false;
+    const lost = new Error("disk I/O error");
+    const incrementRetry = vi.spyOn(queue, "incrementRetry").mockRejectedValueOnce(lost);
+    await expect(engine.processQueue()).rejects.toBe(lost);
+    expect(incrementRetry).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual(["write A.md"]);
   });
 
   it("runs a write of system junk alone, so its gate keeps it here", async () => {
@@ -281,8 +402,8 @@ describe("parallel writes (sync throughput, B1)", () => {
     target.hold = false;
     for (const p of ["D.md", "C.md", "B.md", "A.md"]) target.release(p);
     await run;
-    // Six writes were sent (see the streak above); G and H are not reported.
-    expect(progress).toEqual([0, 1, 2, 3, 4, 5]);
+    // Four writes were sent (see the streak above); E to H are not reported.
+    expect(progress).toEqual([0, 1, 2, 3]);
   });
 
   it("lets a served write between failures end the streak, in the order of the queue", async () => {
@@ -366,6 +487,24 @@ describe("Drive folders under parallel writes (sync throughput, B1)", () => {
     expect([...drive.files().keys()].sort()).toEqual(["New/Deep/One.md", "New/Deep/Two.md", "New/Three.md"]);
   });
 
+  it("does not look a new folder up again when two uploads into it run at once: the others take the id of the one creating it", async () => {
+    const drive = driveApiFake();
+    let foundAgain = 0;
+    const fetchFn = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      const res = await drive.fetchFn(input, init);
+      if ((init.method ?? "GET") === "GET" && decodeURIComponent(String(input)).includes("name='New'")) {
+        const { files } = (await res.clone().json()) as { files?: unknown[] };
+        if (files?.length) foundAgain++;
+      }
+      return res;
+    };
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, fetchFn);
+    const op = (p: string): SyncOperation => ({ id: 0, file_path: p, operation: "write", content: enc.encode(p), retry_count: 0, next_retry_at: 0, queued_at: 0 } as SyncOperation);
+    await Promise.all([t.push(op("New/One.md")), t.push(op("New/Two.md")), t.push(op("New/Three.md"))]);
+    expect(foundAgain).toBe(0);
+    expect(drive.folderPaths()).toEqual(["New"]);
+  });
+
   it("does not keep a folder creation that failed: the next upload into it creates it", async () => {
     const drive = driveApiFake();
     let refuse = true;
@@ -425,6 +564,49 @@ describe("Drive folders under parallel writes (sync throughput, B1)", () => {
     const ids = await Promise.all([two, three]);
     expect(ids[0]).toBe(ids[1]);
     expect(drive.folderPaths()).toEqual(["New"]);
+  });
+
+  it("creates one folder for two spellings that Drive takes for one name, as one after the other does (K1)", async () => {
+    const drive = driveApiFake();
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, drive.fetchFn);
+    const op = (p: string): SyncOperation => ({ id: 0, file_path: p, operation: "write", content: enc.encode(p), retry_count: 0, next_retry_at: 0, queued_at: 0 } as SyncOperation);
+    await Promise.all([t.push(op("Notes/a.md")), t.push(op("notes/b.md"))]);
+    expect(drive.folderPaths()).toEqual(["Notes"]);
+    // A third spelling finds the one folder.
+    await t.push(op("NOTES/d.md"));
+    expect([...drive.files().keys()].sort()).toEqual(["Notes/a.md", "Notes/b.md", "Notes/d.md"]);
+  });
+
+  it("finds each spelling its own folder where the remote holds both", async () => {
+    const drive = driveApiFake();
+    drive.put("Notes/x.md", enc.encode("x"));
+    drive.put("notes/y.md", enc.encode("y"));
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, drive.fetchFn);
+    const op = (p: string): SyncOperation => ({ id: 0, file_path: p, operation: "write", content: enc.encode(p), retry_count: 0, next_retry_at: 0, queued_at: 0 } as SyncOperation);
+    await Promise.all([t.push(op("Notes/a.md")), t.push(op("notes/b.md"))]);
+    expect(drive.folderPaths()).toEqual(["Notes", "notes"]);
+    expect([...drive.files().keys()].sort()).toEqual(["Notes/a.md", "Notes/x.md", "notes/b.md", "notes/y.md"]);
+  });
+
+  it.each(["resolveFolderIdOnce", "resolveFolderIdReadOnly"] as const)("keeps a folder looked up before its ids were forgotten out of the cache (%s)", async (lookUp) => {
+    const drive = driveApiFake();
+    const held: Array<() => void> = [];
+    const fetchFn = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if ((init.method ?? "GET") === "GET" && decodeURIComponent(String(input)).includes("name='Old'")) await new Promise<void>((go) => held.push(go));
+      return drive.fetchFn(input, init);
+    };
+    drive.put("Old/x.md", enc.encode("x"));
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, fetchFn);
+    const inner = t as unknown as Record<typeof lookUp, (path: string) => Promise<string | null>> & { getRootFolderId(): Promise<string>; forgetFolders(): void; folderToId: Map<string, string> };
+    await inner.getRootFolderId();
+    const settle = async () => { for (let i = 0; i < 50; i++) await new Promise<void>((r) => setImmediate(r)); };
+    const lookup = inner[lookUp]("Old");
+    await settle();
+    expect(held).toHaveLength(1);
+    inner.forgetFolders();
+    held.shift()!();
+    expect(await lookup).toBeTruthy();
+    expect(inner.folderToId.has("Old")).toBe(false);
   });
 
   it("creates a new vault folder once when the first uploads run at once", async () => {

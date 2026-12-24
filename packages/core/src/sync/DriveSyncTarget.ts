@@ -7,7 +7,7 @@ import { fetchWithRetry, parseRetryAfterMs } from "./httpRetry.js";
 import { rateBrakeFor, WINDOW_CEILING, type RateBrake } from "./rateBrake.js";
 import { SyncProviderError, SyncRootMissingError, UnsyncableFileError } from "./errorKind.js";
 import { streamUpload } from "./streamUpload.js";
-import { foldPathNormalization } from "./pathIdentity.js";
+import { foldPathForCollision, foldPathNormalization } from "./pathIdentity.js";
 import { foldsToSameName } from "./conditionalWrite.js";
 import { trimChars } from "../textScan.js";
 import { driveRootName } from "./targetIdentities.js";
@@ -532,15 +532,33 @@ export class DriveSyncTarget implements ISyncTarget {
    * the first and takes its folder.
    */
   private foldersUnderWay = new Map<string, Promise<string>>();
+  /**
+   * The last lookup of a name as Drive compares it (letter case and the
+   * normalization form folded, as its name query does), by parent. A lookup
+   * of `notes` while `Notes` is being created waits for it and then looks up
+   * on its own: it finds `Notes` as one after the other does, instead of
+   * creating a second folder beside it. Two spellings the remote both holds
+   * still find each their own.
+   */
+  private foldsUnderWay = new Map<string, Promise<unknown>>();
+  /** Counts `forgetFolders`: a lookup that began before it keeps its answer out of the cache. */
+  private folderGeneration = 0;
 
   private findOrCreateFolder(name: string, parentId: string): Promise<string> {
     const key = `${parentId}/${name}`;
     const underWay = this.foldersUnderWay.get(key);
     if (underWay) return underWay;
-    const made: Promise<string> = this.findOrCreateFolderEx(name, parentId)
+    const fold = `${parentId}/${foldPathForCollision(name)}`;
+    const before = this.foldsUnderWay.get(fold);
+    const look = () => this.findOrCreateFolderEx(name, parentId);
+    const made: Promise<string> = (before ? before.then(look, look) : look())
       .then((step) => step.id)
-      .finally(() => { if (this.foldersUnderWay.get(key) === made) this.foldersUnderWay.delete(key); });
+      .finally(() => {
+        if (this.foldersUnderWay.get(key) === made) this.foldersUnderWay.delete(key);
+        if (this.foldsUnderWay.get(fold) === made) this.foldsUnderWay.delete(fold);
+      });
     this.foldersUnderWay.set(key, made);
+    this.foldsUnderWay.set(fold, made);
     return made;
   }
 
@@ -581,6 +599,7 @@ export class DriveSyncTarget implements ISyncTarget {
     if (cached) return cached;
 
     const segments = normalized.split("/").filter((s) => s.length > 0);
+    const generation = this.folderGeneration;
     let parentId = await this.getRootFolderId();
     let acc = "";
     for (const seg of segments) {
@@ -592,7 +611,7 @@ export class DriveSyncTarget implements ISyncTarget {
       }
       const found = await this.findFolder(seg, parentId);
       if (!found) return null;
-      this.cacheFolder(acc, found);
+      if (generation === this.folderGeneration) this.cacheFolder(acc, found);
       parentId = found;
     }
     return parentId;
@@ -621,6 +640,9 @@ export class DriveSyncTarget implements ISyncTarget {
     if (cached) return cached;
 
     const segments = normalized.split("/").filter((s) => s.length > 0);
+    // Folders forgotten while this lookup runs (`forgetFolders`): what it
+    // found may be from before, and the cache does not take it back.
+    const generation = this.folderGeneration;
     let parentId = await this.getRootFolderId();
     let acc = "";
     for (const seg of segments) {
@@ -631,7 +653,7 @@ export class DriveSyncTarget implements ISyncTarget {
         continue;
       }
       parentId = await this.findOrCreateFolder(seg, parentId);
-      this.cacheFolder(acc, parentId);
+      if (generation === this.folderGeneration) this.cacheFolder(acc, parentId);
     }
     return parentId;
   }
@@ -827,8 +849,12 @@ export class DriveSyncTarget implements ISyncTarget {
   private forgetFolders(): void {
     this.folderToId.clear();
     this.folderIdToPath.clear();
-    // A lookup on its way may answer from before: the next one asks afresh.
+    // A lookup on its way may answer from before: the next one asks afresh,
+    // without waiting for it, and the one on its way keeps its answer out of
+    // the cache.
     this.foldersUnderWay.clear();
+    this.foldsUnderWay.clear();
+    this.folderGeneration++;
   }
 
   public async push(op: SyncOperation): Promise<PushResult | void> {

@@ -93,6 +93,18 @@ export const DEFAULT_MAX_FREE_RETRIES = 16;
 
 const RETRYABLE_READ_STATUS = new Set([500, 502, 503, 504]);
 
+/**
+ * How long a `Retry-After` asks to wait, in ms, or null when it asks for no
+ * wait: no header, one that does not parse, `0`, or a date already past. A
+ * zero is read as none (sync throughput, follow-up 3 to A): a service that
+ * answers a throttle with `Retry-After: 0` would otherwise be asked again at
+ * once, as often as the account is served meanwhile.
+ */
+export function waitAskedMs(value: string | null, now: number = Date.now()): number | null {
+  const ms = parseRetryAfterMs(value, now);
+  return ms !== null && ms > 0 ? ms : null;
+}
+
 /** Parses a Retry-After header (delta-seconds or HTTP date) into ms, or null. */
 export function parseRetryAfterMs(value: string | null, now: number = Date.now()): number | null {
   if (!value) return null;
@@ -110,7 +122,7 @@ export function retryDelayMs(
 ): number {
   const base = opts.baseDelayMs ?? 1000;
   const max = opts.maxDelayMs ?? 30_000;
-  const fromHeader = parseRetryAfterMs(retryAfter);
+  const fromHeader = waitAskedMs(retryAfter);
   if (fromHeader !== null) return Math.min(max, fromHeader);
   const random = opts.random ?? Math.random;
   const ceiling = Math.min(max, base * 2 ** (attempt - 1));
@@ -167,9 +179,9 @@ export async function fetchWithRetry(
     if (brake) {
       try {
         const pacing = res.status === 429 || (await opts.throttledResponse?.(res)) === true;
-        const busyFor = res.status === 503 ? parseRetryAfterMs(retryAfter) : null;
+        const busyFor = res.status === 503 ? waitAskedMs(retryAfter) : null;
         if (pacing) {
-          brake.noteThrottled(parseRetryAfterMs(retryAfter), place?.round);
+          brake.noteThrottled(waitAskedMs(retryAfter), place?.round);
           uncounted = brake.progress() > progressBefore && free < maxFree;
         } else if (busyFor !== null) {
           brake.noteThrottled(busyFor, place?.round);

@@ -58,6 +58,17 @@ describe("dropbox api fake", () => {
     expect((await t.pull(delta.nextCursor)).etagMap.size).toBe(0);
   });
 
+  it("names a deleted entry in the delta by its last spelling, as Dropbox does (review of B1, G2)", async () => {
+    const fake = dropboxApiFake();
+    const t = target(fake);
+    await t.push(op({ operation: "write", file_path: "Inbox/Eleven.md", content: bytes("e") }));
+    await t.push(op({ operation: "write", file_path: "Nine.md", content: bytes("n") }));
+    const cursor = await t.getStartCursor();
+    fake.remove("/Plainva/Inbox/Eleven.md");
+    fake.remove("/Plainva/Nine.md");
+    expect([...((await t.pull(cursor)).deleted ?? [])].sort()).toEqual(["Inbox/Eleven.md", "Nine.md"]);
+  });
+
   it("pages a long listing", async () => {
     const fake = dropboxApiFake({ maxPage: 3 });
     const t = target(fake);

@@ -39,8 +39,58 @@ export type ContentRefResolver = (
 
 /** How a booked write leaves the failure streak of a pass (sync throughput, B1). */
 type WriteOutcome = "reset" | "keep" | "failed";
-/** The writes a write records after its upload, run in the order of the queue. */
-type WriteBooking = () => Promise<WriteOutcome>;
+/**
+ * The writes a write records after its upload, run in the order of the queue.
+ * `failure` marks the booking of a failed upload (`bookFailure`).
+ */
+type WriteBooking = (() => Promise<WriteOutcome>) & { failure?: true };
+
+/**
+ * The queue could not record a failure (`bookFailure` threw). The pass ends
+ * with the error, as it always has; the wrapper only keeps it from being
+ * booked as a failure of its own on the way out (sync throughput, B1, A1).
+ */
+/** The folders above `path`, the shallowest first (`a/b/c.md` → `a`, `a/b`). */
+function foldersAbove(path: string): string[] {
+  const segments = path.split("/");
+  const out: string[] = [];
+  for (let i = 1; i < segments.length; i++) out.push(segments.slice(0, i).join("/"));
+  return out;
+}
+
+/**
+ * Whether a folder of `a` and one of `b` are one name in two spellings. Only
+ * letter case meets here: a path in another normalization form never joins
+ * the window (`isTwinSpelling`).
+ */
+function spellsAFolderOtherwise(a: readonly string[], b: readonly string[]): boolean {
+  return a.some((x) => b.some((y) => x !== y && foldPathForCollision(x) === foldPathForCollision(y)));
+}
+
+/** How one pass of `processQueue` treats deletions. */
+export interface PushPassOptions {
+  /**
+   * Leave queued DELETE operations untouched this pass (mass-deletion guard:
+   * the worker holds remote deletions until the user confirms them). Writes
+   * and renames of other files proceed normally; skipped deletes stay queued
+   * and burn no retry budget.
+   */
+  skipDeletes?: boolean;
+  /** The worker's guard snapshot. Later arrivals wait for its next decision. */
+  allowedDeleteIds?: ReadonlySet<number>;
+  /**
+   * Receives the queued DELETEs held back because this device has a twin
+   * of the path (issue #112) — the same facts, and so the same card, as the
+   * pull side's collisions. Without it they are still held, only unreported.
+   */
+  collisions?: NameCollision[];
+}
+
+class FailureNotBooked extends Error {
+  constructor(readonly original: unknown) {
+    super("the failure could not be booked");
+  }
+}
 type PreparedWrite =
   | { kind: "done"; book: WriteBooking }
   | { kind: "send"; pushedSha: string | null; expectedLocalSha: string | null };
@@ -528,14 +578,17 @@ export class SyncEngine {
    * One write, prepared and sent (sync throughput, B1). Answers its booking:
    * everything the write records in the queue and the sync row after the
    * upload, run by the caller in the order of the queue. It never throws; a
-   * failure is booked as the loop has always booked it (`bookFailure`).
+   * failure is booked as the loop has always booked it (`bookFailure`). The
+   * booking itself may throw, as the same writes did in the loop: a database
+   * error.
    */
   private async sendWrite(op: SyncOperation, refusedThisPass: Set<string>): Promise<WriteBooking> {
+    const failed = (error: unknown): WriteBooking => Object.assign(() => this.bookFailure(op, error), { failure: true as const });
     let prepared: PreparedWrite;
     try {
       prepared = await this.prepareWrite(op);
     } catch (error) {
-      return () => this.bookFailure(op, error);
+      return failed(error);
     }
     if (prepared.kind === "done") return prepared.book;
     let result: PushResult | void;
@@ -543,7 +596,7 @@ export class SyncEngine {
       result = await this.target.push(op);
     } catch (err) {
       if (isRemoteChanged(err)) return () => this.bookWriteRefused(op, err, refusedThisPass);
-      return () => this.bookFailure(op, err);
+      return failed(err);
     }
     return async () => {
       try {
@@ -686,19 +739,24 @@ export class SyncEngine {
 
   /** A failed push: retried with backoff, or left for a person after `maxRetryCount`. */
   private async bookFailure(op: SyncOperation, error: unknown): Promise<"failed"> {
+    if (error instanceof FailureNotBooked) throw error;
     const message = error instanceof Error ? error.message : String(error);
     console.error(`[SyncEngine] push failed for ${op.operation} ${op.file_path}: ${message}`);
     const nextRetryCount = op.retry_count + 1;
-    if (nextRetryCount >= this.maxRetryCount) {
-      await this.queue.markRequiresManualIntervention(op.id, message);
-    } else {
-      // Exponential backoff strategy: 10s, 30s, 2m, 5m, 10m
-      const backoffMinutes = [0.166, 0.5, 2, 5, 10];
-      const index = Math.min(op.retry_count, backoffMinutes.length - 1);
-      const delayMs = backoffMinutes[index] * 60 * 1000;
-      const nextRetryAt = Date.now() + delayMs;
+    try {
+      if (nextRetryCount >= this.maxRetryCount) {
+        await this.queue.markRequiresManualIntervention(op.id, message);
+      } else {
+        // Exponential backoff strategy: 10s, 30s, 2m, 5m, 10m
+        const backoffMinutes = [0.166, 0.5, 2, 5, 10];
+        const index = Math.min(op.retry_count, backoffMinutes.length - 1);
+        const delayMs = backoffMinutes[index] * 60 * 1000;
+        const nextRetryAt = Date.now() + delayMs;
 
-      await this.queue.incrementRetry(op.id, nextRetryAt, message);
+        await this.queue.incrementRetry(op.id, nextRetryAt, message);
+      }
+    } catch (bookingError) {
+      throw new FailureNotBooked(bookingError);
     }
     return "failed";
   }
@@ -720,23 +778,21 @@ export class SyncEngine {
   public async processQueue(
     isAborted?: () => boolean,
     onProgress?: (current: number, total: number) => void,
-    opts?: {
-      /**
-       * Leave queued DELETE operations untouched this pass (mass-deletion guard:
-       * the worker holds remote deletions until the user confirms them). Writes
-       * and renames of other files proceed normally; skipped deletes stay queued
-       * and burn no retry budget.
-       */
-      skipDeletes?: boolean;
-      /** The worker's guard snapshot. Later arrivals wait for its next decision. */
-      allowedDeleteIds?: ReadonlySet<number>;
-      /**
-       * Receives the queued DELETEs held back because this device has a twin
-       * of the path (issue #112) — the same facts, and so the same card, as the
-       * pull side's collisions. Without it they are still held, only unreported.
-       */
-      collisions?: NameCollision[];
+    opts?: PushPassOptions,
+  ): Promise<void> {
+    try {
+      await this.pushPass(isAborted, onProgress, opts);
+    } catch (error) {
+      // A failure the queue could not record ends the pass with the error of
+      // the queue (A1), as when the loop booked one write after the other.
+      throw error instanceof FailureNotBooked ? error.original : error;
     }
+  }
+
+  private async pushPass(
+    isAborted?: () => boolean,
+    onProgress?: (current: number, total: number) => void,
+    opts?: PushPassOptions,
   ): Promise<void> {
     let pending = await this.queue.getPendingOperations();
     if (opts?.skipDeletes) {
@@ -759,323 +815,364 @@ export class SyncEngine {
     // `pushConcurrency` writes of distinct files are prepared and sent at
     // once, and booked strictly in the order of the queue. Anything else is a
     // barrier: the window is booked first, then it runs alone, as before.
-    const window: Array<{ key: string; booking: Promise<WriteBooking> }> = [];
+    //
+    // A booking that throws is booked as a failure, as in the loop; one that
+    // cannot record the failure either ends the pass (A1). Either way nothing
+    // sent is left running past the pass (`finally` below): a write still on
+    // its way when the pass ends by a throw is waited for, unbooked, and its
+    // journal covers it as it covers an upload the app did not live to book.
+    //
+    // A failure streak counts as when one write went after the other (K3):
+    // after a failure nothing new joins the window until a write goes through,
+    // and once the streak stops the pass, a failure of what was still on its
+    // way spends no retry — those uploads would not have been sent at all.
+    //
+    // Two writes go together only where the service cannot take their names
+    // for one: not two spellings of one file, and not two spellings of one
+    // folder above them (`Notes/a.md` beside `notes/b.md`). Which spelling a
+    // service that folds letter case creates is then up to whichever comes
+    // first, and that is the order of the queue, as one after the other.
+    const window: Array<{ key: string; folders: string[]; op: SyncOperation; booking: Promise<WriteBooking> }> = [];
     let stopped = false;
     const bookWindow = async (keep: number) => {
       while (window.length > keep) {
-        const outcome = await (await window.shift()!.booking)();
+        const { op, booking } = window.shift()!;
+        const book = await booking;
+        if (stopped && book.failure) {
+          console.warn(`[SyncEngine] push of ${op.file_path} failed after the failure streak stopped the pass; it is tried again next time, at no cost`);
+          continue;
+        }
+        let outcome: WriteOutcome;
+        try {
+          outcome = await book();
+        } catch (error) {
+          outcome = await this.bookFailure(op, error);
+        }
         if (outcome === "reset") consecutiveFailures = 0;
         else if (outcome === "failed" && ++consecutiveFailures >= this.maxConsecutiveFailures) stopped = true;
       }
     };
     const alongside = Math.max(1, Math.floor(this.pushConcurrency ?? this.target.writeConcurrency ?? 1));
-    for (let op of pending) {
-      if (stopped) break;
-      if (isAborted && isAborted()) break;
-      // Progress ticks for the status bar (WP6); the desktop throttles rendering.
-      if (onProgress) onProgress(pushIdx, pending.length);
-      pushIdx++;
-      if (alongside > 1 && this.sendsAlongside(op, refusedForGood, heldBack)) {
-        const key = foldPathForCollision(op.file_path);
-        if (window.some((w) => w.key === key)) await bookWindow(0);
+    try {
+      for (let op of pending) {
         if (stopped) break;
-        window.push({ key, booking: this.sendWrite(op, refusedThisPass) });
-        await bookWindow(alongside - 1);
-        continue;
-      }
-      await bookWindow(0);
-      if (stopped) break;
-      // The local marker recorded at push start; the guarded post-push update
-      // only adopts the pushed hash while local_sha256 still equals this value,
-      // so an editor save landing during the upload keeps its newer hash and the
-      // follow-up save is not mistaken for an external modification (the
-      // single-device autosave race that produced spurious .CONFLICT files).
-      let expectedLocalSha: string | null = null;
-      /** Hash of the bytes actually handed to the target, carried to the base
-       *  update below. It used to be computed a second time from the same
-       *  buffer, which on a large attachment means hashing it twice for nothing. */
-      let pushedSha: string | null = null;
-      try {
-        // Empty-folder sync (2026-07-17): a queued mkdir creates the folder
-        // remotely via the optional createVaultFolder every provider implements
-        // ("already exists" counts as success there). A provider without it
-        // completes the op as a no-op — folders then materialize with their
-        // first file, the old behavior. No sync_state is involved: folder
-        // existence is not tracked, only files are.
-        // Vault-relative, never `createFolder`: that one is the pickers' call
-        // and counts from the ACCOUNT root, which made every folder created in
-        // Plainva appear a second time, empty, at the top of the cloud (#112).
-        // Operating-system bookkeeping never travels (issue #110, E10). A
-        // queued upload, folder or remote delete of `.DS_Store` & co. — left
-        // over from before the rule, or written by an import — is dropped here.
-        // A copy an older version uploaded stays in the cloud untouched.
-        if (await this.isSystemJunkOperation(op)) {
-          await this.queue.markSynced(op.id, op.file_path, op.file_path);
-          consecutiveFailures = 0;
+        if (isAborted && isAborted()) break;
+        // After a failure the window is booked before anything else goes: one
+        // write after the other again, until one goes through (K3).
+        if (consecutiveFailures > 0 && window.length > 0) {
+          await bookWindow(0);
+          if (stopped) break;
+        }
+        // Progress ticks for the status bar (WP6); the desktop throttles rendering.
+        if (onProgress) onProgress(pushIdx, pending.length);
+        pushIdx++;
+        if (alongside > 1 && this.sendsAlongside(op, refusedForGood, heldBack)) {
+          const key = foldPathForCollision(op.file_path);
+          const folders = foldersAbove(op.file_path);
+          if (window.some((w) => w.key === key || spellsAFolderOtherwise(w.folders, folders))) await bookWindow(0);
+          if (stopped) break;
+          window.push({ key, folders, op, booking: this.sendWrite(op, refusedThisPass) });
+          // After a failure the next turn books this one before anything
+          // else goes (above).
+          await bookWindow(alongside - 1);
           continue;
         }
-        // A twin spelling (ADR 0016): a second name that looks like its
-        // composed form and stands next to it. It is never synced — the pair
-        // is reported every pass until one of the two is renamed. A queued
-        // DELETE of one goes nowhere: this device never put a twin on the
-        // remote, and what the remote holds under that spelling is not ours
-        // to remove. A spelling that is no twin (a row from before the
-        // identity was NFC, a caller's decomposed input) is the composed
-        // identity and syncs as such.
-        const twinPath = [op.file_path, op.new_path].find((p): p is string => !!p && isTwinSpelling(p));
-        if (twinPath) {
-          if (op.operation === "delete") {
-            console.warn(`[SyncEngine] dropping deletion of the twin spelling ${op.file_path}: never synced under that name`);
-            await this.queue.markSynced(op.id, op.file_path, op.file_path);
-            consecutiveFailures = 0;
-            continue;
-          }
-          if ((await this.localPresence(twinPath, localListings)) === "present") {
-            console.warn(`[SyncEngine] not pushing ${op.operation} of the twin spelling ${twinPath}`);
-            const pair = { path: twinPath, twin: toPathIdentity(twinPath) };
-            if (opts?.collisions && !opts.collisions.some((c) => c.path === pair.path && c.twin === pair.twin)) {
-              opts.collisions.push(pair);
-            }
-            continue;
-          }
-          op = {
-            ...op,
-            file_path: toPathIdentity(op.file_path),
-            ...(op.new_path ? { new_path: toPathIdentity(op.new_path) } : {}),
-          };
-        }
-        // A file the provider never hands out here (unsyncablePaths.ts): its
-        // remote copy is the only one, so nothing of this device goes over it.
-        if (refusedForGood.size > 0) {
-          const kept = await this.keepOffUnsyncable(op, refusedForGood);
-          if (kept === "done") {
-            await this.queue.markSynced(op.id, op.file_path, op.file_path);
-            consecutiveFailures = 0;
-            continue;
-          }
-          op = kept;
-        }
-        // Starter content this vault keeps here (heldBackStarters.ts): while a
-        // file still has the bytes it was held back with, it does not go up.
-        if (heldBack.size > 0 && await this.keepsStarterBack(op, heldBack)) {
-          console.log(`[SyncEngine] not pushing ${op.file_path}: starter content kept on this device`);
-          await this.queue.markSynced(op.id, op.file_path, op.file_path);
-          consecutiveFailures = 0;
-          continue;
-        }
-        // The twin lock on the push side (issue #112). A DELETE whose path has
-        // a twin here that differs only in letter case is the SAME file for
-        // Drive, OneDrive, Dropbox, Windows and macOS — and on a case-sensitive
-        // server the one copy it still holds under the old spelling. The pull
-        // side has refused to mirror such a deletion since 2026-08-21; pushing
-        // it removed the remote file instead. It stays queued without spending
-        // a retry and is reported every pass until one of the two names
-        // changes.
-        //
-        // A DELETE of a path that is right here under the very same identity
-        // is stale: the file was recreated, or the deletion was read from a
-        // listing that saw another spelling (issue #112 before ADR 0016). It is
-        // dropped, never pushed: the remote copy is the one this file syncs
-        // with, and a recreated file queues its own upload.
-        if (op.operation === "delete") {
-          const presence = await this.localPresence(op.file_path, localListings);
-          if (presence === "present") {
-            console.warn(`[SyncEngine] not pushing deletion of ${op.file_path}: it exists on this device`);
-            await this.queue.markSynced(op.id, op.file_path, op.file_path);
-            consecutiveFailures = 0;
-            continue;
-          }
-          if (presence !== "absent") {
-            const twin = presence.twin;
-            console.warn(`[SyncEngine] not pushing deletion of ${op.file_path}: this device has ${twin} (capitalization/accents)`);
-            if (opts?.collisions && !opts.collisions.some((c) => c.path === op.file_path && c.twin === twin)) {
-              opts.collisions.push({ path: op.file_path, twin });
-            }
-            continue;
-          }
-          // An absence nobody confirmed — the file vanished from this device,
-          // or was moved by another program — of a file that is still to be
-          // compared with the remote copy (`SyncState.recheck`): what lay here
-          // may have been the decoded text an older version wrote, and the
-          // server's copy the only original. Its DELETE is not pushed. The row
-          // goes instead, so that the next listing brings the server's copy
-          // back under this name; a copy moved elsewhere goes up as a new file.
-          if (op.delete_confirmed_at == null && this.stateRepo && (await this.stateRepo.getSyncState(op.file_path))?.recheck) {
-            console.warn(`[SyncEngine] not pushing deletion of ${op.file_path}: it was never compared with the remote copy`);
-            await this.stateRepo.deleteSyncState(op.file_path);
-            await this.queue.markSynced(op.id, op.file_path, op.file_path);
-            consecutiveFailures = 0;
-            continue;
-          }
-        }
-        // The same lock for a folder the remote already holds in the other
-        // spelling (issue #112): a Finder-made folder is decomposed, the
-        // server's copy composed. A byte-exact WebDAV server (HiDrive) takes
-        // the MKCOL as a second, identical-looking folder, and a desktop
-        // client syncing the same folder renames it to "Name(1)", "Name(2)"…
-        // Held and reported like a twin DELETE — since ADR 0016 only for a
-        // letter-case twin: a folder the remote holds in the other
-        // normalization form is the same folder, and the target writes into
-        // the spelling the remote already has (as it does for every PUT).
-        if (op.operation === "mkdir") {
-          const twin = await this.findRemoteFolderTwin(op.file_path, remoteFolders);
-          if (twin) {
-            console.warn(`[SyncEngine] not creating folder ${op.file_path}: the remote holds ${twin} (capitalization/accents)`);
-            if (opts?.collisions && !opts.collisions.some((c) => c.path === op.file_path && c.twin === twin)) {
-              opts.collisions.push({ path: op.file_path, twin });
-            }
-            continue;
-          }
-        }
-        if (op.operation === "mkdir") {
-          if (this.target.createVaultFolder) await this.target.createVaultFolder(op.file_path);
-          await this.queue.markSynced(op.id, op.file_path, op.file_path);
-          consecutiveFailures = 0;
-          continue;
-        }
-        if (op.operation === "write") {
-          // A write takes its own way (sync throughput, B1): prepared, sent and
-          // booked here at once, by the very steps the window of parallel
-          // writes takes (`sendWrite`).
-          const outcome = await (await this.sendWrite(op, refusedThisPass))();
-          if (outcome === "reset") consecutiveFailures = 0;
-          if (outcome === "failed" && ++consecutiveFailures >= this.maxConsecutiveFailures) break;
-          continue;
-        }
-        if (op.operation === "delete" && this.stateRepo) {
-          op.expectedRemote = expectedDeletionOf(await this.stateRepo.getSyncState(op.file_path));
-        }
-        let knownBeforeMove: string | null = null;
-        if (op.operation === "rename" && this.stateRepo) {
-          // The row may have moved with the file already (the app moves it at once).
-          const before = (await this.stateRepo.getSyncState(op.file_path)) ?? (op.new_path ? await this.stateRepo.getSyncState(op.new_path) : null);
-          knownBeforeMove = before?.remote_etag ?? null;
-        }
-        let result;
-        let deletedOnNewMarker = false;
+        await bookWindow(0);
+        if (stopped) break;
+        // The local marker recorded at push start; the guarded post-push update
+        // only adopts the pushed hash while local_sha256 still equals this value,
+        // so an editor save landing during the upload keeps its newer hash and the
+        // follow-up save is not mistaken for an external modification (the
+        // single-device autosave race that produced spurious .CONFLICT files).
+        let expectedLocalSha: string | null = null;
+        /** Hash of the bytes actually handed to the target, carried to the base
+         *  update below. It used to be computed a second time from the same
+         *  buffer, which on a large attachment means hashing it twice for nothing. */
+        let pushedSha: string | null = null;
         try {
-          result = await this.target.push(op);
-        } catch (err) {
-          // The remote holds another version than the one this device saw
-          // last: another device changed the file after this one deleted it
-          // (Fehlerliste 0.9.0 A1). Nothing was deleted, and the deletion does
-          // not wait for another try — it would only meet the same version.
-          // It retires, and so does the row: the next listing brings that
-          // version back here, as any new file of the remote, and nothing of
-          // it is lost.
-          //
-          // Unless only the server's marker moved and the bytes are the ones
-          // this device saw (a re-upload of the same bytes, a change of the
-          // server's metadata): then the deletion goes on the new marker.
-          if (op.operation === "delete" && isRemoteChanged(err) && await this.deleteWhereOnlyTheMarkerMoved(op)) {
-            deletedOnNewMarker = true;
-          } else if (op.operation === "delete" && isRemoteChanged(err) && await this.ownDeletionsBelow(op.file_path)) {
-            // A folder still holding files whose deletions this device has
-            // queued too (F44): the shells queue the files and their folder
-            // one by one, in no fixed order. The folder goes behind them, and
-            // finds itself empty then — or holding a file of another device.
-            await this.queue.requeueDeletionBehind(op);
-            consecutiveFailures = 0;
-            continue;
-          } else if (op.operation === "delete" && isRemoteChanged(err)) {
-            console.warn(`[SyncEngine] not deleting ${op.file_path}: ${(err as Error).message}; it comes back here instead`);
-            if (this.stateRepo) await this.stateRepo.deleteSyncState(op.file_path);
+          // Empty-folder sync (2026-07-17): a queued mkdir creates the folder
+          // remotely via the optional createVaultFolder every provider implements
+          // ("already exists" counts as success there). A provider without it
+          // completes the op as a no-op — folders then materialize with their
+          // first file, the old behavior. No sync_state is involved: folder
+          // existence is not tracked, only files are.
+          // Vault-relative, never `createFolder`: that one is the pickers' call
+          // and counts from the ACCOUNT root, which made every folder created in
+          // Plainva appear a second time, empty, at the top of the cloud (#112).
+          // Operating-system bookkeeping never travels (issue #110, E10). A
+          // queued upload, folder or remote delete of `.DS_Store` & co. — left
+          // over from before the rule, or written by an import — is dropped here.
+          // A copy an older version uploaded stays in the cloud untouched.
+          if (await this.isSystemJunkOperation(op)) {
             await this.queue.markSynced(op.id, op.file_path, op.file_path);
-            this.reconcileAgain.add(op.file_path);
             consecutiveFailures = 0;
             continue;
           }
-          // A move whose destination the remote already holds (A1): another
-          // device created a file of that name. The move goes as a deletion
-          // of the old name and an upload of the new one, which the
-          // reconcile compares with that file (`replaceRefusedRename`).
-          if (op.operation === "rename" && op.new_path && isRemoteChanged(err)) {
-            console.warn(`[SyncEngine] not moving ${op.file_path} onto ${op.new_path}: ${(err as Error).message}; the old name is deleted and the new one compared instead`);
-            await this.queue.replaceRefusedRename(op);
-            this.reconcileAgain.add(op.new_path);
-            consecutiveFailures = 0;
-            continue;
-          }
-          if (!deletedOnNewMarker) throw err;
-        }
-
-        if (op.operation === "rename" && op.new_path && result && result.renameSourceMissing) {
-          // The remote source vanished (deleted or moved by another device).
-          // Treating that as success would leave the file under NO remote path;
-          // upload the local content at the new path instead.
-          console.warn(`[SyncEngine] rename source missing remotely, uploading ${op.new_path} instead`);
-          let directory = false;
-          try {
-            directory = (await this.vault.getFileInfo?.(op.new_path))?.isDirectory ?? false;
-          } catch (err: any) {
-            if (err.name !== 'VaultFileNotFoundError') throw err;
-            // A later rename/delete may already have removed this local path.
-            await this.queue.markSynced(op.id, op.file_path, op.new_path);
-            consecutiveFailures = 0;
-            continue;
-          }
-          if (directory) {
-            if (!this.target.createVaultFolder) throw new Error("Sync target cannot recover a missing rename source folder");
-            // A partial walk must not masquerade as a complete recovery.
-            const report = this.vault.listDirReport ? await this.vault.listDirReport(op.new_path, true) : null;
-            if (report?.skipped.length) throw new Error("Cannot recover renamed folder: local entries could not be read");
-            const entries = report?.files ?? await this.vault.listDir(op.new_path, true);
-            await this.target.createVaultFolder(op.new_path);
-            for (const entry of entries) {
-              if (entry.path.startsWith(".plainva") || isWorkspaceNamespacePath(entry.path) || entry.path.includes(".CONFLICT")) continue;
-              if (entry.isDirectory) await this.queue.queueMkdir(entry.path);
-              else await this.queue.queueWrite(entry.path, { force: true });
+          // A twin spelling (ADR 0016): a second name that looks like its
+          // composed form and stands next to it. It is never synced — the pair
+          // is reported every pass until one of the two is renamed. A queued
+          // DELETE of one goes nowhere: this device never put a twin on the
+          // remote, and what the remote holds under that spelling is not ours
+          // to remove. A spelling that is no twin (a row from before the
+          // identity was NFC, a caller's decomposed input) is the composed
+          // identity and syncs as such.
+          const twinPath = [op.file_path, op.new_path].find((p): p is string => !!p && isTwinSpelling(p));
+          if (twinPath) {
+            if (op.operation === "delete") {
+              console.warn(`[SyncEngine] dropping deletion of the twin spelling ${op.file_path}: never synced under that name`);
+              await this.queue.markSynced(op.id, op.file_path, op.file_path);
+              consecutiveFailures = 0;
+              continue;
             }
-            // Children are durable queue entries before the parent MOVE retires;
-            // a restart or failed child upload can resume without losing them.
-            await this.queue.markSynced(op.id, op.file_path, op.new_path);
+            if ((await this.localPresence(twinPath, localListings)) === "present") {
+              console.warn(`[SyncEngine] not pushing ${op.operation} of the twin spelling ${twinPath}`);
+              const pair = { path: twinPath, twin: toPathIdentity(twinPath) };
+              if (opts?.collisions && !opts.collisions.some((c) => c.path === pair.path && c.twin === pair.twin)) {
+                opts.collisions.push(pair);
+              }
+              continue;
+            }
+            op = {
+              ...op,
+              file_path: toPathIdentity(op.file_path),
+              ...(op.new_path ? { new_path: toPathIdentity(op.new_path) } : {}),
+            };
+          }
+          // A file the provider never hands out here (unsyncablePaths.ts): its
+          // remote copy is the only one, so nothing of this device goes over it.
+          if (refusedForGood.size > 0) {
+            const kept = await this.keepOffUnsyncable(op, refusedForGood);
+            if (kept === "done") {
+              await this.queue.markSynced(op.id, op.file_path, op.file_path);
+              consecutiveFailures = 0;
+              continue;
+            }
+            op = kept;
+          }
+          // Starter content this vault keeps here (heldBackStarters.ts): while a
+          // file still has the bytes it was held back with, it does not go up.
+          if (heldBack.size > 0 && await this.keepsStarterBack(op, heldBack)) {
+            console.log(`[SyncEngine] not pushing ${op.file_path}: starter content kept on this device`);
+            await this.queue.markSynced(op.id, op.file_path, op.file_path);
             consecutiveFailures = 0;
             continue;
           }
-          // Nothing of a file that is still to be compared with the remote copy
-          // goes up (`SyncState.recheck`) — not this way either: a MOVE whose
-          // answer was lost has put the server's copy under the new name, and
-          // this upload would land on it. The MOVE is retired; the next listing
-          // carries the file under its new name, or does not carry it, and then
-          // the deletion mirror decides.
-          if (this.stateRepo && (await this.stateRepo.getSyncState(op.new_path))?.recheck) {
-            console.warn(`[SyncEngine] rename source missing remotely; ${op.new_path} is compared with the remote copy before anything of it goes up`);
-            await this.queue.markSynced(op.id, op.file_path, op.new_path);
+          // The twin lock on the push side (issue #112). A DELETE whose path has
+          // a twin here that differs only in letter case is the SAME file for
+          // Drive, OneDrive, Dropbox, Windows and macOS — and on a case-sensitive
+          // server the one copy it still holds under the old spelling. The pull
+          // side has refused to mirror such a deletion since 2026-08-21; pushing
+          // it removed the remote file instead. It stays queued without spending
+          // a retry and is reported every pass until one of the two names
+          // changes.
+          //
+          // A DELETE of a path that is right here under the very same identity
+          // is stale: the file was recreated, or the deletion was read from a
+          // listing that saw another spelling (issue #112 before ADR 0016). It is
+          // dropped, never pushed: the remote copy is the one this file syncs
+          // with, and a recreated file queues its own upload.
+          if (op.operation === "delete") {
+            const presence = await this.localPresence(op.file_path, localListings);
+            if (presence === "present") {
+              console.warn(`[SyncEngine] not pushing deletion of ${op.file_path}: it exists on this device`);
+              await this.queue.markSynced(op.id, op.file_path, op.file_path);
+              consecutiveFailures = 0;
+              continue;
+            }
+            if (presence !== "absent") {
+              const twin = presence.twin;
+              console.warn(`[SyncEngine] not pushing deletion of ${op.file_path}: this device has ${twin} (capitalization/accents)`);
+              if (opts?.collisions && !opts.collisions.some((c) => c.path === op.file_path && c.twin === twin)) {
+                opts.collisions.push({ path: op.file_path, twin });
+              }
+              continue;
+            }
+            // An absence nobody confirmed — the file vanished from this device,
+            // or was moved by another program — of a file that is still to be
+            // compared with the remote copy (`SyncState.recheck`): what lay here
+            // may have been the decoded text an older version wrote, and the
+            // server's copy the only original. Its DELETE is not pushed. The row
+            // goes instead, so that the next listing brings the server's copy
+            // back under this name; a copy moved elsewhere goes up as a new file.
+            if (op.delete_confirmed_at == null && this.stateRepo && (await this.stateRepo.getSyncState(op.file_path))?.recheck) {
+              console.warn(`[SyncEngine] not pushing deletion of ${op.file_path}: it was never compared with the remote copy`);
+              await this.stateRepo.deleteSyncState(op.file_path);
+              await this.queue.markSynced(op.id, op.file_path, op.file_path);
+              consecutiveFailures = 0;
+              continue;
+            }
+          }
+          // The same lock for a folder the remote already holds in the other
+          // spelling (issue #112): a Finder-made folder is decomposed, the
+          // server's copy composed. A byte-exact WebDAV server (HiDrive) takes
+          // the MKCOL as a second, identical-looking folder, and a desktop
+          // client syncing the same folder renames it to "Name(1)", "Name(2)"…
+          // Held and reported like a twin DELETE — since ADR 0016 only for a
+          // letter-case twin: a folder the remote holds in the other
+          // normalization form is the same folder, and the target writes into
+          // the spelling the remote already has (as it does for every PUT).
+          if (op.operation === "mkdir") {
+            const twin = await this.findRemoteFolderTwin(op.file_path, remoteFolders);
+            if (twin) {
+              console.warn(`[SyncEngine] not creating folder ${op.file_path}: the remote holds ${twin} (capitalization/accents)`);
+              if (opts?.collisions && !opts.collisions.some((c) => c.path === op.file_path && c.twin === twin)) {
+                opts.collisions.push({ path: op.file_path, twin });
+              }
+              continue;
+            }
+          }
+          if (op.operation === "mkdir") {
+            if (this.target.createVaultFolder) await this.target.createVaultFolder(op.file_path);
+            await this.queue.markSynced(op.id, op.file_path, op.file_path);
             consecutiveFailures = 0;
             continue;
           }
-          let content: Uint8Array;
+          if (op.operation === "write") {
+            // A write takes its own way (sync throughput, B1): prepared, sent and
+            // booked here at once, by the very steps the window of parallel
+            // writes takes (`sendWrite`).
+            const outcome = await (await this.sendWrite(op, refusedThisPass))();
+            if (outcome === "reset") consecutiveFailures = 0;
+            if (outcome === "failed" && ++consecutiveFailures >= this.maxConsecutiveFailures) break;
+            continue;
+          }
+          if (op.operation === "delete" && this.stateRepo) {
+            op.expectedRemote = expectedDeletionOf(await this.stateRepo.getSyncState(op.file_path));
+          }
+          let knownBeforeMove: string | null = null;
+          if (op.operation === "rename" && this.stateRepo) {
+            // The row may have moved with the file already (the app moves it at once).
+            const before = (await this.stateRepo.getSyncState(op.file_path)) ?? (op.new_path ? await this.stateRepo.getSyncState(op.new_path) : null);
+            knownBeforeMove = before?.remote_etag ?? null;
+          }
+          let result;
+          let deletedOnNewMarker = false;
           try {
-            content = await this.vault.readBinaryFile(op.new_path);
-          } catch (err: any) {
-            if (err.name === 'VaultFileNotFoundError') {
-              // Local file is gone too (a delete op follows in the queue) — nothing to upload.
+            result = await this.target.push(op);
+          } catch (err) {
+            // The remote holds another version than the one this device saw
+            // last: another device changed the file after this one deleted it
+            // (Fehlerliste 0.9.0 A1). Nothing was deleted, and the deletion does
+            // not wait for another try — it would only meet the same version.
+            // It retires, and so does the row: the next listing brings that
+            // version back here, as any new file of the remote, and nothing of
+            // it is lost.
+            //
+            // Unless only the server's marker moved and the bytes are the ones
+            // this device saw (a re-upload of the same bytes, a change of the
+            // server's metadata): then the deletion goes on the new marker.
+            if (op.operation === "delete" && isRemoteChanged(err) && await this.deleteWhereOnlyTheMarkerMoved(op)) {
+              deletedOnNewMarker = true;
+            } else if (op.operation === "delete" && isRemoteChanged(err) && await this.ownDeletionsBelow(op.file_path)) {
+              // A folder still holding files whose deletions this device has
+              // queued too (F44): the shells queue the files and their folder
+              // one by one, in no fixed order. The folder goes behind them, and
+              // finds itself empty then — or holding a file of another device.
+              await this.queue.requeueDeletionBehind(op);
+              consecutiveFailures = 0;
+              continue;
+            } else if (op.operation === "delete" && isRemoteChanged(err)) {
+              console.warn(`[SyncEngine] not deleting ${op.file_path}: ${(err as Error).message}; it comes back here instead`);
+              if (this.stateRepo) await this.stateRepo.deleteSyncState(op.file_path);
+              await this.queue.markSynced(op.id, op.file_path, op.file_path);
+              this.reconcileAgain.add(op.file_path);
+              consecutiveFailures = 0;
+              continue;
+            }
+            // A move whose destination the remote already holds (A1): another
+            // device created a file of that name. The move goes as a deletion
+            // of the old name and an upload of the new one, which the
+            // reconcile compares with that file (`replaceRefusedRename`).
+            if (op.operation === "rename" && op.new_path && isRemoteChanged(err)) {
+              console.warn(`[SyncEngine] not moving ${op.file_path} onto ${op.new_path}: ${(err as Error).message}; the old name is deleted and the new one compared instead`);
+              await this.queue.replaceRefusedRename(op);
+              this.reconcileAgain.add(op.new_path);
+              consecutiveFailures = 0;
+              continue;
+            }
+            if (!deletedOnNewMarker) throw err;
+          }
+
+          if (op.operation === "rename" && op.new_path && result && result.renameSourceMissing) {
+            // The remote source vanished (deleted or moved by another device).
+            // Treating that as success would leave the file under NO remote path;
+            // upload the local content at the new path instead.
+            console.warn(`[SyncEngine] rename source missing remotely, uploading ${op.new_path} instead`);
+            let directory = false;
+            try {
+              directory = (await this.vault.getFileInfo?.(op.new_path))?.isDirectory ?? false;
+            } catch (err: any) {
+              if (err.name !== 'VaultFileNotFoundError') throw err;
+              // A later rename/delete may already have removed this local path.
               await this.queue.markSynced(op.id, op.file_path, op.new_path);
               consecutiveFailures = 0;
               continue;
             }
-            throw err;
+            if (directory) {
+              if (!this.target.createVaultFolder) throw new Error("Sync target cannot recover a missing rename source folder");
+              // A partial walk must not masquerade as a complete recovery.
+              const report = this.vault.listDirReport ? await this.vault.listDirReport(op.new_path, true) : null;
+              if (report?.skipped.length) throw new Error("Cannot recover renamed folder: local entries could not be read");
+              const entries = report?.files ?? await this.vault.listDir(op.new_path, true);
+              await this.target.createVaultFolder(op.new_path);
+              for (const entry of entries) {
+                if (entry.path.startsWith(".plainva") || isWorkspaceNamespacePath(entry.path) || entry.path.includes(".CONFLICT")) continue;
+                if (entry.isDirectory) await this.queue.queueMkdir(entry.path);
+                else await this.queue.queueWrite(entry.path, { force: true });
+              }
+              // Children are durable queue entries before the parent MOVE retires;
+              // a restart or failed child upload can resume without losing them.
+              await this.queue.markSynced(op.id, op.file_path, op.new_path);
+              consecutiveFailures = 0;
+              continue;
+            }
+            // Nothing of a file that is still to be compared with the remote copy
+            // goes up (`SyncState.recheck`) — not this way either: a MOVE whose
+            // answer was lost has put the server's copy under the new name, and
+            // this upload would land on it. The MOVE is retired; the next listing
+            // carries the file under its new name, or does not carry it, and then
+            // the deletion mirror decides.
+            if (this.stateRepo && (await this.stateRepo.getSyncState(op.new_path))?.recheck) {
+              console.warn(`[SyncEngine] rename source missing remotely; ${op.new_path} is compared with the remote copy before anything of it goes up`);
+              await this.queue.markSynced(op.id, op.file_path, op.new_path);
+              consecutiveFailures = 0;
+              continue;
+            }
+            let content: Uint8Array;
+            try {
+              content = await this.vault.readBinaryFile(op.new_path);
+            } catch (err: any) {
+              if (err.name === 'VaultFileNotFoundError') {
+                // Local file is gone too (a delete op follows in the queue) — nothing to upload.
+                await this.queue.markSynced(op.id, op.file_path, op.new_path);
+                consecutiveFailures = 0;
+                continue;
+              }
+              throw err;
+            }
+            op = { ...op, operation: "write", file_path: op.new_path, new_path: undefined, content };
+            pushedSha = await sha256Bytes(content);
+            if (this.stateRepo) {
+              await this.stateRepo.setPendingPushSha(op.file_path, pushedSha);
+            }
+            result = await this.target.push(op);
           }
-          op = { ...op, operation: "write", file_path: op.new_path, new_path: undefined, content };
-          pushedSha = await sha256Bytes(content);
-          if (this.stateRepo) {
-            await this.stateRepo.setPendingPushSha(op.file_path, pushedSha);
-          }
-          result = await this.target.push(op);
+          await this.bookPushed(op, result, { pushedSha, expectedLocalSha, knownBeforeMove });
+          consecutiveFailures = 0;
+        } catch (error) {
+          await this.bookFailure(op, error);
+          // One failing file must not block the push of all the others (they are
+          // independent) — but a failure streak means the provider itself is down.
+          consecutiveFailures++;
+          if (consecutiveFailures >= this.maxConsecutiveFailures) break;
         }
-        await this.bookPushed(op, result, { pushedSha, expectedLocalSha, knownBeforeMove });
-        consecutiveFailures = 0;
-      } catch (error) {
-        await this.bookFailure(op, error);
-        // One failing file must not block the push of all the others (they are
-        // independent) — but a failure streak means the provider itself is down.
-        consecutiveFailures++;
-        if (consecutiveFailures >= this.maxConsecutiveFailures) break;
       }
+      // What is on its way is booked, an abort or a failure streak included:
+      // its upload has happened.
+      await bookWindow(0);
+    } finally {
+      await Promise.allSettled(window.map((w) => w.booking));
     }
-    // What is on its way is booked, an abort or a failure streak included:
-    // its upload has happened.
-    await bookWindow(0);
     // A count belongs to one run of refusals of a file's upload: once no write
     // of the path waits any more — uploaded, retired because the file went,
     // superseded by a move or a deletion — the next run starts at zero.

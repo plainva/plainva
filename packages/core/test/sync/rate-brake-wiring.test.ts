@@ -143,6 +143,9 @@ describe("rate brake wiring (lever A4)", () => {
     }
     expect(noted).not.toHaveBeenCalled();
     expect(await s3SlowDown(new Response("<Error><Code>SlowDown</Code></Error>", { status: 500 }))).toBe(false);
+    // Only the top of a body is searched (follow-up 3 to A).
+    expect(await s3SlowDown(new Response(`<Error>${" ".repeat(64 * 1024)}<Code>SlowDown</Code></Error>`, { status: 503 }))).toBe(false);
+    expect(await s3SlowDown(new Response(`<Error>${" ".repeat(60 * 1024)}<Code>SlowDown</Code></Error>`, { status: 503 }))).toBe(true);
     expect(await s3SlowDown(new Response(null, { status: 503 }))).toBe(false);
   });
 

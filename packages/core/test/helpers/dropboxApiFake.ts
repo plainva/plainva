@@ -11,6 +11,9 @@
  * that long (a simulated clock or real time), so overlap can happen; with 0,
  * two writes never overlap.
  *
+ * A deleted entry in the delta carries the spelling it had when it was
+ * last there (`DeletedMetadata.path_display`), not its lower-case key.
+ *
  * What it does not model: shared folders, file locks, the trash and
  * revisions history, upload sessions across restarts. A request shape the
  * target does not send is refused with an error, so a new shape shows up.
@@ -58,7 +61,8 @@ export function dropboxApiFake(options: DropboxApiFakeOptions = {}) {
         rev: e.rev, content_hash: hash(e.content), size: e.content.length, server_modified: e.modified,
         ...(e.clientModified ? { client_modified: e.clientModified } : {}),
       };
-  const changed = (lower: string) => { changes.push(lower); };
+  const lastDisplay = new Map<string, string>();
+  const changed = (lower: string) => { const e = entries.get(lower); if (e) lastDisplay.set(lower, e.display); changes.push(lower); };
   const now = () => new Date((clock += 1000)).toISOString().replace(/\.\d{3}Z$/, "Z");
 
   /** Makes every missing folder above `display` (upload creates them implicitly). */
@@ -138,7 +142,7 @@ export function dropboxApiFake(options: DropboxApiFakeOptions = {}) {
         if (!(k === root || k.startsWith(root + "/")) || seen.has(k)) continue;
         seen.add(k);
         const e = entries.get(k);
-        page.push(e ? view(e) : { ".tag": "deleted", name: k.split("/").pop(), path_lower: k, path_display: k });
+        page.push(e ? view(e) : { ".tag": "deleted", name: (lastDisplay.get(k) ?? k).split("/").pop(), path_lower: k, path_display: lastDisplay.get(k) ?? k });
       }
       return json(200, { entries: page, cursor: `D:${i}:${root}`, has_more: i < changes.length });
     }
@@ -220,7 +224,7 @@ export function dropboxApiFake(options: DropboxApiFakeOptions = {}) {
           const e = entries.get(lower);
           if (!e) return conflict("path_lookup/not_found/..");
           if (args.parent_rev !== undefined && e.rev !== args.parent_rev) return conflict("path_write/conflict/file/..");
-          for (const k of [lower, ...below(lower)]) { entries.delete(k); changed(k); }
+          for (const k of [lower, ...below(lower)]) { const e = entries.get(k); if (e) lastDisplay.set(k, e.display); entries.delete(k); changed(k); }
           counts.byPath.set(lower, (counts.byPath.get(lower) ?? 0) + 1);
           return json(200, { metadata: view(e) });
         });
@@ -236,6 +240,7 @@ export function dropboxApiFake(options: DropboxApiFakeOptions = {}) {
           const moved = [from, ...below(from)];
           for (const k of moved) {
             const old = entries.get(k)!;
+            lastDisplay.set(k, old.display);
             entries.delete(k);
             changed(k);
             const nk = to + k.slice(from.length);
@@ -268,7 +273,7 @@ export function dropboxApiFake(options: DropboxApiFakeOptions = {}) {
     },
     remove(display: string) {
       const lower = display.toLowerCase();
-      for (const k of [lower, ...below(lower)]) { if (entries.delete(k)) changed(k); }
+      for (const k of [lower, ...below(lower)]) { const e = entries.get(k); if (e) lastDisplay.set(k, e.display); if (entries.delete(k)) changed(k); }
     },
   };
 }

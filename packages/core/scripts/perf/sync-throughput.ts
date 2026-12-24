@@ -20,11 +20,13 @@
  *
  * Scenarios: `down` (first sync of an empty device against a full remote),
  * `up` (first sync of a full device against an empty remote), `mixed-down` /
- * `mixed-up` (the same with one attachment of 0.2-2 MB per 20 notes),
- * `follow-down` (after `down`, the remote changes ten notes; the next cycle
- * is measured), `follow-up` (after `up`, ten notes change on the device).
- * Every run checks at the end that device and remote hold the same files,
- * byte for byte, and says so.
+ * `mixed-up` (the same with one attachment of 0.2-2 MB per 20 notes, or per
+ * `--attach-every` notes), `follow-down` (after `down`, the remote changes
+ * ten notes; the next cycle is measured), `follow-up` (after `up`, ten notes
+ * change on the device). `--cut-after <n>` cuts a first sync off after n
+ * transfers and starts it again until it is done; the line then says how
+ * many transfers the whole took. Every run checks at the end that device and
+ * remote hold the same files, byte for byte, and says so.
  */
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -86,6 +88,14 @@ export interface RunSpec {
   changes?: number;
   /** All notes in one folder instead of folders of twenty (the backups of a folder then lie in one directory). */
   flat?: boolean;
+  /** Mixed scenarios: one attachment (0.2-2 MB) per this many notes (default 20). */
+  attachEvery?: number;
+  /**
+   * A first sync cut off after this many transfers (uploads or downloads)
+   * and started again until it is done: the cycle is all of them, and the
+   * line says how many transfers it took for how many files.
+   */
+  cutAfter?: number;
 }
 
 /** What the shells hand the worker (desktop: the core's defaults; phone: `PHONE_DOWNLOAD_WINDOW`, which `apps/mobile/src/services/syncService.ts` passes). */
@@ -141,7 +151,8 @@ function vaultFiles(spec: RunSpec): Map<string, Uint8Array> {
   const enc = new TextEncoder();
   for (let i = 0; i < spec.notes; i++) files.set(notePath(i, spec.flat), enc.encode(noteText(i, r)));
   if (spec.scenario.startsWith("mixed")) {
-    for (let i = 0; i < spec.notes; i += 20) files.set(`Area ${Math.floor(i / 200)}/Attachments/file ${i}.bin`, attachmentBytes(r));
+    const every = spec.attachEvery ?? 20;
+    for (let i = 0; i < spec.notes; i += every) files.set(`Area ${Math.floor(i / 200)}/Attachments/file ${i}.bin`, attachmentBytes(r));
   }
   return files;
 }
@@ -269,6 +280,10 @@ async function makeDevice(target: ISyncTarget, options: { downloadConcurrency: n
     root, dbCount, fsCount, statuses,
     async indexAll() { await indexer.indexVaultFull(); await queued; },
     async cycle() { await worker.runCycle(); },
+    /** Ends the running cycle as the app does when it stops (the cycle checks it between files). */
+    stop() { (worker as unknown as { isRunning: boolean }).isRunning = false; },
+    resume() { (worker as unknown as { isRunning: boolean }).isRunning = true; },
+    async pending() { return (await queue.getPendingOperations(Number.MAX_SAFE_INTEGER)).length; },
     async indexPulled() { for (const p of pulled.splice(0)) await indexer.indexPath(p); await queued; },
     async put(p: string, bytes: Uint8Array) {
       await fs.mkdir(path.dirname(path.join(root, p)), { recursive: true });
@@ -302,6 +317,8 @@ export interface RunResult {
   /** Shell-side work outside the measured cycle (full index before an upload, indexing pulled files after). */
   indexMs: number;
   filesPerSec: number;
+  /** With `cutAfter`: cycles to the end, and transfers (uploads and downloads) for the vault's files. */
+  resumed?: { cycles: number; transfers: number };
   net: { requests: number; refused: number; peakInFlight: number; busyMs: number; bytes: number; byKind: Record<string, number> };
   /** `top`: the most frequent calls; `slowest`: where their time went (ms). */
   db: { calls: number; ms: number; top: Array<[string, number]>; slowest: Array<[string, number]> };
@@ -379,7 +396,26 @@ export async function run(spec: RunSpec): Promise<RunResult> {
       indexMs += performance.now() - t0;
     }
     const t0 = performance.now();
-    await device.cycle();
+    let resumed: RunResult["resumed"];
+    if (spec.cutAfter === undefined) {
+      await device.cycle();
+    } else {
+      // Cut off after `cutAfter` transfers, then started again (as a person
+      // who closes the app and opens it later), until nothing is left.
+      const transfers = () => [...model.stats.byKind].filter(([k]) => k.startsWith("upload") || k === "download").reduce((n, [, v]) => n + v.count - v.refused, 0);
+      const watch = setInterval(() => { if (transfers() >= spec.cutAfter!) device.stop(); }, 2);
+      await device.cycle();
+      clearInterval(watch);
+      let cycles = 1;
+      for (; cycles < 8; cycles++) {
+        await device.indexPulled();
+        if (!down && (await device.pending()) === 0) break;
+        if (down && sameFiles(await device.files(), remote.files()) === null) break;
+        device.resume();
+        await device.cycle();
+      }
+      resumed = { cycles, transfers: transfers() };
+    }
     const wallMs = performance.now() - t0;
     const netStats = snapshot(model.stats);
     const top = (m: Map<string, number>) => [...m].sort((a, b) => b[1] - a[1]).slice(0, 12);
@@ -394,6 +430,7 @@ export async function run(spec: RunSpec): Promise<RunResult> {
     return {
       spec, files: measuredFiles, bytes: measuredBytes, wallMs, indexMs,
       filesPerSec: measuredFiles / (wallMs / 1000),
+      ...(resumed ? { resumed } : {}),
       net: netStats, db, fsCalls,
       same: diff === null, ...(diff ? { difference: diff } : {}),
       errors: [...new Set(errors)].slice(0, 5),
@@ -425,16 +462,17 @@ export function line(res: RunResult): string {
     `${s.provider}`, s.scenario, `${s.shell}${s.downloadConcurrency ? ` c${s.downloadConcurrency}` : ""}${s.pushConcurrency ? ` w${s.pushConcurrency}` : ""}`, `${res.files}`, `${s.net.latencyMs} ms`,
     s.net.bandwidthBytesPerSec ? `${((s.net.bandwidthBytesPerSec * 8) / 1e6).toFixed(0)} Mbit/s` : "-",
     `${s.bridgeMs} ms`,
-    `${(res.wallMs / 1000).toFixed(1)} s`, `${res.filesPerSec.toFixed(1)}`, perFile,
+    `${(res.wallMs / 1000).toFixed(1)} s`, `${res.filesPerSec.toFixed(1)}`, `${(res.bytes / 1e6 / (res.wallMs / 1000)).toFixed(2)}`, perFile,
     `${(res.net.busyMs / 1000).toFixed(1)} s`, `${(idle / 1000).toFixed(1)} s`,
     `${res.db.calls} (${(res.db.calls / Math.max(1, res.files)).toFixed(1)}/file, ${(res.db.ms / 1000).toFixed(1)} s)`,
     `${res.fsCalls.calls} (${(res.fsCalls.calls / Math.max(1, res.files)).toFixed(1)}/file, ${(res.fsCalls.ms / 1000).toFixed(1)} s)`,
     `${res.net.peakInFlight}`, `${res.net.refused}`, `${(res.indexMs / 1000).toFixed(1)} s`,
     res.same ? "same" : `DIFFERENT (${res.difference})`, kinds,
+    ...(res.resumed ? [`cut after ${s.cutAfter} transfers: ${res.resumed.cycles} cycles, ${res.resumed.transfers} transfers for ${res.files} files`] : []),
   ].join(" | ");
 }
 
-export const HEADER = "provider | scenario | shell | files | latency | link | bridge | cycle | files/s | requests/file | net busy | net idle | db calls | fs calls | peak in flight | 429 | index | end state | requests by kind";
+export const HEADER = "provider | scenario | shell | files | latency | link | bridge | cycle | files/s | MB/s | requests/file | net busy | net idle | db calls | fs calls | peak in flight | 429 | index | end state | requests by kind";
 
 // ---------------------------------------------------------------- command line
 
@@ -550,6 +588,8 @@ async function main() {
       ...(arg("alongside") ? { pushConcurrency: Number(arg("alongside")) } : {}),
       ...(arg("changes") ? { changes: Number(arg("changes")) } : {}),
       ...(process.argv.includes("--flat") ? { flat: true } : {}),
+      ...(arg("attach-every") ? { attachEvery: Number(arg("attach-every")) } : {}),
+      ...(arg("cut-after") ? { cutAfter: Number(arg("cut-after")) } : {}),
     }];
   }
   out(HEADER);
