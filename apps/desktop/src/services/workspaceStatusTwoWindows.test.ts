@@ -9,8 +9,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
  * shared store. A save or delete of the other window that lands between the
  * cut's read and its write waited for nothing: the cut put the older status
  * back over a newer one, or a deleted one back. The turn is now a lock the
- * windows share (`navigator.locks`; Node's here, one per realm as the app's
- * is one per origin).
+ * windows share (`navigator.locks`). The windows here share one lock
+ * manager of the test's own, so the test does not hang on whether the Node
+ * that runs it has `navigator.locks` (Node 24 has, the CI's Node 22 may not).
  */
 
 const shared = new Map<string, unknown>();
@@ -30,6 +31,18 @@ vi.stubGlobal("window", Object.assign(new EventTarget(), { dispatchEvent: () => 
 const parseMessage = (() => { try { JSON.parse("αβγδεζ-not-json"); } catch (e) { return (e as Error).message; } return ""; })();
 const OLD = { version: 1, workspaceId: "w1", fingerprint: "ab", phase: "error", recoveryConfirmedAt: "2026-01-01", keyStorage: "native", deviceName: "Laptop", lastError: `start: ${parseMessage}` };
 const NEWER = { ...OLD, phase: "active", lastError: null };
+/** A lock manager both "windows" share: one queue per name, as the browser's is one per origin. */
+function sharedLocks() {
+  const tails = new Map<string, Promise<unknown>>();
+  return {
+    request<T>(name: string, fn: () => Promise<T>): Promise<T> {
+      const run = (tails.get(name) ?? Promise.resolve()).then(() => fn());
+      tails.set(name, run.then(() => undefined, () => undefined));
+      return run;
+    },
+  };
+}
+const withSharedLocks = () => vi.stubGlobal("navigator", { locks: sharedLocks() });
 const hops = async (n: number) => { for (let i = 0; i < n; i++) await new Promise<void>((r) => setImmediate(r)); };
 
 async function aWindow() {
@@ -47,6 +60,7 @@ afterEach(() => {
 
 describe("the cut of a kept workspace status and a second window of the vault", () => {
   it("a save of the other window asked for between the cut's read and its write lands after it", async () => {
+    withSharedLocks();
     const A = await aWindow();
     const B = await aWindow();
     const key = A.workspaceSecurityStatusKey("/v");
@@ -63,6 +77,7 @@ describe("the cut of a kept workspace status and a second window of the vault", 
   });
 
   it("a delete of the other window (dissolving the workspace) in the same gap: the status stays deleted", async () => {
+    withSharedLocks();
     const A = await aWindow();
     const B = await aWindow();
     const key = A.workspaceSecurityStatusKey("/w");
@@ -94,6 +109,7 @@ describe("the cut of a kept workspace status and a second window of the vault", 
   });
 
   it("a failing write leaves the stored value as it was, is not tried again this session and holds no later save", async () => {
+    withSharedLocks();
     const A = await aWindow();
     const key = A.workspaceSecurityStatusKey("/y");
     shared.set(key, OLD);
