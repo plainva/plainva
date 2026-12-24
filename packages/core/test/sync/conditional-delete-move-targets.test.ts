@@ -36,11 +36,16 @@ const move = (from: string, to: string, expectedRemote?: ExpectedRemote): SyncOp
 const UNSEEN: ExpectedRemote = { kind: "absent" };
 
 describe("what a deletion expects (the engine)", () => {
-  it("the base's marker; none where the base has no marker; no file where this device never knew a version", () => {
-    expect(expectedDeletionOf({ base_sha256: "s1", base_etag: "e1" })).toEqual(marker("e1"));
-    expect(expectedDeletionOf({ base_sha256: "s1", base_etag: null })).toBeUndefined();
-    expect(expectedDeletionOf({ base_sha256: null, base_etag: null })).toEqual(UNSEEN);
-    expect(expectedDeletionOf(null)).toEqual(UNSEEN);
+  it("no file where this device knew no version when it queued the deletion; else the base's marker, or none", () => {
+    // Known when queued, or not recorded (queued by an older version): as before.
+    for (const remote_known of [1, null, undefined]) {
+      expect(expectedDeletionOf({ remote_known }, { base_etag: "e1" })).toEqual(marker("e1"));
+      expect(expectedDeletionOf({ remote_known }, { base_etag: null })).toBeUndefined();
+      expect(expectedDeletionOf({ remote_known }, null)).toBeUndefined();
+    }
+    // Not known when queued: whatever row stands at the path by now.
+    expect(expectedDeletionOf({ remote_known: 0 }, null)).toEqual(UNSEEN);
+    expect(expectedDeletionOf({ remote_known: 0 }, { base_etag: "e1" })).toEqual(UNSEEN);
   });
 });
 

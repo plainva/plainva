@@ -196,21 +196,6 @@ export class SyncStateRepository {
   }
 
   /**
-   * Whether a row below the folder `path` holds a version this device saw (a
-   * base): the folder was known at the remote. Compared byte for byte — SQL
-   * `LIKE` folds ASCII letter case — and `substr` counts characters, not the
-   * UTF-16 units of `length`.
-   */
-  async knowsBelow(path: string): Promise<boolean> {
-    const prefix = `${path}/`;
-    const rows = await this.db.query<{ path: string }>(
-      `SELECT path FROM sync_state WHERE substr(path, 1, ?) = ? AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL) LIMIT 1`,
-      [[...prefix].length, prefix]
-    );
-    return rows.length > 0;
-  }
-
-  /**
    * One-query snapshot of every sync state, keyed by path — the worker's
    * per-cycle read model (P2.2). Querying state per remote file was one IPC
    * round-trip PER FILE on every 15-second tick (10k files = 10k SELECTs per

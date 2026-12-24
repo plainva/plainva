@@ -57,6 +57,17 @@ export interface SyncOperation {
   /** Its intent has been saved in the local deletion journal. */
   delete_journaled?: number;
   /**
+   * Deletions and moves (loeschen-ohne-basis): whether this device knew a
+   * version of the path at the remote when the operation was queued — a base
+   * on its sync row, or for a folder on a row below it. 0: it did not; the
+   * remote's file there is another device's, and is neither deleted nor moved
+   * (`expectedRemote` `absent`). Decided when queued, because the rows move
+   * on with every later move of the file before the push. 1: it did. Null:
+   * not recorded (queued by an older version, or by the sync itself): the
+   * operation goes as it did before.
+   */
+  remote_known?: number | null;
+  /**
    * Writes only: the version this upload expects the remote to hold — the one
    * of its merge base, or no file at all (Sammelplan § 3.103). The engine sets
    * it right before the push; a target that can make the write conditional

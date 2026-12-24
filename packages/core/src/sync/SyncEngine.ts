@@ -57,18 +57,22 @@ export function expectedRemoteOf(state: { base_sha256: string | null; base_etag:
  * (Fehlerliste 0.9.0 A1): the version of its merge base — the one this device
  * saw last. Another device's change since then is not deleted with it.
  *
- * Where this device never knew a version of the path — no row, or a row
- * without a base (a file created here and deleted before it went up, a
- * folder, which has no row): `absent`. A file the remote holds there is then
- * another device's, created under the same name meanwhile, and is not
+ * Where this device never knew a version of the path when it queued the
+ * deletion (`remote_known` 0: a file created here and deleted before it went
+ * up, a folder it never synced): `absent`. A file the remote holds there is
+ * then another device's, created under the same name meanwhile, and is not
  * deleted (loeschen-ohne-basis, 2026-12-24); a folder decides as before (F44).
- * A row with a base but no marker (a server that sent no ETag) deletes
- * unconditionally, as before.
+ * Decided when queued, not from the row now: a later move takes the row
+ * along, or brings another file's row to this path. Otherwise — known, or not
+ * recorded (queued by an older version) — as before: a row without a marker
+ * (a server that sent no ETag), or none, deletes unconditionally.
  */
-export function expectedDeletionOf(state: { base_sha256: string | null; base_etag: string | null } | null): ExpectedRemote | undefined {
-  if (state?.base_etag) return { kind: "marker", marker: state.base_etag };
-  if (!state?.base_sha256) return { kind: "absent" };
-  return undefined;
+export function expectedDeletionOf(
+  op: Pick<SyncOperation, "remote_known">,
+  state: { base_etag: string | null } | null
+): ExpectedRemote | undefined {
+  if (op.remote_known === 0) return { kind: "absent" };
+  return state?.base_etag ? { kind: "marker", marker: state.base_etag } : undefined;
 }
 
 function isRemoteChanged(err: unknown): boolean {
@@ -720,19 +724,22 @@ export class SyncEngine {
             }
          }
         if (op.operation === "delete" && this.stateRepo) {
-          op.expectedRemote = expectedDeletionOf(await this.stateRepo.getSyncState(op.file_path));
+          op.expectedRemote = expectedDeletionOf(op, await this.stateRepo.getSyncState(op.file_path));
         }
         let knownBeforeMove: string | null = null;
         if (op.operation === "rename" && this.stateRepo) {
           // The row may have moved with the file already (the app moves it at once).
           const before = (await this.stateRepo.getSyncState(op.file_path)) ?? (op.new_path ? await this.stateRepo.getSyncState(op.new_path) : null);
           knownBeforeMove = before?.remote_etag ?? null;
-          // A move of what this device never knew at the remote moves nothing
-          // of another device's there (loeschen-ohne-basis): the target finds
-          // the source missing for this device, and the engine uploads this
-          // device's file at the new name (below).
-          op.expectedRemote = (await this.knewSourceOf(op)) ? undefined : { kind: "absent" };
         }
+        // A move of what this device did not know at the remote when it queued
+        // the move (`remote_known` 0) moves nothing of another device's there
+        // (loeschen-ohne-basis): the target finds the source missing for this
+        // device, and the engine uploads this device's file at the new name
+        // (below). Decided when queued: the rows move on with every later move
+        // before the push. Like a deletion's condition, only with the rows
+        // (`stateRepo`) the upload after it reads.
+        if (op.operation === "rename" && op.remote_known === 0 && this.stateRepo) op.expectedRemote = { kind: "absent" };
         let result;
         let deletedOnNewMarker = false;
         try {
@@ -868,7 +875,16 @@ export class SyncEngine {
             }
             throw err;
           }
-          op = { ...op, operation: "write", file_path: op.new_path, new_path: undefined, content };
+          // A move whose source this device did not know (`absent`) uploads as
+          // any upload of the new name would: expecting what the row there
+          // knows — this device's own version, which it may overwrite, or no
+          // file, where another device's is not replaced. Not the move's
+          // `absent`: the new name may hold a version this device synced
+          // (a note deleted and a new one moved onto its name).
+          const uploadExpects = op.expectedRemote?.kind === "absent" && this.stateRepo
+            ? expectedRemoteOf(await this.stateRepo.getSyncState(op.new_path))
+            : op.expectedRemote;
+          op = { ...op, operation: "write", file_path: op.new_path, new_path: undefined, content, expectedRemote: uploadExpects };
           pushedSha = await sha256Bytes(content);
           if (this.stateRepo) {
             await this.stateRepo.setPendingPushSha(op.file_path, pushedSha);
@@ -1009,22 +1025,6 @@ export class SyncEngine {
   private async ownDeletionsBelow(folder: string): Promise<boolean> {
     const prefix = folder + "/";
     return (await this.queue.getPendingDeletePaths()).some((path) => path.startsWith(prefix));
-  }
-
-  /**
-   * Whether this device knew the source of a move at the remote: a version of
-   * the file (a base, on the row at the old or the new name), or of a file
-   * below the folder. A folder has no row of its own (F60).
-   */
-  private async knewSourceOf(op: SyncOperation): Promise<boolean> {
-    if (!this.stateRepo) return true;
-    const known = (state: { base_sha256: string | null; base_etag: string | null } | null | undefined) => !!(state?.base_sha256 || state?.base_etag);
-    const ends = [op.file_path, ...(op.new_path ? [op.new_path] : [])];
-    for (const path of ends) {
-      if (known(await this.stateRepo.getSyncState(path))) return true;
-      if (await this.stateRepo.knowsBelow(path)) return true;
-    }
-    return false;
   }
 
   private async deleteWhereOnlyTheMarkerMoved(op: SyncOperation): Promise<boolean> {
