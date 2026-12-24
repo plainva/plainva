@@ -6,7 +6,9 @@ import type { i18n as I18nInstance } from "i18next";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
-import { createEditorSession, htmlOnlyPaste, pasteWithoutText, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { createEditorSession, htmlOnlyPaste, installFieldHtmlOnlyPaste, pasteWithoutText, pasteWithoutTextIntoField, toast, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import uiI18n from "@plainva/ui/i18n";
+import { createComposeSession } from "@plainva/ui/mail";
 import { pastedHtmlText } from "../../../packages/ui/src/lib/pastedHtmlText";
 
 // Issue #214: a paste that carries HTML and no text (WebKitGTK can hand one on
@@ -154,10 +156,13 @@ describe("both shells paste an HTML-only paste the same way", () => {
 // read-only, by then; and the paste stays one step of its own in the history.
 describe("the late step of a paste with HTML and no text", () => {
   type Part = { pastedHtmlText: (html: string) => string };
+  // The parser's answer for the one HTML these tests paste: a table, not a sanitizer (code scanning #294 read the
+  // pattern that stood here as one). The parser itself is tested above.
+  const TEXT_OF: Record<string, string> = { "<p>late</p>": "late" };
   const later = () => {
     let release: () => void = () => {};
     const gate = new Promise<void>((done) => { release = done; });
-    const load = vi.fn(async (): Promise<Part> => { await gate; return { pastedHtmlText: (html: string) => html.replace(/<[^>]*>/g, "") }; });
+    const load = vi.fn(async (): Promise<Part> => { await gate; return { pastedHtmlText: (html: string) => TEXT_OF[html] ?? "" }; });
     return { load, release: async () => { release(); await gate; for (let i = 0; i < 5; i++) await Promise.resolve(); } };
   };
   const htmlOnly = () => {
@@ -212,6 +217,18 @@ describe("the late step of a paste with HTML and no text", () => {
     v.destroy();
   });
 
+  it("puts one line into each selection where the text has as many lines (F7)", async () => {
+    const parent = document.body.appendChild(document.createElement("div"));
+    const v = new EditorView({ parent, state: EditorState.create({ doc: "a-b", extensions: [EditorState.allowMultipleSelections.of(true)], selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(3)]) }) });
+    const types: Record<string, string> = { "text/html": "<span>1<br>2</span>" };
+    const event = { clipboardData: { files: [], getData: (t: string) => types[t] ?? "" }, preventDefault: () => {} } as unknown as ClipboardEvent;
+    expect(pastedHtmlText(types["text/html"])).toBe("1\n2");
+    expect(pasteWithoutText(event, v, async () => ({ pastedHtmlText }))).toBe(true);
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+    expect(v.state.doc.toString()).toBe("a1-b2");
+    v.destroy();
+  });
+
   it("is one step of its own: an undo takes the paste and keeps what was typed just before", async () => {
     const { v } = view();
     v.dispatch({ changes: { from: 2, insert: "Z" }, selection: { anchor: 3 }, userEvent: "input.type" });
@@ -222,5 +239,153 @@ describe("the late step of a paste with HTML and no text", () => {
     undo(v);
     expect(v.state.doc.toString()).toBe("abZ");
     v.destroy();
+  });
+});
+
+// The same paste into an input, a text area and the mail composer (review of issue 214, F2), and a parser that does
+// not load (F4): the paste says so.
+describe("a paste with HTML and no text outside the note editor", () => {
+  const parser = { pastedHtmlText };
+  const ready = async () => parser;
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+  const dataOf = (types: Record<string, string>) => ({ files: [], getData: (t: string) => types[t] ?? "" });
+  const pasteOn = (target: HTMLElement, types: Record<string, string> = { "text/html": "<p>one</p><p>two</p>" }, prevented = false) => {
+    let took = false;
+    const event = { target, defaultPrevented: prevented, clipboardData: dataOf(types), preventDefault: () => { took = true; } } as unknown as ClipboardEvent;
+    return { event, took: () => took };
+  };
+  const field = <T extends HTMLInputElement | HTMLTextAreaElement>(el: T, value = "ab", at = 1): T => {
+    el.value = value;
+    document.body.appendChild(el);
+    el.setSelectionRange(at, at);
+    return el;
+  };
+  afterEach(() => {
+    document.body.innerHTML = "";
+    vi.restoreAllMocks();
+  });
+
+  it("an input takes the text at its selection, its line breaks as spaces, and says so with an input event", async () => {
+    const input = field(document.createElement("input"));
+    const seen: string[] = [];
+    input.addEventListener("input", (e) => seen.push(`${(e as InputEvent).inputType}:${(e as InputEvent).data}`));
+    const paste = pasteOn(input);
+    expect(pasteWithoutTextIntoField(paste.event, ready)).toBe(true);
+    expect(paste.took()).toBe(true);
+    await settle();
+    expect(input.value).toBe(`a${pastedHtmlText("<p>one</p><p>two</p>").replace(/\r\n|\r|\n/g, " ")}b`);
+    expect(input.value).not.toMatch(/\n/);
+    expect(seen).toEqual([`insertFromPaste:${input.value.slice(1, -1)}`]);
+    expect(input.selectionStart).toBe(input.value.length - 1);
+  });
+
+  it("a text area keeps the line breaks; a field's maxlength cuts the text as a paste is cut", async () => {
+    const area = field(document.createElement("textarea"));
+    pasteWithoutTextIntoField(pasteOn(area).event, ready);
+    await settle();
+    expect(area.value).toBe(`a${pastedHtmlText("<p>one</p><p>two</p>")}b`);
+    expect(area.value).toMatch(/\n/);
+    const short = field(document.createElement("input"));
+    short.maxLength = 4;
+    pasteWithoutTextIntoField(pasteOn(short).event, ready);
+    await settle();
+    expect(short.value).toBe("aonb");
+  });
+
+  it("leaves every other paste, a field that takes no text and a paste already taken as they were", async () => {
+    const load = vi.fn(ready);
+    const input = field(document.createElement("input"));
+    for (const [target, types, prevented] of [
+      [input, { "text/plain": "x", "text/html": "<p>x</p>" }, false],
+      [input, { "text/uri-list": "https://x.test", "text/html": "<a>x</a>" }, false],
+      [input, { "text/html": "<p>x</p>" }, true],
+      [Object.assign(field(document.createElement("input")), { readOnly: true }), { "text/html": "<p>x</p>" }, false],
+      [Object.assign(field(document.createElement("textarea")), { disabled: true }), { "text/html": "<p>x</p>" }, false],
+      [Object.assign(field(document.createElement("input")), { type: "checkbox" }), { "text/html": "<p>x</p>" }, false],
+      [document.createElement("div"), { "text/html": "<p>x</p>" }, false],
+    ] as const) {
+      const paste = pasteOn(target as HTMLElement, types as Record<string, string>, prevented);
+      expect(pasteWithoutTextIntoField(paste.event, load)).toBe(false);
+      expect(paste.took()).toBe(false);
+    }
+    expect(load).not.toHaveBeenCalled();
+    expect(input.value).toBe("ab");
+  });
+
+  it("inserts nothing into a field that left the page or turned read-only before the parser came", async () => {
+    for (const change of [(el: HTMLInputElement) => el.remove(), (el: HTMLInputElement) => { el.readOnly = true; }]) {
+      let release: () => void = () => {};
+      const gate = new Promise<void>((done) => { release = done; });
+      const input = field(document.createElement("input"));
+      const seen = vi.fn();
+      input.addEventListener("input", seen);
+      expect(pasteWithoutTextIntoField(pasteOn(input).event, async () => { await gate; return parser; })).toBe(true);
+      change(input);
+      release();
+      await settle();
+      expect(input.value).toBe("ab");
+      expect(seen).not.toHaveBeenCalled();
+    }
+  });
+
+  it("a parser that does not load inserts nothing and says so, in a field and in the editor", async () => {
+    const said = vi.spyOn(toast, "error").mockImplementation(() => 0);
+    const failing = () => Promise.reject(new Error("no part"));
+    const input = field(document.createElement("input"));
+    expect(pasteWithoutTextIntoField(pasteOn(input).event, failing)).toBe(true);
+    const parent = document.body.appendChild(document.createElement("div"));
+    const view = new EditorView({ parent, state: EditorState.create({ doc: "ab" }) });
+    const types: Record<string, string> = { "text/html": "<p>x</p>" };
+    const event = { clipboardData: dataOf(types), preventDefault: () => {} } as unknown as ClipboardEvent;
+    expect(pasteWithoutText(event, view, failing)).toBe(true);
+    await settle();
+    expect(input.value).toBe("ab");
+    expect(view.state.doc.toString()).toBe("ab");
+    expect(said.mock.calls).toEqual([[uiI18n.t("contextMenu.pasteFailed")], [uiI18n.t("contextMenu.pasteFailed")]]);
+    view.destroy();
+  });
+
+  it("a field on the page gets it from the listener both shells install, after the field's own handlers", async () => {
+    const stop = installFieldHtmlOnlyPaste();
+    try {
+      const input = field(document.createElement("input"));
+      const fire = (own?: (e: Event) => void) => {
+        if (own) input.addEventListener("paste", own, { once: true });
+        const event = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "clipboardData", { value: dataOf({ "text/html": "<b>x</b>" }) });
+        input.dispatchEvent(event);
+        return event;
+      };
+      expect(fire((e) => e.preventDefault()).defaultPrevented).toBe(true);
+      await settle();
+      expect(input.value).toBe("ab");
+      fire();
+      // The parser loads through the app's own load here: give it a moment.
+      await vi.waitFor(() => expect(input.value).toBe("axb"));
+    } finally {
+      stop();
+    }
+    for (const file of ["../../mobile/src/main.tsx", "./services/webviewHardening.ts"]) {
+      expect(readFileSync(resolve(__dirname, file), "utf8"), file).toMatch(/installFieldHtmlOnlyPaste\(\)/);
+    }
+  });
+
+  it("the mail composer pastes the text as its text paste goes, with no link around a selection", async () => {
+    const parent = document.body.appendChild(document.createElement("div"));
+    const session = createComposeSession({ parent, doc: "see here", onChange: () => {} });
+    try {
+      const view = session.view;
+      view.focus();
+      view.dispatch({ selection: EditorSelection.single(4, 8) });
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: dataOf({ "text/html": '<a href="https://x.test">https://x.test</a>' }) });
+      view.contentDOM.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      await vi.waitFor(() => expect(view.state.doc.toString()).toBe("see https://x.test"));
+    } finally {
+      session.destroy();
+    }
   });
 });
