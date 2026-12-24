@@ -24,7 +24,7 @@ import {
   undoSnoozes,
   type SnoozeEntry,
   type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
-import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
+import { applyMailBulk, MailBulkReport, MailHeadLimitNotice, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { actionRef, mailRef, otherEpoch, pickOf, pickRows, rowAt, MAIL_MAILBOX_CHANGED, type MailRef, type RowPick, type RowPicks } from "@plainva/ui/mail";
 import { flatMailRows, mailListKeyAction, stepMailRow, stepMailRowInto, threadNavId, threadedMailRows, type MailNavStep } from "@plainva/ui/mail";
 import { getSettingsStore } from "../../services/settingsStore";
@@ -2926,6 +2926,11 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                 <Trash2 size={ICON.ui} />
               </IconButton>
             </div>
+
+            {/* The parser stopped at a header limit: fields past it show empty and a file may be missing, so the
+                reader says the message was not read in full (review sec-0-9-11-1, F1; parity catalog
+                `mail-header-limits`). */}
+            <MailHeadLimitNotice message={message} />
 
             {/* A received file is saved into the vault, as the phone does it
                 (finding 2026-10-09: until then the desktop listed attachments
