@@ -6447,6 +6447,7 @@
     "bodyUnreadable": "Dit bericht kan niet veilig worden weergegeven, daarom toont Plainva de inhoud niet.",
     "remoteBlocked": "Externe inhoud geblokkeerd ({{n}})",
     "remoteBlockedJunk": "In de spammap laadt Plainva geen externe afbeeldingen, ook als ze anders altijd worden geladen. {{n}} geblokkeerd.",
+    "headLimit": "De header van dit bericht is ongewoon groot en is niet volledig gelezen. De datum of bijlagen kunnen ontbreken, en de tekst kan verkeerd worden weergegeven. Sla het bericht op als notitie met ‘+ .eml’ om het volledig te bewaren.",
     "captured": "E-mail vastgelegd: {{name}}",
     "captureNote": "Opslaan als notitie",
     "reply": "Beantwoorden",

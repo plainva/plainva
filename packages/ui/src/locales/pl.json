@@ -6727,6 +6727,7 @@
     "bodyUnreadable": "Tej wiadomości nie da się bezpiecznie wyświetlić, dlatego Plainva nie pokazuje jej treści.",
     "remoteBlocked": "Zablokowano zdalną zawartość ({{n}})",
     "remoteBlockedJunk": "W folderze spamu Plainva nie wczytuje zdalnych obrazów, nawet jeśli zwykle są zawsze wczytywane. Zablokowano: {{n}}.",
+    "headLimit": "Nagłówek tej wiadomości jest nietypowo duży i nie został odczytany w całości. Może brakować daty lub załączników, a tekst może być wyświetlany nieprawidłowo. Aby zachować całą wiadomość, zapisz ją jako notatkę z „+ .eml”.",
     "captured": "Zapisano e-mail: {{name}}",
     "captureNote": "Zapisz jako notatkę",
     "reply": "Odpowiedz",
