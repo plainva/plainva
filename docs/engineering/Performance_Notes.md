@@ -1084,7 +1084,15 @@ span, `<`, `&`), its links, its link literals and footnote references (a `$` is 
 nothing more) —, each block (the lines between two blank lines) and each heading once
 more. A table weighs what stays of it once it is resolved: each row a row's and each cell's weight
 of its own and its content as text weighs, the heaviest table's peak (a share of its table weight)
-once on top — two tables at the table budget run 128 MB out, 101 tables of 50 rows do not. Over
+once on top — two tables at the table budget run 128 MB out, 101 tables of 50 rows do not. A line
+of fenced code weighs its characters and a line, and the quotes and items it stands in as a line of
+text weighs them: the levels in front of its fence, the item where the fence opens one, never what
+the code begins with (a block of YAML lists is no list). Until 2026-12-24 it weighed the code alone,
+and a note of fences in quotes and items took up to 1.65 times the heap its weight allowed
+(`edge:995678:2`, list items opened by a fence, ran the phone's index out of 128 MB within the
+budget); since then, at the budget, no such form takes more than 0.75 of the phone's heap or 0.67
+of the desktop's (one to six quotes, items, items in quotes, tildes, indented code), and every gate
+form reads as before. Over
 `NOTE_BUDGET` (25 710 000, below) the heaviest blocks are read as text until the note is within it; headings only
 where nothing else is left, the properties block never. The choice depends on the text alone, so
 every device makes the same.

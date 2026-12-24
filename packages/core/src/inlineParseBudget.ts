@@ -1143,12 +1143,29 @@ function scanRanges(text: string, observe: InlineScanObserver | undefined, readi
   // fenced code; the lines of headings.
   const tablesRead = new Map<number, { last: number; cost: number; peak: number; held: number }>();
   const lineKinds = new Uint8Array(lines.length);
+  // The containers each line of fenced code stands in (`codeMarks`): what its markers weigh beyond the code.
+  const codeMarks = new Uint16Array(lines.length);
+  const codeItems = new Uint8Array(lines.length);
   for (let k = 0; k < count; k++) {
     const kind = leaves[3 * k];
     const from = leaves[3 * k + 1];
     const to = leaves[3 * k + 2];
     if (kind === LEAF_FENCED_CODE) {
-      for (let index = lineOf(from), last = lineOf(Math.max(from, to - 1)); index <= last; index++) lineKinds[index] = LINE_CODE;
+      const first = lineOf(from);
+      const last = lineOf(Math.max(from, to - 1));
+      // The markers in front of the fence, as the parser read them: the quotes and items the code stands in. Each of its
+      // lines is read behind them as a line of text in them is (review of `index-speicher-listen-mit-zaeunen`,
+      // 2026-12-24: fences in quotes and items weighed their code alone, and a note of them at its budget took up to
+      // 1.65 times the heap a note of text there takes). The lines behind the first are weighed by those levels, never by
+      // what they begin with: their code is no marker (a block of YAML lists, `- a`, is no list).
+      const prefix = text.slice(lines[first].from, from);
+      const levels = tableMarkerCount(prefix);
+      if (levels > 0) {
+        codeMarks[first] = levels;
+        if (opensListItem(prefix)) codeItems[first] = 1;
+        for (let index = first + 1; index <= last; index++) codeMarks[index] = Math.min(levels, tableMarkerCount(text.slice(lines[index].from, lines[index].from + keptPrefix(text, lines[index].from, lines[index].to))));
+      }
+      for (let index = first; index <= last; index++) lineKinds[index] = LINE_CODE;
       continue;
     }
     // A heading of the note itself: in front of its marks on its line stand blanks only. One a list item, a quote or a
@@ -1223,7 +1240,7 @@ function scanRanges(text: string, observe: InlineScanObserver | undefined, readi
   // Then the note's budget, over the blocks the stretches above leave: the heaviest are read as text until the note is in it.
   if (reading.notes !== false && text.length > NOTE_SCAN_FROM) {
     const weights = new Float64Array(lines.length);
-    const blocks = noteBudgetRanges(text, lines, lineKinds, lineFacts, tablesRead, ranges, reading, weights, observe, previous);
+    const blocks = noteBudgetRanges(text, lines, lineKinds, { marks: codeMarks, items: codeItems }, lineFacts, tablesRead, ranges, reading, weights, observe, previous);
     observe?.blocks?.({ blocks, lines, kinds: lineKinds, facts: lineFacts, weights, inline: ranges.filter((range) => !range.table) });
     if (blocks.length > 0) {
       ranges.push(...blocks);
@@ -1298,7 +1315,8 @@ export function mayReachABudget(text: string, reading: MarkdownReading = NOTE_RE
   if (reading.notes === false || text.length <= NOTE_SCAN_FROM) return false;
   let most = 0;
   for (const line of splitLines(text)) {
-    const code = line.to - line.from + W.codeLine;
+    // A line of code in containers weighs their markers too (`codeLineCost`): at most those its start reads as markers.
+    const code = line.to - line.from + W.codeLine + markerCost(text, line.from, line.to);
     most += W.block + (isBlank(line.text) ? code : Math.max(code, W.heading + noteLineCost(text, line.from, line.to)));
   }
   const held = (previous ?? []).some((range) => range.block);
@@ -1715,7 +1733,27 @@ function markerCost(text: string, from: number, to: number): number {
   const kept = keptPrefix(text, from, to);
   if (kept === 0) return 0;
   const prefix = text.slice(from, from + kept);
-  return W.marker * tableMarkerCount(prefix) + (/(?:^|[ \t>])(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(prefix) ? W.item : 0);
+  return W.marker * tableMarkerCount(prefix) + (opensListItem(prefix) ? W.item : 0);
+}
+
+/** Whether the markers `prefix` of a line open a list item on it. */
+function opensListItem(prefix: string): boolean {
+  return /(?:^|[ \t>])(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(prefix);
+}
+
+/** The containers the lines of fenced code stand in, by line: their levels (`tableMarkerCount`), and where a line opens an item. */
+interface CodeContainers {
+  marks: Uint16Array;
+  items: Uint8Array;
+}
+
+/**
+ * What a line of fenced code weighs: its characters and the line, and the quotes and items it stands in as a line of
+ * text in them weighs them (`markerCost`) — never more than `markerCost` of its own start, which the upper bound
+ * (`mayReachABudget`) takes.
+ */
+function codeLineCost(line: ScanLine, code: CodeContainers, index: number): number {
+  return line.to - line.from + W.codeLine + W.marker * code.marks[index] + (code.items[index] ? W.item : 0);
 }
 
 function noteLineCost(text: string, from: number, to: number): number {
@@ -1850,7 +1888,7 @@ function noteLineCost(text: string, from: number, to: number): number {
  * already reads as written, its stretches, by what text costs. The choice
  * depends on the text alone, so every device makes the same.
  */
-function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, facts: Uint8Array, tables: Map<number, { last: number; cost: number; peak: number; held: number }>, ranges: BoundedRange[], reading: MarkdownReading, weights: Float64Array, observe?: InlineScanObserver, previous?: readonly BoundedRange[]): BoundedRange[] {
+function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, code: CodeContainers, facts: Uint8Array, tables: Map<number, { last: number; cost: number; peak: number; held: number }>, ranges: BoundedRange[], reading: MarkdownReading, weights: Float64Array, observe?: InlineScanObserver, previous?: readonly BoundedRange[]): BoundedRange[] {
   const properties = reading.properties ? frontmatterSpan(text) : null;
   // A `---` in the first line that nothing closes sets how the parser reads the whole note (no blocks within blocks):
   // its line is never read as text, as a properties block is not. Stood in with the block behind it, it was gone from
@@ -1946,7 +1984,7 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, fa
       add(index, line.from, line.to, line.to - line.from + W.textLine + markerCost(text, line.from, line.to), asText);
       continue;
     }
-    add(index, line.from, line.to, kind === LINE_CODE ? line.to - line.from + W.codeLine : noteLineCost(text, line.from, line.to), asText);
+    add(index, line.from, line.to, kind === LINE_CODE ? codeLineCost(line, code, index) : noteLineCost(text, line.from, line.to), asText);
   }
   close();
   // The peak of the heaviest table while it is resolved, on top of what stays: it is there whichever blocks are read as text.
