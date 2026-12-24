@@ -533,4 +533,42 @@ describe("follow-ups of the second review (geheimnis-im-parse-fehler-nachzug-3)"
     expect(state.remoteHeadEtag).toBe(etag);
     expect(leaks(state.lastError)).toBe(false);
   });
+
+  // Review N5 (mutant M12): every SQL writer of the workspace meta keeps the
+  // server's tag as it came, and cuts the rest.
+  it.each([true, false])("every SQL writer of the workspace meta keeps a marked tag as it came (batching %s)", async (batching) => {
+    const etag = `"Unexpected token 'x', "${KANARIE}" is not valid JSON"`;
+    const marked = { remoteHeadEtag: etag, lastError: `Unexpected token 'x', "${KANARIE}" is not valid JSON` } as unknown as WorkspaceRuntimeMeta;
+    const { raw, db } = await openIndex(batching);
+    const store = new SqlWorkspaceStateStore(db);
+    const written = () => {
+      const state = JSON.parse(String((raw.prepare("SELECT state_json FROM workspace_meta").get() as { state_json: string }).state_json));
+      expect(state.remoteHeadEtag).toBe(etag);
+      expect(leaks(state.lastError)).toBe(false);
+    };
+    /** Clears the meta, so the next check sees only what the next writer wrote. */
+    const kept = () => {
+      raw.prepare("UPDATE workspace_meta SET state_json = '{}' WHERE id = 1").run();
+      return written;
+    };
+    const mutation = (n: number) => ({
+      object: { objectId: `${n}0`.repeat(16).slice(0, 32), path: `N${n}.md`, currentRevisionId: "11".repeat(16), payloadHash: "12".repeat(32), plaintextSha256: "13".repeat(32), contentKind: "text", deleted: false, authorMemberId: "", createdAt: "2026-12-24T00:00:00Z", modifiedAt: "2026-12-24T00:00:00Z" },
+      revision: null, operationHash: `${n}4`.repeat(32).slice(0, 64), operationDocument: "{}", deviceId: "d", sequence: n,
+    }) as never;
+    await store.saveMeta(marked);
+    written();
+    const id = await store.enqueue("write", "N1.md");
+    let check = kept();
+    await store.reservePrepared(id, { absorbedQueueIds: [] } as never, marked);
+    check();
+    check = kept();
+    await store.commitQueued(id, mutation(1), marked);
+    check();
+    check = kept();
+    await store.recordIncoming(mutation(2), true, marked);
+    check();
+    check = kept();
+    await store.recordObservedOperation("55".repeat(32), "{}", "d", 3, marked);
+    check();
+  });
 });

@@ -120,11 +120,16 @@
   var FRAME_MAX = 2000;
   function framesOnly(stack, message) {
     var lines = String(stack).split("\n");
-    var said = String(message).split("\n");
+    // The message's lines as keys, so a stack is read in one pass however
+    // many lines either has (review N2: a list searched per line was
+    // quadratic). The prefix keeps a line like "__proto__" an own key.
+    var said = Object.create(null);
+    var told = String(message).split("\n");
+    for (var j = 0; j < told.length; j++) said["\u0000" + told[j]] = true;
     var kept = [];
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
-      if (line.length > FRAME_MAX || said.indexOf(line) !== -1) continue;
+      if (line.length > FRAME_MAX || said["\u0000" + line] === true) continue;
       if (/^\s+at\s\S/.test(line) || /^[^\s\x22\x27]+:\d+:\d+$/.test(line)) kept.push(line);
     }
     return kept.join("\n");

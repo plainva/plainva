@@ -246,7 +246,8 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
     const error = Object.assign(new SyntaxError(`Unexpected token 'x', "QVWXZ" is not valid JSON`), {
       stack: `SyntaxError: x\n${long}\n    at JSON.parse (<anonymous>)`,
     });
-    vi.useFakeTimers();
+    // Only the timers: `within` reads the real clock (review N3: with the clock faked it measured nothing).
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
     try {
       const guard = runGuard();
       // The old frame pattern took about 195 ms for 20 000 units and grew with the square.
@@ -254,6 +255,29 @@ describe.each(SHELLS)("boot guard ($name)", ({ guard, html: htmlPath }) => {
       const text = guard.overlay()?.textContent ?? "";
       expect(text).toContain("at JSON.parse");
       expect(text).not.toContain(long);
+    } finally {
+      vi.clearAllTimers();
+      vi.useRealTimers();
+    }
+  });
+
+  it("reads a stack of many lines against a message of many lines in linear time", () => {
+    // Review N2/N3: each stack line was looked up in a list of the message's
+    // lines, quadratic in their number (25 000 lines 458 ms, 1 MB 12.7 s;
+    // here about 27 s, against 0.1 s read in one pass).
+    const quoted = Array.from({ length: 125_000 }, (_, i) => `q${i}:1:2`);
+    const frames = Array.from({ length: 125_000 }, (_, i) => `    at f${i} (a.js:1:2)`);
+    const error = Object.assign(new SyntaxError(`Unexpected token 'x', "QVWXZ" is not valid JSON\n${quoted.join("\n")}`), {
+      stack: `SyntaxError: x\n${quoted.join("\n")}\n${frames.join("\n")}\n    at JSON.parse (<anonymous>)`,
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      const guard = runGuard();
+      within(500, () => guard.fire("error", { error }));
+      const text = guard.overlay()?.textContent ?? "";
+      expect(text).toContain("at JSON.parse");
+      expect(text).toContain("at f124999 (a.js:1:2)");
+      expect(text).not.toContain("q124999:1:2");
     } finally {
       vi.clearAllTimers();
       vi.useRealTimers();
