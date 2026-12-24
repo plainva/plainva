@@ -47,6 +47,7 @@ export async function installMailMock(page: Page): Promise<void> {
     ];
     const fullMessage = {
       uid: 2,
+      uidValidity: 5,
       subject: 'Rechnung Q3',
       from: 'Anna Beispiel <anna@example.org>',
       to: 'marco@example.org',
@@ -158,6 +159,20 @@ export async function installMailMock(page: Page): Promise<void> {
           ((window as any).__released ||= []).push(args.user ?? null);
           return null;
         }
+        // Every action on one message takes the epoch its number was read
+        // under, as the Rust commands do (`uid_validity: u32`, plan
+        // `mail-einzelaktion-epoche`): without it Tauri refuses the call. A
+        // test renumbers the folder with `__uidValidity`; then the command is
+        // refused, touching nothing, as the server would.
+        if (['mail_fetch_message', 'mail_fetch_raw', 'mail_fetch_attachment', 'mail_fetch_attachments', 'mail_set_seen', 'mail_set_flagged', 'mail_set_junk', 'mail_move_message', 'mail_delete_message', 'mail_bulk_action'].includes(cmd)) {
+          if (typeof args.uidValidity !== 'number') throw new Error(`invalid args 'uidValidity' for command '${cmd}'`);
+          ((window as any).__epochCalls ||= []).push({ cmd, mailbox: args.mailbox, uidValidity: args.uidValidity });
+          const epoch = (window as any).__uidValidity ?? 5;
+          if (args.uidValidity !== epoch) {
+            if (cmd === 'mail_bulk_action') return args.uids.map((uid: number) => ({ uid, status: 'failed', reason: 'changed' }));
+            throw new Error('MAIL_MAILBOX_CHANGED');
+          }
+        }
         if (cmd === 'mail_bulk_action') {
           ((window as any).__bulkCalls ||= []).push({ user: args.user, mailbox: args.mailbox, uids: args.uids, action: args.action });
           return args.uids.map((uid: number) => {
@@ -208,6 +223,9 @@ export async function installMailMock(page: Page): Promise<void> {
           // been answered, so a test can act while one is on its way.
           if ((window as any).__slowSearch) await new Promise((r) => setTimeout(r, (window as any).__slowSearch));
           (window as any).__searchAnswered = ((window as any).__searchAnswered ?? 0) + 1;
+          // Or the hits a test names (`__searchHits`): mail older than the page,
+          // or read before the folder was renumbered.
+          if ((window as any).__searchHits) return (window as any).__searchHits;
           return envelopes.filter((e) => e.subject.toLowerCase().includes(q));
         }
         if (cmd === 'mail_list_flagged_envelopes') {
@@ -294,6 +312,15 @@ export async function installMailMock(page: Page): Promise<void> {
             const mine = reply ? sentEnvelopes.map((e) => (e.uid === 91 ? { ...e, uid: reply } : e)) : sentEnvelopes;
             const sent = (window as any).__threadFixture ? [...mine, ...envelopes] : envelopes;
             return { total: sent.length, unseen: 0, messages: sent };
+          }
+          // A folder of more than one page (`__pagedInbox`, newest first): paged as the server
+          // pages, by offset or below a UID, so "Load more" and a read again ask for what they need.
+          // A test changes the array between two reads; every ask is kept in `__pageAsks`.
+          const paged = (window as any).__pagedInbox;
+          if (paged && String(args.mailbox) === 'INBOX') {
+            ((window as any).__pageAsks ||= []).push({ offset: args.offset, limit: args.limit, beforeUid: args.beforeUid ?? null });
+            const below = args.beforeUid ? paged.filter((e: any) => e.uid < args.beforeUid) : paged.slice(args.offset ?? 0);
+            return { total: paged.length, unseen: 0, messages: below.slice(0, args.limit ?? 50) };
           }
           const inbox = (window as any).__envelopes ?? envelopes;
           const box = (window as any).__threadFixture ? [threadReply, ...inbox] : inbox;

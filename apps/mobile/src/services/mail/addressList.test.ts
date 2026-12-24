@@ -14,7 +14,7 @@ import {
   readableAddress,
   replyAddress,
   replyAllRecipients,
-  repeatedHeaders,
+  uncertainFields,
   replyRecipient,
   senderMailboxes,
   shownTextMailboxes,
@@ -132,6 +132,32 @@ describe("the send paths read the field the same way", () => {
     const words = subject.match(/=\?utf-8\?B\?[^?]*\?=/g) ?? [];
     expect(words.map((word) => Buffer.from(word.slice(10, -2), "base64").toString("utf8")).join("")).toBe(`Betreff: ${long} ${long}`);
   });
+
+  it("folds an address field before the next piece where a line with an encoded word would pass 76 (mail-antwort-nachzug-3-2, F2')", () => {
+    // Two encoded names behind ASCII mailboxes: the comma and the following mailbox no longer hang on the word's line.
+    const field = "Plain Name <plain.name@example.org>, Jörg Müller-Lüdenscheidt <joerg.mueller@example.org>, Ünal Öztürk <uenal.oeztuerk@example.org>, b@y.org";
+    const value = addressHeaderValue(field, "To: ".length);
+    const lines = `To: ${value}`.split("\r\n");
+    expect(lines.filter((line) => line.includes("=?utf-8?B?")).length).toBeGreaterThanOrEqual(2);
+    for (const line of lines) if (line.includes("=?utf-8?B?")) expect(line.length, line).toBeLessThanOrEqual(76);
+    expect(lines.slice(1).every((line) => line.startsWith(" "))).toBe(true);
+    expect(headerMailboxes(value.replace(/\r\n /g, " "))).toEqual(parseAddressList(field));
+    // ` <addr>` behind an encoded name that fills its line goes on a line of its own.
+    const full = addressHeaderValue("Jörg Müller <a.rather.long.address.for.this.test@subdomain.example.org>", "From: ".length);
+    expect(full).toMatch(/^=\?utf-8\?B\?[^?]*\?=\r\n <a\.rather\.long\.address\.for\.this\.test@subdomain\.example\.org>$/);
+    // Over many fields of one to four mailboxes: each line with an encoded word within 76, every mailbox read back.
+    let seed = 7;
+    const next = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    const names = ["", "Ada", "Jörg Müller", "Dr. Who", "Ärztekammer Nordrhein-Westfalen Geschäftsstelle", "Plain Name nn", "Ünal", "👩‍⚕️ Ärztin"];
+    for (let round = 0; round < 2000; round += 1) {
+      const count = 1 + next(4);
+      const mailboxes = Array.from({ length: count }, (_, i) => ({ name: names[next(names.length)]!, address: `p${i}${"q".repeat(next(30))}@x${i}.example` }));
+      const typed = mailboxes.map(({ name, address }) => (name ? `"${name}" <${address}>` : address)).join(", ");
+      const written = addressHeaderValue(typed, "Cc: ".length);
+      for (const line of `Cc: ${written}`.split("\r\n")) if (line.includes("=?utf-8?B?")) expect(line.length, line).toBeLessThanOrEqual(76);
+      expect(headerMailboxes(written.replace(/\r\n /g, " ")).map((m) => m.address)).toEqual(mailboxes.map((m) => m.address));
+    }
+  });
 });
 
 /** A sender as a message carries it now: the shown text, and the mailboxes read from the header. */
@@ -152,7 +178,7 @@ describe("the mailboxes a reply reads, on every way a message is read", () => {
   it("a field written twice gives no mailbox: the readers differ in which line they take", () => {
     const block = 'From: "First" <first@x.example>\r\nTo: a@x.org,\r\n b@y.org\r\nfrom: second@y.example\r\nSubject: Hi\r\n';
     const headers = parseHeaders(block);
-    const repeated = repeatedHeaders(block);
+    const repeated = uncertainFields(block);
     expect([...repeated]).toEqual(["from"]);
     expect(fieldMailboxes(headers, repeated, "from")).toEqual([]);
     expect(fieldMailboxes(headers, repeated, "to")).toEqual([{ address: "a@x.org" }, { address: "b@y.org" }]);
@@ -257,5 +283,44 @@ describe("the reply fields", () => {
     expect(buildReplyNoteContent({ subject: "Hi", ...evil, text: "x", html: null }, "2026-12-18")).toContain("bob@x.org");
     expect(buildReplyNoteContent({ subject: "Hi", from: "Ev‮il <e@example.org>", text: "x", html: null }, "2026-12-18")).toMatch(/^to: e@example\.org$/m);
     expect(buildReplyNoteContent({ subject: "Hi", from: "undisclosed-recipients:;", text: "x", html: null }, "2026-12-18")).toMatch(/^to: null$/m);
+  });
+});
+
+describe("the follow-up of the second review round (mail-antwort-nachzug-3-2)", () => {
+  it("reads a folded address field whose lines end in CR CR LF, a CR elsewhere still reads as no mailbox (F10)", () => {
+    const to = (head: string) => headerMailboxes(parseHeaders(head).get("to")).map((mailbox) => mailbox.address);
+    expect(to("To: a@x.org,\r\r\n b@y.org\r\r\nSubject: s")).toEqual(["a@x.org", "b@y.org"]);
+    expect(to("To: Bob <bob@y.org>,\r\r\n\tCarl <carl@z.org>")).toEqual(["bob@y.org", "carl@z.org"]);
+    expect(to("To: a@x.org, b@y.org\rSubject: s")).toEqual([]);
+    expect(parseHeaders("Subject: one\r\r\nTo: a@x.org").get("subject")).toBe("one");
+    expect(uncertainFields("To: a@x.org\r\r\nTo: b@y.org")).toEqual(new Set(["to"]));
+  });
+
+  it("a stored text rescues no address a sender wrote into the head behind a quote (F12)", () => {
+    // The phone's stored form of `From: "Bob <bob@x.org>" " <evil@x.example>`: a fresh head gives no address either.
+    expect(senderMailboxes({ from: '"Bob <bob@x.org>" " <evil@x.example>' })).toEqual([]);
+    expect(shownTextMailboxes('"Bob <bob@x.org>" " <evil@x.example>').map((mailbox) => mailbox.address)).not.toContain("evil@x.example");
+    // A To list with a mailbox before `" <evil@…>` gives the mailbox alone, as a fresh head does.
+    expect(shownTextMailboxes('Bob <bob@x.org>, " <evil@x.example>')).toEqual([{ name: "Bob", address: "bob@x.org" }]);
+    expect(senderMailboxes({ from: 'Bob <bob@x.org>, " <evil@x.example>' })).toEqual([{ name: "Bob", address: "bob@x.org" }]);
+    // What the desktop stored stays rescued, in a list and as a sender, its name as written.
+    expect(shownTextMailboxes('Ada <a@x.org>, Bob " <bob@x.org>')).toEqual([{ name: "Ada", address: "a@x.org" }, { name: 'Bob "', address: "bob@x.org" }]);
+    expect(shownTextMailboxes('Bob " <bob@x.org>')).toEqual([{ name: 'Bob "', address: "bob@x.org" }]);
+    expect(senderMailboxes({ from: "Bob ( <bob@x.org>" })).toEqual([{ name: "Bob (", address: "bob@x.org" }]);
+    // A head never reads so (the rescue is for a stored text alone).
+    expect(parseAddressList('Bob " <bob@x.org>').map((mailbox) => mailbox.address)).not.toContain("bob@x.org");
+  });
+
+  it("each condition of the rescue and of a broken entry holds (F13)", () => {
+    // A colon after `@`, `<` or `>` anywhere in a stored sender breaks the whole text: no sender from it.
+    expect(senderMailboxes({ from: "b@x.org<e@v.org>,>:@ (" })).toEqual([]);
+    // No rescue where more than the one `>` follows the `<`, or where no blank stands before it.
+    for (const text of ["Bob ( <e@v.org>:>", "Bob (;<e@v.org>", 'Bob ";<e@v.org>']) {
+      expect(senderMailboxes({ from: text }), text).toEqual([]);
+      expect(shownTextMailboxes(text).map((mailbox) => mailbox.address), text).not.toContain("e@v.org");
+    }
+    // A name of the opener alone is rescued where it is the whole text, never behind another mailbox.
+    expect(senderMailboxes({ from: "( <e@v.org>" })).toEqual([{ name: "(", address: "e@v.org" }]);
+    expect(shownTextMailboxes("Ada <a@x.org>, ( <e@v.org>")).toEqual([{ name: "Ada", address: "a@x.org" }]);
   });
 });

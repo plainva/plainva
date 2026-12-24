@@ -1,6 +1,7 @@
 import { firstAngleValue } from "@plainva/core";
 import { parseAddressList } from "./addressList";
 import { inGraphMailboxSlot, refreshOneDriveAccessToken, SignInLookupError } from "@plainva/core";
+import { graphCall } from "./graphCall";
 import { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import { mailIdentity } from "../lib/accountProfile";
 export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
@@ -206,31 +207,30 @@ export function forgetAllGraphMailRuntimes(): void {
  * limits": <https://learn.microsoft.com/graph/throttling-limits#outlook-service-limits>).
  * So the gate is one per mailbox, not one for the whole app: a second mailbox
  * never waited for the first's folder list before (plan `mail-abruf`,
- * 2026-12-18). The calendar of the same account reads the same mailbox, so
- * both share one gate of four (`inGraphMailboxSlot` in the core), served in
- * the order they wait; an overflow still meets the 429 retry below.
+ * 2026-12-18). It holds every mail request to Graph (JSON, the raw .eml and
+ * the upload's chunks and cancel), served in the order they wait. A request
+ * met by a 429 waits it out in its slot (`graphCall.ts`; why, in
+ * `graphMailboxGate.ts`). The calendar of the same account does NOT pass
+ * through it yet: `GraphPimTarget` keeps its own four slots, so one mailbox
+ * can still see eight requests at once. Joining them needs a key the calendar
+ * account knows too (follow-up `graph-sperre-kalender`).
  */
 
-/** The mailbox's key in the shared gate: the one rule for a mailbox's identity
- *  (`mailIdentity`), so two vaults (or two runtimes, or mail and calendar)
- *  reading the same mailbox share the limit the mailbox has; an account
- *  without an address has its own. */
+/** The mailbox's key in the gate: the one rule for a mailbox's identity
+ *  (`mailIdentity`), so two vaults (or two runtimes) reading the same mailbox
+ *  share the limit the mailbox has; an account without an address has its own. */
 function gateKeyFor(account: MailAccountConfig): string {
   return account.user.trim() ? mailIdentity(account) : `id:${account.id}`;
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Seconds Graph asks us to wait, capped so a bad header cannot hang the UI. */
-function retryDelayMs(res: Response, attempt: number): number {
-  const header = Number(res.headers.get("Retry-After"));
-  const seconds = Number.isFinite(header) && header > 0 ? Math.min(header, 30) : 2 ** attempt;
-  return seconds * 1000;
-}
-
 async function graphJson<T>(rt: GraphMailRuntime, method: string, path: string, body?: unknown): Promise<T> {
-  const call = async (token: string): Promise<Response> =>
-    mailHttp().api(`${GRAPH}${path}`, {
+  return graphCall(
+    mailHttp().api,
+    rt,
+    `${GRAPH}${path}`,
+    (token) => ({
       method,
       headers: {
         Authorization: `Bearer ${token}`,
@@ -238,19 +238,14 @@ async function graphJson<T>(rt: GraphMailRuntime, method: string, path: string, 
         ...(path.includes("$search") || path.includes("$count") ? { ConsistencyLevel: "eventual" } : {}),
       },
       body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
-  return inGraphMailboxSlot(rt.gateKey, async () => {
-    let res = await call(await rt.getAccessToken());
-    if (res.status === 401) res = await call(await rt.getAccessToken(true));
-    for (let attempt = 0; res.status === 429 && attempt < 3; attempt++) {
-      await sleep(retryDelayMs(res, attempt));
-      res = await call(await rt.getAccessToken());
+    }),
+    async (res) => {
+      if (!res.ok) throw new Error(`Graph mail ${method} ${path} failed: ${res.status} ${await res.text().catch(() => "")}`.trim());
+      if (res.status === 204) return undefined as T;
+      const text = await res.text();
+      return (text ? JSON.parse(text) : undefined) as T;
     }
-    if (!res.ok) throw new Error(`Graph mail ${method} ${path} failed: ${res.status} ${await res.text().catch(() => "")}`.trim());
-    if (res.status === 204) return undefined as T;
-    const text = await res.text();
-    return (text ? JSON.parse(text) : undefined) as T;
-  });
+  );
 }
 
 // ---- Folder id resolution ------------------------------------------------
@@ -620,11 +615,18 @@ export async function graphFetchMessage(vaultPath: string, account: MailAccountC
 /** Raw MIME (.eml) of a message, base64 — the "+ .eml beilegen" capture. */
 export async function graphFetchRaw(vaultPath: string, account: MailAccountConfig, _mailbox: string, id: string): Promise<string> {
   const rt = await runtimeFor(vaultPath, account);
-  const res = await mailHttp().api(`${GRAPH}/me/messages/${encodeURIComponent(id)}/$value`, {
-    headers: { Authorization: `Bearer ${await rt.getAccessToken()}` },
-  });
-  if (!res.ok) throw new Error(`Graph mail raw fetch failed: ${res.status}`);
-  const buf = new Uint8Array(await res.arrayBuffer());
+  // Through the mailbox's gate like every other mail request (it went around
+  // it before, and without the 401 and 429 handling).
+  const buf = await graphCall(
+    mailHttp().api,
+    rt,
+    `${GRAPH}/me/messages/${encodeURIComponent(id)}/$value`,
+    (token) => ({ headers: { Authorization: `Bearer ${token}` } }),
+    async (res) => {
+      if (!res.ok) throw new Error(`Graph mail raw fetch failed: ${res.status}`);
+      return new Uint8Array(await res.arrayBuffer());
+    }
+  );
   let bin = "";
   for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
   return btoa(bin);
@@ -741,6 +743,9 @@ export async function graphSendMail(
    * because Graph rejects a `from` the mailbox has no SendAs right for. */
   from = ""
 ): Promise<void> {
+  // A recipient field with a line break is refused as the SMTP path refuses it (`buildMimeMessage`, `validate_headers`
+  // in mail_smtp.rs), never sent to fewer recipients than it names (review mail-antwort-nachzug-3-2, F11).
+  if ([to, cc, bcc, from].some((field) => /[\r\n\0]/.test(field))) throw new Error("Invalid mail header");
   const rt = await runtimeFor(vaultPath, account);
   const message: Record<string, unknown> = {
     subject,
@@ -972,8 +977,9 @@ async function uploadInSession(rt: GraphMailRuntime, draftId: string, attachment
       if (start >= size) return;
     }
   } catch (e) {
-    // Cancelled without a token, as the session's own address asks.
-    await mailHttp().api(uploadUrl, { method: "DELETE" }).catch(() => undefined);
+    // Cancelled without a token, as the session's own address asks; in a slot
+    // of the mailbox's gate like the chunks.
+    await inGraphMailboxSlot(rt.gateKey, () => mailHttp().api(uploadUrl, { method: "DELETE" })).catch(() => undefined);
     throw e;
   }
 }

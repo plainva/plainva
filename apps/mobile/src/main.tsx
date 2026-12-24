@@ -12,6 +12,7 @@ import "@plainva/ui/styles/tokens.css";
 import "@plainva/ui/styles/ui.css";
 import "@plainva/ui/themes/index.css";
 import "./mobile.css";
+import { withoutParseExcerpt } from "@plainva/core";
 import { describeAreaError, installCompositionEnterGuard, installSystemMenuFocusGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
 import { initMobileSettings } from "./services/mobileSettings";
 import { initWindowClass } from "./services/windowClass";
@@ -39,7 +40,7 @@ function showFatalError(label: string, err: unknown): void {
   // stacked overlays would bury the more specific one.
   if ((window as unknown as { __plainvaBootFailureShown?: boolean }).__plainvaBootFailureShown) return;
   const detail =
-    err instanceof Error ? `${err.name}: ${err.message}\n\n${err.stack ?? ""}` : String(err);
+    withoutParseExcerpt(err instanceof Error ? `${err.name}: ${err.message}\n\n${err.stack ?? ""}` : String(err));
   let box = document.getElementById("m-fatal");
   if (!box) {
     box = document.createElement("div");

@@ -1,4 +1,4 @@
-import { readForwardSource, type MailAttachment } from "@plainva/ui/mail";
+import { readForwardSource, type ActionRow, type MailAttachment } from "@plainva/ui/mail";
 import type { MailDraft } from "../MailComposeScreen";
 
 /**
@@ -37,6 +37,15 @@ export interface MailRef {
   /** Read state from the list. A fetched message carries none, and without it
    *  the auto-read timer would re-mark an already read message on every visit. */
   seen: boolean;
+  /**
+   * The epoch the list read the message's number under (plan
+   * `mail-einzelaktion-epoche`; `0` where the server names none). Absent where
+   * the row knew none (a copy cached before the epoch was kept): then `proof`
+   * carries what proves the message after a fresh read. A path with neither was
+   * written before the epoch existed: it opens the list of its folder instead.
+   */
+  uidValidity?: number;
+  proof?: ActionRow;
 }
 
 /** A draft as the path of its `mailcompose` entry. */
@@ -89,14 +98,41 @@ export function parseDraft(path: string): MailDraft {
  * (services/sessionState.ts), so a path written by an older build is still read.
  */
 export function mailRefPath(ref: MailRef): string {
-  return JSON.stringify({ a: ref.accountId, m: ref.mailbox, id: ref.messageId, f: ref.flagged, s: ref.seen });
+  return JSON.stringify({
+    a: ref.accountId, m: ref.mailbox, id: ref.messageId, f: ref.flagged, s: ref.seen,
+    ...(ref.uidValidity !== undefined ? { v: ref.uidValidity } : {}),
+    ...(ref.uidValidity === undefined && ref.proof ? { p: proofOf(ref.proof) } : {}),
+  });
+}
+
+/** Only the four fields that prove a message: a nav path is read on every render. */
+function proofOf(row: ActionRow): ActionRow {
+  return { dateTs: row.dateTs, from: row.from, subject: row.subject, ...(row.messageId ? { messageId: row.messageId } : {}) };
+}
+
+function readProof(value: unknown): ActionRow | undefined {
+  const p = value as Partial<ActionRow> | null;
+  if (!p || typeof p !== "object") return undefined;
+  if (typeof p.dateTs !== "number" || typeof p.from !== "string" || typeof p.subject !== "string") return undefined;
+  return proofOf({ dateTs: p.dateTs, from: p.from, subject: p.subject, ...(typeof p.messageId === "string" && p.messageId ? { messageId: p.messageId } : {}) });
 }
 
 export function parseMailRef(path: string): MailRef {
   try {
-    const p = JSON.parse(path) as { a?: string; m?: string; id?: string; f?: boolean; s?: boolean };
-    return { accountId: p.a ?? "", mailbox: p.m ?? "", messageId: p.id ?? "", flagged: p.f === true, seen: p.s === true };
+    const p = JSON.parse(path) as { a?: string; m?: string; id?: string; f?: boolean; s?: boolean; v?: unknown; p?: unknown };
+    const epoch = typeof p.v === "number" && Number.isInteger(p.v) && p.v >= 0 ? p.v : undefined;
+    const proof = epoch === undefined ? readProof(p.p) : undefined;
+    return {
+      accountId: p.a ?? "", mailbox: p.m ?? "", messageId: p.id ?? "", flagged: p.f === true, seen: p.s === true,
+      ...(epoch !== undefined ? { uidValidity: epoch } : {}),
+      ...(proof ? { proof } : {}),
+    };
   } catch {
     return { accountId: "", mailbox: "", messageId: "", flagged: false, seen: false };
   }
+}
+
+/** What a row the list opens hands on: its epoch, or what proves it after a fresh read. */
+export function openedRow(row: ActionRow): Pick<MailRef, "uidValidity" | "proof"> {
+  return Number.isInteger(row.uidValidity) ? { uidValidity: row.uidValidity } : { proof: proofOf(row) };
 }

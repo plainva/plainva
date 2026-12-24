@@ -94,28 +94,42 @@ export function encodeHeaderValue(value: string, column = 0): string {
  * An address header as a server and every client read it (RFC 5322 and 2047): each mailbox of the field
  * (`parseAddressList`) as `Name <addr>` or the address alone; a name outside ASCII as encoded words, one with a
  * character a phrase may not hold as a quoted string. `column` is what stands before the value on its line
- * (`From: ` is 6): a line with an encoded word stays within 76 characters, so where ` <addr>` would carry it past,
- * the address goes on a folded line of its own. The desktop writes the same through mail-builder
+ * (`From: ` is 6): every line that holds an encoded word stays within 76 characters (RFC 2047 § 2), its comma
+ * included, so where the next piece (` <addr>`, a following mailbox) would carry such a line past, the value folds
+ * before it (review mail-antwort-nachzug-3-2, F2'). The desktop writes the same through mail-builder
  * (`address_header` in mail_smtp.rs). A field without a mailbox is written as it is.
  */
 export function addressHeaderValue(field: string, column = 0): string {
   const mailboxes = parseAddressList(field);
   if (mailboxes.length === 0) return field.trim();
   let out = "";
+  /** Puts `piece` after `out`, behind a blank unless it starts the value; `comma` says a comma follows it. */
+  const put = (piece: string, comma: boolean) => {
+    const blank = out === "" ? "" : " ";
+    const line = lastLine(out, column);
+    const encoded = ENCODED_WORD.test(out.slice(out.lastIndexOf(CRLF) + 1)) || ENCODED_WORD.test(piece);
+    out += out !== "" && encoded && line + blank.length + piece.length + (comma ? 1 : 0) > ENCODED_LINE
+      ? `${CRLF} ${piece}`
+      : `${blank}${piece}`;
+  };
   for (const [index, { name, address }] of mailboxes.entries()) {
-    if (index > 0) out += ", ";
-    if (!name) { out += address; continue; }
-    if (/^[\x20-\x7e]*$/.test(name)) {
-      out += /^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]+$/.test(name) ? name : `"${name.replace(/[\\"]/g, (c) => "\\" + c)}"`;
-      out += ` <${address}>`;
-      continue;
+    const comma = index < mailboxes.length - 1;
+    if (!name) put(address, comma);
+    else if (/^[\x20-\x7e]*$/.test(name)) {
+      put(/^[A-Za-z0-9!#$%&'*+\-/=?^_`{|}~ ]+$/.test(name) ? name : `"${name.replace(/[\\"]/g, (c) => "\\" + c)}"`, false);
+      put(`<${address}>`, comma);
+    } else {
+      const words = encodeHeaderValue(name, lastLine(out, column) + (out === "" ? 0 : 1));
+      out += words.startsWith(CRLF) || out === "" ? words : ` ${words}`;
+      put(`<${address}>`, comma);
     }
-    out += encodeHeaderValue(name, lastLine(out, column));
-    const angle = ` <${address}>`;
-    out += lastLine(out, column) + angle.length > ENCODED_LINE ? `${CRLF}${angle}` : angle;
+    if (comma) out += ",";
   }
   return out;
 }
+
+/** An encoded word as `encodeHeaderValue` writes it. */
+const ENCODED_WORD = /=\?utf-8\?B\?/;
 
 function boundary(): string {
   const bytes = new Uint8Array(12);

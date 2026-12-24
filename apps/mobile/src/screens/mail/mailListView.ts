@@ -67,13 +67,22 @@ export interface MailListView<T> {
   isEmptyBySearch: boolean;
 }
 
-export function mailListView<T>(input: MailListInput<T>): MailListView<T> {
+/**
+ * The list on screen, before the quick filters: the merged inboxes, else a
+ * search, else the starred list, else the folder. The rows an action acts at
+ * come from here too (plan `mail-einzelaktion-epoche`, review round 2, H4) —
+ * never from a list behind it.
+ */
+export function shownSource<T>(input: Pick<MailListInput<T>, "unified" | "unifiedRows" | "rows" | "searchRows" | "flaggedRows">): T[] {
   // The merged view has no folder to ask, so neither server answer applies to
   // it; the screen offers neither there. A search wins over the flagged
   // filter: it is the more specific question, and the one just asked.
-  const answer = input.unified ? null : input.searchRows ?? input.flaggedRows ?? null;
-  const all = input.unified ? input.unifiedRows : answer ?? input.rows;
-  const replaced = answer !== null;
+  return input.unified ? input.unifiedRows : input.searchRows ?? input.flaggedRows ?? input.rows;
+}
+
+export function mailListView<T>(input: MailListInput<T>): MailListView<T> {
+  const all = shownSource(input);
+  const replaced = !input.unified && (input.searchRows ?? input.flaggedRows ?? null) !== null;
   // The unread filter narrows what is on screen; it never asks the server, so
   // "no unread" means "none among the messages loaded so far" and the pager
   // must stay reachable. It runs HERE rather than at the render site for the

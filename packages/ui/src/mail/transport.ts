@@ -83,11 +83,19 @@ export interface MailTransport {
   bulkAction?(creds: ImapCreds, args: ImapBulkArgs): Promise<ImapBulkResult[]>;
   checkLogin(creds: ImapCreds): Promise<MailboxInfo[]>;
   listEnvelopes(creds: ImapCreds, args: { mailbox: string; offset: number; limit: number; beforeUid?: number }): Promise<RawImapEnvelopePage>;
-  fetchMessage(creds: ImapCreds, args: { mailbox: string; uid: number }): Promise<RawImapMessage>;
+  /*
+   * Every action on ONE message names the epoch its UID was read under
+   * (`uidValidity`, `0` where the server names none). The transport compares it
+   * with the mailbox's epoch in the same session, after SELECT or EXAMINE and
+   * before the UID command, and refuses a mailbox renumbered since with
+   * `MAIL_MAILBOX_CHANGED`, touching nothing (plan `mail-einzelaktion-epoche`):
+   * the same UID then names another message, or none.
+   */
+  fetchMessage(creds: ImapCreds, args: { mailbox: string; uid: number; uidValidity: number }): Promise<RawImapMessage>;
   /** The raw RFC 822 message as standard base64 (with padding, no line breaks)
    * of exactly the bytes the server holds — `saveEmlFile` decodes it. */
-  fetchRaw(creds: ImapCreds, args: { mailbox: string; uid: number }): Promise<string>;
-  fetchAttachment(creds: ImapCreds, args: { mailbox: string; uid: number; index: number }): Promise<string>;
+  fetchRaw(creds: ImapCreds, args: { mailbox: string; uid: number; uidValidity: number }): Promise<string>;
+  fetchAttachment(creds: ImapCreds, args: { mailbox: string; uid: number; index: number; uidValidity: number }): Promise<string>;
   /**
    * Every attachment of ONE message the caller names, from one fetch of it.
    * `fetchAttachment` loads the whole message for a single file; a forward
@@ -102,18 +110,18 @@ export interface MailTransport {
    */
   fetchAttachments?(
     creds: ImapCreds,
-    args: { mailbox: string; uid: number; indexes: number[]; uidValidity?: number },
+    args: { mailbox: string; uid: number; indexes: number[]; uidValidity: number },
   ): Promise<FetchedAttachment[]>;
   appendDraft(creds: ImapCreds, args: AppendDraftArgs): Promise<void>;
-  setSeen(creds: ImapCreds, args: { mailbox: string; uid: number; seen: boolean }): Promise<void>;
-  setFlagged(creds: ImapCreds, args: { mailbox: string; uid: number; flagged: boolean }): Promise<void>;
-  moveMessage(creds: ImapCreds, args: { mailbox: string; uid: number; target: string }): Promise<void>;
+  setSeen(creds: ImapCreds, args: { mailbox: string; uid: number; uidValidity: number; seen: boolean }): Promise<void>;
+  setFlagged(creds: ImapCreds, args: { mailbox: string; uid: number; uidValidity: number; flagged: boolean }): Promise<void>;
+  moveMessage(creds: ImapCreds, args: { mailbox: string; uid: number; uidValidity: number; target: string }): Promise<void>;
   /**
    * Sets or clears the `$Junk` keyword (S12). Optional twice over: a backend
    * without custom keywords leaves it out, and a server that rejects them makes
    * it throw. Callers treat both as "not trained", never as a failed action.
    */
-  setJunk?(creds: ImapCreds, args: { mailbox: string; uid: number; junk: boolean }): Promise<void>;
+  setJunk?(creds: ImapCreds, args: { mailbox: string; uid: number; uidValidity: number; junk: boolean }): Promise<void>;
   /** Creates a mailbox — used when an account has no junk folder at all.
    * Optional: backends with fixed well-known folders have nothing to create. */
   createMailbox?(creds: ImapCreds, args: { name: string }): Promise<void>;
@@ -127,7 +135,7 @@ export interface MailTransport {
    * server lacks is rejected in full, taking every other rule with it. */
   sieveGet?(creds: ImapCreds, args: { host: string; port: number }): Promise<{ name: string; body: string; capabilities?: string[] }>;
   sievePut?(creds: ImapCreds, args: { host: string; port: number; name: string; body: string }): Promise<void>;
-  deleteMessage(creds: ImapCreds, args: { mailbox: string; uid: number }): Promise<void>;
+  deleteMessage(creds: ImapCreds, args: { mailbox: string; uid: number; uidValidity: number }): Promise<void>;
   searchEnvelopes(creds: ImapCreds, args: { mailbox: string; query: string; limit: number }): Promise<RawImapEnvelope[]>;
   listFlaggedEnvelopes(creds: ImapCreds, args: { mailbox: string; limit: number }): Promise<RawImapEnvelope[]>;
   send(args: SmtpSendArgs): Promise<void>;

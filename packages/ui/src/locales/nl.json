@@ -820,6 +820,13 @@
         "failed": "De afbeelding kon niet worden uitgelegd: {{reason}}"
       }
     },
+    "retry": {
+      "refused": {
+        "redacted": "Sinds deze vraag laat je in dit gesprek meer weglakken. Stel de vraag opnieuw, dan wordt ook die weggelakt verstuurd.",
+        "mood": "Sinds deze vraag heb je gewijzigd welke eigenschap als stemming geldt. Stel de vraag opnieuw, dan geldt de nieuwe instelling.",
+        "unreadable": "Plainva kon niet controleren wat nu naar een model mag gaan. Stel de vraag opnieuw."
+      }
+    },
     "capture": {
       "action": "Bewaren als notitie",
       "done": "Bewaard als notitie: {{name}}",
@@ -3808,6 +3815,7 @@
     "conflictOpenCopy": "Conflictkopie openen",
     "fileImportFailed": "Bestand '{{name}}' kon niet worden geïmporteerd.",
     "print": "Afdrukken / Opslaan als PDF…",
+    "printFailed": "Plainva kon deze notitie niet afdrukken. Probeer het opnieuw.",
     "exportMarkdown": "Exporteren als Markdown…",
     "exportAttachmentsHint": "Gekoppelde bijlagen (afbeeldingen enz.) worden niet geëxporteerd — alleen het Markdown-bestand.",
     "exportFailed": "Exporteren mislukt.",
@@ -4490,7 +4498,8 @@
     "emptyFolder": "Lege map",
     "newFolder": "Nieuwe map",
     "createFolder": "Aanmaken",
-    "folderExists": "Er bestaat al een map met deze naam."
+    "folderExists": "Er bestaat al een map met deze naam.",
+    "folderUnreadable": "Deze map kan niet worden gelezen."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Sectie ‘{{anchor}}’ niet gevonden.",
@@ -7708,16 +7717,16 @@
     "title": "Wat is er nieuw in Plainva {{version}}",
     "lead": "Grootste vernieuwing",
     "experimental": "Experimenteel",
-    "highlight1Title": "Zeer grote notities: zware delen als tekst",
-    "highlight1": "Is een notitie te groot om met opmaak te lezen, dan toont Plainva de zwaarste delen als tekst en zegt dat boven de notitie; zoeken, links, tags en taken blijven werken.",
-    "highlight2Title": "Zonder tijdstip op de telefoon zoals op de desktop",
-    "highlight2": "Op de telefoon toont “Vandaag” de taken onder “Zonder tijdstip” nu in dezelfde rijen als op de desktop; wat je afvinkt, verlaat de lijst.",
-    "highlight3Title": "Een menu “Weergave” in de maillijst",
-    "highlight3": "“Gesprekken” zet je nu aan en uit in het menu “Weergave” bovenaan de maillijst, op de desktop en op de telefoon.",
-    "highlight4Title": "Sneller bij citaten en lijsten",
-    "highlight4": "Plainva leest notities met veel callouts, citaten of geneste lijsten nu in een fractie van de tijd van vroeger.",
+    "highlight1Title": "Het AI-gesprek als kaarten",
+    "highlight1": "Elk antwoord is nu een kaart: bovenaan staat welk profiel wanneer antwoordde, daaronder een regel met wat de assistent heeft gedaan, en onderaan de notities waarop het steunt. “Code kopiëren” en “Tabel als Markdown kopiëren” halen code en tabellen er afzonderlijk uit.",
+    "highlight2Title": "Tabellen in citaten en lijsten",
+    "highlight2": "In het “Live-voorbeeld” tekent Plainva tabellen nu ook in citaten, callouts en lijstitems, en je bewerkt ze daar zoals elke andere tabel.",
+    "highlight3Title": "Snellere synchronisatie, kalender en e-mail",
+    "highlight3": "De telefoon haalt nu, net als de computer, meerdere bestanden tegelijk op, Google Drive leest meerdere mappen tegelijk, en na de eerste synchronisatie blijven er geen bestanden meer klaarstaan om te uploaden die de server al heeft. Google-kalenders laden hun terugkerende afspraken in één keer, en de e-maillijst toont meteen wat het apparaat al heeft voordat hij verder leest. Remt een dienst af, dan wacht Plainva in plaats van op te geven. “Opnieuw verbinden” verschijnt minder vaak ten onrechte.",
+    "highlight4Title": "Antwoorden binnen het contextvenster",
+    "highlight4": "Heb je voor een model een “Contextvenster” opgegeven, dan antwoordt het gesprek met wat erin past in plaats van te stoppen, en zegt het onder het antwoord wanneer dat maar op een deel van het gelezene berust.",
     "highlight5Title": "Verbeteringen en oplossingen",
-    "highlight5": "Plainva 0.9.3 brengt correcties en beveiligingsupdates; de details staan in de release-opmerkingen.",
+    "highlight5": "Plainva 0.9.4 brengt correcties en beveiligingsupdates; de details staan in de release-opmerkingen.",
     "readBlog": "Lees het blogbericht",
     "readReleaseNotes": "Lees de release-opmerkingen",
     "understand": "Begrepen"

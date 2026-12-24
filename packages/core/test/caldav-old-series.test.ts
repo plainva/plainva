@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ICAL from "ical.js";
-import { CalDavPimTarget, expandIcsEvents, jumpedStart, type SeriesExpansionCut } from "../src/pim/CalDavPimTarget.ts";
+import { CalDavPimTarget, EXPANSION_WORK_LIMIT, RETURN_WORK, expandIcsEvents, jumpedStart, type ExpansionWork, type SeriesExpansionCut } from "../src/pim/CalDavPimTarget.ts";
 import { eventSubstanceOf } from "../src/pim/eventSubstance.ts";
 
 /**
@@ -13,6 +13,11 @@ import { eventSubstanceOf } from "../src/pim/eventSubstance.ts";
  * plain date arithmetic (no ical.js), for daily, weekday, hourly and weekly
  * rules begun 1, 2, 5 and 15 years ago, with and without UNTIL and COUNT,
  * with EXDATE and with exceptions (RECURRENCE-ID) before and in the window.
+ *
+ * Since the work budget (`EXPANSION_WORK_LIMIT`, caldav-entfaltung-grenze) an
+ * hourly series no longer fits the calendar's window: it keeps the first of
+ * its occurrences in the window, as many as the budget pays for, and says it
+ * was cut. Every other form here fits whole.
  */
 
 const NOW = Date.parse("2026-12-20T08:00:00Z");
@@ -165,11 +170,66 @@ function build(form: Form): Built {
   return { ics: lines.join("\r\n") + "\r\n", expected };
 }
 
-function expandedOf(ics: string, cuts: SeriesExpansionCut[] = []) {
-  return expandIcsEvents(ics, "cal", "/cal/old.ics", '"1"', RANGE_START, RANGE_END, (c) => cuts.push(c))
+function expandedOf(ics: string, cuts: SeriesExpansionCut[] = [], work?: ExpansionWork) {
+  return expandIcsEvents(ics, "cal", "/cal/old.ics", '"1"', RANGE_START, RANGE_END, (c) => cuts.push(c), work)
     .filter((row) => row.seriesMaster)
     .map((row) => ({ start: row.start.ts, title: row.title }))
     .sort((a, b) => a.start - b.start);
+}
+
+/**
+ * What the window shows: everything, uncut, for every form but an hourly
+ * one; an hourly one shows the first of its occurrences in the window, at
+ * least 1 000 (about six weeks; the old limit stopped at 500 steps from
+ * DTSTART), and says it was cut at the work budget.
+ */
+function expectWindow(freq: Freq, ics: string, expected: Array<{ start: number; title: string }>) {
+  const cuts: SeriesExpansionCut[] = [];
+  const work: ExpansionWork = { tested: 0, returned: 0 };
+  const rows = expandedOf(ics, cuts, work);
+  if (!freq.startsWith("hourly") || cuts.length === 0) {
+    expect(rows).toEqual(expected);
+    expect(cuts).toEqual([]);
+    return;
+  }
+  expect(cuts).toEqual([{ limit: "work", freq: "HOURLY" }]);
+  // A prefix of the window, by the rule's order (an override moved in sorts
+  // in among them; it was found at its own slot).
+  const first = expected.filter((o) => o.title === "Series").slice(0, 1_000);
+  expect(rows.length).toBeGreaterThanOrEqual(1_000);
+  expect(rows.length).toBeLessThan(expected.length);
+  for (const o of first) expect(rows).toContainEqual(o);
+  for (const row of rows) expect(expected).toContainEqual(row);
+}
+
+/** The master of an ics object and its event, read by ical.js alone. */
+function masterOf(ics: string) {
+  const comp = new ICAL.Component(ICAL.parse(ics));
+  const vevents = comp.getAllSubcomponents("vevent");
+  const master = vevents.find((v) => !v.getFirstPropertyValue("recurrence-id"))!;
+  const event = new ICAL.Event(master);
+  for (const v of vevents) if (v !== master) event.relateException(v);
+  return { master, event };
+}
+
+/** The rule's slots stepped from DTSTART by ical.js alone, no jump and no limit, before `until`. */
+function* stepped(ics: string, until: number): Generator<InstanceType<typeof ICAL.Time>> {
+  const { master, event } = masterOf(ics);
+  const expansion = new ICAL.RecurExpansion({ component: master, dtstart: event.startDate });
+  for (let next = expansion.next(); next && next.toJSDate().getTime() < until; next = expansion.next()) yield next;
+}
+
+/** What stepping from DTSTART shows in the window, by ical.js alone: the reference for every form. */
+function steppedWindow(ics: string) {
+  const { event } = masterOf(ics);
+  const rows: Array<{ start: number; title: string }> = [];
+  for (const slot of stepped(ics, RANGE_END)) {
+    const details = event.getOccurrenceDetails(slot);
+    const start = details.startDate.toJSDate().getTime();
+    const end = details.endDate ? details.endDate.toJSDate().getTime() : start;
+    if (end > RANGE_START) rows.push({ start, title: details.item.summary });
+  }
+  return rows.sort((a, b) => a.start - b.start);
 }
 
 const FREQS: Freq[] = ["daily", "weekdays", "weekly", "biweekly", "hourly", "hourly5"];
@@ -180,16 +240,10 @@ describe("expandIcsEvents: a series begun long ago (caldav-alte-serien)", () => 
   for (const freq of FREQS) {
     for (const years of YEARS) {
       for (const ending of ENDINGS) {
-        // COUNT is stepped from DTSTART (it counts from there): the hourly
-        // rule 5 and 15 years back is measured below instead of here, where
-        // it would cost seconds a case.
-        if (freq.startsWith("hourly") && ending.startsWith("count") && years > 2) continue;
         for (const exceptions of [false, true]) {
           it(`${freq}, ${years} years back, ${ending}${exceptions ? ", with EXDATE and overrides" : ""}`, () => {
             const { ics, expected } = build({ freq, years, ending, exceptions });
-            const cuts: SeriesExpansionCut[] = [];
-            expect(expandedOf(ics, cuts)).toEqual(expected);
-            expect(cuts).toEqual([]);
+            expectWindow(freq, ics, expected);
             if (ending === "none" || ending === "until-in" || ending === "count-in") expect(expected.length).toBeGreaterThanOrEqual(10);
           });
         }
@@ -203,22 +257,23 @@ describe("expandIcsEvents: a series begun long ago (caldav-alte-serien)", () => 
     expect(expected.length).toBeLessThanOrEqual(461);
   });
 
-  it("a series too dense for the window is cut at its limit and says so", () => {
+  it("a series too dense for the window is cut at the work budget and says so", () => {
     const ics = [
       "BEGIN:VCALENDAR", "VERSION:2.0", "BEGIN:VEVENT", "UID:dense", "DTSTAMP:20261201T000000Z",
       "DTSTART:20111220T090000Z", "DTEND:20111220T090030Z", "RRULE:FREQ=MINUTELY", "SUMMARY:x", "END:VEVENT", "END:VCALENDAR", "",
     ].join("\r\n");
     const cuts: SeriesExpansionCut[] = [];
     const rows = expandedOf(ics, cuts);
-    expect(rows.length).toBe(20_000);
-    expect(rows[0].start).toBeGreaterThanOrEqual(RANGE_START - 60_000);
-    expect(cuts).toEqual([{ limit: "window-instances", freq: "MINUTELY" }]);
+    // The jump lands days before the window, and a minutely rule spends the
+    // budget on those minutes (named limit): what is shown is minutes of the
+    // window one after the other, and the cut is said.
+    expect(cuts).toEqual([{ limit: "work", freq: "MINUTELY" }]);
+    rows.forEach((row, i) => expect(row.start).toBe(rows[0]!.start + i * 60_000));
+    if (rows[0]) expect(rows[0].start).toBeGreaterThanOrEqual(RANGE_START - 60_000);
   });
 });
 
 describe("expandIcsEvents: the oldest forms, with every exception", () => {
-  // Their cost is measured outside the suite (report of 21.12.): a COUNT is
-  // stepped from DTSTART, so the hourly one 15 years back is the slowest.
   for (const form of [
     { freq: "daily", years: 15, ending: "none" },
     { freq: "daily", years: 15, ending: "count-in" },
@@ -228,7 +283,7 @@ describe("expandIcsEvents: the oldest forms, with every exception", () => {
   ] as const) {
     it(`${form.freq} ${form.years}y ${form.ending}`, () => {
       const { ics, expected } = build({ ...form, exceptions: true });
-      expect(expandedOf(ics)).toEqual(expected);
+      expectWindow(form.freq, ics, expected);
     });
   }
 });
@@ -255,13 +310,10 @@ describe("CalDavPimTarget: one occurrence of a series begun long ago is written 
   const rowsOf = (ics: string) => expandIcsEvents(ics, "https://dav.example.com/cal/", HREF, undefined, RANGE_START, RANGE_END).filter((r) => r.seriesMaster);
   const pick = (ics: string) => rowsOf(ics).find((r) => r.start.ts >= NOW + 30 * DAY)!;
 
-  // A UTC series: deleting one occurrence of a series with a TZID writes its
-  // EXDATE floating (`icalTimeFromKey`), which ical.js does not match against
-  // the zoned occurrence. That is the state of `main` for every zoned series,
-  // old or young, and reported on its own (finding of 21.12.); here it is the
-  // age of the series that is under test.
+  // A series in Europe/Berlin: since caldav-exdate-zone the EXDATE is written
+  // in the form of DTSTART, with its TZID.
   it("deletes exactly that occurrence, also when the object moved meanwhile (isStill)", async () => {
-    const { ics } = build({ freq: "hourly5", years: 15, ending: "none", exceptions: false });
+    const { ics } = build({ freq: "daily", years: 15, ending: "none", exceptions: false });
     const s = server(ics);
     const victim = pick(ics);
     const before = rowsOf(ics);
@@ -296,10 +348,9 @@ describe("CalDavPimTarget: one occurrence of a series begun long ago is written 
 describe("jumpedStart: where the expansion of an old series begins", () => {
   function startOf(form: Form) {
     const { ics } = build(form);
-    const comp = new ICAL.Component(ICAL.parse(ics));
-    const master = comp.getAllSubcomponents("vevent").find((v) => !v.getFirstPropertyValue("recurrence-id"))!;
-    const event = new ICAL.Event(master);
-    return { event, from: jumpedStart(master, event, event.startDate, RANGE_START, LENGTH).toJSDate().getTime() };
+    const { master, event } = masterOf(ics);
+    const jumped = jumpedStart(master, event, event.startDate, RANGE_START, LENGTH);
+    return { event, from: jumped.from.toJSDate().getTime(), skipped: jumped.skipped };
   }
   for (const freq of FREQS) {
     it(`${freq}: just before the window, in whole periods`, () => {
@@ -311,12 +362,148 @@ describe("jumpedStart: where the expansion of an old series begins", () => {
       expect(from).toBeGreaterThan(RANGE_START - LENGTH - 2 * DAY - 2 * period - DAY);
     });
   }
-  it("stays at DTSTART for a COUNT, and before an exception that reaches the window", () => {
-    const counted = startOf({ freq: "daily", years: 15, ending: "count-in", exceptions: false });
-    expect(counted.from).toBe(counted.event.startDate.toJSDate().getTime());
+  it("moves a COUNT whose skipped occurrences are proven, and counts them", () => {
+    for (const freq of ["daily", "weekly", "biweekly", "hourly", "hourly5"] as const) {
+      const form = { freq, years: 15, ending: "count-in", exceptions: false } as const;
+      const counted = startOf(form);
+      // Exactly the rule's occurrences before the new start.
+      const { ics } = build(form);
+      const before = [...stepped(ics, counted.from)].length;
+      expect(counted.from).toBeLessThan(RANGE_START - LENGTH - 2 * DAY);
+      expect(counted.skipped).toBe(before);
+      expect(counted.skipped).toBeGreaterThan(0);
+    }
+    for (const freq of ["weekdays"] as const) {
+      const form = { freq, years: 15, ending: "count-in", exceptions: false } as const;
+      const counted = startOf(form);
+      expect(counted.skipped).toBe([...stepped(build(form).ics, counted.from)].length);
+    }
+    // Without a COUNT nothing is counted.
+    expect(startOf({ freq: "daily", years: 15, ending: "none", exceptions: false }).skipped).toBe(0);
     const moved = startOf({ freq: "daily", years: 15, ending: "none", exceptions: true });
     // The override moved into the window was an occurrence about five days before it.
     expect(moved.from).toBeLessThan(RANGE_START - 7 * DAY);
     expect(moved.from).toBeGreaterThan(RANGE_START - 30 * DAY);
   });
+});
+
+describe("expandIcsEvents: an exception with RANGE=THISANDFUTURE (review of 21.12., H1)", () => {
+  // ical.js moves and lengthens every later occurrence by such an exception,
+  // so one whose slot lies before the window can reach it: no jump then.
+  const form = (dtstart: string, rule: string, recurrenceId: string, override: string[]) =>
+    [
+      "BEGIN:VCALENDAR", "VERSION:2.0",
+      "BEGIN:VEVENT", "UID:a", "SUMMARY:Standup", `DTSTART:${dtstart}`, "DURATION:PT1H", `RRULE:${rule}`, "END:VEVENT",
+      "BEGIN:VEVENT", "UID:a", "SUMMARY:Standup", `RECURRENCE-ID;RANGE=THISANDFUTURE:${recurrenceId}`, ...override, "END:VEVENT",
+      "END:VCALENDAR", "",
+    ].join("\r\n");
+  const cases: Array<[string, string]> = [
+    ["young, moved five days on", form("20260601T090000Z", "FREQ=DAILY", "20260701T090000Z", ["DTSTART:20260706T090000Z", "DURATION:PT1H"])],
+    ["young, ten days long", form("20260601T090000Z", "FREQ=DAILY", "20260701T090000Z", ["DTSTART:20260701T090000Z", "DURATION:P10D"])],
+    ["old, moved five days on", form("20110601T090000Z", "FREQ=DAILY", "20120701T090000Z", ["DTSTART:20120706T090000Z", "DURATION:PT1H"])],
+    ["old, ten days long", form("20110601T090000Z", "FREQ=DAILY", "20120701T090000Z", ["DTSTART:20120701T090000Z", "DURATION:P10D"])],
+    ["old weekly on Mondays from a Wednesday", form("20110601T090000Z", "FREQ=WEEKLY;BYDAY=MO", "20120702T090000Z", ["DTSTART:20120707T090000Z", "DURATION:PT1H"])],
+    ["old with a COUNT", form("20110601T090000Z", "FREQ=DAILY;COUNT=6000", "20120701T090000Z", ["DTSTART:20120706T090000Z", "DURATION:PT1H"])],
+  ];
+  for (const [name, ics] of cases) {
+    it(`${name}: what stepping from DTSTART shows`, () => {
+      const { master, event } = masterOf(ics);
+      expect(jumpedStart(master, event, event.startDate, RANGE_START, 3_600_000).skipped).toBe(0);
+      expect(jumpedStart(master, event, event.startDate, RANGE_START, 3_600_000).from.toJSDate().getTime()).toBe(event.startDate.toJSDate().getTime());
+      const cuts: SeriesExpansionCut[] = [];
+      const rows = expandedOf(ics, cuts);
+      if (name.startsWith("young") || cuts.length === 0) {
+        expect(cuts).toEqual([]);
+        expect(rows).toEqual(steppedWindow(ics));
+        return;
+      }
+      // An old one is stepped from DTSTART: what the budget pays for, and the
+      // cut said (as without the jump; named limit, the worker strand).
+      expect(cuts).toEqual([{ limit: "work", freq: expect.any(String) }]);
+      for (const row of rows) expect(steppedWindow(ics)).toContainEqual(row);
+    });
+  }
+  it("the young form shows the occurrence moved into the window", () => {
+    expect(expandedOf(cases[0]![1]).map((r) => r.start)).toContain(Date.parse("2026-10-21T09:00:00Z"));
+  });
+});
+
+describe("expandIcsEvents: the jump is the same as stepping from DTSTART", () => {
+  // Every form of the oracle once more, against ical.js stepping without a
+  // jump and without a limit (the hourly ones only where that fits the budget).
+  for (const freq of FREQS) {
+    for (const ending of ENDINGS) {
+      it(`${freq}, 15 years back, ${ending}, with EXDATE and overrides`, () => {
+        const { ics } = build({ freq, years: 15, ending, exceptions: true });
+        const cuts: SeriesExpansionCut[] = [];
+        const rows = expandedOf(ics, cuts);
+        const reference = steppedWindow(ics);
+        if (cuts.length === 0) expect(rows).toEqual(reference);
+        else {
+          // Only an hourly rule is too dense for the budget.
+          expect(freq.startsWith("hourly") && cuts.every((c) => c.limit === "work")).toBe(true);
+          for (const row of rows) expect(reference).toContainEqual(row);
+        }
+      });
+    }
+  }
+});
+
+describe("expandIcsEvents: an old series costs what a young one does (counted work)", () => {
+  // The gate in counted work, not in time: stepping 15 years of a daily
+  // series would spend the object's whole budget before the window.
+  const cost = (form: Form) => {
+    const work: ExpansionWork = { tested: 0, returned: 0 };
+    expandedOf(build(form).ics, [], work);
+    return work.tested + work.returned * RETURN_WORK;
+  };
+  for (const freq of ["daily", "weekdays", "weekly", "biweekly"] as const) {
+    for (const ending of ["none", "count-in"] as const) {
+      it(`${freq}, ${ending}`, () => {
+        const young = cost({ freq, years: 1, ending, exceptions: true });
+        const old = cost({ freq, years: 15, ending, exceptions: true });
+        expect(young).toBeLessThan(EXPANSION_WORK_LIMIT / 2);
+        expect(old).toBeLessThan(young * 1.1 + 200);
+      });
+    }
+  }
+});
+
+describe("expandIcsEvents: a COUNT begun long ago, against stepping from DTSTART", () => {
+  // DTSTART on a Saturday (20 August 2011), a day most BYDAY below do not
+  // name (ical.js does not emit it then), and on a Sunday in the spring-forward
+  // gap; in UTC, in Berlin and all-day.
+  const object = (start: string, rule: string, extra: string[] = []) =>
+    [
+      "BEGIN:VCALENDAR", "VERSION:2.0", ...(start.includes("TZID") ? VTIMEZONE : []),
+      "BEGIN:VEVENT", "UID:c", "SUMMARY:Series", `DTSTART${start}`, "DURATION:PT30M", `RRULE:${rule}`, ...extra, "END:VEVENT",
+      "END:VCALENDAR", "",
+    ].join("\r\n");
+  const STARTS = [":20110820T090000Z", ";TZID=Europe/Berlin:20110820T020000", ";TZID=Europe/Berlin:20110327T023000", ";VALUE=DATE:20110820"];
+  const RULES = [
+    // Jump with a proven count.
+    "FREQ=DAILY;COUNT=5800", "FREQ=DAILY;INTERVAL=3;COUNT=2000", "FREQ=WEEKLY;COUNT=900", "FREQ=WEEKLY;INTERVAL=3;COUNT=300",
+    "FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;COUNT=4300", "FREQ=WEEKLY;BYDAY=SA,SU;COUNT=1700", "FREQ=WEEKLY;BYDAY=TU;COUNT=820",
+    "FREQ=WEEKLY;WKST=SU;BYDAY=MO,FR;COUNT=1700", "FREQ=HOURLY;INTERVAL=48;COUNT=2900",
+    // Stepped from DTSTART: what the count stepped over is not proven.
+    "FREQ=WEEKLY;INTERVAL=2;BYDAY=MO,TH;COUNT=900", "FREQ=WEEKLY;BYDAY=1MO;COUNT=200", "FREQ=DAILY;BYHOUR=9,10;COUNT=11600",
+  ];
+  for (const start of STARTS) {
+    for (const rule of RULES) {
+      if (start.includes("VALUE=DATE") && rule.includes("HOURLY")) continue;
+      it(`${start} ${rule}`, () => {
+        const ics = object(start, rule, ["EXDATE" + start.replace(/:.*/, "") + ":" + start.replace(/.*:/, "")]);
+        const cuts: SeriesExpansionCut[] = [];
+        const rows = expandedOf(ics, cuts);
+        if (cuts.length === 0) {
+          expect(rows).toEqual(steppedWindow(ics));
+          return;
+        }
+        // Too many steps before the window without a proven jump: cut and said, as before.
+        expect(cuts).toEqual([{ limit: "work", freq: expect.any(String) }]);
+        expect(rule).toMatch(/INTERVAL=2;BYDAY|1MO|BYHOUR/);
+        for (const row of rows) expect(steppedWindow(ics)).toContainEqual(row);
+      });
+    }
+  }
 });

@@ -47,7 +47,7 @@ async function open(page: Page, o: { size?: { width: number; height: number }; l
   await page.reload();
   await expect(page.locator("#root > *").first()).toBeVisible({ timeout: 20_000 });
   const title = file.path.replace(/^vault\//, "").replace(/\.md$/, "");
-  await page.getByRole("button", { name: new RegExp(`^${title.replace(".", "\\.")}`) }).first().click();
+  await page.getByRole("button", { name: new RegExp(`^${title.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}`) }).first().click();
   await expect(page.locator(".m-editor .cm-content")).toBeVisible({ timeout: 20_000 });
 }
 

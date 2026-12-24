@@ -22,7 +22,8 @@ export interface UndoRef {
 export interface UndoDeps<T extends UndoRef & { id: string }> {
   /** Newest-first envelopes of a mailbox, capped. */
   listNewest(mailbox: string, limit: number): Promise<T[]>;
-  moveMessage(from: string, id: string, to: string): Promise<void>;
+  /** Moves the row FOUND: it was just read, so it names the epoch its number belongs to. */
+  moveMessage(from: string, found: T, to: string): Promise<void>;
 }
 
 export type UndoOutcome = "ok" | "notFound" | "ambiguous";
@@ -47,6 +48,6 @@ export async function undoMoveToTrash<T extends UndoRef & { id: string }>(
 ): Promise<UndoOutcome> {
   const found = findMoved(await deps.listNewest(trash, UNDO_SCAN), ref);
   if (found === "notFound" || found === "ambiguous") return found;
-  await deps.moveMessage(trash, found.id, back);
+  await deps.moveMessage(trash, found, back);
   return "ok";
 }

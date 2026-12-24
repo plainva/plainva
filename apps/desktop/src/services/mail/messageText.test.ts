@@ -278,7 +278,7 @@ describe("a message without a plain-text part, as each backend delivers it", () 
   });
 
   it("Microsoft Graph: the body arrives as HTML, and a reply, a forward and the filed note have its text", async () => {
-    const message = await fetchMessage("/vault", graphAccount, "INBOX", "AAMk-html-1");
+    const message = await fetchMessage("/vault", graphAccount, "INBOX", { id: "AAMk-html-1", uidValidity: 0 });
     // The request is the one the app sends today — no Prefer header — and the
     // message therefore has an HTML part and no text part.
     expect(requests.some((request) => request.url.includes("/me/messages/AAMk-html-1") && !("Prefer" in request.headers))).toBe(true);

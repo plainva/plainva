@@ -70,7 +70,8 @@ export function forwardSource(
     accountId,
     mailbox,
     messageId: message.id,
-    ...(message.uidValidity ? { uidValidity: message.uidValidity } : {}),
+    // `0` is an epoch too ("the server names none"); only an unknown one stays out.
+    ...(Number.isInteger(message.uidValidity) ? { uidValidity: message.uidValidity } : {}),
     files: message.attachments.map(({ index, name, mime, size }) => ({ index, name, mime, size })),
   };
 }
@@ -112,7 +113,7 @@ export function readForwardSource(value: unknown): ForwardSource | undefined {
     accountId: source.accountId,
     mailbox: source.mailbox,
     messageId: source.messageId,
-    ...(typeof epoch === "number" && Number.isInteger(epoch) && epoch > 0 ? { uidValidity: epoch } : {}),
+    ...(typeof epoch === "number" && Number.isInteger(epoch) && epoch >= 0 ? { uidValidity: epoch } : {}),
     files,
   };
 }
