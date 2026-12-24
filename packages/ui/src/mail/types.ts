@@ -57,6 +57,29 @@ export interface MailEnvelopePage {
   /** Unread (\Unseen) count for the mailbox — the folder badge/status use this. */
   unseen: number;
   messages: MailEnvelope[];
+  /**
+   * Set on a page asked for below the list shown ("Load more", `MailListBelow`)
+   * when the server had fewer messages there than were asked for: nothing lies
+   * below these rows now, whatever `total` says (arrivals since count in it).
+   */
+  end?: boolean;
+}
+
+/**
+ * Where "Load more" goes on from: the last row the list shows (plan
+ * `mail-abruf-nachzug-2`). IMAP pages below its UID; Graph below its date
+ * (`graphListEnvelopes`), so a message deleted or moved on another device
+ * between two pages moves no row past the seam.
+ */
+export interface MailListBelow {
+  /** The server's id of the last row shown: an IMAP UID, a Graph message id. */
+  lastId: string;
+  /** Its date in ms (Graph's `receivedDateTime`; 0 where it has none). */
+  dateTs: number;
+  /** How many rows of the list carry exactly that date, the last one among them. */
+  sameDate: number;
+  /** How many rows the list shows. */
+  shown: number;
 }
 
 export interface MailAttachmentInfo {

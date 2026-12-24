@@ -1,4 +1,5 @@
-import { parseUnifiedId } from "./unified";
+import type { MailEnvelopePage, MailListBelow } from "./types";
+import { parseUnifiedId, uidOf } from "./unified";
 
 /**
  * The most rows a folder read again on screen asks for in one request
@@ -48,4 +49,26 @@ export function listedHere(rows: readonly { id: string }[], place: { accountId: 
 export function unseenRows<T extends { id: string }>(shown: readonly T[], page: readonly T[]): T[] {
   const ids = new Set(shown.map((row) => row.id));
   return page.filter((row) => !ids.has(row.id));
+}
+
+/**
+ * Where "Load more" goes on from: the last row of the list on screen, named by
+ * its server id and its date (`MailListBelow`), and how many rows of the list
+ * share that date. `undefined` for an empty list.
+ */
+export function listBelow(rows: readonly { id: string; dateTs: number }[]): MailListBelow | undefined {
+  const last = rows[rows.length - 1];
+  if (!last) return undefined;
+  let sameDate = 0;
+  for (const row of rows) if (row.dateTs === last.dateTs) sameDate++;
+  return { lastId: uidOf(last.id), dateTs: last.dateTs, sameDate, shown: rows.length };
+}
+
+/**
+ * The length of the folder after a "Load more" brought `page` and the list
+ * shows `shown` rows: where nothing lay below the list (`page.end`) that is
+ * the list itself, whatever arrived above it since, so the button goes.
+ */
+export function totalAfterMore(page: MailEnvelopePage, shown: number): number {
+  return page.end ? shown : page.total;
 }

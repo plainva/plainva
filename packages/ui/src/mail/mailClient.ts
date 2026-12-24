@@ -7,6 +7,7 @@ import type {
   MailboxInfo,
   MailEnvelope,
   MailEnvelopePage,
+  MailListBelow,
   MailMessage,
   RawImapEnvelope,
   RawImapMessage,
@@ -51,6 +52,7 @@ export type {
   MailboxInfo,
   MailEnvelope,
   MailEnvelopePage,
+  MailListBelow,
   MailAttachmentInfo,
   AttachmentFetchFailure,
   AttachmentFetchResult,
@@ -73,16 +75,24 @@ export async function listEnvelopes(
   mailbox: string,
   offset: number,
   limit: number,
-  beforeId?: string
+  below?: MailListBelow
 ): Promise<MailEnvelopePage> {
+  // "Load more" names the last row shown (`listBelow`): IMAP pages below its
+  // UID, Graph below its date (`graphListEnvelopes`). A page below it with
+  // fewer messages than asked for is the end of the folder (`end`).
   const page: MailEnvelopePage = mailAccountKind(account) === "microsoft"
-    ? await graphListEnvelopes(vaultPath, account, mailbox, offset, limit)
+    ? await graphListEnvelopes(vaultPath, account, mailbox, offset, limit, below)
     : await withMailCredentials(vaultPath, account, credential => mailTransport().listEnvelopes(credential, {
       mailbox,
       offset,
       limit,
-      beforeUid: beforeId ? Number(beforeId) : undefined,
-    })).then(raw => ({ total: raw.total, unseen: raw.unseen, messages: raw.messages.map(toEnvelope) }));
+      beforeUid: below ? Number(below.lastId) : undefined,
+    })).then(raw => ({
+      total: raw.total,
+      unseen: raw.unseen,
+      messages: raw.messages.map(toEnvelope),
+      ...(below && raw.messages.length < limit ? { end: true } : {}),
+    }));
   // The mailbox answered: from now on it is a working account on every device,
   // never an entry a failed setup left behind (finding 2026-09-24).
   void markMailAccountFetched(vaultPath, account);

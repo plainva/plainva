@@ -8,7 +8,7 @@ export { GRAPH_MAIL_SCOPES } from "../lib/oauthScopes";
 import type { MailAccountConfig } from "./mailAccounts";
 import { getMailRefreshToken, listMailAccounts, saveMailRefreshToken } from "./mailAccounts";
 import { mailHttp } from "./transport";
-import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailMessage, MailAddress, MailAttachmentInfo, MailFolderRole } from "./types";
+import type { AttachmentFetchResult, MailboxInfo, MailEnvelope, MailEnvelopePage, MailListBelow, MailMessage, MailAddress, MailAttachmentInfo, MailFolderRole } from "./types";
 import type { MailAttachment } from "./mailOut";
 import { logSignInVerdict, NO_STORED_SIGN_IN } from "../lib/authErrors";
 import { buildGraphRules, isPlainvaRule, type GraphMessageRule } from "./graphRules";
@@ -518,26 +518,128 @@ function addressLabel(who: GraphMessageEnvelope["from"]): string {
   return name ? `${name} <${addr}>` : addr;
 }
 
+/**
+ * The pages of a Graph folder list (plan `mail-abruf-nachzug-2`, B-1; nothing of
+ * this is checked against a real Graph mailbox yet).
+ *
+ * The newest page (`offset` 0, the first read and every read again up to
+ * `REREAD_MAX_ROWS`) is asked for as before. "Load more" used to ask for the
+ * next page by `$skip`: a message deleted or moved on another device between
+ * two pages moved every later one up by one, and the first of the next page was
+ * never shown. Now it asks below the date of the last row shown:
+ *
+ *   `$filter=receivedDateTime le <that date>&$orderby=receivedDateTime desc`
+ *
+ * Every message of that date or older comes, the rows of that date already
+ * shown among them; `unseenRows` in the shells drops those. So `$top` is the
+ * page plus the rows of that date on screen (`sameDate`): the page holds a full
+ * page of new rows wherever the folder has them, in whatever order Graph puts
+ * messages of one second — a full page of rows already shown is never taken
+ * for the end. Over `GRAPH_TOP_MAX` (a thousand messages of one second) it asks
+ * for one page within that date by `$skip`, the old way inside one second.
+ *
+ * Where Graph refuses the form (400 or 422, never a throttling or a server
+ * error), the same page is asked for by `$skip`, and that mailbox stays on the
+ * old way for the session (`pagesBySkipOnly`); the user sees no new error.
+ * Search (`$search`, one page) and the flagged list (one page) never paged by
+ * `$skip` and stay as they are; the menu "View" filters the rows on screen and
+ * pages through this list. Every folder, drafts and sent among them, is listed
+ * by `receivedDateTime`, as before.
+ *
+ * A short answer that names an `@odata.nextLink` is followed (up to
+ * `NEXT_LINKS_MAX` links, only to Graph itself) until the page is full.
+ */
 export async function graphListEnvelopes(
   vaultPath: string,
   account: MailAccountConfig,
   mailbox: string,
   offset: number,
-  limit: number
+  limit: number,
+  below?: MailListBelow
 ): Promise<MailEnvelopePage> {
   const rt = await runtimeFor(vaultPath, account);
   const folderId = await resolveFolderId(rt, mailbox);
-  const q =
-    `/me/mailFolders/${encodeURIComponent(folderId)}/messages` +
-    `?$select=id,subject,from,receivedDateTime,isRead,flag,bodyPreview,conversationId,hasAttachments&$orderby=receivedDateTime desc` +
-    `&$top=${limit}&$skip=${offset}&$count=true`;
+  const messagesOf = `/me/mailFolders/${encodeURIComponent(folderId)}/messages?${ENVELOPE_SELECT}`;
   // The folder carries its own unread count (no need to page every message);
   // asked for alongside the page, not after it (plan `mail-abruf`).
-  const [data, folder] = await Promise.all([
-    graphJson<{ value: GraphMessageEnvelope[]; "@odata.count"?: number }>(rt, "GET", q),
-    graphJson<{ unreadItemCount?: number }>(rt, "GET", `/me/mailFolders/${encodeURIComponent(folderId)}?$select=unreadItemCount`),
-  ]);
-  const messages = (data.value ?? []).map((m) => ({
+  const unread = graphJson<{ unreadItemCount?: number }>(rt, "GET", `/me/mailFolders/${encodeURIComponent(folderId)}?$select=unreadItemCount`);
+  // A rejection of the count is said by the page's own request; this one must not stay unhandled meanwhile.
+  unread.catch(() => undefined);
+  const bySkip = () => envelopeRequest(rt, `${messagesOf}&$orderby=receivedDateTime desc&$top=${limit}&$skip=${offset}&$count=true`, limit);
+  let page: EnvelopeRequest;
+  let total: (got: EnvelopeRequest) => number = (got) => got.count ?? got.value.length + offset;
+  if (below && offset > 0 && below.dateTs > 0 && below.sameDate >= 1 && !pagesBySkipOnly.has(rt)) {
+    const within = limit + below.sameDate <= GRAPH_TOP_MAX;
+    const top = within ? limit + below.sameDate : limit;
+    const q = `${messagesOf}&$filter=receivedDateTime le ${graphDateLiteral(below.dateTs)}&$orderby=receivedDateTime desc&$top=${top}${within ? "" : `&$skip=${below.sameDate}`}&$count=true`;
+    try {
+      page = await envelopeRequest(rt, q, top);
+      // Counted is every message of that date or older; the rows above it are on screen.
+      total = (got) => (got.count === undefined ? below.shown + got.value.length : below.shown - below.sameDate + got.count);
+    } catch (error) {
+      if (!graphRefusedForm(error)) throw error;
+      pagesBySkipOnly.add(rt);
+      page = await bySkip();
+    }
+  } else {
+    page = await bySkip();
+  }
+  const folder = await unread;
+  const messages = page.value.map(envelopeOf);
+  return { total: total(page), unseen: folder.unreadItemCount ?? 0, messages, ...(below && page.ended ? { end: true } : {}) };
+}
+
+/** The most messages Graph returns for one `$top`. */
+export const GRAPH_TOP_MAX = 1000;
+/** The most `@odata.nextLink`s one page follows. */
+const NEXT_LINKS_MAX = 20;
+const ENVELOPE_SELECT = "$select=id,subject,from,receivedDateTime,isRead,flag,bodyPreview,conversationId,hasAttachments";
+
+/** Mailboxes (a runtime is one account in one vault, for the session) whose Graph refused a page by date. */
+const pagesBySkipOnly = new WeakSet<GraphMailRuntime>();
+
+/** A date as an OData DateTimeOffset literal, as Graph writes `receivedDateTime` (whole seconds, UTC). */
+export function graphDateLiteral(ts: number): string {
+  return new Date(ts).toISOString().replace(/\.000Z$/, "Z");
+}
+
+/** Whether Graph refused the form of a request (not a throttling, not a server error): its status 400 or 422. */
+export function graphRefusedForm(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error);
+  // `graphJson`'s words: "Graph mail GET <path> failed: <status> <body>"; a path has no " failed: " of its own.
+  const at = text.startsWith("Graph mail GET /") ? text.indexOf(" failed: ") : -1;
+  if (at < 0) return false;
+  const status = text.slice(at + 9, at + 13);
+  return /^(400|422)(\s|$)/.test(status);
+}
+
+interface EnvelopeRequest {
+  value: GraphMessageEnvelope[];
+  count?: number;
+  /** Fewer messages than asked for, and no link to more: nothing lies beyond these. */
+  ended: boolean;
+}
+
+/** One page of envelopes, following `@odata.nextLink` while it is short of `want`. */
+async function envelopeRequest(rt: GraphMailRuntime, first: string, want: number): Promise<EnvelopeRequest> {
+  const value: GraphMessageEnvelope[] = [];
+  let count: number | undefined;
+  let path = first;
+  for (let links = 0; ; links++) {
+    const page = await graphJson<{ value?: GraphMessageEnvelope[]; "@odata.count"?: number; "@odata.nextLink"?: string }>(rt, "GET", path);
+    if (count === undefined && typeof page["@odata.count"] === "number") count = page["@odata.count"];
+    value.push(...(page.value ?? []));
+    const next = page["@odata.nextLink"];
+    if (value.length >= want) return { value: value.slice(0, want), count, ended: false };
+    // The link is an absolute URL; only one to Graph itself is followed (graphJson sends the token with it).
+    if (!next) return { value, count, ended: true };
+    if (links >= NEXT_LINKS_MAX || !next.startsWith(`${GRAPH}/`)) return { value, count, ended: false };
+    path = next.slice(GRAPH.length);
+  }
+}
+
+function envelopeOf(m: GraphMessageEnvelope): MailEnvelope {
+  return {
     id: m.id,
     subject: m.subject ?? "",
     from: addressLabel(m.from),
@@ -547,8 +649,7 @@ export async function graphListEnvelopes(
     preview: (m.bodyPreview ?? "").replace(/\s+/g, " ").trim(),
     threadId: m.conversationId ?? undefined,
     hasAttachments: m.hasAttachments,
-  }));
-  return { total: data["@odata.count"] ?? messages.length + offset, unseen: folder.unreadItemCount ?? 0, messages };
+  };
 }
 
 interface GraphMessageFull {
