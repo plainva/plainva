@@ -823,4 +823,82 @@ describe("Plainva native smoke", () => {
     }
     mac.activatePlainva();
   }).timeout(PROBE_TIMEOUT_MS);
+
+  // F10 measurement (plan of 2026-12-21, off in every normal run; Linux and
+  // macOS, Windows cannot open a second window in its smoke build, see S5):
+  // text typed into an auxiliary window, the central page reloaded at once,
+  // then the window closed by its close request. A probe, never a verdict: it
+  // writes down what happens -- whether the reloaded page opens the window a
+  // second time, whether the close goes through, whether the typed text
+  // reaches the file -- and fails only when the process ends.
+  (process.env.PLAINVA_SMOKE_DRIVER_CLOSE_PROBE === "close-reload" && process.platform !== "win32" ? it : it.skip)(
+    "S10 probe: an auxiliary window with typed text, the central page reloaded, the window closed (F10 measurement)",
+    async () => {
+      const probe: Record<string, unknown> = { platform: process.platform };
+      const labels = async () => ((await invoke("plugin:window|get_all_windows")) as string[]).filter((label) => label !== "main" && label !== CAPTURE_WINDOW);
+      const reloadMarker = `after-reload-${Date.now()}`;
+      try {
+        await browser.switchToWindow(mainHandle);
+        await closeDialog();
+        for (const left of await labels()) {
+          await invoke("plugin:window|close", { label: left });
+          await waitFor(async () => !(await labels()).includes(left), 15_000, async () => `S10: ${left} from before stays (windows: ${await appWindows()})`);
+        }
+        const entry = $('//*[@data-testid="file-tree"]//*[normalize-space(text())="smoke-note"]');
+        await entry.waitForExist({ timeout: 10_000 });
+        await entry.click();
+        const before = await labels();
+        await $('[data-testid="editor-menu-btn"]').click();
+        const item = $('[data-testid="editor-menu-new-window"]');
+        await item.waitForExist({ timeout: 10_000 });
+        await item.click();
+        let opened = "";
+        await waitFor(
+          async () => {
+            opened = (await labels()).find((label) => !before.includes(label)) ?? "";
+            return opened !== "";
+          },
+          20_000,
+          async () => `S10: no window opened (windows: ${await appWindows()})`,
+        );
+        probe.window = opened;
+        await waitFor(async () => (await browser.getWindowHandles()).includes(opened), 20_000, async () => `S10: the driver never saw ${opened}`);
+        await browser.switchToWindow(opened);
+        await $(".cm-content").waitForExist({ timeout: 20_000 });
+        await typeIntoEditor(` ${reloadMarker}`);
+        // At once: what was typed is in the window, and the reload meets it there.
+        await browser.switchToWindow(mainHandle);
+        const reloadAt = Date.now();
+        await browser.execute(() => window.location.reload());
+        await $('[data-testid="ribbon-tasks"]').waitForExist({ timeout: 60_000 });
+        probe.reloadedAfterMs = Date.now() - reloadAt;
+        await dismissDialogs();
+        // The reloaded page restores the vault's windows: does it open this one again?
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        probe.windowsAfterReload = await labels();
+        probe.driverHandlesAfterReload = (await browser.getWindowHandles()).length;
+        const closeAt = Date.now();
+        await invoke("plugin:window|close", { label: opened });
+        let goneAfterMs: number | false = false;
+        try {
+          await browser.waitUntil(async () => !(await labels()).includes(opened), { timeout: 15_000, interval: 250 });
+          goneAfterMs = Date.now() - closeAt;
+        } catch {
+          goneAfterMs = false;
+        }
+        probe.closedGoneAfterMs = goneAfterMs;
+        probe.windowsAfterClose = await labels();
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        probe.fileHoldsTyped = fileHolds(note(), reloadMarker);
+        probe.process = alive();
+        // Leave nothing behind for a probe after this one.
+        for (const left of await labels()) await invoke("plugin:window|close", { label: left }).catch(() => {});
+      } catch (e) {
+        probe.error = e instanceof Error ? e.message : String(e);
+        probe.process = alive();
+      }
+      console.log(`[S10 close-reload] ${JSON.stringify(probe)}`);
+      if (probe.process === "none") throw new Error(`S10: the app's process ended (${JSON.stringify(probe)})`);
+    },
+  ).timeout(PROBE_TIMEOUT_MS);
 });
