@@ -717,6 +717,13 @@ export function MailMessageScreen({
           </Banner>
         )}
 
+          {/* Set only by the desktop's parser today (parity catalog `mail-header-limits`); shown alike wherever it is set. */}
+          {message.headLimit && (
+            <Banner kind="warning" rounded testId="mail-head-limit">
+              {t("mail.headLimit")}
+            </Banner>
+          )}
+
           <div className="m-mailmeta">
             <p className="m-mailmeta-from">{senderOrUnknown(message.from, t("mail.unknownSender"))}</p>
             <p className="m-mailmeta-to">{message.to}</p>

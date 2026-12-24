@@ -6445,6 +6445,7 @@
     "bodyUnreadable": "This message can’t be displayed safely, so Plainva doesn’t show its content.",
     "remoteBlocked": "Remote content blocked ({{n}})",
     "remoteBlockedJunk": "In the spam folder Plainva loads no remote images, even if they are otherwise always loaded. {{n}} blocked.",
+    "headLimit": "This message’s header is unusually large and was not read in full. Recipients, date or attachments may be missing. To keep the whole message, save it as a note with “+ .eml”.",
     "captured": "Email captured: {{name}}",
     "captureNote": "Save as note",
     "reply": "Reply",

@@ -130,6 +130,14 @@ export interface MailMessage {
    * Nothing shows it: the reply field does, as addresses alone (`replyFieldText`).
    */
   replyToList?: MailAddress[];
+  /**
+   * The message was not read in full: the desktop's parser stopped at one of its header limits (a header block over
+   * 1 MiB, more than 65 536 fields or 262 144 values) and skipped the fields past it. Those show empty, a file whose
+   * part lost its head is missing, and the reader says so (`mail.headLimit`); the assistant reads such a message
+   * with the same notice. Absent otherwise. The phone reads the whole head and never sets it (parity catalog
+   * `mail-header-limits`).
+   */
+  headLimit?: true;
 }
 
 // ---- IMAP wire shapes (numeric uid), mapped to the string-id surface in
@@ -203,4 +211,6 @@ export interface RawImapMessage {
   replyToList?: MailAddress[];
   /** The SUBJECT, FROM, TO and REPLY-TO header lines as sent, base64 — see `RawImapEnvelope.headLines`. */
   headLines?: string;
+  /** See `MailMessage.headLimit`; only the desktop's transport sets it. */
+  headLimit?: true;
 }

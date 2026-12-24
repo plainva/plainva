@@ -280,7 +280,10 @@ function size(bytes: number): string {
  */
 function headLines(head: ShownHead | null, message: MailMessage, account: MailSourceAccount, folder: string): string[] {
   const where = `Account: ${inertLine(account.label, 80)}, folder ${inertLine(folder, 80)}`;
-  if (!head) return [`Date: ${stamp(message.dateTs)}`, where];
+  // Read as the screen shows it: where the reader says the head was not read in full, the model is told so too, in
+  // Plainva's own fixed sentence beside the text, never inside it (review sec-0-9-11-1, F1).
+  const limit = message.headLimit ? [HEAD_LIMIT_NOTE] : [];
+  if (!head) return [`Date: ${stamp(message.dateTs)}`, where, ...limit];
   const lines = [`Message: ${capped(head.subject, SUBJECT_MAX) || "(no subject)"}`, `From: ${senderLine(capped(head.from, SENDER_MAX))}`];
   const to = capped(head.to, 200);
   if (to) lines.push(`To: ${to}`);
@@ -295,8 +298,11 @@ function headLines(head: ShownHead | null, message: MailMessage, account: MailSo
     const more = message.attachments.length - listed.length;
     lines.push(`Attachments, not read: ${listed.join("; ")}${more > 0 ? `; and ${more} more` : ""}`);
   }
-  return lines;
+  return [...lines, ...limit];
 }
+
+/** What the model is told of a message the reader says was not read in full (`MailMessage.headLimit`, `mail.headLimit`). */
+export const HEAD_LIMIT_NOTE = "[Plainva did not read this message's header in full: it is unusually large. Recipients, the date or attachments may be missing above; the person can keep the whole message by saving it as a note with \"+ .eml\".]";
 
 const NO_ACCOUNT = "No mail account is connected in this vault.";
 /** What the model is told where the check of a list's senders and subjects broke (review B7-14, rule 7). */

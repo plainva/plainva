@@ -2926,6 +2926,11 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
               </IconButton>
             </div>
 
+            {/* The parser stopped at a header limit: fields past it show empty and a file may be missing, so the
+                reader says the message was not read in full (review sec-0-9-11-1, F1; parity catalog
+                `mail-header-limits`). */}
+            {message.headLimit && <Banner kind="warning" testId="mail-head-limit">{t("mail.headLimit")}</Banner>}
+
             {/* A received file is saved into the vault, as the phone does it
                 (finding 2026-10-09: until then the desktop listed attachments
                 as text and could do nothing with them). */}
