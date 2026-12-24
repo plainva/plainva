@@ -1324,8 +1324,8 @@ export const VaultProvider: React.FC<{
               // the etag and the CalDAV href, and it retries next cycle.
               pendingDeletions: pendingTaskDeletions(),
               deletionsInFlight: taskDeletionsInFlight(),
-              onDeletionResolved: (intent, outcome) =>
-                resolveTaskDeletion(intent as TaskDeletionOrder, outcome),
+              onDeletionResolved: (intent, outcome, detail) =>
+                resolveTaskDeletion(intent as TaskDeletionOrder, outcome, detail),
             });
             // Task notes are being renamed in bulk (E12): come back once that is done.
             if (res.paused) afterTaskSyncResume(() => void runTaskSyncNow());

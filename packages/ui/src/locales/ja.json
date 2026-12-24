@@ -4379,6 +4379,7 @@
     "title": "保管庫のフォルダーを選択",
     "loading": "読み込み中...",
     "useFolder": "このフォルダーを使用",
+    "useDefaultFolder": "フォルダー「{{name}}」を使用",
     "goUp": ".. （上へ）",
     "emptyFolder": "空のフォルダー",
     "newFolder": "新しいフォルダー",
@@ -5775,6 +5776,8 @@
     "providerAnchorFailed": "タスクはプロバイダーで作成されましたが、ノートに関連付けられませんでした — それ以外は、次回の同期でこのタスク用に2件目のノートが作成されます。",
     "deletingWithUndo_other": "{{count}} 件のタスクを削除しました。{{seconds}} 秒後にプロバイダーからも削除します。",
     "deleteCancelled_other": "削除を取り消しました — {{count}} 件のノートが戻りました。",
+    "deleteNotDoneChanged": "「{{name}}」はプロバイダー側で削除されませんでした: その後、タスクがプロバイダー側で変更されています。",
+    "deleteNotDoneOtherNote": "「{{name}}」はプロバイダー側で削除されませんでした: ノート「{{other}}」がまだこのタスクに属しています。",
     "metadata": {
       "created": "作成日",
       "start": "開始日",

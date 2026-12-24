@@ -4609,6 +4609,7 @@
     "title": "Seleziona la cartella del vault",
     "loading": "Caricamento...",
     "useFolder": "Usa questa cartella",
+    "useDefaultFolder": "Usa la cartella «{{name}}»",
     "goUp": ".. (Sali di livello)",
     "emptyFolder": "Cartella vuota",
     "newFolder": "Nuova cartella",
@@ -6043,6 +6044,8 @@
     "deleteCancelled_many": "Eliminazione annullata: {{count}} note sono tornate.",
     "deletingWithUndo_other": "{{count}} attività eliminate. Verranno eliminate anche presso il fornitore tra {{seconds}} s.",
     "deleteCancelled_other": "Eliminazione annullata: {{count}} note sono tornate.",
+    "deleteNotDoneChanged": "«{{name}}» non è stata eliminata presso il fornitore: da allora l'attività è cambiata lì.",
+    "deleteNotDoneOtherNote": "«{{name}}» non è stata eliminata presso il fornitore: la nota «{{other}}» appartiene ancora a questa attività.",
     "metadata": {
       "created": "Creata",
       "start": "Inizio",

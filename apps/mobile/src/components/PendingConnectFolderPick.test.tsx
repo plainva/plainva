@@ -14,11 +14,13 @@ import i18n from "@plainva/ui/i18n";
 const connect = vi.hoisted(() => ({
   run: 0,
   account: "first",
+  provider: "onedrive",
   finished: [] as { account: string; folder: string }[],
   folders: { first: ["FirstOnly"], second: ["SecondOnly"] } as Record<string, string[]>,
 }));
 vi.mock("../services/oauthService", () => ({
   getPendingConnectRun: () => connect.run,
+  getPendingConnect: () => ({ provider: connect.provider }),
   listPendingConnectFolders: async (path: string) => (path === "" ? connect.folders[connect.account] : []),
   createPendingConnectFolder: async () => {},
   finishConnect: async (folder: string) => { connect.finished.push({ account: connect.account, folder }); },
@@ -41,6 +43,7 @@ beforeEach(async () => {
   connect.run = 0;
   connect.account = "first";
   connect.finished = [];
+  connect.provider = "onedrive";
 });
 
 afterEach(() => {
@@ -91,5 +94,12 @@ describe("PendingConnectFolderPick", () => {
     connect.run++;
     await act(async () => button("Use this folder")!.click());
     expect(connect.finished).toEqual([]);
+  });
+  it("offers the account's root as the default folder it binds, in one tap (review of 2026-12-24, F-1)", async () => {
+    await act(async () => root.render(<PendingConnectFolderPick />));
+    await signedIn("first");
+    expect(button("Use this folder"), "the root is no folder of its own").toBeUndefined();
+    await act(async () => button("Use folder “Plainva”")!.click());
+    expect(connect.finished).toEqual([{ account: "first", folder: "" }]);
   });
 });
