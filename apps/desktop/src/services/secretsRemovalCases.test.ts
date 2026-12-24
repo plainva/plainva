@@ -3001,6 +3001,39 @@ describe("the revision a repair counts and the devices that never saw it (twelft
       // The revision of D0's own removal under the old name was a floor under the new one: EARLY went out above LATER.
       expect(here, `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual(onMain);
     });
+    it(`${kind ?? "calendar"}, search seed 711330: a device on 0.8.7 moves an account away and back and writes its older password under the old spelling, newer only by time; the password a repair carried on the device that typed it stays there, as on main, and goes out anew`, async () => {
+      const run = async (onMain: boolean) => {
+        remote = null; clock = 0;
+        const k = (start: Kind): Kind => (onMain && start === "new" ? "v090" : start);
+        const X: Row = { id: "x", user: "anna", kind, at: "a" };
+        const d0 = device("D0", k("new"), [X, K(kind)], 0, "on");
+        const d1 = device("D1", "v087", [X, K(kind)], 0, "off");
+        const d2 = device("D2", k("new"), [X, K(kind)], 0, "on");
+        const fleet = [d0, d1, d2];
+        typeInto(d1, "x", "P1"); typeInto(d1, "k", "K");
+        await rr(fleet, 3);
+        // The updated devices repair the account onto b; D2 types a new password in the same gap.
+        // The device on 0.8.7 keeps the account at a and never reads the current spelling.
+        repairAll([d0, d2], "x", "b");
+        typeInto(d2, "x", "B12");
+        await rr([d2, d0], 2);
+        // The device on 0.8.7 moves the account away and back; the updated devices follow it to a.
+        repairAll([d1], "x", "b");
+        await rr([d1], 1);
+        repairAll([d1, d0, d2], "x", "a");
+        await rr([d1], 1);
+        await rr([d2, d0, d1], 6);
+        return [slotOf(d0, "x"), slotOf(d2, "x"), docAt(X, "a").split(" ")[0]];
+      };
+      const onMain = await run(true);
+      const here = await run(false);
+      if (process.env.SHOWCASE) expect(`here ${here.join("/")} || main ${onMain.join("/")}`).toBe("show");
+      expect(onMain[1], `on main D2 keeps the password it typed (main ${onMain.join("/")})`).toBe("B12");
+      // The carried entry kept the time of its version, and the older password, written later under the
+      // old spelling, took its place on every device, D2 too. Sent anew with the time of the repair, B12
+      // stays, here also on D0 and in the document (on main the other device follows the older one).
+      expect(here, `here ${here.join("/")}, main ${onMain.join("/")}`).toEqual(["B12", "B12", "val(B12)"]);
+    });
     it(`${kind ?? "calendar"}, search seed 601933:a device on 0.9.0 left a name with a repair and wrote its own tombstone there; updated, it repairs back typing a password in the same save: typed here, not received, as on main`, async () => {
       const run = async (onMain: boolean) => {
         remote = null; clock = 0;

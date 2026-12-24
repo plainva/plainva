@@ -167,6 +167,15 @@ export interface SecretsPortMeta {
        * a newer password under that name or one is typed here.
        */
       moved?: true;
+      /** When this device carried the entry here (`moved`): an entry under the old spelling from before is no newer password. */
+      movedAt?: string;
+      /**
+       * The slot's password goes out anew at the next export, above the floor
+       * and with the time of that export, though the slot is unchanged: an
+       * entry under the old spelling of the name from before this device's
+       * repair took its place by time (search seed 711330).
+       */
+      renew?: true;
       /**
        * A password typed on this device: the record went out because the slot
        * held something this device had not sent or received. An import, a
@@ -744,6 +753,7 @@ async function carryRepairedKnowledge(
   ready: ListsReady,
   doc: SecretsBundle | null,
   deviceId: string,
+  at?: string,
 ): Promise<Set<string>> {
   const waits = new Set<string>();
   const before = { entries: { ...meta.entries }, imported: { ...meta.imported }, floors: { ...(meta.floors ?? {}) }, repairRevs: { ...(meta.repairRevs ?? {}) }, repairValues: { ...(meta.repairValues ?? {}) } };
@@ -923,7 +933,11 @@ async function carryRepairedKnowledge(
       continue;
     }
     if (here?.tombstone) continue;
-    if (here && slotMarkHere && here.hash === slotMarkHere) continue;
+    if (here && slotMarkHere && here.hash === slotMarkHere) {
+      // The record keeps its version; the time of the repair goes with it (`movedAt`).
+      if (at) meta.entries[id] = { ...here, movedAt: at };
+      continue;
+    }
     meta.entries[id] = {
       hash: await movedHash(mark, known, candidate),
       entryRev: known.entryRev,
@@ -937,6 +951,7 @@ async function carryRepairedKnowledge(
       binding: candidate.binding,
       ...(seen > 0 ? { heldRev: seen } : {}),
       moved: true,
+      ...(at ? { movedAt: at } : {}),
     };
     if (candidate.secret && !typedHere && leftRev + 1 > (meta.floors?.[id] ?? 0)) meta.floors = { ...(meta.floors ?? {}), [id]: leftRev + 1 };
   }
@@ -1527,7 +1542,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       if (lostRecords > 0) logDiagnosticCounted("settings-sync", `secrets: ${lostRecords} record(s) made with a lost mark key, restored from the shared document`);
       // The names the slots went by before this round's repairs (a save typed in that repairs, below).
       const namesBefore = { ...(meta.slotNames ?? {}) };
-      const forDocument = await carryRepairedKnowledge(meta, candidates, mark, ready, null, deviceId);
+      const forDocument = await carryRepairedKnowledge(meta, candidates, mark, ready, null, deviceId, stamp);
       await relistRepairedNames(meta, candidates, ready, mark);
       if (forDocument.size > 0) waiting = true;
       await carryOldKnowledge(meta, candidates, mark, ready);
@@ -1562,7 +1577,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         if (live && !previous!.held && previous!.sinceLoss && previous!.hash === hash) continue;
         // The revision only moves when the secret actually changed — otherwise
         // two devices would ping-pong revisions on every cycle.
-        const changed = !previous || previous.tombstone || !!previous.held || previous.hash !== hash;
+        const changed = !previous || previous.tombstone || !!previous.held || previous.hash !== hash || !!previous.renew;
         // Above a tombstone of another device, the password the slot held
         // when it met it — found there (`slotMark`) or brought by a repair
         // (`keptMark`), not typed since — goes out one revision above the
@@ -1584,13 +1599,17 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
         const oldName = bridgeIdOf(candidate.binding);
         const oldRecord = oldName ? meta.entries[oldName] : undefined;
         const ownOldTombstone = oldRecord?.tombstone && !oldRecord.removal && oldRecord.deviceId === deviceId ? oldRecord.entryRev : 0;
-        const entryRev = changed || !previous ? Math.max(previous?.entryRev ?? 0, previous?.heldRev ?? 0, kept ? 0 : floorOf(meta, candidate.logicalId), kept ? 0 : ownOldTombstone) + 1 : previous.entryRev;
+        // A password sent anew (`renew`) goes out one revision above its version, as `main` wrote it
+        // at the repair, not above the floors of this name (search seed 710531).
+        const entryRev = previous?.renew ? previous.entryRev + 1 : changed || !previous ? Math.max(previous?.entryRev ?? 0, previous?.heldRev ?? 0, kept ? 0 : floorOf(meta, candidate.logicalId), kept ? 0 : ownOldTombstone) + 1 : previous.entryRev;
         // A kept password answers the tombstone with that tombstone's time, not its own: at the
         // same revision a password typed elsewhere meanwhile is newer and wins, as on `main`, where
         // every device wrote its value at each repair and the typed one went out a revision above
         // (eleventh round, the device that repaired types afterwards: a device sending its password
         // again, unchanged, after a repair back took the place of one typed on the repairer).
-        const updatedAt = kept ? previous!.updatedAt : changed || !previous ? stamp : previous.updatedAt;
+        // A password sent anew (`renew`) goes out with the time of the repair that carried it, as
+        // `main` wrote it at that repair: a password typed elsewhere since stays newer.
+        const updatedAt = kept ? previous!.updatedAt : previous?.renew && previous.movedAt ? previous.movedAt : changed || !previous ? stamp : previous.updatedAt;
         // An unconfirmed baseline goes out just below the version it knew.
         const below = !changed && !!previous?.unconfirmed;
         entries[candidate.logicalId] = {
@@ -1651,7 +1670,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           ...(changed || !previous ? {} : previous),
           ...(typedOver || (!changed && previous?.typedOver) ? { typedOver: true as const } : {}),
           // Typed here (`typed`): not a kept password, not a baseline sent below what it knew.
-          ...((changed || !previous) && !kept && !below ? { typed: true as const } : {}),
+          ...((changed || !previous) && !kept && !below && !previous?.renew ? { typed: true as const } : {}),
           hash,
           entryRev,
           updatedAt,
@@ -1856,7 +1875,7 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
       // 2026-11-27, sixth round, rule L3): a carry of a repaired slot, or an
       // old name of a kind whose list may not be whole.
       let notWhole = candidates.some((candidate) => !ready(candidate.binding.service) && carryWaits(meta, candidate));
-      await carryRepairedKnowledge(meta, candidates, mark, ready, bundle, await host.deviceId());
+      await carryRepairedKnowledge(meta, candidates, mark, ready, bundle, await host.deviceId(), now());
       // What the document holds under a name a slot left with a repair (twelfth
       // round, K1): `main` has the tombstone of an absence there, one above what
       // the device that wrote it knew; at least one above what is there now.
@@ -2120,6 +2139,25 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           }
           if (exact && (await knownUnderOldName(logicalId, entry))) {
             recordImportResult(result, logicalId, "unchanged", "already-current");
+            continue;
+          }
+          // A password this device carried here with a repair (`movedAt`), against an entry under the
+          // old spelling written before that repair: a device up to 0.8.7 never sees the current
+          // spelling, and moving the account there it wrote its own older password, newer only by
+          // time (the carried entry keeps the time of its version). On `main` the repair wrote the
+          // slot's password anew, above it: here it goes out anew too (`renew`), and the entry is
+          // not taken (search seed 711330). Only another password, of this device's own: a password
+          // received, or the same one, sent anew climbs over one typed elsewhere meanwhile (search
+          // seeds 710634 and 700294).
+          const carriedHere = meta.entries[legacyCandidate.logicalId];
+          if (
+            exact && legacyCandidate.secret && carriedHere?.movedAt && entry.updatedAt < carriedHere.movedAt &&
+            !carriedHere.tombstone && carriedHere.entryRev === exact.entryRev && carriedHere.deviceId === exact.deviceId && carriedHere.deviceId === (await host.deviceId()) &&
+            stableStringify(entry.secret) !== stableStringify(legacyCandidate.secret) &&
+            carriedHere.hash === (await pairMark(mark, legacyCandidate.binding, legacyCandidate.secret))
+          ) {
+            meta.entries[legacyCandidate.logicalId] = { ...carriedHere, renew: true };
+            recordImportResult(result, logicalId, "unchanged", "superseded-by-exact-entry");
             continue;
           }
         }

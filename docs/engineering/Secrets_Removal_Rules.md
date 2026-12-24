@@ -399,6 +399,22 @@ that repaired types afterwards", search seeds 603901 and 600816):
   the password goes along unchanged (`moved`), or the record still there holds
   it (back on a name it left), `main` wrote it anew at that next revision, so
   the floor is that revision and the next password typed here goes above it.
+- A device on 0.8.7 never reads the current spelling of a name. Moving an
+  account away and back it writes its own, older password under the old
+  spelling, later by time than a password this device carried with its
+  version, which keeps the time it had. Old and current spelling are
+  compared by time, so the older password took the carried one's place,
+  also on the device that typed it; on `main` the repair wrote the slot's
+  password anew at that moment. Here the carry notes its moment
+  (`movedAt`). An entry under the old spelling written before that moment,
+  with another password, against a password of this device's own still at
+  its carried version, is not taken, and the password goes out anew
+  (`renew`): one revision above its version and with the time of the repair,
+  as `main` wrote it then, never above a floor of the name, so a password
+  typed elsewhere since stays newer (search seeds 711330, 710634, 710531,
+  700294). A device that typed and never repairs follows the older password
+  as before: on `main` only another device's repair saved it (search seed
+  711408, a candidate for a named limit).
 - Back on a name it left with a repair, the revision of the tombstone this
   device only counts there (`repairRevs`) is no floor for a carry back onto
   it (twelfth round, rank class, search seed 302278): `main` wrote that
