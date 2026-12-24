@@ -78,6 +78,23 @@ describe("Paste from the menu into an editor (issue #214)", () => {
     expect(view.state.doc.toString()).toBe("Hello world");
   });
 
+  it("puts one line into each selection where the text has as many lines, as CodeMirror's own paste does (F7)", async () => {
+    const { view } = editor("a-b-c", 1, 1, [EditorState.allowMultipleSelections.of(true)]);
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(3)]) });
+    await insertIntoEditable(findEditable(view.contentDOM)!, "X\nY");
+    expect(view.state.doc.toString()).toBe("aX-bY-c");
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(4)]) });
+    await insertIntoEditable(findEditable(view.contentDOM)!, "1\n2\n3");
+    expect(view.state.doc.toString()).toBe("a1\n2\n3X-b1\n2\n3Y-c");
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("reads the text through the editor's input filters, as CodeMirror's own paste does", async () => {
+    const { view } = editor("ab", 1, 1, [EditorView.clipboardInputFilter.of((text) => text.toUpperCase())]);
+    await insertIntoEditable(findEditable(view.contentDOM)!, "x");
+    expect(view.state.doc.toString()).toBe("aXb");
+  });
+
   it("writes nothing into an editor that turned read-only before the text came, and says so", async () => {
     const readOnly = new Compartment();
     const { view } = editor("Hello", 0, 0, [readOnly.of(EditorState.readOnly.of(false))]);

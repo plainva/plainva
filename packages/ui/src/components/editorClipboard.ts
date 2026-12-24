@@ -35,6 +35,7 @@ import { markdownToHtml } from "../lib/markdownToHtml";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
 import { loadPart } from "../lib/partLoad";
 import { COPY_ATTRIBUTE, copyIdInHtml } from "../lib/editorCopyMark";
+import { pasteTextIntoView } from "../lib/pasteText";
 
 /** A copy out of a Plainva editor, as it is remembered. */
 export interface PlainvaCopy {
@@ -595,10 +596,11 @@ export function pasteClipboardText(view: EditorView, data: ClipboardText): void 
     insertCopy(view, copy);
     return;
   }
-  readPendingInput(view);
-  const text = inputFiltered(view, sameLines(data.plain));
+  const text = sameLines(data.plain);
   if (!text) return;
-  view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+  readPendingInput(view);
+  // Any other text as CodeMirror's own paste of a text puts it (issue 214, F7): input filters, a line into each selection.
+  pasteTextIntoView(view, text);
 }
 
 /**
