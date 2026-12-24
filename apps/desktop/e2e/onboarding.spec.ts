@@ -50,21 +50,6 @@ function firstRunShell(page: any, opts: FirstRunOptions = {}) {
         if (cmd === 'plugin:sql|select') return [];
         if (cmd === 'plugin:sql|select_one') return null;
         if (cmd === "register_write_root") return "mock-root:" + String(args.path).replace(/\/$/, "");
-        // Checked native reads use the same files as the plugin fixture.
-        if (cmd === "checked_path_exists" || cmd === "checked_read_text_file" || cmd === "checked_read_dir") {
-          const root = String(args.rootId).replace(/^mock-root:/, "").replace(/\/$/, "");
-          const rel = String(args.relPath).replace(/^\/+/, "");
-          const path = rel ? `${root}/${rel}` : root;
-          const present = await (window as any).__TAURI_INTERNALS__.invoke("plugin:fs|exists", { path });
-          if (cmd === "checked_path_exists") return present;
-          if (!present) return null;
-          if (cmd === "checked_read_dir") {
-            const entries = await (window as any).__TAURI_INTERNALS__.invoke("plugin:fs|read_dir", { path });
-            return entries.map((entry: any) => ({ name: entry.name, isDirectory: !!entry.isDirectory, isFile: entry.isFile ?? (!entry.isDirectory && !entry.isSymlink), isSymlink: !!entry.isSymlink }));
-          }
-          const bytes = await (window as any).__TAURI_INTERNALS__.invoke("plugin:fs|read_text_file", { path });
-          return typeof bytes === "string" ? bytes : new TextDecoder("utf-8", { fatal: true }).decode(new Uint8Array(bytes));
-        }
         // The tour goes into Documents (O8): a fixed place for the test.
         if (cmd === 'plugin:path|resolve_directory') return '/home/u/Documents';
         if (cmd === 'plugin:fs|mkdir' || cmd === 'plugin:fs|write_text_file' || cmd === 'plugin:fs|write_file') {

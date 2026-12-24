@@ -50,6 +50,8 @@ import {
   importAccountMetadata,
   emptyDiagnostics,
   normalizeSyncDiagnostics,
+  syncDiagnosticsQuoteParseInput,
+  parseStoredSecret,
   logDiagnostic,
   reportSyncStepFailure,
   reportSyncStepSuccess,
@@ -134,10 +136,17 @@ export const SYNC_DIAGNOSTICS_EVENT = "m-sync-diagnostics";
 
 export async function loadSyncDiagnostics(vaultId: string): Promise<SyncDiagnostics> {
   const store = await settingsStore();
-  return normalizeSyncDiagnostics(
-    (await store.get<SyncDiagnostics>(diagnosticsKey(vaultId))) ?? emptyDiagnostics(),
-  );
+  const stored = (await store.get<SyncDiagnostics>(diagnosticsKey(vaultId))) ?? emptyDiagnostics();
+  // A message stored before parse failures stopped quoting their input is
+  // written back cut, once per run: it stays on disk otherwise until the next failure.
+  if (syncDiagnosticsQuoteParseInput(stored) && !diagnosticsCut.has(vaultId)) {
+    diagnosticsCut.add(vaultId);
+    void updateDiagnostics(vaultId, (d) => d);
+  }
+  return normalizeSyncDiagnostics(stored);
 }
+
+const diagnosticsCut = new Set<string>();
 
 /**
  * Serializes per-vault report writes. Profile completion, secret results and a
@@ -407,7 +416,8 @@ export async function mobileCommentsMode(vault: MobileVault): Promise<MobileComm
 export async function unlockMobileEncryption(vault: MobileVault, passphrase: string): Promise<void> {
   const raw = vault.belowChain;
   if (!(await raw.exists(KEYFILE_PATH))) throw new Error("no keyfile present");
-  const keyfile = JSON.parse(await raw.readTextFile(KEYFILE_PATH));
+  // The keyfile holds the wrapped keys: a damaged one is said, never quoted.
+  const keyfile = parseStoredSecret<Keyfile>(await raw.readTextFile(KEYFILE_PATH));
   const keys = await unlockAllKeys(keyfile, passphrase);
   const active = keys.get(keyfile.activeKeyId);
   if (!active) throw new Error("active key missing");

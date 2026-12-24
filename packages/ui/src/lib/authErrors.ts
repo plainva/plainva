@@ -1,3 +1,6 @@
+import { judgeSignIn, signInVerdict, type SignInVerdict } from "@plainva/core";
+import { logDiagnosticCounted } from "../services/diagnosticsLog";
+
 /**
  * Turning a stored OAuth failure into something a person can act on.
  *
@@ -32,61 +35,32 @@ export type AuthErrorKind =
  */
 export const NO_STORED_SIGN_IN = "no_stored_sign_in";
 
-const EXPIRED = [
-  "mail_oauth_rejected",
-  "invalid_grant", // both Google and Microsoft use this for revoked/expired
-  "aadsts50173", // fresh sign-in required after a password change
-  "aadsts700082", // refresh token expired (inactivity)
-  "token_expired",
-  "token_revoked",
-  // Google's REST errors. A 401 on an API call means the access token minted
-  // from the stored refresh token is not accepted; a missing scope means the
-  // consent does not cover this service. Both are repaired by signing in
-  // again — for Google that is the one union consent (finding 2026-07-30).
-  "unauthenticated",
-  "invalid credentials",
-  "insufficientpermissions",
-  "insufficient permission",
-  NO_STORED_SIGN_IN,
-  // Microsoft's answer to a refresh whose body carries no refresh_token. It
-  // describes OUR request, but by the time a person sees it the cause is always
-  // the same: the stored sign-in is gone, and connecting again is the fix.
-  "aadsts900144",
-  // The broker's own words for an account slot without a token.
-  "account is not connected",
-  "does not grant its required permissions",
-];
-
-const CONFIG = [
-  "invalid_client",
-  "unauthorized_client",
-  "redirect_uri_mismatch",
-  "redirect_uri",
-  "aadsts7000218", // public client flows disabled
-  "aadsts700016", // application not found in this tenant
-  "aadsts90023",
-  "unsupported_grant_type",
-  // Google: the API itself is not enabled in the user's own Cloud project.
-  // A sign-in button cannot help here — this is a trip to the console, which
-  // is exactly the distinction this classifier exists for.
-  "accessnotconfigured",
-  "service_disabled",
-  "invalid_scope",
-];
-
+/**
+ * "expired" and "config" are no longer decided here (finding 2026-12-18).
+ * They come from the one sign-in verdict of the core (`judgeSignIn`), which
+ * the calendar worker, mail and file sync read as well: two word lists had
+ * drifted apart (`unauthorized_client` parked a calendar as an expired sign-in
+ * while this file called it configuration), and both said "sign in again" to a
+ * keychain that could not be read or a mail server that said "later".
+ */
 // "http_network_error" is the phone's native HTTP layer saying nothing came back
 // (finding 2026-10-30: a calendar account read "could not be loaded" instead).
 const NETWORK = ["failed to fetch", "networkerror", "http_network_error", "timed out", "timeout", "enotfound", "econnrefused", "econnreset", "offline"];
 
 /**
- * Classifies a failure message. Order matters: an expired grant is the case we
- * must never mistake for something a retry fixes, so it is checked first.
+ * Classifies a failure message. The sign-in part is the core's verdict; only
+ * "network" (no answer came, retrying is the right move) is read here.
+ *
+ * `kept`: the verdict the run stored with a kept failure (review B-1). It
+ * decides over the text, which is cut and has lost the HTTP status; a row of
+ * an older build has none (null) and is read from its text.
  */
-export function classifyAuthError(message: string | null | undefined): AuthErrorKind {
+export function classifyAuthError(message: string | null | undefined, kept?: SignInVerdict | null): AuthErrorKind {
   if (!message) return "unknown";
+  const verdict = kept ?? signInVerdict(message);
+  if (verdict === "rejected") return "expired";
+  if (verdict === "config") return "config";
   const text = message.toLowerCase();
-  if (EXPIRED.some((needle) => text.includes(needle))) return "expired";
-  if (CONFIG.some((needle) => text.includes(needle))) return "config";
   if (NETWORK.some((needle) => text.includes(needle))) return "network";
   return "unknown";
 }
@@ -104,6 +78,18 @@ export function isApiNotEnabled(message: string): boolean {
 }
 
 /** Whether re-authorising the account is what this failure calls for. */
-export function needsReauthorisation(message: string | null | undefined): boolean {
-  return classifyAuthError(message) === "expired";
+export function needsReauthorisation(message: string | null | undefined, kept?: SignInVerdict | null): boolean {
+  return classifyAuthError(message, kept) === "expired";
+}
+
+/**
+ * Writes which sign-in verdict a failure got, and by which rule, into "Info &
+ * Diagnose" (finding 2026-12-18): a code and a place, never the account's
+ * address or a secret. The next export then shows whether a "sign in again"
+ * came from the provider or from a lookup that did not answer.
+ */
+export function logSignInVerdict(where: string, error: unknown): void {
+  const { verdict, reason } = judgeSignIn(error);
+  if (verdict === "unknown") return;
+  logDiagnosticCounted("signin", `${where}: verdict=${verdict} reason=${reason}`);
 }

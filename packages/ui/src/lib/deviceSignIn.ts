@@ -1,7 +1,9 @@
 import { getPlatformServices } from "../platform/services";
+import type { SignInVerdict } from "@plainva/core";
 import { needsReauthorisation } from "./authErrors";
 import { readSlot } from "./keychainSlots";
 import { isSignedOutSlot } from "./accountSignOut";
+import { logDiagnosticCounted } from "../services/diagnosticsLog";
 
 /**
  * "Is this account signed in ON THIS DEVICE?" (plan P7, lifted to shared in P2).
@@ -69,9 +71,14 @@ export function createDeviceSignIn(slots: DeviceSlotBuilders): DeviceSignIn {
     kind === "pim" ? slots.pim(vault, accountId) : slots.mail(vault, accountId);
 
   /**
-   * Reads the sign-in state of one account. A missing/unreadable slot counts as
-   * "signin" — never as an error: the point of the state is to offer the fix,
-   * and a broken slot needs the same fix as an absent one.
+   * Reads the sign-in state of one account. A missing slot counts as
+   * "signin" — never as an error: the point of the state is to offer the fix.
+   *
+   * A slot that could not be READ is not a missing one (finding 2026-12-18):
+   * a keychain that does not answer a moment after the app woke up told the
+   * person to sign in again, and a minute later the account synced. It reads
+   * as "active" here, so the row says what the last real attempt said
+   * (`accountRowState`): a sign-in the provider refused still turns it red.
    */
   const state = async (
     kind: DeviceAccountKind,
@@ -92,7 +99,8 @@ export function createDeviceSignIn(slots: DeviceSlotBuilders): DeviceSignIn {
       // A slot whose password "Sign out on this device" emptied is no sign-in (plan "Verbinden", V2).
       return secret && !isSignedOutSlot(secret) ? "active" : "signin";
     } catch {
-      return "signin";
+      logDiagnosticCounted("signin", `verdict=transient reason=lookup kind=${kind} (the ${kind} sign-in slot could not be read; not shown as missing)`);
+      return "active";
     }
   };
 
@@ -123,12 +131,13 @@ export function createDeviceSignIn(slots: DeviceSlotBuilders): DeviceSignIn {
  * the row red. A network hiccup or a wrong client id must not read as "sign in
  * again" — the first fixes itself, the second is a trip to the provider console,
  * and offering the wrong action is worse than offering none. Pure.
+ * `kept` is the verdict stored with the failure; without one the text is read.
  */
-export function accountRowState(signIn: DeviceSignInState, lastError?: string | null): DeviceSignInState {
+export function accountRowState(signIn: DeviceSignInState, lastError?: string | null, kept?: SignInVerdict | null): DeviceSignInState {
   // No credential at all wins: signing in is the fix either way, and it is the
   // more precise statement of the two.
   if (signIn !== "active") return signIn;
-  return needsReauthorisation(lastError) ? "expired" : "active";
+  return needsReauthorisation(lastError, kept) ? "expired" : "active";
 }
 
 /**

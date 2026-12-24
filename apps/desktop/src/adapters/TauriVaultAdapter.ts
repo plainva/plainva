@@ -1,6 +1,8 @@
-import { checkedPathExists, checkedReadTextFile, checkedReadDirectory, type CheckedDirEntry } from "./checkedFilesystem";
+import { checkedPathExists, checkedReadTextFile, checkedReadDirectory, checkedReadBinaryFile, checkedStat, checkedRename, checkedMkdir, checkedRemove, checkedMoveToTrash, type CheckedDirEntry, type CheckedStat } from "./checkedFilesystem";
 import { IVaultAdapter, VaultFileInfo, VaultFileNotFoundError, VaultFileExistsError, type IndexReadRequest, type IndexReadResult, VaultListing, VaultWalkSkip, type VaultWalkOptions, isInternalPath, INTERNAL_PATH_RULES, createYielder, trimEndChars, PathSpellings, withStoredSpelling, type SpellingSource } from "@plainva/core";
-import { readFile, stat, remove, rename, mkdir, exists } from "@tauri-apps/plugin-fs";
+// Only the vault folder itself, picked by the person and opened before a root id exists. Everything inside it
+// goes through the registered, canonical root (`checkedFilesystem.ts`; guard `vaultFilesystemGuard.test.ts`).
+import { stat, mkdir, exists } from "@tauri-apps/plugin-fs";
 import { join, normalize, sep } from "@tauri-apps/api/path";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { isWithinRoot } from "@plainva/ui";
@@ -249,9 +251,10 @@ export class TauriVaultAdapter implements IVaultAdapter {
 
   async readBinaryFile(path: string): Promise<Uint8Array> {
     const raw = await this.realPath(path);
-    const absPath = await this.getAbsolutePath(raw);
-    if (!(await checkedPathExists(await this.rootId(), raw))) throw new VaultFileNotFoundError(path);
-    return this.missingAfter(path, raw, () => readFile(absPath));
+    await this.getAbsolutePath(raw);
+    const rootId = await this.rootId();
+    if (!(await checkedPathExists(rootId, raw))) throw new VaultFileNotFoundError(path);
+    return this.missingAfter(path, raw, () => checkedReadBinaryFile(rootId, raw));
   }
 
   /**
@@ -315,10 +318,11 @@ export class TauriVaultAdapter implements IVaultAdapter {
    */
   async moveToTrash(path: string): Promise<boolean> {
     const raw = await this.realPath(path);
-    const absPath = await this.getAbsolutePath(raw);
-    if (!(await checkedPathExists(await this.rootId(), raw))) return true;
+    await this.getAbsolutePath(raw);
+    const rootId = await this.rootId();
+    if (!(await checkedPathExists(rootId, raw))) return true;
     try {
-      await invoke("move_to_trash", { path: absPath });
+      await checkedMoveToTrash(rootId, raw);
       this.spellings.forget(path);
       return true;
     } catch (err) {
@@ -326,7 +330,7 @@ export class TauriVaultAdapter implements IVaultAdapter {
       // went wrong", and they mean the OPPOSITE: here the item is still there,
       // while a permanent removal after it means it is gone (issue #34). Each
       // writes its own diagnostics line.
-      console.warn(`[TauriVaultAdapter] OS trash unavailable for ${absPath}`, err);
+      console.warn(`[TauriVaultAdapter] OS trash unavailable for ${raw}`, err);
       logDiagnostic("vault", `trash unavailable for ${path}: ${String(err)}`);
       this.trashRefused.add(path.replace(/\\/g, "/"));
       return false;
@@ -340,7 +344,7 @@ export class TauriVaultAdapter implements IVaultAdapter {
       const entries = await checkedReadDirectory(await this.rootId(), raw);
       if (entries === null) return true;
       if (entries.length > 0) return false;
-      await remove(await this.getAbsolutePath(raw), { recursive: false });
+      await checkedRemove(await this.rootId(), raw, false);
     } catch (err) {
       // silent: a folder that holds something, or one the system will not remove, stays where it is — nothing is lost, and the sync weighs it again next cycle.
       console.warn(`[TauriVaultAdapter] could not remove the empty folder ${path}`, err);
@@ -353,7 +357,8 @@ export class TauriVaultAdapter implements IVaultAdapter {
   async deleteItem(path: string, recursive: boolean = false): Promise<void> {
     const raw = await this.realPath(path);
     this.spellings.forget(path);
-    const absPath = await this.getAbsolutePath(raw);
+    await this.getAbsolutePath(raw);
+    const rootId = await this.rootId();
     const norm = path.replace(/\\/g, "/");
     const refused = this.trashRefused.delete(norm);
     // Idempotent: a target that is already gone (e.g. a folder the sync removed
@@ -361,22 +366,22 @@ export class TauriVaultAdapter implements IVaultAdapter {
     // as every remote sync target ("not found = success"). Throwing here left a
     // phantom tree row that could never be cleared. The caller still runs its
     // index/tree cleanup on this success path.
-    if (!(await checkedPathExists(await this.rootId(), raw))) return;
+    if (!(await checkedPathExists(rootId, raw))) return;
 
     // Internal housekeeping (backup rotation, pruning) must not flood the OS
     // trash — hard-delete everything under .plainva; user content keeps
     // going to the trash.
     if (norm === ".plainva" || norm.startsWith(".plainva/")) {
-      await remove(absPath, { recursive });
+      await checkedRemove(rootId, raw, recursive);
       return;
     }
 
     if (!refused) {
       try {
-        await invoke("move_to_trash", { path: absPath });
+        await checkedMoveToTrash(rootId, raw);
         return;
       } catch (err) {
-        console.warn(`[TauriVaultAdapter] OS trash unavailable for ${absPath}; deleting permanently`, err);
+        console.warn(`[TauriVaultAdapter] OS trash unavailable for ${raw}; deleting permanently`, err);
         logDiagnostic("vault", `trash unavailable for ${path}: ${String(err)} — deleting permanently instead`);
       }
     }
@@ -386,7 +391,7 @@ export class TauriVaultAdapter implements IVaultAdapter {
     // before it came here — or the person's "Delete anyway" to its question
     // where it could not (D1).
     try {
-      await remove(absPath, { recursive });
+      await checkedRemove(rootId, raw, recursive);
     } catch (hardErr) {
       logDiagnostic("vault", `delete FAILED for ${path}: ${String(hardErr)} — the item is still there`);
       throw hardErr;
@@ -397,14 +402,14 @@ export class TauriVaultAdapter implements IVaultAdapter {
   async renameItem(oldPath: string, newPath: string): Promise<void> {
     const oldRaw = await this.realPath(oldPath);
     const newRaw = await this.realPath(newPath);
-    const oldAbs = await this.getAbsolutePath(oldRaw);
-    const newAbs = await this.getAbsolutePath(newRaw);
+    await this.getAbsolutePath(oldRaw);
+    await this.getAbsolutePath(newRaw);
     const rootId = await this.rootId();
     if (!(await checkedPathExists(rootId, oldRaw))) throw new VaultFileNotFoundError(oldPath);
     if (await checkedPathExists(rootId, newRaw)) throw new VaultFileExistsError(newPath);
     this.spellings.forget(oldPath);
     this.spellings.forget(newPath);
-    await rename(oldAbs, newAbs);
+    await checkedRename(rootId, oldRaw, newRaw);
   }
 
   async exists(path: string): Promise<boolean> {
@@ -414,16 +419,17 @@ export class TauriVaultAdapter implements IVaultAdapter {
 
   async getFileInfo(path: string): Promise<VaultFileInfo> {
     const raw = await this.realPath(path);
-    const absPath = await this.getAbsolutePath(raw);
-    if (!(await checkedPathExists(await this.rootId(), raw))) throw new VaultFileNotFoundError(path);
-    const entryStat = await this.missingAfter(path, raw, () => stat(absPath));
+    await this.getAbsolutePath(raw);
+    const rootId = await this.rootId();
+    if (!(await checkedPathExists(rootId, raw))) throw new VaultFileNotFoundError(path);
+    const entryStat = await this.missingAfter(path, raw, () => checkedStat(rootId, raw));
     const identity = this.spellings.identityOfStored(raw);
     return {
       name: identity.split(/[/\\]/).pop() || "",
       path: identity,
       isDirectory: entryStat.isDirectory,
-      mtime: entryStat.mtime?.getTime() || Date.now(),
-      ctime: entryStat.birthtime?.getTime() || undefined,
+      mtime: entryStat.mtime || Date.now(),
+      ctime: entryStat.birthtime || undefined,
       size: entryStat.size
     };
   }
@@ -469,9 +475,9 @@ export class TauriVaultAdapter implements IVaultAdapter {
     // what exists() was checking), so the identity costs no extra filesystem
     // call. dev/ino are null on Windows, where the path guard above and
     // MAX_WALK_DEPTH below remain the fallback.
-    let dirStat: Awaited<ReturnType<typeof stat>>;
+    let dirStat: CheckedStat;
     try {
-      dirStat = await limit.run(() => { signal?.throwIfAborted(); return stat(absPath); });
+      dirStat = await limit.run(async () => { signal?.throwIfAborted(); return checkedStat(await this.rootId(), path); });
     } catch {
       signal?.throwIfAborted();
       skipped.push({ path, reason: "unreadable" });
@@ -556,10 +562,10 @@ export class TauriVaultAdapter implements IVaultAdapter {
         return limit.run(async () => {
           try {
             signal?.throwIfAborted();
-            const entryStat = await stat(childAbsPath);
+            const entryStat = await checkedStat(await this.rootId(), relativeChildPath);
             const isDirectory = entryStat.isDirectory;
-            const mtime = entryStat.mtime?.getTime() || Date.now();
-            const ctime = isDirectory ? undefined : entryStat.birthtime?.getTime() || undefined;
+            const mtime = entryStat.mtime || Date.now();
+            const ctime = isDirectory ? undefined : entryStat.birthtime || undefined;
             const size = isDirectory ? 0 : entryStat.size;
             return { name: entry.name!, path: relativeChildPath, absPath: childAbsPath, isDirectory, mtime, ctime, size };
           } catch {
@@ -682,8 +688,9 @@ export class TauriVaultAdapter implements IVaultAdapter {
   }
 
   async createDir(path: string): Promise<void> {
-    const absPath = await this.getAbsolutePath(await this.realPath(path));
-    await mkdir(absPath, { recursive: true });
+    const raw = await this.realPath(path);
+    await this.getAbsolutePath(raw);
+    await checkedMkdir(await this.rootId(), raw);
   }
 
   /**

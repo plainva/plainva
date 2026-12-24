@@ -858,6 +858,26 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-09-04",
   },
   {
+    id: "mail-reply-field-name",
+    title: "The reply field keeps the sender's name (\"Name <addr>\")",
+    area: "pim",
+    kind: "gap",
+    desktop: "partial",
+    desktopReason:
+      "Both shells read the sender's mailboxes by the same rules and reply " +
+      "to the same addresses (senderMailboxes, headerMailboxes, " +
+      "addressList.ts), and a mail " +
+      "sent over SMTP carries every recipient with its name on both. The " +
+      "phone's reply field shows the sender " +
+      "as \"Name <addr>\" and the desktop's the address alone, as each did " +
+      "before; a reply to a Reply-To shows its addresses alone on both " +
+      "(replyFieldText). The mail arrives at the same address either way. Whether the " +
+      "desktop takes the name too is the maintainer's to decide - recorded " +
+      "2026-12-18 as follow-up mail-antwortfeld-name-paritaet.",
+    mobile: "yes",
+    verified: "2026-12-18",
+  },
+  {
     id: "note-copy-as-email",
     title: "Copying a note as formatted text for an email",
     area: "pim",
@@ -919,6 +939,24 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "into a note — through the input each device actually has.",
     mobile: "yes",
     verified: "2026-08-19",
+  },
+  {
+    id: "clipboard-template-token",
+    title: "A template's {{clipboard}} reads the text another program copied",
+    area: "platform",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "Both shells read through the same way (readClipboardOnAction, issue #214). On the " +
+      "desktop under Linux WebKitGTK refuses every script read, so the desktop hands in the " +
+      "system's reader there. The phone reads through its web view: WKWebView asks the person " +
+      "(\"Paste\"); whether Android's WebView reads another app's text there or refuses has not " +
+      "been seen on a device (21.12.2026, none attached). A refusal leaves the token unresolved " +
+      "and says so, nothing is lost. Named follow-up vorlage-zwischenablage-telefon in the " +
+      "maintainer's open-items plan (section 3.190, item 8): try it on Android, and give the " +
+      "phone a reader of its own if the WebView refuses.",
+    verified: "2026-12-21",
   },
   {
     id: "compare-merge",

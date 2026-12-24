@@ -1,7 +1,8 @@
 import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from "react";
 import { isBaseConfigPath, reportingTo, suggestionRoundEnds, suggestionToSend, type SuggestionToSend, formatDateTime } from "@plainva/ui";
 import { BookOpen, Code, Pencil, ArrowLeft, ArrowRight, MoreVertical, Bookmark, Trash2, FoldHorizontal, UnfoldHorizontal, Copy, History, ClipboardCopy, Link2, FolderOpen, FolderTree, Printer, FileDown, ExternalLink, Database, Mail, Paperclip, FileX, FolderInput, MessageSquare, PenLine } from "lucide-react";
-import { printElement } from "../services/printView";
+import { printFailedReporter, printFromMenu } from "../services/printView";
+import { createReaderPrint, type PrintViewState } from "../services/printWhenReady";
 import { EditorView } from '@codemirror/view';
 import { getSettingsStore } from "../services/settingsStore";
 import { templateVaultOf } from "../services/dailyNotes";
@@ -10,7 +11,7 @@ import { useTranslation } from "react-i18next";
 import { CustomDatePicker } from "./DatePicker";
 import { TableSizePicker } from "./TableSizePicker";
 import { TableContextMenu, type TableMenuAction, type TableAlignValue } from "./TableContextMenu";
-import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn, insertRow, parseMarkdownTable, planPaste, planTableInsertion, serializeTableInPlace, setColumnAlign,
+import { Button, buildMarkdownTable, deleteColumn, deleteRow, ICON, insertColumn, insertRow, pasteWithoutText, planPaste, planTableInsertion, tableInRange, setColumnAlign,
   CommentOperationStatus, CommentDecisionReview, usePendingCommentOperations, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, type CommentEditorSnapshot,
   commentTaskReply, commentTaskTitle, commentTaskTrailer, createTaskInDatabase, errorText, importAttachment, useStableHandler,
   adoptExternalMove, healMissingNote, movedChoiceBodyKey, movedFolderLabel, planMissingNote, type KnownFileIdentity, type MissingFileSearch,
@@ -53,7 +54,7 @@ import { setEditorRangeReader, setEditorSelectionReader } from "../services/edit
 import { appConfirm, appPrompt } from "../services/appDialogs";
 import { toast } from "@plainva/ui";
 import { dirtyStore, saveLabelFor, useDirtyPaths } from "../services/dirtyStore";
-import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openVaultItem, revealVaultItem, VaultItemNotOpenable } from "../services/vaultOpener";
 import { openExternalUrl as openUrl } from "../services/openExternal";
 import { readFile } from "@tauri-apps/plugin-fs";
 import { noteEmbedPlugin } from "./NoteEmbedPlugin";
@@ -262,6 +263,11 @@ export const Editor: React.FC<{
   // reaches React.
   const [selectionQuote, setSelectionQuote] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<EditorViewMode>(() => resolveViewModeForPath(activePath));
+  // What a waiting print reads on each look (`printWhenReady`): the note, the view, whether this pane is the active one.
+  const printStateRef = useRef<PrintViewState>({ path: activePath ?? null, mode: viewMode, active: isActivePane, loading: true });
+  useLayoutEffect(() => {
+    printStateRef.current = { path: activePath ?? null, mode: viewMode, active: isActivePane, loading: isLoading };
+  });
   // Remembers the last editing sub-mode (live/source) so Mod+E restores it when
   // toggling back out of reading mode (default: live preview).
   const lastEditModeRef = useRef<EditorViewMode>("live");
@@ -594,10 +600,10 @@ export const Editor: React.FC<{
   const handleMenuReveal = async () => {
     if (!activePath || !vaultPath) return;
     try {
-      await revealItemInDir(`${vaultPath}/${activePath}`);
+      await revealVaultItem(vaultPath, activePath);
     } catch (err) {
       console.warn("[Editor] reveal in file manager failed", err);
-      toast.error(errorText(err));
+      toast.error(err instanceof VaultItemNotOpenable ? t("mobile.openAttachmentFailed") : errorText(err));
     }
   };
 
@@ -607,10 +613,10 @@ export const Editor: React.FC<{
   const handleMenuOpenInDefaultApp = async () => {
     if (!activePath || !vaultPath) return;
     try {
-      await openPath(`${vaultPath}/${activePath}`);
+      await openVaultItem(vaultPath, activePath);
     } catch (err) {
       console.warn("[Editor] open in default app failed", err);
-      toast.error(errorText(err));
+      toast.error(err instanceof VaultItemNotOpenable ? t("mobile.openAttachmentFailed") : errorText(err));
     }
   };
 
@@ -843,6 +849,9 @@ export const Editor: React.FC<{
   // navigation to this pane's read view instead of a document-wide id lookup
   // (which would hit the first/left pane in a split — #4).
   const readScrollRef = useRef<HTMLDivElement>(null);
+  // The print that waits for the read view (`printWhenReady`), one per pane.
+  const [readerPrint] = useState(createReaderPrint);
+  useEffect(() => () => readerPrint.cancel(), [readerPrint]);
 
   useLayoutEffect(() => {
     saveState.activate();
@@ -1189,19 +1198,18 @@ export const Editor: React.FC<{
 
   // Print / save as PDF (P3.10): always prints the READ view — from live or
   // source mode the editor switches to read first (the CM surface with its
-  // widgets does not print usefully), waits one frame for the render, prints.
+  // widgets does not print usefully), and the print waits until the read view
+  // is drawn whole (`printWhenReady`): never a fixed number of frames, never
+  // another note, and a read view that does not come says so.
   const handleMenuPrint = () => {
-    const printNow = () => {
-      const reader = readScrollRef.current?.querySelector<HTMLElement>(".markdown-reader");
-      if (reader) void printElement(reader);
-    };
-    if (viewMode === "read") {
-      printNow();
-      return;
-    }
-    setViewMode("read");
-    // Two frames: one for React to commit, one for the reader to lay out.
-    requestAnimationFrame(() => requestAnimationFrame(printNow));
+    if (viewMode !== "read") setViewMode("read");
+    const say = printFailedReporter(t);
+    readerPrint.request({
+      state: () => printStateRef.current,
+      findReader: () => readScrollRef.current?.querySelector<HTMLElement>(".markdown-reader") ?? null,
+      print: (reader) => printFromMenu(reader, say),
+      failed: () => say(new Error("the read view was not drawn in time")),
+    });
   };
 
   // "Export as Markdown…" (issue #6): saved-state copy via the OS save dialog.
@@ -1827,7 +1835,8 @@ export const Editor: React.FC<{
       view.dispatch({ changes: { from: sel.from, to: sel.to, insert: plan.insert }, selection: { anchor: sel.from + plan.insert.length }, userEvent: "input" });
       return true;
     }
-    return false;
+    // HTML and no text (issue #214): its text, the way a text paste goes.
+    return pasteWithoutText(event, view);
   };
 
   // OS file drop into the editor (P3.2): the sibling of smart paste — every
@@ -1983,7 +1992,8 @@ export const Editor: React.FC<{
         setTableMenu(null);
         return;
       }
-      const model = parseMarkdownTable(view.state.sliceDoc(from, safeTo));
+      const table = tableInRange(view.state, from, safeTo);
+      const model = table.model;
       if (model) {
         let next = model;
         switch (action) {
@@ -1997,7 +2007,7 @@ export const Editor: React.FC<{
           case "align-center": next = setColumnAlign(model, colIndex, "center"); break;
           case "align-right": next = setColumnAlign(model, colIndex, "right"); break;
         }
-        view.dispatch({ changes: { from, to: safeTo, insert: serializeTableInPlace(view.state.sliceDoc(from, safeTo), next) }, userEvent: "input" });
+        view.dispatch({ changes: { from, to: safeTo, insert: table.write(next) }, userEvent: "input" });
         view.focus();
       }
     }
@@ -2791,7 +2801,13 @@ export const Editor: React.FC<{
       readBinaryFile: async (absolutePath) => {
         const root = (vaultPath ?? "").replace(/\\/g, "/").replace(/\/$/, "") + "/";
         const normalized = absolutePath.replace(/\\/g, "/");
-        if (vaultAdapter && normalized.startsWith(root)) await checkedContentPath(normalized.slice(root.length), (folder) => vaultAdapter.listDir(folder, false));
+        // Inside the vault the read goes through its canonical root (a name ending in a dot or a space named its
+        // neighbour on Windows); only a picture outside the vault is read by its absolute path.
+        if (vaultAdapter && normalized.startsWith(root)) {
+          const relative = normalized.slice(root.length);
+          await checkedContentPath(relative, (folder) => vaultAdapter.listDir(folder, false));
+          return vaultAdapter.readBinaryFile(relative);
+        }
         return readFile(absolutePath);
       },
       // The `[[Note#` completion lists that note's headings (issue #92).
@@ -2811,7 +2827,7 @@ export const Editor: React.FC<{
           x: e.clientX, y: e.clientY, selection: "", editable: null,
           image: {
             open: () => { if (relative) onOpenPath?.(relative, false); },
-            loadBytes: () => readFile(absolutePath),
+            loadBytes: () => (relative && vaultAdapter ? vaultAdapter.readBinaryFile(relative) : readFile(absolutePath)),
             filename: absolutePath.split(/[/\\]/).pop() ?? "image",
             mime: imageMimeType(absolutePath),
             ...(relative ? { place: { path: relative, ...(activePath ? { notePath: activePath } : {}) } } : {}),

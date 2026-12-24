@@ -498,3 +498,68 @@ describe("the card of a turn sent again (review ki-gespraech-p1-nachzug-2, N1 an
     expect(line.closest('[data-testid="ai-answer-card"]')!.textContent).toContain("It stands.");
   });
 });
+
+describe("what was open in a conversation that is gone (review ki-gespraech-p1-nachzug-3, F4 and P4)", () => {
+  it("goes with it, and the open conversation keeps its own while the list does not name it", async () => {
+    const read = (path: string) => turn({ calls: [{ id: `r-${path}`, name: "read_note", args: { path } }] });
+    const { s } = await mcpSession([read("Projects/Offer.md"), turn({ text: "It stands." }), read("Projects/Plan.md"), turn({ text: "It holds." })]);
+    await show(s);
+    const line = () => document.body.querySelector('[data-testid="ai-steps-line"]') as HTMLElement;
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    const first = s.getState().active!.id;
+    await act(async () => line().click());
+    expect(line().getAttribute("aria-expanded")).toBe("true");
+
+    // A list that does not name the open conversation (a listing that failed, one not listed yet): it keeps its own.
+    const before = s.getState().summaries;
+    await setState(s, { summaries: [] });
+    await settle();
+    expect(line().getAttribute("aria-expanded")).toBe("true");
+    await setState(s, { summaries: before });
+
+    await act(async () => s.newConversation());
+    await settle();
+    await act(async () => void (await s.send("What does the plan say?")));
+    await settle();
+    const listed = s.getState().summaries;
+    expect(listed.some((summary) => summary.id === first)).toBe(true);
+    // The first conversation leaves the list while another is open: what was open in it goes.
+    await setState(s, { summaries: listed.filter((summary) => summary.id !== first) });
+    await settle();
+    await setState(s, { summaries: listed });
+    await act(async () => void (await s.open(first)));
+    await settle();
+    expect(line().getAttribute("aria-expanded")).toBe("false");
+  });
+});
+
+describe("the steps line of a run that reads one note at a time (review ki-gespraech-p1-nachzug-3, P5; nachzug-4, b)", () => {
+  it("names a read of several notes that has not answered as its run started it", async () => {
+    const { s } = await mcpSession([turn({ text: "It stands." })]);
+    await show(s);
+    await act(async () => void (await s.send("What does the offer say?")));
+    await settle();
+    const record = s.getState().active!;
+    // The run under way has called read_notes, and the call has not answered yet.
+    const calling = { role: "assistant", parts: [{ type: "tool_call", id: "rn", name: "read_notes", args: { paths: ["Projects/Offer.md", "Projects/Plan.md"] } }] };
+    const userTurn = record.conversation.turns.length;
+    const active = { ...record, conversation: { ...record.conversation, turns: [...record.conversation.turns, { role: "user", parts: [{ type: "text", text: "And the plan?" }] }, calling] } };
+    // As the run started the call (`LiveRun.tools`): the read of one note it is, or the name the model called it by.
+    // Or as its turn says the run will start it (`LiveRun.named`), before it starts it.
+    const steps = async (startedAs: string | null, namedAs?: string) => {
+      await setState(s, { active, live: { conversationId: record.id, text: "", tools: startedAs ? [{ id: "rn", name: startedAs, state: "running" }] : [], ...(namedAs ? { named: [{ id: "rn", name: namedAs }] } : {}), steps: 1, userTurn } });
+      await settle();
+      const lines = [...document.body.querySelectorAll('[data-testid="ai-steps-line"]')] as HTMLElement[];
+      const last = lines[lines.length - 1]!;
+      if (last.getAttribute("aria-expanded") !== "true") await act(async () => last.click());
+      const drawn = [...document.body.querySelectorAll(".pv-ai-step")].map((step) => step.textContent ?? "");
+      return drawn[drawn.length - 1];
+    };
+    expect(await steps("read_note")).toContain("Reading a note");
+    expect(await steps("read_notes")).toContain("Reading several notes");
+    expect(await steps(null)).toContain("Reading several notes");
+    expect(await steps(null, "read_note")).toContain("Reading a note");
+    await setState(s, { live: null, active: record });
+  });
+});

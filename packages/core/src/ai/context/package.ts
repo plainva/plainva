@@ -3,7 +3,7 @@ import { CONTEXT_NOTE_LIMIT, contextStamp, withholdDeniedLinks, type ContextPoli
 import { frontmatterKeys, notePropertiesAsWritten } from "../../frontmatter-surgical.js";
 import { frontmatterSpan } from "../../frontmatter-block.js";
 import { gateDecision, isCloudRecipient, type EgressRecipient, type GateDecision, type GateExclusion } from "../egressGate.js";
-import { fenceUntrusted, payload } from "../trust.js";
+import { UNTRUSTED_FENCE_END, asFenced, fenceUntrusted, payload } from "../trust.js";
 import { isAiHiddenPath } from "../hiddenPaths.js";
 import { chunkNote } from "../embeddings/chunks.js";
 import { noteHash } from "../runSnapshot.js";
@@ -14,7 +14,7 @@ import { areaOf } from "./gistWriter.js";
 import { atxHeading, firstLineWith, noteBody, outlineOf, sectionAt } from "./sections.js";
 import { hasSearchOccurrence } from "../../vault/searchOccurrences.js";
 import { withholdPlaces, withoutSensitiveProperties } from "./sensitive.js";
-import { goingKinds, redactSensitive, SENSITIVE_KINDS, sensitiveFindings, sensitiveKinds, SITUATION_SOURCE, type SensitiveKind } from "./sensitiveHints.js";
+import { goingKinds, REDACTABLE, redactSensitive, SENSITIVE_KINDS, sensitiveFindings, sensitiveKinds, SITUATION_SOURCE, type SensitiveKind } from "./sensitiveHints.js";
 import { questionTerms } from "./terms.js";
 
 /**
@@ -299,6 +299,11 @@ export interface ContextPackage {
   redactions: { withheldLinks: number; places: number; moodProperties: number; sensitive: number };
   /** What the patterns saw in the situation's own text — due tasks, appointments, the open note's details — that no listed note carries (P2b-6). */
   situationHint?: SourceHint;
+  /**
+   * The keys of the open note's properties that went under `PROPERTIES_HEAD`, as the note names them (before any
+   * withholding in their line): what "Send again" asks of them (`propertiesAgain`), never read back from the text.
+   */
+  propertyKeys?: string[];
   /** The kinds in what goes unredacted (P2b-6): the overview's reason to come back. */
   sensitive?: SensitiveKind[];
   dataClasses: DataClass[];
@@ -454,26 +459,31 @@ function visibleSituation(situation: SituationInput): SituationInput {
   };
 }
 
-export async function buildContextPackage(input: ContextBuildInput, host: ContextBuildHost): Promise<ContextPackage> {
-  const budget: ContextBudget = { ...DEFAULT_CONTEXT_BUDGET, ...input.budget };
-  const run = { recipient: input.recipient, webTools: input.webTools === true };
-  const cloud = isCloudRecipient(input.recipient);
-  const situation = visibleSituation(input.situation);
-  const terms = questionTerms(input.question);
-  const redactions = { withheldLinks: 0, places: 0, moodProperties: 0, sensitive: 0 };
-  const excluded: GateExclusion[] = [];
-  const decisions = new Map<string, GateDecision>();
+/** Whom a context is read for: the recipient, the internet's tools, and the reader's choices that narrow what goes. */
+export interface PackageReaderOptions {
+  recipient: EgressRecipient;
+  webTools: boolean;
+  moodKey?: string | null;
+  redact?: ReadonlySet<string>;
+}
 
-  const note = (decision: GateDecision, path: string) => {
-    if (!decision.allowed && !excluded.some((e) => e.path === path)) excluded.push({ path, reason: decision.reason!, source: decision.source });
-  };
+/**
+ * How one reader sees the vault — the gate, its view of links, which gists may go to it, which found note stays out
+ * because a withheld link may have found it. What a context package is built with, and what "Send again" asks again
+ * of the context a failed turn carried (`contextMayGoAgain`, review ki-erneut-senden-regel-tor M1/M2): one reading for
+ * both, so "Send again" never carries more than a first send would now.
+ */
+function packageReader(options: PackageReaderOptions, host: ContextBuildHost, onDecision?: (decision: GateDecision, path: string) => void) {
+  const run = { recipient: options.recipient, webTools: options.webTools };
+  const cloud = isCloudRecipient(options.recipient);
+  const decisions = new Map<string, GateDecision>();
   /** The gate, once per path: the policy as the file says it now. */
   const allowed = async (path: string): Promise<boolean> => {
     let decision = decisions.get(path);
     if (!decision) {
       decision = gateDecision(await host.policyOf(path), run);
       decisions.set(path, decision);
-      note(decision, path);
+      onDecision?.(decision, path);
     }
     return decision.allowed;
   };
@@ -482,7 +492,7 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     const decision = gateDecision(await host.policyOf(path, text), run);
     if (!decision.allowed) {
       decisions.set(path, decision);
-      note(decision, path);
+      onDecision?.(decision, path);
     }
     return decision.allowed;
   };
@@ -512,8 +522,8 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     const heldBack = new Map<string, Promise<boolean>>();
     const now = async (path: string, text: string): Promise<boolean> => {
       if (withholdPlaces(text).withheld > 0) return true;
-      if (withoutSensitiveProperties(Object.fromEntries(frontmatterKeys(text).map((key) => [key, true])), situation.moodKey).withheld > 0) return true;
-      if (input.redact?.has(path) && sensitiveFindings(text).length > 0) return true;
+      if (withoutSensitiveProperties(Object.fromEntries(frontmatterKeys(text).map((key) => [key, true])), options.moodKey).withheld > 0) return true;
+      if (options.redact?.has(path) && sensitiveFindings(text).length > 0) return true;
       // No link syntax at all: no link to withhold — nothing to resolve.
       if (!MAY_HOLD_A_LINK.test(text)) return false;
       return (await withholdDeniedLinks(text, path, links, (target) => gate(target), "any-kept-back", verdicts)).redacted > 0;
@@ -589,7 +599,7 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     if (!host.gists?.state || !host.rulesStamp) return null;
     const [index, rules] = await Promise.all([host.gists.state().catch(() => null), host.rulesStamp().catch(() => null)]);
     if (index === null || rules === null) return null;
-    return JSON.stringify([index, rules, run, situation.moodKey ?? null, [...(input.redact ?? [])].sort()]);
+    return JSON.stringify([index, rules, run, options.moodKey ?? null, [...(options.redact ?? [])].sort()]);
   };
   let stampOnce: Promise<string | null> | null = null;
   const verdictStamp = (): Promise<string | null> => (stampOnce ??= verdictStampNow());
@@ -625,6 +635,281 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
       };
       return { mayStand: mayStandBy(holdsBackBy(links, new Map(), gate)), targets, shell: () => [...(links.shellAnswers?.() ?? [])] };
     })());
+  /**
+   * Whether a note found by a word or a meaning may have been found by what a withheld link of it says, for a cloud
+   * or a run with the internet (decision A of 2026-11-13, review of R19): by a word of the question that its text holds
+   * only where the link is withheld, or by its meaning alone, which cannot be told apart. Such a note stays out, in
+   * doubt — its being chosen would tell what the link says.
+   */
+  const foundThroughWithheld = async (c: Pick<RankedCandidate, "path" | "title" | "signals">, text: string, terms: readonly string[]): Promise<boolean> => {
+    if (!(cloud || run.webTools) || (c.signals.active ?? 0) > 0 || (c.signals.pinned ?? 0) > 0) return false;
+    const lexical = (c.signals.lexical ?? 0) > 0;
+    if (!lexical && !((c.signals.semantic ?? 0) > 0)) return false;
+    const view = await withholdDeniedLinks(text, c.path, host, (path) => allowed(path), "any-kept-back", linkVerdicts);
+    if (view.redacted === 0) return false;
+    if (!lexical) return true;
+    // Words compared as the full-text index compares them — letter case, diacritics and scripts without spaces
+    // alike (`findSearchOccurrences`): a spelling the index folds must not find the note around the check.
+    const seen = `${await seenOf(c.title, c.path)}\n${c.path}\n${view.text}`;
+    const has = (where: string, term: string) => hasSearchOccurrence(where, term);
+    return terms.some((term) => has(text, term) && !has(seen, term));
+  };
+  return { run, cloud, decisions, allowed, allowedText, linkVerdicts, seenOf, holdsBack, gistMayGo, areaGistMayGo, foundThroughWithheld };
+}
+
+/**
+ * Every list `buildContextPackage` fills, with how often it is filled there and what "Send again" asks of what it
+ * carries (`contextMayGoAgain`, review ki-erneut-senden-regel-tor): `sources` — the caller gates each source note
+ * again, with its text as it is now; `links` — every link in the texts, read from every note they belong to; `gist`,
+ * `found`, `area` — the questions of `contextMayGoAgain`; `mood` — the properties a first send now leaves out
+ * (`propertiesAgain`); `redact` — what is sent redacted at the reader's choice (`redactionMayGoAgain`); `none` —
+ * no word of a note (the clock, appointments, whose places are withheld whoever reads them); `kept` — what the
+ * package keeps for itself and never sends. A list or a
+ * place it is filled at that this table does not name fails `contextAgain.test.ts` (next to this file): say what
+ * "Send again" asks of it first. It sees a list filled by `push` or `unshift` in the body of `buildContextPackage`,
+ * by its name — not one filled elsewhere, built whole, or reached under another name, and not whether the check named
+ * reads what the list carries.
+ */
+export type ContextPartCheck = "sources" | "links" | "gist" | "found" | "area" | "mood" | "redact" | "none" | "kept";
+
+export const CONTEXT_PART_CHECKS: Readonly<Record<string, { pushes: number; checks: readonly ContextPartCheck[] }>> = {
+  /** The header and the fenced parts below: what they carry is named by the lists that fill them. */
+  parts: { pushes: 4, checks: ["none"] },
+  /** Evidence: sections or whole notes, found or pinned or open. */
+  blocks: { pushes: 2, checks: ["sources", "links", "found", "redact"] },
+  /** Cards: a note's key sentences, or its gist. */
+  cards: { pushes: 1, checks: ["sources", "links", "gist", "found", "redact"] },
+  /** The map: a note's name, with its gist for the first few. */
+  map: { pushes: 1, checks: ["sources", "links", "gist", "found", "redact"] },
+  /** The areas' and the vault's gists. */
+  areaLines: { pushes: 2, checks: ["area"] },
+  /** The situation: the open note, its section, the selection, its properties, the tabs, the daily note, tasks, appointments. */
+  lines: { pushes: 8, checks: ["sources", "links", "redact", "none"] },
+  /** The open note's properties, under `PROPERTIES_HEAD`. */
+  shown: { pushes: 1, checks: ["sources", "links", "mood", "redact"] },
+  /** The keys of those properties, kept with the send's overview for "Send again" to ask (`propertiesAgain`). */
+  propertyKeys: { pushes: 1, checks: ["kept"] },
+  tabs: { pushes: 1, checks: ["sources", "links"] },
+  tasks: { pushes: 1, checks: ["sources", "links", "redact"] },
+  own: { pushes: 5, checks: ["kept"] },
+  refs: { pushes: 4, checks: ["kept"] },
+  stamps: { pushes: 2, checks: ["kept"] },
+  excluded: { pushes: 1, checks: ["kept"] },
+};
+
+/**
+ * Every situation line `buildContextPackage` writes, by how it begins, with what "Send again" asks of it (review of
+ * ki-erneut-senden-in-den-faden, round 2): a line this table does not name fails `contextAgain.test.ts`. It sees a
+ * line pushed in the body of `buildContextPackage` as a template on one source line, by its text up to the first
+ * placeholder — not one in quotes, in a variable, over several lines or in the list's first entry, not one written
+ * outside that body, and not whether the check named reads it.
+ */
+export const SITUATION_LINE_CHECKS: Readonly<Record<string, readonly ContextPartCheck[]>> = {
+  "Open: the database": ["sources", "links"],
+  "Open:": ["sources", "links"],
+  "The cursor is in the section": ["sources", "links"],
+  "Selected text:": ["sources", "links", "redact"],
+  "Properties of the open note:": ["sources", "links", "mood", "redact"],
+  "Open tabs:": ["sources", "links"],
+  "Today's daily note:": ["sources", "links"],
+  "Tasks that are due:": ["sources", "links", "redact"],
+  "Appointments:": ["none", "redact"],
+};
+
+/**
+ * Where the package screens a text for numbers and secrets (`screen`, `situationText`) and leaves properties out
+ * (`withoutSensitiveProperties`), with how often: a new place fails `contextAgain.test.ts` — say what "Send again" asks
+ * of it first (`redactionMayGoAgain`, `propertiesAgain`). It counts calls by these names in the body of
+ * `buildContextPackage` — not a text redacted or a property left out under another name (`redactSensitive`,
+ * `sensitiveFindings`) or outside that body (`packageReader`, the tools' own screening).
+ */
+export const CONTEXT_SCREENING_CHECKS: Readonly<Record<string, { calls: number; checks: readonly ContextPartCheck[] }>> = {
+  screen: { calls: 5, checks: ["redact"] },
+  situationText: { calls: 4, checks: ["redact"] },
+  withoutSensitiveProperties: { calls: 1, checks: ["mood"] },
+};
+
+/** The line the open note's properties go under in a context's situation, one `key: value` a line (`propertiesAgain`). */
+export const PROPERTIES_HEAD = "Properties of the open note:";
+
+/** The line the areas' and the vault's gists go under in a context (`contextMayGoAgain` reads them by it). */
+export const AREA_GISTS_HEAD = "Where these notes sit (gists by a model on the user's computer):";
+
+/** What a failed turn carried of a context, as "Send again" asks it again (`contextMayGoAgain`). */
+export interface ContextAgainInput extends PackageReaderOptions {
+  /** The user's words of the turn: the words a found note was found by. */
+  question: string;
+  /** The notes the context carried, as its try's manifest names them (pictures left out). */
+  sources: readonly { path: string; title?: string; reasons: readonly CandidateSignal[]; gist?: boolean }[];
+  /** The notes the turn's texts belong to: every link in them is read from each of these (the strict side). */
+  from: readonly string[];
+  /** The texts of the turn that carry vault words: the context, a door's passage, a selection. */
+  texts: readonly string[];
+}
+
+/**
+ * Whether the context a failed turn carried may go again to this reader as it went (review ki-erneut-senden-regel-tor,
+ * M1/M2): what a first send now would leave out or withhold refuses it, asked as the package asks it (`packageReader`).
+ * Each kind of part the package builds has its question here, in `CONTEXT_PART_CHECKS`:
+ *
+ * - a link in any of its texts the reader may not follow now, read from every note the texts belong to;
+ * - a note's gist, where its note now holds something back from this reader;
+ * - a note found by a word or a meaning, where a link it withholds now may have found it;
+ * - an area's or the vault's gist, where a note it stands for may not stand behind it now — and any of them at all
+ *   for a run with the internet's tools, which a first send never gives them.
+ *
+ * Whether each source may go at all, the caller asks (with its pictures' notes). A model on this device without the
+ * internet's tools is given everything as it is, as a first send gives it.
+ */
+export async function contextMayGoAgain(input: ContextAgainInput, host: ContextBuildHost): Promise<boolean> {
+  const reader = packageReader(input, host);
+  if (!reader.cloud && !reader.run.webTools) return true;
+  const terms = questionTerms(input.question);
+  // Read from the notes; a turn that belongs to no note (a picture's door from a note that only links it) is read
+  // from where it is, so a link in its lead to a note kept back since is placed all the same (F5).
+  const notes = input.from.filter((path) => /\.md$/i.test(path));
+  const from = notes.length ? notes : input.from;
+  for (const text of input.texts) {
+    for (const path of from) if ((await withholdDeniedLinks(text, path, host, (target) => reader.allowed(target), "any-kept-back", reader.linkVerdicts)).redacted > 0) return false;
+  }
+  for (const source of input.sources) {
+    const own = source.reasons.includes("active") || source.reasons.includes("pinned");
+    const found = !own && (source.reasons.includes("lexical") || source.reasons.includes("semantic"));
+    if (!source.gist && !found) continue;
+    const read = /\.md$/i.test(source.path) ? await host.readNote(source.path).catch(() => null) : null;
+    if (!read) return false;
+    if (source.gist && !(await reader.gistMayGo(source.path, read.text))) return false;
+    const signals = Object.fromEntries(source.reasons.map((reason) => [reason, 1])) as RankedCandidate["signals"];
+    if (found && (await reader.foundThroughWithheld({ path: source.path, title: source.title ?? read.title, signals }, read.text, terms))) return false;
+  }
+  for (const text of input.texts) {
+    const head = text.indexOf(AREA_GISTS_HEAD);
+    if (head < 0) continue;
+    // A first send gives a run with the internet's tools no area's gist at all.
+    if (reader.run.webTools) return false;
+    for (const line of text.slice(head + AREA_GISTS_HEAD.length).split("\n")) {
+      if (!line.startsWith("- ")) {
+        if (line.trim() === "") continue;
+        break;
+      }
+      const vault = line.startsWith("- The vault — ");
+      const at = line.indexOf("/ — ");
+      if (!vault && at < 0) return false;
+      if (!(await reader.areaGistMayGo(vault ? null : line.slice(2, at)))) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The keys a context's texts may carry under `PROPERTIES_HEAD`, read without the keys its build carried — a turn
+ * stored before they were (review of ki-erneut-senden-regel-tor-2, round 1, H1): a value may hold line breaks and
+ * blank lines, so no line after the head is proven to be no key. Every line up to the end of the head's fenced block
+ * counts (key: before its first `: `, else the whole line); that end is the one place data cannot forge
+ * (`UNTRUSTED_FENCE_END`). Only the first fenced block is read, the situation the package writes first; a head beyond
+ * it is a note's own text. Null: a head and no end of that block, nothing proven.
+ */
+export function propertyKeysIn(text: string): string[] | null {
+  const head = `${PROPERTIES_HEAD}\n`;
+  const at = text.indexOf(head);
+  if (at < 0) return [];
+  // The properties stand in the situation, the package's first fenced block: a head after its end is a note's text.
+  const end = text.indexOf(UNTRUSTED_FENCE_END);
+  if (end < 0) return null;
+  if (at > end) return [];
+  return text
+    .slice(at + head.length, end)
+    .split("\n")
+    .map((line) => {
+      const colon = line.indexOf(": ");
+      return colon >= 0 ? line.slice(0, colon) : line;
+    });
+}
+
+/**
+ * Whether the properties a failed turn carried may go again (review of ki-erneut-senden-in-den-faden, round 2): a first
+ * send now leaves out the fixed mood names and the vault's mood property as it is set now, for every reader — one of
+ * them among the turn's properties refuses it (`"mood"`). The keys are the ones its build carried (`carried`, the
+ * manifest's `propertyKeys`); a build that carried none is read from its texts (`propertyKeysIn`), and where that
+ * reading proves nothing, it could not be checked (`"unreadable"`). `moodKey` undefined: the mood property cannot be
+ * told now, and any property refuses as not checked. Null: they may go.
+ */
+export function propertiesAgain(
+  texts: readonly string[],
+  moodKey: string | null | undefined,
+  carried?: readonly string[],
+): "mood" | "unreadable" | null {
+  const read = carried ? [carried] : texts.map(propertyKeysIn);
+  if (read.some((keys) => keys === null)) return "unreadable";
+  const keys = read.flatMap((each) => each ?? []);
+  if (!keys.length) return null;
+  if (moodKey === undefined) return "unreadable";
+  // Read from the text, a key is its line up to the first ": ", as the build wrote it (review regel-tor-2, round 2,
+  // H2): invisible characters removed, the fence's tag defused, places and denied links withheld, sensitive findings
+  // maybe redacted. A mood property whose name any of that could change is not told apart in the text: unreadable.
+  if (!carried && moodKey && !writtenAsIs(moodKey)) return "unreadable";
+  // One that nothing changes is cut nowhere but at its own end: a line that begins with it and ": ", in any case, is
+  // read as that property.
+  return withoutSensitiveProperties(Object.fromEntries(keys.map((key) => [key, true])), moodKey).withheld > 0 ? "mood" : null;
+}
+
+/**
+ * Whether the build writes a property's name into the text unchanged, so that a key read back from it is that name.
+ * The note may spell the name in another case than the setting (they are matched without case): removing invisible
+ * characters, defusing the fence's tag and withholding places do not ask the case, and a link needs `[` or `<` — a
+ * parenthesis alone is no link. Some patterns of `sensitiveFindings` ask for capitals (an IBAN, an access key), so the
+ * name is asked in lower and in upper case too; one that only a fixed mix of both matches (a key's prefix such as
+ * `AIza`) is a named limit (ADR 0018, decision 15).
+ */
+function writtenAsIs(key: string): boolean {
+  if (asFenced(key) !== key) return false;
+  if (key.includes(": ") || /[\r\n[\]<>]/.test(key)) return false;
+  if (withholdPlaces(`${key}: x`).withheld > 0) return false;
+  return [key, key.toLowerCase(), key.toUpperCase()].every((spelled) => sensitiveFindings(spelled).length === 0);
+}
+
+/**
+ * Whether what a failed try sent redacted still covers what a first send now would redact (review of
+ * ki-erneut-senden-in-den-faden, round 2). A first send redacts only for a cloud: there, a source the conversation
+ * redacts now (`now`) and the try did not (`then`, the run's own `redact`) refuses it where the try's patterns saw a
+ * redactable kind in what of it went. The situation's text joins the row of its note, or the situation's own hint
+ * (`situationHint`, also for a task of a note that is no source): a source redacted since refuses it where that hint
+ * saw one, and `SITUATION_SOURCE` redacted since refuses it where any row did. A try that went to this device carries
+ * no hints: with anything redacted now, it is refused.
+ */
+export function redactionMayGoAgain(
+  tried: { local: boolean; sources: readonly { path: string; image?: unknown; sensitive?: readonly SensitiveKind[] }[]; situationHint?: { sensitive?: readonly SensitiveKind[] } },
+  then: readonly string[],
+  now: readonly string[],
+  cloud: boolean,
+): boolean {
+  if (!cloud) return true;
+  const before = new Set(then);
+  const added = new Set(now.filter((path) => !before.has(path)));
+  if (!added.size) return true;
+  if (tried.local) return false;
+  const redactable = (kinds: readonly SensitiveKind[] | undefined) => Boolean(kinds?.some((kind) => REDACTABLE.has(kind)));
+  if (redactable(tried.situationHint?.sensitive)) return false;
+  for (const source of tried.sources) {
+    if (source.image || !redactable(source.sensitive)) continue;
+    if (added.has(source.path) || added.has(SITUATION_SOURCE)) return false;
+  }
+  return true;
+}
+
+export async function buildContextPackage(input: ContextBuildInput, host: ContextBuildHost): Promise<ContextPackage> {
+  const budget: ContextBudget = { ...DEFAULT_CONTEXT_BUDGET, ...input.budget };
+  const situation = visibleSituation(input.situation);
+  const terms = questionTerms(input.question);
+  const redactions = { withheldLinks: 0, places: 0, moodProperties: 0, sensitive: 0 };
+  const excluded: GateExclusion[] = [];
+
+  const note = (decision: GateDecision, path: string) => {
+    if (!decision.allowed && !excluded.some((e) => e.path === path)) excluded.push({ path, reason: decision.reason!, source: decision.source });
+  };
+  const reader = packageReader({ recipient: input.recipient, webTools: input.webTools === true, moodKey: situation.moodKey, ...(input.redact ? { redact: input.redact } : {}) }, host, note);
+  const { run, cloud, decisions, allowed, allowedText, linkVerdicts, seenOf, gistMayGo, areaGistMayGo } = reader;
+  const foundThroughWithheld = (c: RankedCandidate, text: string) => reader.foundThroughWithheld(c, text, terms);
   const clean = async (text: string, fromPath: string): Promise<string> => {
     const places = withholdPlaces(text);
     redactions.places += places.withheld;
@@ -692,25 +977,6 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     return left > 0 ? { left } : {};
   };
   const missing = new Set<string>();
-  /**
-   * Whether a note found by a word or a meaning may have been found by what a withheld link of it says, for a cloud
-   * or a run with the internet (decision A of 2026-11-13, review of R19): by a word of the question that its text holds
-   * only where the link is withheld, or by its meaning alone, which cannot be told apart. Such a note stays out, in
-   * doubt — its being chosen would tell what the link says.
-   */
-  const foundThroughWithheld = async (c: RankedCandidate, text: string): Promise<boolean> => {
-    if (!(cloud || run.webTools) || (c.signals.active ?? 0) > 0 || (c.signals.pinned ?? 0) > 0) return false;
-    const lexical = (c.signals.lexical ?? 0) > 0;
-    if (!lexical && !((c.signals.semantic ?? 0) > 0)) return false;
-    const view = await withholdDeniedLinks(text, c.path, host, (path) => allowed(path), "any-kept-back", linkVerdicts);
-    if (view.redacted === 0) return false;
-    if (!lexical) return true;
-    // Words compared as the full-text index compares them — letter case, diacritics and scripts without spaces
-    // alike (`findSearchOccurrences`): a spelling the index folds must not find the note around the check.
-    const seen = `${await seenOf(c.title, c.path)}\n${c.path}\n${view.text}`;
-    const has = (where: string, term: string) => hasSearchOccurrence(where, term);
-    return terms.some((term) => has(text, term) && !has(seen, term));
-  };
   const strong = (c: RankedCandidate) =>
     (c.signals.active ?? 0) > 0 || (c.signals.pinned ?? 0) > 0 || (c.signals.lexical ?? 0) >= 0.3 || (c.signals.semantic ?? 0) >= 0.5;
   /** Texts already chosen as evidence: the same section in two notes (a copy, a template) goes once (plan P2b). */
@@ -998,6 +1264,7 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     return screened.text;
   };
   const dataClasses = new Set<DataClass>(["situation"]);
+  const propertyKeys: string[] = [];
   const lines: string[] = [`Now: ${situation.weekday}, ${situation.now}. Today for appointments and due dates: ${situation.calendarDay}; the journal's day: ${situation.journalDay}.`];
   const active = situation.active && !input.leaveOut?.has(situation.active.path) ? situation.active : null;
   if (active && (await allowed(active.path))) {
@@ -1025,8 +1292,11 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
       const { properties, withheld } = withoutSensitiveProperties(seenProperties, situation.moodKey);
       redactions.moodProperties += withheld;
       const shown: string[] = [];
-      for (const [k, v] of Object.entries(properties).slice(0, 12)) shown.push(cutPropertyLine(await clean(propertyLine(k, v), active.path)));
-      if (shown.length) lines.push(`Properties of the open note:\n${situationText(shown.join("\n"), active.path)}`);
+      for (const [k, v] of Object.entries(properties).slice(0, 12)) {
+        shown.push(cutPropertyLine(await clean(propertyLine(k, v), active.path)));
+        propertyKeys.push(k);
+      }
+      if (shown.length) lines.push(`${PROPERTIES_HEAD}\n${situationText(shown.join("\n"), active.path)}`);
     }
   }
   const tabs: string[] = [];
@@ -1059,7 +1329,7 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     parts.push(fenceUntrusted(payload(`Also relevant — each with its first sentence and every sentence carrying numbers, dates, tasks, negations or links, verbatim.${gists}\n${cards.join("\n")}`, { kind: "app" })));
   }
   if (map.length) parts.push(fenceUntrusted(payload(`Further notes that may matter:\n${map.join("\n")}`, { kind: "app" })));
-  if (areaLines.length) parts.push(fenceUntrusted(payload(`Where these notes sit (gists by a model on the user's computer):\n${areaLines.join("\n")}`, { kind: "app" })));
+  if (areaLines.length) parts.push(fenceUntrusted(payload(`${AREA_GISTS_HEAD}\n${areaLines.join("\n")}`, { kind: "app" })));
   const text = parts.join("\n\n");
   // What it saves: its sources against the whole of them, and the whole of everything proposed (P2b-5) — the last in
   // bytes, as the index knows the notes, against the bytes of what went.
@@ -1085,6 +1355,7 @@ export async function buildContextPackage(input: ContextBuildInput, host: Contex
     excluded,
     redactions,
     ...(situationHint.sensitive ? { situationHint: { sensitive: situationHint.sensitive, ...(situationHint.redacted ? { redacted: situationHint.redacted } : {}) } } : {}),
+    ...(propertyKeys.length ? { propertyKeys } : {}),
     ...(going.size ? { sensitive: SENSITIVE_KINDS.filter((kind) => going.has(kind)) } : {}),
     dataClasses: [...dataClasses],
     estimatedTokens: estimateTokens(text),

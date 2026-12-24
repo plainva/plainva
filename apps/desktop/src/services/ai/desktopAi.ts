@@ -310,6 +310,8 @@ export interface DesktopVaultInput {
   writes?: DesktopWriteHost;
   /** Every open remark of the vault by note — the comments overview's own query —, for the list of open proposals (plan P5). */
   listComments?: () => Promise<ReadonlyMap<string, readonly WorkspaceCommentRecord[]>>;
+  /** One note's remarks as its comment column holds them: "Send again" of a thread's turn reads the thread before it posts. */
+  commentsOf?: (path: string) => Promise<readonly WorkspaceCommentRecord[]>;
   /** The names the vault's comments keep for their authors, by author id: an app at the MCP server is known by the name it signed with. */
   authorNames?: () => Promise<ReadonlyMap<string, string>>;
 }
@@ -583,6 +585,8 @@ export function createDesktopVaultHost(input: DesktopVaultInput): { host: AiVaul
       if (!service) throw new Error("comments are not available in this vault");
       await postThreadReply(service, reply);
     },
+    ...(input.commentsOf ? { threadComments: input.commentsOf } : {}),
+    noteExists: (path) => input.adapter.exists(path),
     encrypted: input.encrypted,
     // An external agent's session (plan P4.6): the vault's folder, its files under its rules, and its margin for what the agent proposes.
     agents: {

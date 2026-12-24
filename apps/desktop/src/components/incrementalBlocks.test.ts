@@ -16,7 +16,8 @@ import { anchorAwareHtmlBlock } from "../../../../packages/ui/src/components/anc
 import { frontmatterBlock } from "../../../../packages/ui/src/components/frontmatterBlockParser";
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
 import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wikiLinkInline";
-import { parseMarkdownTable } from "../../../../packages/ui/src/components/tableModel";
+import { tableSourceLines } from "../../../../packages/ui/src/components/tableModel";
+import { tableContainersAt, tableInRange } from "../../../../packages/ui/src/components/tableContainers";
 import { formulaHoldsWikiLink } from "@plainva/core";
 
 /**
@@ -66,10 +67,13 @@ function legacyTables(state: EditorState): string[] {
       const startLine = state.doc.lineAt(node.from).number;
       let endLine = state.doc.lineAt(Math.min(node.to, state.doc.length)).number;
       while (endLine > startLine + 1 && !state.doc.line(endLine).text.includes("|")) endLine--;
-      for (let i = startLine; i <= endLine; i++) if (active.has(i)) return false;
       const from = state.doc.line(startLine).from;
+      // The table ends where Markdown ends it, read in its containers (strand tabelle-im-container).
+      const lines = tableSourceLines(state.sliceDoc(from, state.doc.line(endLine).to), tableContainersAt(state, from));
+      if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
+      for (let i = startLine; i <= endLine; i++) if (active.has(i)) return false;
       const to = state.doc.line(endLine).to;
-      const model = parseMarkdownTable(state.sliceDoc(from, to));
+      const model = tableInRange(state, from, to).model;
       if (model) out.push(`${from}-${to}:${JSON.stringify(model)}`);
       return false;
     },

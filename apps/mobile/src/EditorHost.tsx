@@ -42,7 +42,7 @@ import {
   Link as LinkIcon,
 } from "lucide-react";
 import { copyPhoneLineLink } from "./services/noteLinkRoute";
-import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, parseMarkdownTable, performBlockMove, planTableInsertion, redo, serializeTableInPlace, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent, ReadAsTextNotice, type ReadAsTextState } from "@plainva/ui";
+import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, pasteWithoutText, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, performBlockMove, planTableInsertion, redo, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent, ReadAsTextNotice, type ReadAsTextState, tableInRange } from "@plainva/ui";
 import { Camera, MediaTypeSelection } from "@capacitor/camera";
 import { selectNoteFragment, commentActionController, CommentActionNotStartedError, noteBodyOf, writeParkedSuggestion, clearParkedSuggestion } from "@plainva/core";
 import { buildCommentAnchor, createWorkspaceObjectId, mintAnchorMarkerId, MAX_ANCHOR_QUOTE_BYTES } from "@plainva/core/workspace";
@@ -483,7 +483,8 @@ export function EditorHost({
           });
           return true;
         }
-        return false;
+        // HTML and no text (issue 214): its text, the way a text paste goes.
+        return pasteWithoutText(event, view);
       },
       // A drop carries files on Android too (a share into the WebView, a
       // file-manager drag in split screen). Same treatment as a pasted file;
@@ -1054,7 +1055,8 @@ export function EditorHost({
         if (end < view.state.doc.length && view.state.sliceDoc(end, end + 1) === "\n") end++;
         view.dispatch({ changes: { from, to: end, insert: "" }, userEvent: "input" });
       } else {
-        const model = parseMarkdownTable(view.state.sliceDoc(from, safeTo));
+        const table = tableInRange(view.state, from, safeTo);
+        const model = table.model;
         if (model) {
           let next = model;
           switch (action) {
@@ -1068,7 +1070,7 @@ export function EditorHost({
             case "align-center": next = setColumnAlign(model, colIndex, "center"); break;
             case "align-right": next = setColumnAlign(model, colIndex, "right"); break;
           }
-          view.dispatch({ changes: { from, to: safeTo, insert: serializeTableInPlace(view.state.sliceDoc(from, safeTo), next) }, userEvent: "input" });
+          view.dispatch({ changes: { from, to: safeTo, insert: table.write(next) }, userEvent: "input" });
         }
       }
     }

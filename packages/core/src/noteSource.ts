@@ -15,6 +15,46 @@ interface SourceNode {
   position?: { start: { offset: number }; end: { offset: number } };
 }
 
+/**
+ * Whether `text` holds a `]:` that may end the label of a definition, a reference's or a footnote's. A label ends at its
+ * first `]` not behind a backslash and holds no other one (CommonMark, "link label"; GFM's footnote label: a `]` ends
+ * it, a `[` refuses it): so the `]:` of a `]]:` whose first `]` stands behind no backslash ends none — `[[Note]]:`,
+ * a wiki link followed by a colon, defines nothing (`journal-verweigerung-enger`, F1 of the third review of
+ * journal-eintrag-sehr-gross). Behind an odd number of backslashes the first `]` is a character of the label, and the
+ * `]:` may end it.
+ */
+function mayEndADefinitionLabel(text: string): boolean {
+  for (let at = text.indexOf("]:"); at >= 0; at = text.indexOf("]:", at + 1)) {
+    if (at === 0 || text.charCodeAt(at - 1) !== 0x5d) return true;
+    let slashes = 0;
+    for (let i = at - 2; i >= 0 && text.charCodeAt(i) === 0x5c; i--) slashes++;
+    if (slashes % 2 === 1) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether every `[` of a heading's `source` stands in a wiki link of its tree read alone (`heading`, its places
+ * `lead` further on). A wiki link is read as the tokenizer reaches it, before anything opens a link label there
+ * (`wikiLinkSyntax.ts`), and from its characters alone: `[[`, then anything but a line end up to the first `]]`. No
+ * definition of the note changes that. A `[` outside one may open a label that a definition makes a link or a
+ * footnote's call, and the heading reads otherwise in the note than alone; one inside one opens nothing. So a heading
+ * whose every `[` stands in a wiki link reads in the note as alone, whatever the note defines (F1 of the third review
+ * of journal-eintrag-sehr-gross).
+ */
+function bracketsOnlyInWikiLinks(source: string, heading: SourceNode, lead: number): boolean {
+  const links: Array<readonly [number, number]> = [];
+  const collect = (node: SourceNode) => {
+    if (node.type === "wikiLink" && node.position) links.push([node.position.start.offset - lead, node.position.end.offset - lead]);
+    for (const child of node.children ?? []) collect(child);
+  };
+  collect(heading);
+  for (let at = source.indexOf("["); at >= 0; at = source.indexOf("[", at + 1)) {
+    if (!links.some(([from, to]) => at >= from && at < to)) return false;
+  }
+  return true;
+}
+
 const BYTE_ORDER_MARK = 0xfeff;
 
 /**
@@ -295,7 +335,7 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
   // `[^1]` with `[^1]: …` is a footnote's call), and its text is not known (`uncertain`). Which definition the note
   // holds, the outline does not work out by hand: three rounds of review found labels it matched otherwise than the
   // parser (escapes, case folding, labels over lines of a quote; journal-eintrag-sehr-gross, H1 and G1 to G3).
-  const mayDefine = text.includes("]:");
+  const mayDefine = mayEndADefinitionLabel(text);
   // A heading read alone, as the note reads it: behind a `---` of its own where the note begins with one that nothing
   // closes, so that it reads no containers either (as `forEachReadPiece` reads a piece).
   const lead = opensUnclosedProperties(text) ? "---\n\n" : "";
@@ -354,7 +394,7 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
         if (plain === null) entry.uncertain = true;
         else entry.text = plain;
       }
-      if (mayDefine && source.includes("[")) entry.uncertain = true;
+      if (mayDefine && source.includes("[") && !(alone && bracketsOnlyInWikiLinks(source, alone.heading, lead.length))) entry.uncertain = true;
       nodes.push(entry);
       continue;
     }

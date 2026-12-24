@@ -5,6 +5,7 @@ import { ConditionalWrites } from "./conditionalWrite.js";
 import type { FetchFn } from "./WebDavSyncTarget.js";
 import { mimeTypeForPath } from "./fileType.js";
 import { fetchWithRetry } from "./httpRetry.js";
+import { rateBrakeFor, type RateBrake } from "./rateBrake.js";
 import { streamUpload } from "./streamUpload.js";
 import { signS3Request, sha256Hex, encodeS3Key, rfc3986Encode } from "./sigv4.js";
 import { parseListingRoot } from "./xmlListing.js";
@@ -72,6 +73,42 @@ function decodeXmlEntities(value: string): string {
 }
 
 /**
+ * The codes an S3-compatible store names throttling with on a 503 (sync
+ * throughput, follow-up 2). The sources, read 2026-12-20:
+ *
+ * - MinIO, `cmd/api-errors.go`: 503 `SlowDownRead` and `SlowDownWrite`
+ *   ("please reduce your request rate"), without `Retry-After`.
+ * - AWS, "Best practices design patterns: optimizing Amazon S3 performance":
+ *   "503 (Slow Down)" errors while S3 scales a prefix. The page of error codes
+ *   did not load, so the code `SlowDown` itself is not read word for word there.
+ * - Google Cloud Storage, XML API "HTTP status and error codes": `SlowDown`
+ *   under 429 and under 503, `RateLimitExceeded` under 429.
+ * - Cloudflare R2, "Error codes": throttling is 429 `TooManyRequests`.
+ * - Backblaze B2: no documented code found.
+ *
+ * A 429 is pacing anyway (`fetchWithRetry`). A 503 with any other code, such
+ * as `ServiceUnavailable`, holds the bucket only when it says how long
+ * (`Retry-After`). Naming a 503 as throttling sets the brake and nothing
+ * else: a write is still repeated only after a 429, so a write met by a
+ * `SlowDown` fails for this cycle. A HEAD carries no body, so its 503 is
+ * never named.
+ */
+const S3_SLOW_DOWN_CODES = new Set(["SlowDown", "SlowDownRead", "SlowDownWrite"]);
+
+/** Whether the answer is a 503 whose S3 error `<Code>` names throttling; reads a copy of the body. */
+export async function s3SlowDown(response: Response): Promise<boolean> {
+  if (response.status !== 503) return false;
+  let text: string;
+  try {
+    text = await response.clone().text();
+  } catch {
+    return false;
+  }
+  const code = /<Code>\s*([^<\s]+)\s*<\/Code>/.exec(text)?.[1];
+  return code !== undefined && S3_SLOW_DOWN_CODES.has(code);
+}
+
+/**
  * S3-compatible implementation of {@link ISyncTarget} (sync-provider plan 2026-07-04,
  * P2). Path-keyed like WebDAV: `pull()` is always a full ListObjectsV2 sweep (the
  * worker's model), `ETag` is the change marker (single-part PUTs keep it
@@ -88,6 +125,8 @@ function decodeXmlEntities(value: string): string {
  */
 export class S3SyncTarget implements ISyncTarget {
   private fetchFn: FetchFn;
+  /** The service account's brake for throttling answers (lever A4, rateBrake.ts). */
+  private readonly brake: RateBrake;
   private readonly endpointUrl: URL;
   private readonly pathStyle: boolean;
   private readonly prefix: string;
@@ -114,6 +153,8 @@ export class S3SyncTarget implements ISyncTarget {
             throw new Error("No fetch available");
           }) as any));
     this.endpointUrl = new URL(creds.endpoint);
+    // One brake per bucket (lever A4): S3 paces per prefix, a small store per server.
+    this.brake = rateBrakeFor(`s3:${this.endpointUrl.host}/${creds.bucket}`);
     this.pathStyle = creds.forcePathStyle !== false;
     this.prefix = trimChars((creds.prefix ?? "").replace(/\\/g, "/"), "/");
   }
@@ -223,7 +264,7 @@ export class S3SyncTarget implements ISyncTarget {
         url,
         method,
         headers: allHeaders,
-      });
+      }, { brake: this.brake, throttledResponse: s3SlowDown });
     }
     return fetchWithRetry(
       () =>
@@ -231,7 +272,8 @@ export class S3SyncTarget implements ISyncTarget {
           headers: allHeaders,
           body: opts.body ? ((opts.body as unknown) as BodyInit) : undefined,
         }),
-      method === "GET" ? "read" : "write"
+      method === "GET" ? "read" : "write",
+      { brake: this.brake, throttledResponse: s3SlowDown }
     );
   }
 

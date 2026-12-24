@@ -235,6 +235,66 @@ merge, and that the lockfile holds micromark in one version only. Then:
 4. Move `PATCHED_VERSION` in the test, run it, and commit the patch, the
    root `package.json`, the lockfile and the test together.
 
+## ical.js: the expansion's work is counted on five methods
+
+`expandIcsEvents` (`packages/core/src/pim/CalDavPimTarget.ts`) bounds the work
+ical.js does for one CalDAV object; `meteredTs` does the same for one time
+of a task (its `LAST-MODIFIED`). For the length of that call only
+(`withMeteredIcal`) it wraps five methods on their prototypes and restores
+them in a `finally`:
+
+- `RecurIterator.prototype.check_contracting_rules`: once per candidate any
+  search tests, the constructor's first search included.
+- `RecurIterator.prototype.expand_year_days`: once per year the YEARLY search
+  in `RecurIterator.init` steps.
+- `RecurIterator.prototype.increment_monthday`: the days a rule steps between
+  two candidates (`INTERVAL` for DAILY, seven times that for WEEKLY, the
+  carry of a finer rule), one unit per four days, counted before it steps.
+- `Time.prototype.adjust`: the days a time is moved by (a DURATION, a carry),
+  past about four years one unit per 1 000 days, counted before it steps.
+  It is the hottest call of ical.js: its wrapper does one sum and one
+  comparison before it counts anything, and a test holds what the wrapping
+  costs an ordinary expansion.
+- `Timezone.prototype._ensureCoverage`: marks the work done while a
+  `VTIMEZONE` is expanded. Each expansion has a smaller cap of its own, and
+  where it works the zone out again it first counts the zone's RDATEs and the
+  changes it sorts. After an expansion a zone with more than 200 changes
+  close to one time is not worked out: `Timezone.utcOffset` walks those
+  uncounted for every time it turns into UTC.
+
+One budget per object, shared by every rule and zone, and once spent it stays
+spent; no row worked out after it is spent is kept. None of the five is
+public API. Where an update removes or renames one, no series is expanded and
+a single event is mapped as before, said once in the diagnostics log, never
+thrown.
+
+Not counted, because it is linear in the size of the object (review of
+21.12.): `ICAL.parse`, the RDATE and EXDATE lists of an event
+(`RecurExpansion._extractDates`), the overrides of a series (the `Event`
+constructor), long BY lists. Each of their times costs one turn into UTC, so
+with the cap on close changes above they stay linear; 100 000 descending
+RDATEs with a TZID took 7.6 s under load, and a cut is not made for that. Known not to be bounded by the
+count: a YEARLY search counts 30 a year, so a rule begun more than about
+1 600 years before the range may be cut where ical.js would have found its
+occurrence (review of 21.12., F1). A cut loses the occurrence ical.js found
+last, which can be one in the range (F9).
+
+ical.js 2.2.1 does not catch the counter's throw: its only `catch` (the
+`RecurIterator` constructor) passes on everything but
+`InvalidRecurrenceRuleError`. A zone left half expanded by the throw is never
+read again, because the parsed tree is dropped with the object. Were a later
+ical.js to catch it and go on, the rows it worked out after are not kept (a
+test holds that with a zone that swallows the throw).
+
+At every ical.js update run `packages/core/test/caldav-expansion-bound.test.ts`:
+it fails when one of the five methods is gone, when the counter counts
+nothing (a known series has a fixed count), when a form that once froze is not
+stopped, and when a new call in `CalDavPimTarget.ts` works out a time outside
+the counted functions. Those forms run in child processes with their own time
+limit (`spawnSync`), because a synchronous search cannot be stopped by the
+suite's timeout. Then read whether the search loops and the `catch` above
+still work as the comment above `EXPANSION_WORK_LIMIT` describes.
+
 ## imap-proto: ignored until imap moves
 
 `imap` 2.4.1 depends on `imap-proto` 0.10 and brings its own copy. Moving the
@@ -243,6 +303,61 @@ whose types do not match (`expected BodyStructure<'_>, found
 BodyStructure<'_>`). `dependabot.yml` ignores `imap-proto` until `imap` has a
 stable release built on 0.16 (today only the 3.0 alpha); then both move
 together by hand and the ignore rule goes.
+
+## rmcp: `null` call fields refused since 3.13
+
+Since `rmcp` 3.13.0 the MCP server refuses a `tools/call` with `-32602`
+(invalid parameters) before Plainva sees the call when its `arguments`,
+`inputResponses` or `requestState` is `null`, or when the call has no
+`params` at all; 3.12.1 took a `null` as the field left out. An omitted
+field and `{}` still go on. For `arguments`, only the tools that need no
+argument (`get_recent`, `get_tasks`) could be called with `null` at all;
+a tool with a required argument used to answer such a call with a tool
+error (`isError: true`) from the main window, and now answers with the same
+protocol error `-32602`. `plainva-mcp` passes the client's bytes on
+unchanged, so such a client now gets the error. Accepted on purpose
+(maintainer, 2026-12-18): Plainva does not turn `null` into `{}`. The test
+`a_call_with_null_arguments_is_refused_and_an_omitted_or_empty_one_goes_on`
+in `apps/desktop/src-tauri/src/mcp/mod.rs` holds all of this; if a later
+`rmcp` accepts `null` again, it fails, and the choice is made anew. Which
+tools need no argument is held on the manifests
+(`apps/desktop/src/ai/mcpBridge.test.ts`).
+
+## trash: 5.4.2, and the Shell never gets a name it reads as another
+
+On Windows the system's trash goes through the Shell, which reads a name
+that ends in a dot or a space without them, and a bare device name (`nul`,
+`con`, `aux`, `com1` …) as the device, even from a verbatim `\\?\` path:
+`trash` 5.4.0 moved the neighbour `a.md` into the trash for `a.md.`, and
+5.4.2 refuses such a path. Plainva does not leave that to the crate:
+`checked_move_to_trash` in `apps/desktop/src-tauri/src/checked_fs.rs`
+takes the registered root and the vault path, and refuses before
+`trash::delete` runs where any name on the whole path, the vault's own
+folder and those above it included, ends in a dot or a space or names a
+device (`shell_reads_another_path`; on Linux and macOS such a name is an
+ordinary one and goes to the trash). A device name with an extension
+(`aux.md`, `com1.txt`) counts as the device: on windows-latest (Server
+2025) it reached the file itself, but older Windows, Windows 10 among
+them, reads it as the device in an ordinary path, and that was not run;
+such a file goes through the net below instead of the trash, and the
+system does not open it. The deletion net then
+takes over as for a share without a recycle bin: a snapshot of every file
+that goes, then the permanent removal through the same canonical root,
+and the hint `dialogs.trashUnavailableMsg`. The opener (open, reveal)
+goes through the Shell too and asks the same rule first, with the very
+path it would hand the Shell (`apps/desktop/src/services/vaultOpener.ts`).
+A name with a colon is refused on Windows for every command, the write
+included (`stream_segment` in `apps/desktop/src-tauri/src/atomic_write.rs`):
+Windows itself refuses a colon in a name, but under the verbatim root
+`ab:c.md` is the data stream `c.md` of the file `ab`, and `a.md::$DATA` is
+`a.md` itself. The refusal says "invalid name", so the sync counts it as a
+name this device does not store and skips that one file.
+
+Every other access to an item of the vault goes through the canonical root
+as well, never through a path the web view built (guard
+`apps/desktop/src/vaultFilesystemGuard.test.ts`). 5.4.2 is the last release
+of the crate (2026-12-13; the upstream repository `Byron/trash-rs` was
+archived after it, read on 2026-12-18); a replacement is a follow-up.
 
 ## Nix inputs: moved by hand before a release
 
@@ -287,6 +402,43 @@ means the whole audit did not run. The endpoint lists only names with an
 advisory for the versions asked, so a name missing from the answer means no
 advisory is known for those versions. It is tested against a fake registry
 (`scripts/npm-audit.test.mjs`, run in CI before the audit).
+
+**The canary.** Because the endpoint answers only for names with an advisory,
+an empty or cut answer looks exactly like "nothing known". So every part of
+the query also asks for one package version with a known advisory, the canary
+(`CANARY` in `scripts/npm-audit.mjs`, the one place it is named: package,
+version and GHSA id; today `event-stream@3.3.6`, GHSA-mh6f-8j2x-4483, the
+malware of 2018, which npm will not withdraw). Its advisory must come back in
+every part, in range for its version, or the audit did not run (exit 2,
+"the audit did not run: the canary event-stream@3.3.6 (GHSA-mh6f-8j2x-4483)
+came back without its advisory in part N"); it is taken out of the answer
+before anything is counted, so it is never a finding. What it proves, for
+each part: the part was asked, and the registry answered it readably with
+the advisories it holds for at least that one name. What it does not prove:
+an answer that carries the canary and leaves out everything else would
+still pass, so the canary catches an empty, cut or swapped answer, not one
+that drops chosen names. The canary is no
+package of the project and in no lockfile; should the project ever pull it
+in, the audit refuses to run until it is swapped. If that line turns up on
+every branch at once while the registry answers otherwise, npm has changed
+or withdrawn that advisory: swap the canary for another package version with
+an advisory that is not in the lockfile (name, a version inside the
+advisory's range, its GHSA id), in `CANARY` and in this paragraph, in one
+commit.
+
+**Every morning on main.** CI skips a commit that is already verified, so on
+`main` the audit ran only when some branch pushed, and an advisory published
+overnight first showed up as a red step on whichever branch pushed next. The
+workflow `npm audit (daily)` (`.github/workflows/npm-audit-daily.yml`) runs
+the holding step alone on `main` every morning at 4:41 UTC, and by hand
+(`workflow_dispatch`): the same command, Node version and step timeout, no
+tests, no build. It is not a required check and holds no landing; it creates
+nothing. A red run there is read like the step in CI (exit 2 "the audit did
+not run", exit 1 "npm audit: FAILED"), by whoever lands on `main`, before
+each landing: GitHub tells of a failed scheduled run only the person who
+last changed its cron line, so nobody else hears of it. GitHub turns a
+scheduled workflow off after 60 days without activity in the repository;
+then it has to be turned on again under Actions.
 
 CI runs it twice in the job "Lint, typecheck and scans" (`static`), which the
 required check "Checks" waits for:

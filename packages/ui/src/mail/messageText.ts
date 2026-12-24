@@ -1,6 +1,9 @@
 import type { VisibleDocument } from "@plainva/core";
 import { mailHtmlView, type MailHtmlView, type SanitizeEmailOptions } from "./mailSanitize";
 import type { MailMessage } from "./types";
+import { hasVisibleText } from "./visibleText";
+
+export { hasVisibleText };
 
 /** The two parts of a message its text can come from. */
 export type MailBodyParts = Pick<MailMessage, "text" | "html">;
@@ -103,4 +106,19 @@ export function mailMessageText(message: MailBodyParts): string {
   const plain = message.text ?? "";
   const text = plain.trim() ? plain : message.html ? htmlPartText(message.html) : "";
   return text.replace(/\r\n?/g, "\n");
+}
+
+/**
+ * The sender as a surface shows it: the text it would show, or `unknown` (`mail.unknownSender`) where that has no
+ * visible character (only blanks, control or format characters) — a header that is empty, or that the parser read as an empty mailbox (a control character in
+ * the address, mail-parser 1.0.5). One rule for the desktop's list and reader and the phone's list and reader; the
+ * assistant gets "(unknown sender)" in the same case (`mailTools.ts`).
+ */
+export function senderOrUnknown(shown: string | null | undefined, unknown: string): string {
+  return hasVisibleText(shown) ? shown! : unknown;
+}
+
+/** The sender line of a folded conversation: its senders, or `unknown` where none of its mails has one. */
+export function participantsOrUnknown(participants: readonly string[], unknown: string): string {
+  return senderOrUnknown(participants.filter(hasVisibleText).join(", "), unknown);
 }

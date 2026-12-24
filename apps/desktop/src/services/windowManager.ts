@@ -9,6 +9,8 @@ import { heldVaults, releaseHolder } from "./vaultRuntimes";
 import { vaultNestingConflict, vaultNestingMessage } from "./vaultNesting";
 import { detectMac } from "../components/WindowControls";
 import { loadPart } from "@plainva/ui/partLoad";
+import { bringWindowForward } from "./windowForward";
+import { retireWindow, windowClosedByPage } from "./windowRetire";
 
 /**
  * Opening, focusing and remembering auxiliary windows (multi-window P0).
@@ -187,9 +189,62 @@ function nextLabel(role: VaultWindowRole): string {
   // happened to carry the same name (maintainer finding 2026-08-23: right-click
   // "Tasks" opened the graph, then the calendar). Restored windows keep their
   // stored label, which puts them into `open` before anything new is named.
+  //
+  // And not back at 0 after the central page reloads (review of 2026-12-20,
+  // F14): the windows the page opened before live on, one may be hidden and
+  // waiting to be destroyed (macOS, `window_retire.rs`), and a fresh window
+  // under its name would be refused or meet it. The count is kept in the
+  // central window's session storage, which outlives a reload and not the
+  // process.
+  counter = Math.max(counter, keptCounter());
   counter += 1;
   while (open.has(`${role}-${counter}`)) counter += 1;
+  keepCounter(counter);
   return `${role}-${counter}`;
+}
+
+const COUNTER_KEY = "plainva.windowLabelCounter";
+
+function keptCounter(): number {
+  try {
+    const n = Number(globalThis.sessionStorage?.getItem(COUNTER_KEY));
+    return Number.isSafeInteger(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function keepCounter(n: number): void {
+  try {
+    globalThis.sessionStorage?.setItem(COUNTER_KEY, String(n));
+  } catch {
+    // No storage: the count lives as long as this page, as before.
+  }
+}
+
+/** How often a claim on a window's close is tried before it is given up. */
+const CLAIM_TRIES = 3;
+
+/**
+ * Tells the backend that this page handles the window's close (macOS). A claim
+ * that fails is tried again (review of 2026-12-20, F11); one that fails every
+ * time is reported, and the backend keeps that window's close: it hides and
+ * destroys it itself, as for a window whose handler is not in place yet.
+ */
+async function claimClose(label: string): Promise<void> {
+  for (let attempt = 1; ; attempt += 1) {
+    if (!open.has(label)) return;
+    try {
+      await windowClosedByPage(label);
+      return;
+    } catch (e) {
+      if (attempt >= CLAIM_TRIES) {
+        console.warn("[windowManager] the backend keeps the close of this window", label, e);
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100 * attempt));
+    }
+  }
 }
 
 /** Every auxiliary window currently open, in creation order. */
@@ -399,19 +454,16 @@ export async function openAuxWindow(params: {
 
   // A window can also be closed by the OS (Alt+F4, the system menu), so the
   // registry follows the window rather than the code path that closed it.
-  void win.onCloseRequested(async (event) => {
+  const handled = win.onCloseRequested(async (event) => {
     // A window that holds unsaved work is asked first (finding 2026-10-09). It
     // stays open and puts the question to the person itself; it closes once
     // they said so. The question must not be asked where nobody sees it: the
-    // close may have come from the taskbar while the window was minimised, and
-    // while a tray icon is registered the close has already HIDDEN the window
-    // (`tray::hide_instead_of_quit` runs for every window). So it comes back
-    // to the front first — the three calls `focusAuxWindow` makes.
+    // close may have come from the taskbar while the window was minimised or
+    // merely behind. So it comes back to the front first, as every opener
+    // of an existing window brings it (`bringWindowForward`).
     if (await stillHoldsWork(label)) {
       event.preventDefault();
-      await win.unminimize().catch(() => {});
-      await win.show().catch(() => {});
-      await win.setFocus().catch(() => {});
+      await bringWindowForward(win).catch(() => {});
       return;
     }
     // What its editors typed in the last moments is still in the window's
@@ -430,7 +482,22 @@ export async function openAuxWindow(params: {
     // keep indexing, watching and syncing for a window that is gone.
     releaseHolder(label);
     params.onClosed?.();
+    // On macOS the window is hidden first and destroyed a moment later, not
+    // destroyed here at once (src/services/windowRetire.ts). `nextLabel` hands
+    // its label to no fresh window, not even after a reload of this page; a
+    // restore under a saved label that waits is refused by Tauri (a named
+    // limit in window_retire.rs).
+    if (detectMac()) {
+      event.preventDefault();
+      await retireWindow(label).catch(() => win.destroy().catch(() => {}));
+    }
   });
+  // Once the handler is in place, the backend leaves this window's close to it
+  // (macOS; src-tauri/src/window_retire.rs). Before, and after a reload of
+  // this page, the backend retires the window itself.
+  // The claim is made only after `onCloseRequested` resolved: a claim without
+  // the listener would leave a close that nobody handles.
+  void handled.then(() => (detectMac() ? claimClose(label) : undefined)).catch(() => {});
 
   return record;
 }
@@ -610,9 +677,7 @@ export async function focusAuxWindow(label: string): Promise<boolean> {
     open.delete(label);
     return false;
   }
-  await win.unminimize().catch(() => {});
-  await win.show().catch(() => {});
-  await win.setFocus().catch(() => {});
+  await bringWindowForward(win).catch(() => {});
   return true;
 }
 
@@ -802,6 +867,11 @@ export function resetWindowRegistryForTest(): void {
   open.clear();
   ownerContents = new Set();
   counter = 0;
+  try {
+    globalThis.sessionStorage?.removeItem(COUNTER_KEY);
+  } catch {
+    // nothing kept
+  }
   holdsWork.clear();
   for (const waiting of [...closeAnswers.values()]) waiting.settle(false);
 }

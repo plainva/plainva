@@ -32,6 +32,7 @@ export const ALLOWED = {
   "packages/core/src/pim/DevicePimTarget.ts": { count: 11, why: "UTC day numbers (Date.UTC / 86 400 000 is exact)" },
   "packages/core/src/pim/PimWorker.ts": { count: 3, why: "the sync horizon in the past and future (a duration from now)" },
   "packages/core/src/sync/SyncWorker.ts": { count: 2, why: "duration: grace before a retraction, and its check" },
+  "packages/core/src/sync/retryPause.ts": { count: 1, why: "the once-a-day retry of a refused sign-in (a duration since the last refusal), shared by PimWorker and SettingsOnlySync" },
   "packages/core/src/tasksQuery/dates.ts": { count: 2, why: "UTC day numbers (no local clock)" },
   "packages/core/src/vault/BackupVaultAdapter.ts": { count: 1, why: "duration: backup age" },
   "packages/core/src/vault/VersionHistoryService.ts": { count: 1, why: "duration: version age" },

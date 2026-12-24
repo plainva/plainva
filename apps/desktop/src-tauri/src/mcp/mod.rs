@@ -1696,6 +1696,80 @@ mod tests {
         }
     }
 
+    /// Since rmcp 3.13 a `tools/call` is refused as invalid parameters (`-32602`) before it reaches Plainva when
+    /// its `arguments`, `inputResponses` or `requestState` is `null`, or when it has no `params` at all; an omitted
+    /// field or `{}` still goes on. Accepted on purpose (maintainer, 2026-12-18): `null` is not turned into `{}`
+    /// here. For a tool with a required argument (`read_note`) a `null` used to reach the main window and come back
+    /// as a tool error (`isError`); now it is the same protocol error. Which tools need no argument is held on the
+    /// manifests (`mcpBridge.test.ts`); the two here stand in for them.
+    #[tokio::test]
+    async fn a_call_with_null_arguments_is_refused_and_an_omitted_or_empty_one_goes_on() {
+        let dir = tempfile::tempdir().unwrap();
+        vault(dir.path());
+        pair(dir.path(), "s3cret");
+        let app = mock_app(dir.path());
+        {
+            let state = app.state::<McpState>();
+            let mut inner = state.lock();
+            for name in ["get_recent", "get_tasks"] {
+                inner.tools.push(ToolSpec {
+                    name: name.into(),
+                    description: format!("{name} of the vault"),
+                    input_schema: serde_json::json!({ "type": "object", "properties": { "limit": { "type": "integer" } } }),
+                    path_args: vec![],
+                    kind: ToolKind::Read,
+                    destructive: false,
+                });
+            }
+            inner.tools.push(ToolSpec {
+                name: "read_note".into(),
+                description: "read_note of the vault".into(),
+                input_schema: serde_json::json!({ "type": "object", "properties": { "path": { "type": "string" } }, "required": ["path"] }),
+                path_args: vec!["path".into()],
+                kind: ToolKind::Read,
+                destructive: false,
+            });
+        }
+        let seen = stand_in(&app);
+        let (reply, mut client) = connect(&app, Some("s3cret")).await;
+        assert!(reply.ok);
+        initialize(&mut client).await;
+        let mut id = 50;
+        for tool in ["get_recent", "get_tasks", "read_note"] {
+            for field in ["arguments", "inputResponses", "requestState"] {
+                id += 1;
+                let mut params = serde_json::json!({ "name": tool });
+                params[field] = serde_json::Value::Null;
+                send(&mut client, serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params })).await;
+                let (refused, _) = until_answer(&mut client, id).await;
+                assert_eq!(refused["error"]["code"], -32602, "{tool} with null {field}: {refused}");
+                assert!(refused["result"].is_null(), "{tool} with null {field}: {refused}");
+                assert_eq!(seen.lock().unwrap().len(), 0, "a refused call never reaches the main window");
+            }
+        }
+        id += 1;
+        send(&mut client, serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call" })).await;
+        let (refused, _) = until_answer(&mut client, id).await;
+        assert_eq!(refused["error"]["code"], -32602, "a call without params: {refused}");
+        assert_eq!(seen.lock().unwrap().len(), 0, "a refused call never reaches the main window");
+        let mut reached = 0;
+        for tool in ["get_recent", "get_tasks"] {
+            for params in [serde_json::json!({ "name": tool }), serde_json::json!({ "name": tool, "arguments": {} })] {
+                id += 1;
+                send(&mut client, serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": params.clone() })).await;
+                let (answer, _) = until_answer(&mut client, id).await;
+                // Not refused by the protocol: the call was served (what the stand-in answers is not the point here).
+                assert!(answer["error"].is_null() && answer["result"].is_object(), "{params}: {answer}");
+                reached += 1;
+                assert_eq!(seen.lock().unwrap().len(), reached, "{params} reaches the main window");
+                let forwarded = seen.lock().unwrap().last().cloned().unwrap();
+                assert_eq!(forwarded["tool"], tool, "{params}");
+                assert_eq!(forwarded["args"], serde_json::json!({}), "{params}: no argument reaches the main window as none");
+            }
+        }
+        assert_eq!(seen.lock().unwrap().len(), reached);
+    }
+
     fn old_call(id: u64, tool: &str, path: &str) -> serde_json::Value {
         serde_json::json!({ "jsonrpc": "2.0", "id": id, "method": "tools/call", "params": { "name": tool, "arguments": { "path": path } } })
     }
@@ -1911,6 +1985,9 @@ mod tests {
         state.set_writes(app.handle(), "c1", true).unwrap();
         let list = ask(&mut client, recent(2, "tools/list", serde_json::json!({}), false)).await;
         assert_eq!(list["id"], 2, "{list}");
+        // Since rmcp 3.15 every result to a client of 2026-07-28 says its type, as that revision asks; a client of an
+        // earlier revision gets none (`an_answer_that_names_plainvas_folders_in_any_spelling_or_waits_where_no_plan_may_is_withheld`).
+        assert_eq!(list["result"]["resultType"], "complete", "{list}");
 
         // It asks to hear what changes in its tools — and only that.
         send(&mut client, recent(7, "subscriptions/listen", serde_json::json!({ "notifications": { "toolsListChanged": true } }), false)).await;

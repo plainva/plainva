@@ -52,6 +52,16 @@ export function activateFinder(): void {
   osa(`tell application "System Events" to set frontmost of process "Finder" to true`);
 }
 
+/** Hides Plainva as a whole, as Cmd+H or "Hide Others" does: every window of it goes out of sight. */
+export function hidePlainva(): void {
+  osa(`tell application "System Events" to set visible of ${app} to false`);
+}
+
+/** Whether Plainva is hidden as a whole (Cmd+H). */
+export function plainvaHidden(): boolean {
+  return osa(`tell application "System Events" to get visible of ${app}`).trim() === "false";
+}
+
 /** The name of the application process in front. */
 export function frontmostProcess(): string {
   return osa(`tell application "System Events" to get name of first application process whose frontmost is true`);

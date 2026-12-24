@@ -10,3 +10,27 @@ export interface ICredentialStore {
   writeSecret<T>(key: string, value: T): Promise<void>;
   removeSecret(key: string): Promise<void>;
 }
+
+/**
+ * A stored secret whose text could not be read back: the entry is damaged.
+ * It carries no word of what was read (second review of `anmelde-urteil`,
+ * H-F3): `JSON.parse` quotes the start of its input in its message, and for a
+ * stored sign-in that is the start of a password, which then went on into the
+ * calendar cache and the diagnostics line.
+ */
+export class StoredSecretDamagedError extends Error {
+  readonly code = "damaged";
+  constructor() {
+    super("stored secret is damaged");
+    this.name = "StoredSecretDamagedError";
+  }
+}
+
+/** `JSON.parse` for the text of a stored secret: a damaged entry throws `StoredSecretDamagedError`, never the parser's own message. */
+export function parseStoredSecret<T>(raw: string): T {
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    throw new StoredSecretDamagedError();
+  }
+}

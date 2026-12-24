@@ -18,6 +18,7 @@ describe("names a file system refuses (Sammelplan § 3.158 Nr. 7)", () => {
     const never = async () => { throw new Error("must not ask"); };
     expect(await localNameRefusal("plain.md", new Error("rename failed: File name too long (os error 36)"), never)).toMatch(/refused the name/);
     expect(await localNameRefusal("plain.md", new Error("ENAMETOOLONG: name too long"), never)).toMatch(/refused the name/);
+    // The desktop's refusal of a colon on Windows is read from its Rust source: apps/desktop/src/colonRefusalWord.test.ts.
   });
 
   it("blames the name only for a broken rule, a failure waiting does not cure, and no such file here", async () => {

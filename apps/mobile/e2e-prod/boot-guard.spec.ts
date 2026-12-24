@@ -59,3 +59,20 @@ test("an error right after the late first render does not hold the overlay", asy
   await expect(page.locator("#root > *").first()).toBeAttached({ timeout: 20_000 });
   await expect(overlay).toHaveCount(0, { timeout: 5_000 });
 });
+
+// Follow-up N2b of `geheimnis-im-parse-fehler`: a parse failure quotes its
+// input, and "Copy details" would hand a stored secret's start to a report.
+// The guard shows its name and frames only, as on the desktop. Invented data.
+test("a parse failure is shown without what it quoted", async ({ page }) => {
+  for (const pattern of ENTRY_PATTERNS) {
+    await page.route(pattern, (route) =>
+      route.fulfill({ status: 200, contentType: "text/javascript", body: `JSON.parse('{"pass":Geheim-Pass-4711}');` }),
+    );
+  }
+  await page.goto("/");
+  const overlay = page.locator(OVERLAY);
+  await expect(overlay).toBeVisible({ timeout: 20_000 });
+  await expect(overlay).toContainText("Plainva didn't start");
+  await expect(overlay).toContainText("SyntaxError");
+  await expect(overlay).not.toContainText("Geheim");
+});

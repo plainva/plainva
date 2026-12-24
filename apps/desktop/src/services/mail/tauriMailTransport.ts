@@ -24,7 +24,7 @@ import { microsoftAuthFetch } from "../authFetch";
  * Rust takes `null` for absent optionals, hence the `?? null` mapping.
  */
 export const tauriMailTransport: MailTransport = {
-  bulkAction: (creds, args) => invoke("mail_bulk_action", { ...creds, ...args, uidValidity: args.uidValidity ?? null }),
+  bulkAction: (creds, args) => invoke("mail_bulk_action", { ...creds, ...args }),
   checkLogin: (creds: ImapCreds) => invoke<MailboxInfo[]>("mail_check_login", { ...creds }),
 
   listEnvelopes: (creds, args) =>
@@ -36,12 +36,12 @@ export const tauriMailTransport: MailTransport = {
       beforeUid: args.beforeUid,
     }),
 
-  fetchMessage: (creds, args) => invoke<RawImapMessage>("mail_fetch_message", { ...creds, mailbox: args.mailbox, uid: args.uid }),
+  fetchMessage: (creds, args) => invoke<RawImapMessage>("mail_fetch_message", { ...creds, mailbox: args.mailbox, uid: args.uid, uidValidity: args.uidValidity }),
 
-  fetchRaw: (creds, args) => invoke<string>("mail_fetch_raw", { ...creds, mailbox: args.mailbox, uid: args.uid }),
+  fetchRaw: (creds, args) => invoke<string>("mail_fetch_raw", { ...creds, mailbox: args.mailbox, uid: args.uid, uidValidity: args.uidValidity }),
 
   fetchAttachment: (creds, args) =>
-    invoke<string>("mail_fetch_attachment", { ...creds, mailbox: args.mailbox, uid: args.uid, index: args.index }),
+    invoke<string>("mail_fetch_attachment", { ...creds, mailbox: args.mailbox, uid: args.uid, index: args.index, uidValidity: args.uidValidity }),
 
   fetchAttachments: (creds, args) =>
     invoke<FetchedAttachment[]>("mail_fetch_attachments", {
@@ -49,7 +49,7 @@ export const tauriMailTransport: MailTransport = {
       mailbox: args.mailbox,
       uid: args.uid,
       indexes: args.indexes,
-      uidValidity: args.uidValidity ?? null,
+      uidValidity: args.uidValidity,
     }),
 
   appendDraft: async (creds: ImapCreds, args: AppendDraftArgs) => {
@@ -67,19 +67,19 @@ export const tauriMailTransport: MailTransport = {
   },
 
   setSeen: async (creds, args) => {
-    await invoke("mail_set_seen", { ...creds, mailbox: args.mailbox, uid: args.uid, seen: args.seen });
+    await invoke("mail_set_seen", { ...creds, mailbox: args.mailbox, uid: args.uid, uidValidity: args.uidValidity, seen: args.seen });
   },
 
   setFlagged: async (creds, args) => {
-    await invoke("mail_set_flagged", { ...creds, mailbox: args.mailbox, uid: args.uid, flagged: args.flagged });
+    await invoke("mail_set_flagged", { ...creds, mailbox: args.mailbox, uid: args.uid, uidValidity: args.uidValidity, flagged: args.flagged });
   },
 
   moveMessage: async (creds, args) => {
-    await invoke("mail_move_message", { ...creds, mailbox: args.mailbox, uid: args.uid, target: args.target });
+    await invoke("mail_move_message", { ...creds, mailbox: args.mailbox, uid: args.uid, uidValidity: args.uidValidity, target: args.target });
   },
 
   setJunk: async (creds, args) => {
-    await invoke("mail_set_junk", { ...creds, mailbox: args.mailbox, uid: args.uid, junk: args.junk });
+    await invoke("mail_set_junk", { ...creds, mailbox: args.mailbox, uid: args.uid, uidValidity: args.uidValidity, junk: args.junk });
   },
 
   createMailbox: async (creds, args) => {
@@ -103,7 +103,7 @@ export const tauriMailTransport: MailTransport = {
   },
 
   deleteMessage: async (creds, args) => {
-    await invoke("mail_delete_message", { ...creds, mailbox: args.mailbox, uid: args.uid });
+    await invoke("mail_delete_message", { ...creds, mailbox: args.mailbox, uid: args.uid, uidValidity: args.uidValidity });
   },
 
   searchEnvelopes: (creds, args) =>

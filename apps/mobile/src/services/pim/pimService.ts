@@ -125,7 +125,8 @@ async function buildTargetFor(vaultId: string, account: PimAccountRow): Promise<
   if (!creds) return null;
   if (creds.kind === "caldav") {
     void allowHttpOrigin(creds.url);
-    return new (await pimTargets()).CalDavPimTarget({ url: creds.url, user: creds.user, pass: creds.pass }, webdavFetch);
+    // A series the expansion could not finish is said in the diagnostics log.
+    return new (await pimTargets()).CalDavPimTarget({ url: creds.url, user: creds.user, pass: creds.pass }, webdavFetch, undefined, { onDiagnostic: (line) => logDiagnostic("pim", line) });
   }
   const auth = buildPimAuthProvider(vaultId, account.id, creds);
   return creds.kind === "google" ? new (await pimTargets()).GooglePimTarget(auth, webdavFetch) : new (await pimTargets()).GraphPimTarget(auth, webdavFetch);

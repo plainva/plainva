@@ -26,12 +26,13 @@ import { PimConflictError } from "./types.js";
 import { normalizeDescription } from "./htmlToMarkdown.js";
 import { sortedMinutes } from "./eventFields.js";
 import { decodeBlockRef, encodeBlockRef, uniqueBlockRefs } from "./blockLinks.js";
+import { paced, readToEnd, RequestGate, ThrottleBudget, type PimPacingOptions } from "./requestPacing.js";
 
 /**
  * Google read adapter (stage 2): Calendar API v3 + Tasks API v1. Recurring
  * series arrive EXPANDED via `singleEvents=true` (server-side occurrence
- * expansion — no client RRULE math); one extra pass fetches the series
- * masters in the window so the UI can badge recurrence. OAuth scopes are
+ * expansion — no client RRULE math); one extra listing (`singleEvents=false`)
+ * brings the series masters in the window so the UI can badge recurrence. OAuth scopes are
  * "sensitive" (not restricted): calendar + tasks; token supply/rotation is
  * the shell's job via PimAuthProvider.
  */
@@ -155,20 +156,75 @@ async function googleReason(res: Response): Promise<string> {
   }
 }
 
+/** Series masters read one by one at once, where the listing did not bring them. */
+/**
+ * Requests of one target in flight at once: what the pull held before (the
+ * worker pulls four calendars at once, each one request at a time). Google
+ * documents no concurrency limit, only per-user rate limits, so the target
+ * does not go above what is known to pass.
+ */
+export const GOOGLE_CONCURRENT_REQUESTS = 4;
+/** Items per page of an events listing (`maxResults` maximum). */
+const GOOGLE_PAGE_SIZE = 2500;
+
+/**
+ * Google's throttling: 429, or 403 with the reason `rateLimitExceeded` /
+ * `userRateLimitExceeded` ("rateLimitExceeded errors can return either 403 or
+ * 429", Calendar API guide "Handle API errors"). Any other 403 is a real
+ * refusal and is never asked again.
+ */
+async function googleThrottled(res: Response): Promise<boolean> {
+  if (res.status === 429) return true;
+  if (res.status !== 403) return false;
+  try {
+    const body = (await res.clone().json()) as { error?: { errors?: Array<{ reason?: string }> } };
+    return (body?.error?.errors ?? []).some((e) => e.reason === "rateLimitExceeded" || e.reason === "userRateLimitExceeded");
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether listing the window without expansion costs fewer rounds than
+ * reading each of `series` masters on its own. The listing holds at most the
+ * expanded items plus the masters (exceptions are expanded items too; only
+ * cancelled instances can add to it), in pages of `GOOGLE_PAGE_SIZE` read one
+ * after the other; the single reads run `GOOGLE_CONCURRENT_REQUESTS` at a
+ * time. Fewer rounds is also never more requests than the single reads.
+ */
+export function listingPays(series: number, expandedItems: number): boolean {
+  const pages = Math.ceil((expandedItems + series) / GOOGLE_PAGE_SIZE);
+  return pages < Math.ceil(series / GOOGLE_CONCURRENT_REQUESTS);
+}
+
 export class GooglePimTarget implements IPimTarget {
   readonly provider = "google" as const;
 
+  private gate = new RequestGate(GOOGLE_CONCURRENT_REQUESTS);
+  private budget: ThrottleBudget;
+
   constructor(
     private auth: PimAuthProvider,
-    private fetchFn: FetchFn = (...args) => globalThis.fetch(...args)
-  ) {}
+    private fetchFn: FetchFn = (...args) => globalThis.fetch(...args),
+    private pacing: PimPacingOptions = {}
+  ) {
+    this.budget = new ThrottleBudget(pacing.budgetMs);
+  }
 
   private async request(url: string, init?: RequestInit): Promise<Response> {
+    // Only reads wait out a throttled answer (see requestPacing.ts); a write
+    // is sent once, exactly as before.
+    // Only a plain GET is asked again; anything else is a write and goes once.
+    const read = (init?.method ?? "GET") === "GET";
+    // A slot is held until the answer is read to its end; the wait after a
+    // throttled answer holds none.
+    const send = (token: string) =>
+      paced(() => this.gate.run(async () => readToEnd(await this.fetchFn(url, withAuth(init, token)))), read, googleThrottled, this.pacing, this.budget);
     let token = await this.auth.getAccessToken();
-    let res = await this.fetchFn(url, withAuth(init, token));
+    let res = await send(token);
     if (res.status === 401) {
       token = await this.auth.getAccessToken(true);
-      res = await this.fetchFn(url, withAuth(init, token));
+      res = await send(token);
     }
     return res;
   }
@@ -204,15 +260,17 @@ export class GooglePimTarget implements IPimTarget {
   async pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number): Promise<PullEventsResult> {
     const events: PimEvent[] = [];
     const seriesIds = new Set<string>();
+    let expandedItems = 0;
     let pageToken: string | undefined;
     do {
       const url = new URL(`${CAL_BASE}/calendars/${encodeURIComponent(calendarId)}/events`);
       url.searchParams.set("singleEvents", "true");
       url.searchParams.set("timeMin", new Date(rangeStartTs).toISOString());
       url.searchParams.set("timeMax", new Date(rangeEndTs).toISOString());
-      url.searchParams.set("maxResults", "2500");
+      url.searchParams.set("maxResults", String(GOOGLE_PAGE_SIZE));
       if (pageToken) url.searchParams.set("pageToken", pageToken);
       const data = await this.getJson<{ items?: GoogleEventItem[]; nextPageToken?: string }>(url.toString());
+      expandedItems += data.items?.length ?? 0;
       for (const item of data.items ?? []) {
         // Google cannot tell "cancelled" from "deleted" — both arrive as
         // status "cancelled", and `showDeleted` defaults to false, so the server
@@ -231,22 +289,72 @@ export class GooglePimTarget implements IPimTarget {
     } while (pageToken);
 
     // Master rows for the series present in the window: they carry the RRULE
-    // text (recurrence badge + the stage-4 "edit all" target). Fetched
-    // individually — the window rarely holds more than a handful of series.
-    for (const id of seriesIds) {
-      try {
-        const master = await this.getJson<GoogleEventItem>(`${CAL_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`);
-        const rrule = (master.recurrence ?? []).find((r) => r.toUpperCase().startsWith("RRULE"));
-        const mapped = mapGoogleEvent(master, calendarId);
-        if (mapped) {
-          mapped.recurrence = rrule ?? "RRULE";
-          events.push(mapped);
+    // text (recurrence badge + the stage-4 "edit all" target).
+    //
+    // They used to be read one by one, one after the other, in every cycle —
+    // for a calendar with forty series, forty requests every two minutes,
+    // the largest part of the cycle (finding 2026-12-18). The same window
+    // listed WITHOUT expansion names every master in it; a master that
+    // listing does not bring (or a listing that fails) is read on its own as
+    // before. Either way the row is built from the master as Google returns
+    // it, so what the cache holds does not depend on the way.
+    //
+    // The listing also brings every single event of the window again, so it
+    // is taken only where it costs fewer rounds than the single reads:
+    // `listingPays`. A calendar of many single events and few series keeps
+    // the single reads (review kalender-abruf, round 1).
+    const ids = [...seriesIds];
+    const listed = listingPays(ids.length, expandedItems)
+      ? await this.listSeriesMasters(calendarId, rangeStartTs, rangeEndTs, seriesIds)
+      : new Map<string, GoogleEventItem>();
+    // Side by side; the target's gate keeps the account at what it held before.
+    const masters = await Promise.all(
+      ids.map(async (id): Promise<PimEvent | null> => {
+        try {
+          const master =
+            listed.get(id) ??
+            (await this.getJson<GoogleEventItem>(`${CAL_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`));
+          const rrule = (master.recurrence ?? []).find((r) => r.toUpperCase().startsWith("RRULE"));
+          const mapped = mapGoogleEvent(master, calendarId);
+          if (mapped) mapped.recurrence = rrule ?? "RRULE";
+          return mapped;
+        } catch {
+          return null; /* master unreadable — instances alone still render */
         }
-      } catch {
-        /* master unreadable — instances alone still render */
-      }
-    }
+      })
+    );
+    for (const mapped of masters) if (mapped) events.push(mapped);
     return { events };
+  }
+
+  /**
+   * The masters among `wanted` that the window lists without expansion. An
+   * item counts only when it is the series itself (its id, a `recurrence`,
+   * not cancelled) — exceptions are listed beside their master and are not
+   * one. Never throws: a listing that fails leaves every master to its own
+   * read, which is what the pull did before.
+   */
+  private async listSeriesMasters(calendarId: string, rangeStartTs: number, rangeEndTs: number, wanted: Set<string>): Promise<Map<string, GoogleEventItem>> {
+    const found = new Map<string, GoogleEventItem>();
+    try {
+      let pageToken: string | undefined;
+      do {
+        const url = new URL(`${CAL_BASE}/calendars/${encodeURIComponent(calendarId)}/events`);
+        url.searchParams.set("singleEvents", "false");
+        url.searchParams.set("timeMin", new Date(rangeStartTs).toISOString());
+        url.searchParams.set("timeMax", new Date(rangeEndTs).toISOString());
+        url.searchParams.set("maxResults", String(GOOGLE_PAGE_SIZE));
+        if (pageToken) url.searchParams.set("pageToken", pageToken);
+        const data = await this.getJson<{ items?: GoogleEventItem[]; nextPageToken?: string }>(url.toString());
+        for (const item of data.items ?? []) {
+          if (wanted.has(item.id) && item.status !== "cancelled" && (item.recurrence?.length ?? 0) > 0) found.set(item.id, item);
+        }
+        pageToken = data.nextPageToken;
+      } while (pageToken);
+    } catch {
+      found.clear();
+    }
+    return found;
   }
 
   // No `pullEventsDelta` here, and that is a finding about the API rather than

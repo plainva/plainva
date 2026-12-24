@@ -1,4 +1,4 @@
-import { afterTaskSyncResume, clearPinboardCache, confirmationEndpoint, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteFilePorts, filesRunState, heldFolderMessageKey, holdBackStartersAtFirstListing, markEncryptedRemoteDeparted, markEncryptedRemoteJoined, plainWorkspaceListed, sayFirstSyncConflictCopies, settingsOnlyFolderCheck, filesStoppedStatus, InlineSuggestProvider, rootCreationAllowed, syncStateBindingFor, workspaceDeparture, type EncryptedRemoteFact } from "@plainva/ui";
+import { afterTaskSyncResume, clearPinboardCache, confirmationEndpoint, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteFilePorts, filesRunState, heldFolderMessageKey, holdBackStartersAtFirstListing, markEncryptedRemoteDeparted, markEncryptedRemoteJoined, plainWorkspaceListed, sayFirstSyncConflictCopies, settingsOnlyFolderCheck, filesStoppedStatus, InlineSuggestProvider, readStoredSignIn, rootCreationAllowed, syncStateBindingFor, workspaceDeparture, type EncryptedRemoteFact } from "@plainva/ui";
 import { countWrites, uncounted } from "../services/inflightWrites";
 import { errorText, isStepNoticeError, reportBackground, reportingTo, waitForClosingVault, type SyncStateBinding, reportTaskListsBlocked, resetTaskDbHint, taskSyncHasNews, parseFolderTemplateRules, parseTypeTemplateRules, templateNotesOf, followTemplateNotes, type TemplateNoteSettings } from "@plainva/ui";
 import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeaturesRelay";
@@ -6,7 +6,7 @@ import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseReb
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
 import { announceCredentials } from "../services/credentialsAnnouncement";
 import { FILE_MOVED_EVENT, type FileMovedDetail } from "../services/fileMoved";
-import { MANUAL_REFRESH_TRIGGER, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
+import { MANUAL_REFRESH_TRIGGER, keptErrorText, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
 import { desktopChainPorts } from "../services/vaultChainPorts";
@@ -41,7 +41,7 @@ import { fileBrokerTokenProvider, settleOwedAccountSignIns } from "../services/a
 import { migrateVaultGrants } from "../services/accountGrantMigration";
 import { resolveFileSyncAccess, unconfirmedSyncSlots } from "../services/fileSyncAccess";
 import { settleVaultEndpointConfirmations } from "../services/endpointConfirmationSettle";
-import { bindVaultSyncState, filesAccountIdForVault, filesIdentityForVault, filesOffForVault, isSyncPausedHere, markVaultSyncedBefore, queuesLocalChanges, syncedBeforeForVault } from "../services/filesSwitch";
+import { bindVaultSyncState, filesAccountIdForVault, filesIdentityForVault, filesOffForVault, isSyncPausedHere, markVaultSyncedBefore, queuesLocalChanges, syncedBeforeForVault, unreadableSlotOfVault, vaultSyncsThrough } from "../services/filesSwitch";
 import { readDriveDestination, readSyncRootFolder, writeSyncRootFolder } from "../services/syncRootFolder";
 import { syncStatusStore } from "../services/syncStatusStore";
 import { closeVaultRuntime } from "../services/closeRuntime";
@@ -114,7 +114,7 @@ import { createIncrementalIndexQueue, IncrementalIndexQueue } from "../services/
 import { createWatchBatchCollector, toEnqueueArgs } from "../services/watchBatch";
 import { AUTO_REFRESH_LIMITS, buildRefreshToast, planAutoRefresh, runVaultRefresh, type VaultRefreshResult } from "@plainva/ui";
 import type { PimRuntime } from "../services/pim/pimRuntime";
-import { runTaskSync } from "../services/pim/taskSync";
+import { recordConfirmedTaskDeletions, runTaskSync } from "../services/pim/taskSync";
 import {
   initTaskDeletion,
   pendingTaskDeletions,
@@ -1006,13 +1006,20 @@ export const VaultProvider: React.FC<{
       // get enqueued for push, and which target the worker uses below. The five
       // slots are independent keychain entries: read side by side, not one
       // after the other (performance plan L4, finding B10).
-      const [driveCreds, webdavCreds, oneDriveCreds, dropboxCreds, s3Creds] = await Promise.all([
-        perfMeasure("vault open: drive credentials", () => credentialManager.getDriveCredentials(path)).catch(() => null),
-        perfMeasure("vault open: webdav credentials", () => credentialManager.getWebDavCredentials(path)).catch(() => null),
-        perfMeasure("vault open: onedrive credentials", () => credentialManager.getOneDriveCredentials(path)).catch(() => null),
-        perfMeasure("vault open: dropbox credentials", () => credentialManager.getDropboxCredentials(path)).catch(() => null),
-        perfMeasure("vault open: s3 credentials", () => credentialManager.getS3Credentials(path)).catch(() => null),
-      ]);
+      // A slot that could not be read is not an empty one (finding
+      // 2026-12-18): it is asked once more, and if it still fails the vault
+      // says so instead of opening without its file sync in silence.
+      const credentialReads = await Promise.all([
+        readStoredSignIn("drive", () => perfMeasure("vault open: drive credentials", () => credentialManager.getDriveCredentials(path))),
+        readStoredSignIn("webdav", () => perfMeasure("vault open: webdav credentials", () => credentialManager.getWebDavCredentials(path))),
+        readStoredSignIn("onedrive", () => perfMeasure("vault open: onedrive credentials", () => credentialManager.getOneDriveCredentials(path))),
+        readStoredSignIn("dropbox", () => perfMeasure("vault open: dropbox credentials", () => credentialManager.getDropboxCredentials(path))),
+        readStoredSignIn("s3", () => perfMeasure("vault open: s3 credentials", () => credentialManager.getS3Credentials(path))),
+      ] as const);
+      const [driveCreds, webdavCreds, oneDriveCreds, dropboxCreds, s3Creds] = [
+        credentialReads[0].value, credentialReads[1].value, credentialReads[2].value, credentialReads[3].value, credentialReads[4].value,
+      ] as const;
+      const unreadableRead = (["drive", "webdav", "onedrive", "dropbox", "s3"] as const).find((_, i) => !!credentialReads[i]!.unreadable) ?? null;
       // Whether this device can open the vault's provider is ONE rule, shared
       // with the account surface — see `fileSyncAccess.ts` for why it may not
       // be restated per caller.
@@ -1031,6 +1038,8 @@ export const VaultProvider: React.FC<{
       // Files off for the vault keeps the settings profile moving (settings
       // only, second review B3); paused here or signed out stops everything.
       const [filesOffHere, pausedHere] = await Promise.all([filesOffForVault(path), isSyncPausedHere(path)]);
+      // Said only for a vault that syncs through that provider (review F2).
+      const unreadableCredentials = unreadableSlotOfVault(unreadableRead, fileAccess, !!unreadableRead && (await vaultSyncsThrough(path, unreadableRead)));
       const filesRun = filesRunState({ filesOff: filesOffHere, pausedHere, signedOut: !!fileAccess.signedOut });
       // Standing still is said the way the phone says it: paused reads as off,
       // signed out here as "Sign-in needed", with the way to the sign-in (third
@@ -1368,8 +1377,15 @@ export const VaultProvider: React.FC<{
       // is poked so the provider deletion happens the moment the window closes
       // instead of waiting for the next poll.
       initTaskDeletion({
+        // An order is carried out only by this vault's reconcile.
+        vault: path,
         // "Undo" is the person's: a write of theirs, also when the way out cuts it short.
         writeTextFile: (p, c) => personVaultAdapter.writeTextFile(p, c),
+        // A deletion whose window has closed outlives quitting, reloading and a
+        // crash (`aufgaben-loeschung-ueber-neustart`): kept on the task's state
+        // row in this vault's PIM data. Only called once a window has closed,
+        // seconds after the runtime below exists.
+        recordArmed: (orders) => recordConfirmedTaskDeletions(pimRuntime.cache, orders),
         runTaskSync: () => void runTaskSyncNow(),
         onRestored: (paths) => indexQueue.enqueue(paths, { source: "tasks" }),
       });
@@ -1776,7 +1792,7 @@ export const VaultProvider: React.FC<{
                   })
                   .catch(async (e) => {
                     console.error("[VaultContext] background encrypted workspace start failed", e);
-                    const message = e instanceof Error ? e.message : String(e);
+                    const message = keptErrorText(e instanceof Error ? e.message : String(e));
                     const errored = { ...activeSecurityStatus, phase: "error" as const, lastError: message.slice(0, 1000) };
                     await saveWorkspaceSecurityStatus(path, errored).catch(reportingTo("workspace:status"));
                     syncStatusStore.set(path, { status: "error", message, provider: syncProvider });
@@ -1969,7 +1985,7 @@ export const VaultProvider: React.FC<{
       } catch (e) {
         console.error("Failed to start SyncWorker", e);
         if (workspaceSecurityStatus) {
-          const message = e instanceof Error ? e.message : String(e);
+          const message = keptErrorText(e instanceof Error ? e.message : String(e));
           resolvedWorkspaceSecurityStatus = { ...workspaceSecurityStatus, phase: "error", lastError: message.slice(0, 1000) };
           await saveWorkspaceSecurityStatus(path, resolvedWorkspaceSecurityStatus).catch(reportingTo("workspace:status"));
           syncStatusStore.set(path, { status: "error", message, provider: syncProvider });
@@ -1993,6 +2009,10 @@ export const VaultProvider: React.FC<{
             signInAccountId,
             confirmEndpoint: stoppedStatus.confirmEndpoint,
           });
+        } else if (!syncWorker && unreadableCredentials) {
+          // The keychain did not give this vault's sign-in, twice: said as
+          // that, not as "signed out" and not as idle (finding 2026-12-18).
+          syncStatusStore.set(path, { status: "error", message: i18n.t("settings.storedAccessFailed"), provider: unreadableCredentials, authRecoverable: false });
         } else if (!syncWorker && heldStart) {
           syncStatusStore.set(path, { status: "retrying", message: i18n.t("workspaceSecurity.folderUnconfirmed"), provider: syncProvider, reason: "encrypted-workspace" });
         } else if (!syncWorker && filesConfiguredWithoutAccess) {

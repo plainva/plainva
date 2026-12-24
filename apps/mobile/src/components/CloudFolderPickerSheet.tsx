@@ -4,7 +4,7 @@ import { useSheetGuard } from "../hooks/useSheetGuard";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, CornerLeftUp, Folder, FolderPlus } from "lucide-react";
 import { Banner, Button, ICON, TextInput } from "@plainva/ui";
-import { errorText } from "@plainva/ui";
+import { errorText, useStableHandler } from "@plainva/ui";
 
 /**
  * The folder name a typed text stands for. Names only - a slash would create a
@@ -21,8 +21,14 @@ export function folderNameOf(typed: string): string {
  * Cloud folder picker (#10): level-by-level navigation over a provider's remote
  * folders at connect time — the mobile sibling of the desktop sync folder
  * picker. Fed by a `listFolders(path)` built from the fresh credentials
- * (Drive/OneDrive/Dropbox after OAuth, S3 from the form). Keep `listFolders`
- * stable (useCallback) so navigation doesn't re-fetch on every render.
+ * (Drive/OneDrive/Dropbox after OAuth, S3 from the form). A level is listed
+ * when the sheet opens and when it moves to another level, not when its
+ * parent renders: `listFolders` is read when a level is listed, so a caller
+ * that builds it anew on every render no longer lists the level again on
+ * every render (review of 2026-12-20, F4). So a sheet must not outlive its
+ * source: every caller mounts it per source (review of 2026-12-21) — the
+ * connection run (`PendingConnectFolderPick`), the vault and provider of an
+ * account page, or one connect form behind the sheet (`AddVaultScreen`).
  */
 export function CloudFolderPickerSheet({
   title,
@@ -43,7 +49,14 @@ export function CloudFolderPickerSheet({
 }) {
   const { t } = useTranslation();
   const [path, setPath] = useState("");
-  const [folders, setFolders] = useState<string[]>([]);
+  // The rows belong to the folder they were listed for: under the next one
+  // while it loads, a quick second tap would join a name of the old level to
+  // the new path (finding 2026-12-19).
+  const [listed, setListed] = useState<{ path: string; folders: string[] } | null>(null);
+  // The newest lister, without listing again whenever a parent passes a new
+  // function (review of 2026-12-20, F4): the listing follows the path only.
+  const listing = useStableHandler(listFolders);
+  const folders = listed?.path === path ? listed.folders : [];
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [newName, setNewName] = useState("");
@@ -78,12 +91,17 @@ export function CloudFolderPickerSheet({
     let stale = false;
     setLoading(true);
     setError(null);
-    void listFolders(path)
-      .then((l) => { if (!stale) setFolders(l); })
+    void listing(path)
+      .then((l) => { if (!stale) setListed({ path, folders: l }); })
       .catch((e) => { if (!stale) setError(errorText(e)); })
       .finally(() => { if (!stale) setLoading(false); });
     return () => { stale = true; };
-  }, [path, listFolders]);
+  }, [path, listing]);
+  // "Use this folder" only for a level whose listing came through, as on the
+  // desktop (review of 2026-12-20, F1): picking a folder that could not be
+  // read, or one whose listing is still on its way, connects to a folder
+  // nobody has seen.
+  const usable = !loading && !error && listed?.path === path;
 
   return (
     <div className="m-sheet-backdrop m-sheet-backdrop--dialog" onClick={close}>
@@ -142,7 +160,7 @@ export function CloudFolderPickerSheet({
           <Button variant="ghost" onClick={close}>
             {t("common.cancel")}
           </Button>
-          <Button variant="primary" onClick={() => onPick(path)}>
+          <Button variant="primary" disabled={!usable} onClick={() => onPick(path)}>
             {t("webDavPicker.useFolder")}
           </Button>
         </div>

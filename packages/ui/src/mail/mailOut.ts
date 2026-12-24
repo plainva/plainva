@@ -1,4 +1,5 @@
-import { replaceDelimited, firstAngleValue } from "@plainva/core";
+import { replaceDelimited } from "@plainva/core";
+import { formatMailbox, plainName, readableAddress, shownSenderMailbox, shownTextMailboxes, type Mailbox } from "./addressList";
 import { utf8ToBase64 } from "./base64";
 import { markdownToHtml } from "../lib/markdownToHtml";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
@@ -10,7 +11,7 @@ import { withMailCredentials } from "./mailCredentials";
 import { buildQuoteBlock, quoteText, FORWARD_SEPARATOR } from "./replyQuote";
 import { mailMessageText } from "./messageText";
 import { defuseRemoteImages } from "../lib/remoteImages";
-import type { MailMessage } from "./types";
+import type { MailAddress, MailMessage } from "./types";
 import { graphSendMail, graphAppendDraft } from "./graphMail";
 import { mailTransport } from "./transport";
 
@@ -200,13 +201,15 @@ export function resolveDraftsMailbox(
 /** Reply note: a NORMAL vault note addressed at the sender, with the
  * original quoted below — written in Plainva, sent later via draft/mailto.
  * `mailbox` is the address of the mailbox the message is in: sent later, the
- * note leaves from there (decision E6, `noteMailPrefill`). */
-export function buildReplyNoteContent(message: Pick<MailMessage, "subject" | "from" | "text" | "html">, dayKey: string, mailbox?: string): string {
+ * note leaves from there (decision E6, `noteMailPrefill`). Its `to` is what the
+ * phone's reply field shows (`replyFieldText` of `replyTarget`): a mail's `Reply-To` where it names a readable address,
+ * else the sender; without a readable address it gives none. */
+export function buildReplyNoteContent(message: Pick<MailMessage, "subject" | "from" | "fromList" | "replyToList" | "text" | "html">, dayKey: string, mailbox?: string): string {
   const subject = message.subject.trim().replace(/^(re|aw|antw):\s*/i, "");
   const title = `Re: ${subject || "E-Mail"}`;
   let content = buildNewNoteContent("Email", title);
   try {
-    content = upsertFrontmatterKeys(content, { to: message.from || undefined, [REPLY_NOTE_MAILBOX]: mailbox || undefined, date: dayKey });
+    content = upsertFrontmatterKeys(content, { to: replyFieldText(replyTarget(message)) || undefined, [REPLY_NOTE_MAILBOX]: mailbox || undefined, date: dayKey });
   } catch {
     /* best effort */
   }
@@ -242,23 +245,98 @@ function defaultAttribution(message: Pick<MailMessage, "from" | "dateTs">): stri
   return when ? `${when} — ${message.from}:` : `${message.from}:`;
 }
 
-/** Reply-all recipients: the sender plus the original To recipients, minus the
- * account's own address, deduped (case-insensitive). Addresses are unwrapped
- * from "Name <addr>". Pure. */
-export function replyAllRecipients(message: Pick<MailMessage, "from" | "to">, selfEmail: string): string {
-  const addr = (s: string): string => {
-    const m = firstAngleValue(s);
-    return (m ?? s).trim();
-  };
+/**
+ * The mailboxes a reply reads of one of a message's address headers: the ones read from the header itself
+ * (`fromList`, `toList`: name and address apart, from all three ways a message is read), else, for a message stored
+ * before it carried them, its shown text the safe way (`shownTextMailboxes`; a sender: `senderMailboxes`). The shown text is never read as an
+ * address field: it carries a name unquoted, and a name never decides where a mail goes (review
+ * mail-antwort-nachzug-1, H1). Only mailboxes whose address a server takes (`readableAddress`): an empty group
+ * (`undisclosed-recipients:;`), a name without an address, an address with a control or format character or a blank
+ * give none. Pure.
+ */
+export function storedMailboxes(list: readonly MailAddress[] | undefined, shown: string): Mailbox[] {
+  return (list ?? shownTextMailboxes(shown)).filter((mailbox) => readableAddress(mailbox.address));
+}
+
+/** The sender's mailboxes a reply goes to: `fromList`, else the stored text as a sender, at most one (`shownSenderMailbox`). Pure. */
+export function senderMailboxes(message: Pick<MailMessage, "from" | "fromList">): Mailbox[] {
+  return (message.fromList ?? shownSenderMailbox(message.from)).filter((mailbox) => readableAddress(mailbox.address));
+}
+
+/** The addresses of `mailboxes`, comma-separated, as the desktop's reply field shows them; "" where none is readable. Pure. */
+export function replyAddress(mailboxes: readonly Mailbox[]): string {
+  return mailboxes.filter((mailbox) => readableAddress(mailbox.address)).map((mailbox) => mailbox.address).join(", ");
+}
+
+/**
+ * The recipients a reply field shows where it keeps the sender's name (the phone's reply, the reply note): each
+ * mailbox with a readable address as `Name <addr>`, the name quoted where a comma, a semicolon or a bracket would
+ * split it again (`"Doe, John" <john@…>`, `formatMailbox`), or the address alone where the name holds a control or
+ * format character (`plainName`); "" where there is no readable address. Pure.
+ */
+export function replyRecipient(mailboxes: readonly Mailbox[]): string {
+  return mailboxes
+    .filter((mailbox) => readableAddress(mailbox.address))
+    .map((mailbox) => formatMailbox(plainName(mailbox.name) ? mailbox : { address: mailbox.address }))
+    .join(", ");
+}
+
+/** Where a reply goes, and whether that is the mail's `Reply-To` rather than its sender (`replyTarget`). */
+export interface ReplyTarget {
+  mailboxes: Mailbox[];
+  replyTo: boolean;
+}
+
+/**
+ * Where a reply goes, as every common mail program does it: the mailboxes of the mail's `Reply-To`
+ * (`replyToList`) where it names at least one readable address (a mailing list, a ticket system, several
+ * addresses), else the sender's (`senderMailboxes`). A `Reply-To` without a readable address (blank, only names,
+ * only a control or format character, an empty group) never takes a reply away from the sender, and neither does
+ * one written twice (`fieldMailboxes` gives it no mailbox, on every way a message is read) or a message stored
+ * before it was read. Pure.
+ */
+export function replyTarget(message: Pick<MailMessage, "from" | "fromList" | "replyToList">): ReplyTarget {
+  const named = onePerAddress((message.replyToList ?? []).filter((mailbox) => readableAddress(mailbox.address)));
+  return named.length > 0 ? { mailboxes: named, replyTo: true } : { mailboxes: onePerAddress(senderMailboxes(message)), replyTo: false };
+}
+
+/** `mailboxes` with each address once, the first spelling kept (an address is compared without case, as reply-all does; review mail-reply-to-2 G3). Pure. */
+function onePerAddress(mailboxes: readonly Mailbox[]): Mailbox[] {
+  const seen = new Set<string>();
+  return mailboxes.filter((mailbox) => {
+    const key = mailbox.address.toLowerCase();
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/**
+ * What a reply field that keeps a name shows (the phone's reply, the reply note's `to`): the sender as
+ * `replyRecipient` writes it, but a `Reply-To` as its addresses alone (`replyAddress`). Nothing else on the screen
+ * names a `Reply-To`, and in a one-line field a long name in front could hide that the reply goes somewhere other
+ * than the sender the reader shows (review mail-reply-to-1, F1). Pure.
+ */
+export function replyFieldText(target: ReplyTarget): string {
+  return target.replyTo ? replyAddress(target.mailboxes) : replyRecipient(target.mailboxes);
+}
+
+/** Reply-all recipients: where a reply goes (`replyTarget`) plus the original To recipients (`storedMailboxes`),
+ * minus the account's own address, deduped (case-insensitive); addresses only. Where a `Reply-To` names only the
+ * account itself, the sender stands in its place, so replying to all never loses the one who wrote (review
+ * mail-reply-to-1, F3). Pure. */
+export function replyAllRecipients(message: Pick<MailMessage, "from" | "fromList" | "to" | "toList" | "replyToList">, selfEmail: string): string {
   const self = selfEmail.trim().toLowerCase();
   const seen = new Set<string>();
   const out: string[] = [];
-  for (const raw of [message.from, ...(message.to ?? "").split(/[,;]/)]) {
-    const a = addr((raw ?? "").trim());
-    const key = a.toLowerCase();
-    if (a && key !== self && !seen.has(key)) {
+  const target = replyTarget(message);
+  const onlySelf = target.replyTo && target.mailboxes.every((mailbox) => mailbox.address.toLowerCase() === self);
+  const lead = onlySelf ? senderMailboxes(message) : target.mailboxes;
+  for (const { address } of [...lead, ...storedMailboxes(message.toList, message.to)]) {
+    const key = address.toLowerCase();
+    if (key !== self && !seen.has(key)) {
       seen.add(key);
-      out.push(a);
+      out.push(address);
     }
   }
   return out.join(", ");

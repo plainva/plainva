@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import "@plainva/ui/i18n";
+import { folderListFailureText, getDiagnostics } from "@plainva/ui";
 import { SyncFolderPickerModal } from "./SyncFolderPickerModal";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -119,6 +120,26 @@ describe("SyncFolderPickerModal", () => {
     expect(useButton().disabled).toBe(true);
   });
 
+  it("stands in a folder that could not be read, and goes up from it (review of 2026-12-20, F1)", async () => {
+    const listFolders = vi.fn(async (path: string) => {
+      if (path === "Bad") throw new Error("Bad: 403");
+      return path === "" ? ["Bad", "Good"] : [];
+    });
+    const onSelect = vi.fn();
+    await render(<SyncFolderPickerModal listFolders={listFolders} rootLabel="bucket" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("Bad").click());
+    expect(container.textContent).toContain("Bad: 403");
+    expect(container.textContent).toContain("bucket / Bad");
+    expect(container.textContent).not.toContain("Empty folder");
+    expect(useButton().disabled).toBe(true);
+    await act(async () => rowByText(".. (Go up)").click());
+    expect(container.textContent).not.toContain("Bad: 403");
+    await act(async () => rowByText("Good").click());
+    expect(useButton().disabled).toBe(false);
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("Good");
+  });
+
   // --- "New folder" row (2026-07-13) -------------------------------------
 
   const newFolderInput = () =>
@@ -209,5 +230,111 @@ describe("SyncFolderPickerModal", () => {
 
     expect(createFolder).not.toHaveBeenCalled();
     expect(container.textContent).toContain("A folder with this name already exists.");
+  });
+  // Finding 2026-12-19 (the E2E "Vault folder picker" that failed one run in
+  // two): SettingsModal hands the picker a new listFolders on every render.
+  // Each one reloaded the root, the folder walked into was gone, and "Use this
+  // folder" picked the vault root, silently.
+  it("keeps the folder walked into when the parent renders again with a new listFolders", async () => {
+    const onSelect = vi.fn();
+    const calls: string[] = [];
+    const el = () => (
+      <SyncFolderPickerModal
+        allowRoot
+        sourceKey="/vault"
+        listFolders={async (path) => { calls.push(path); return path === "" ? ["Tagebuch", "Vorlagen"] : []; }}
+        rootLabel="Vault"
+        onSelect={onSelect}
+        onCancel={() => {}}
+      />
+    );
+    await render(el());
+    await act(async () => rowByText("Vorlagen").click());
+    await render(el());
+    await render(el());
+    expect(container.textContent).toContain("Vault / Vorlagen");
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("Vorlagen");
+    expect(calls).toEqual(["", "Vorlagen"]);
+  });
+
+  it("says the one sentence for a vault folder that cannot be listed, and logs the reason (review of 2026-12-20, F2)", async () => {
+    const listFolders = async (path: string) => {
+      if (path === "") return ["Bad"];
+      throw new Error("EACCES: permission denied");
+    };
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/vault" listFolders={listFolders} listErrorText={folderListFailureText} rootLabel="Vault" onSelect={() => {}} onCancel={() => {}} />);
+    await act(async () => rowByText("Bad").click());
+    expect(container.textContent).toContain("This folder can't be read.");
+    expect(container.textContent).not.toContain("EACCES");
+    expect(useButton().disabled).toBe(true);
+    expect(getDiagnostics().some((e) => e.source === "folder-picker" && e.message.includes("EACCES: permission denied"))).toBe(true);
+  });
+
+  it("lets a slow failing answer from before the source changed take nothing back either (review of 2026-12-21, F6)", async () => {
+    const onSelect = vi.fn();
+    let failOld: (error: Error) => void = () => {};
+    const oldSource = vi.fn((path: string) => (path === "" ? Promise.resolve(["Vorlagen"]) : new Promise<string[]>((_resolve, reject) => { failOld = reject; })));
+    const newSource = vi.fn(async (path: string) => (path === "" ? ["Fresh"] : []));
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={oldSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("Vorlagen").click());
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={newSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    expect(container.textContent).toContain("Fresh");
+    // The old folder's listing fails now: no error, no old folder, the pick stays free.
+    await act(async () => failOld(new Error("The old folder cannot be read")));
+    expect(container.textContent).not.toContain("cannot be read");
+    expect(container.textContent).toContain("Fresh");
+    expect(container.textContent).not.toContain("Vault / Vorlagen");
+    expect(useButton().disabled).toBe(false);
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("");
+  });
+
+  it("lets only the latest listing land: a slow answer from before the source changed takes nothing back", async () => {
+    const onSelect = vi.fn();
+    let releaseOld: (names: string[]) => void = () => {};
+    const oldSource = vi.fn((path: string) => (path === "" ? Promise.resolve(["Vorlagen"]) : new Promise<string[]>((resolve) => { releaseOld = resolve; })));
+    const newSource = vi.fn(async (path: string) => (path === "" ? ["Fresh"] : []));
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={oldSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    // The person walks into a folder of the old source; its listing is slow.
+    await act(async () => rowByText("Vorlagen").click());
+    // The source changes meanwhile, and the new root is listed at once.
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={newSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    expect(container.textContent).toContain("Fresh");
+    // Now the old answer lands: it must not put the old folder back.
+    await act(async () => releaseOld([]));
+    expect(container.textContent).toContain("Fresh");
+    expect(container.textContent).not.toContain("Vault / Vorlagen");
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("");
+  });
+
+  it("an overtaken answer does not end the loading of the latest one: \"Use\" stays off until it lands", async () => {
+    const onSelect = vi.fn();
+    let releaseOld: (names: string[]) => void = () => {};
+    let releaseNew: (names: string[]) => void = () => {};
+    const oldSource = vi.fn((path: string) => (path === "" ? Promise.resolve(["Vorlagen"]) : new Promise<string[]>((resolve) => { releaseOld = resolve; })));
+    const newSource = vi.fn(() => new Promise<string[]>((resolve) => { releaseNew = resolve; }));
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={oldSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("Vorlagen").click());
+    // Another source, its root still loading.
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={newSource} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    // The old answer lands first: the new root is still not there.
+    await act(async () => releaseOld([]));
+    expect(useButton().disabled).toBe(true);
+    await act(async () => releaseNew(["Fresh"]));
+    expect(useButton().disabled).toBe(false);
+    await act(async () => useButton().click());
+    expect(onSelect).toHaveBeenCalledWith("");
+  });
+
+  it("starts again at the root when what is listed changes (another vault)", async () => {
+    const onSelect = vi.fn();
+    const of = (vault: string) => async (path: string) => (path === "" ? [`${vault}-folder`] : []);
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/a" listFolders={of("a")} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    await act(async () => rowByText("a-folder").click());
+    await render(<SyncFolderPickerModal allowRoot sourceKey="/b" listFolders={of("b")} rootLabel="Vault" onSelect={onSelect} onCancel={() => {}} />);
+    expect(container.textContent).toContain("b-folder");
+    expect(container.textContent).not.toContain("Vault / a-folder");
   });
 });

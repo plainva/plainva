@@ -185,7 +185,12 @@ export type RunEvent =
   | { type: "budget_warning"; which: keyof RunLimits; used: number; limit: number }
   /** The provider asked to come back later; the same call goes out again after `waitMs`. */
   | { type: "retry"; attempt: number; waitMs: number; failure: ModelFailure }
-  | { type: "turn"; conversation: Conversation };
+  /**
+   * The conversation with a turn more. `shown`: where the turn calls tools, each call as the run will start it
+   * (`tool_start`'s call) — a read of several notes that reads the first one only is the read of one note from the turn
+   * that makes it, not only from its start (review ki-gespraech-p1-nachzug-4, b).
+   */
+  | { type: "turn"; conversation: Conversation; shown?: ToolCallPart[] };
 
 export interface RunInput {
   conversation: Conversation;
@@ -452,6 +457,18 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
   // A script is one of them on the same terms; a foreign tool that took a script's name does not stand in for it.
   const scripts = (input.scripts ?? []).filter((t) => Boolean(t.script) && named.has(t.name) && !toolByName(t.name) && !foreign.some((f) => f.name === t.name));
   const more = tools.some((t) => t.name === DISPATCH_TOOL) ? [...known(input.conversation.more).filter((t) => !tools.includes(t)), ...foreign, ...scripts] : [];
+  /**
+   * What a call is, as everything outside the wire sees it (`meant`: a dispatched call under the name and arguments of
+   * its tool), and how the run shows it (`shown`): a read of several notes that reads the first one only (`oneAtATime`)
+   * is shown as the read of one note it is. Resolving reads only what the run was given, so the turn that makes a call
+   * and the start of the call show it alike.
+   */
+  const showCall = (call: ToolCallPart, resolved: ResolvedCall) => {
+    const meant: ToolCallPart = "tool" in resolved && resolved.dispatched ? { ...call, name: resolved.tool.name, args: resolved.args } : call;
+    const firstOnly = "tool" in resolved && Boolean(resolved.tool.weighs?.window && input.window && !input.answerAtWindow);
+    const shown: ToolCallPart = firstOnly ? { ...meant, name: "read_note" } : meant;
+    return { meant, shown };
+  };
   // What the run can reach decides its class, however a tool is spelled.
   const verdict = ruleOfTwo(runTraits([...tools, ...more], input.context));
   const usage: RunUsage = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, toolCalls: 0, steps: 0 };
@@ -700,7 +717,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
     const calls = parts.filter((p): p is ToolCallPart => p.type === "tool_call");
     if (parts.length > 0) {
       conversation = appendTurn(conversation, { role: "assistant", parts, provider: input.endpoint.id, model: input.model, at: now() });
-      input.onEvent?.({ type: "turn", conversation });
+      input.onEvent?.({ type: "turn", conversation, ...(calls.length ? { shown: calls.map((call) => showCall(call, resolveToolCall(call, tools, more)).shown) } : {}) });
     }
     const stopEarly = (stop: RunStop, why: string): RunResult => {
       if (calls.length) answerAll(calls, [], why);
@@ -734,11 +751,7 @@ export async function runAgent(input: RunInput): Promise<RunResult> {
       warn("maxToolCalls", usage.toolCalls);
 
       const resolved = resolveToolCall(call, tools, more);
-      // What ran, as everything outside the wire sees it: a dispatched call under the name and arguments of its tool.
-      const meant: ToolCallPart = "tool" in resolved && resolved.dispatched ? { ...call, name: resolved.tool.name, args: resolved.args } : call;
-      // A read of several notes that reads the first one only (`oneAtATime`) is shown as the read of one note it is.
-      const firstOnly = "tool" in resolved && Boolean(resolved.tool.weighs?.window && input.window && !input.answerAtWindow);
-      const shown: ToolCallPart = firstOnly ? { ...meant, name: "read_note" } : meant;
+      const { meant, shown } = showCall(call, resolved);
       input.onEvent?.({ type: "tool_start", call: shown });
       const started = Date.now();
       let outcome: ToolOutcome;

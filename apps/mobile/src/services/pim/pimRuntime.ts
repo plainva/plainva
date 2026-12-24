@@ -173,7 +173,8 @@ export async function startPimRuntime(vault: MobileVault, wiring: PimRuntimeWiri
     worker.start();
     // "Something changed" from the device's store is the trigger the plan
     // names instead of a change feed: the next cycle runs now, not in N minutes.
-    if (isDevicePimSupported()) stopDeviceTrigger = onDevicePimChanged(() => { wiring.onDeviceChanged?.(); void worker.triggerImmediate(); });
+    // Nobody asked: an account resting on a refused sign-in is not asked for it (review H1).
+    if (isDevicePimSupported()) stopDeviceTrigger = onDevicePimChanged(() => { wiring.onDeviceChanged?.(); void worker.triggerImmediate({ automatic: true }); });
   } else {
     setPimState({ status: "off", message: null });
   }
@@ -294,11 +295,15 @@ export function pimSyncNow(opts: { afterWrite?: boolean } = {}): void {
 const PIM_FOREGROUND_THROTTLE_MS = 60_000;
 let lastForegroundPimAt = 0;
 
-export function pimForegroundSync(now: number = Date.now()): void {
+export function pimForegroundSync(now: number = Date.now(), opts: { resumed?: boolean } = {}): void {
   if (!runtime) return;
   if (now - lastForegroundPimAt < PIM_FOREGROUND_THROTTLE_MS) return;
   lastForegroundPimAt = now;
-  void runtime.worker.triggerImmediate();
+  // Back from the background: what was stored before is not shown as current
+  // until each account has been asked again (finding 2026-12-18).
+  // A screen opening is not a hand asking: an account resting on a refused
+  // sign-in waits for its plan (review H1); every other account is asked now.
+  void (opts.resumed ? runtime.worker.recheck() : runtime.worker.triggerImmediate({ automatic: true }));
   // The clock moved on even when the cycle finds nothing new: the rolling
   // reminder window slid, and the OS may have dropped what was scheduled. A
   // quiet cycle fires no `onDataChanged`, so this cannot wait for one.

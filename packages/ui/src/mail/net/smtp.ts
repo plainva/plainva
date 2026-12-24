@@ -1,7 +1,16 @@
-import { firstAngleValue } from "@plainva/core";
+import { parseAddressList } from "../addressList";
 import type { SmtpSendArgs } from "../transport";
 import { LineSocket } from "./socket";
-import { MAIL_OAUTH_REJECTED, xoauth2Payload } from "./xoauth2";
+import { smtpXoauth2Refusal, xoauth2Payload } from "./xoauth2";
+
+/**
+ * The envelope of a mail: the address of every mailbox of To, Cc and Bcc, read as a header is (`parseAddressList`):
+ * a comma in a quoted name ("Doe, John" <john@…>) is no second recipient, and a name holding an address never
+ * decides where the mail goes. The desktop's envelope is `split_recipients` in mail_smtp.rs, by the same rules. Pure.
+ */
+export function envelopeRecipients(args: { to: string; cc?: string; bcc?: string }): string[] {
+  return [args.to, args.cc ?? "", args.bcc ?? ""].flatMap((field) => parseAddressList(field).map((mailbox) => mailbox.address)).filter(Boolean);
+}
 
 /**
  * SMTP submission over a raw socket (mail feinplan G2). Same reasoning as the
@@ -76,7 +85,8 @@ export async function smtpSend(args: SmtpSendArgs, mime: string, timeoutMs = 30_
       await sock.writeText(`AUTH XOAUTH2 ${xoauth2Payload(args.user, args.pass)}${CRLF}`);
       let result = await reply(sock);
       if (result.code === 334) { await sock.writeText(CRLF); result = await reply(sock); }
-      if (result.code !== 235) throw new Error(MAIL_OAUTH_REJECTED);
+      const refused = smtpXoauth2Refusal(result.code);
+      if (refused) throw new Error(refused);
     } else {
     // AUTH PLAIN is the common case; LOGIN is the fallback for servers without it.
     try {
@@ -88,12 +98,7 @@ export async function smtpSend(args: SmtpSendArgs, mime: string, timeoutMs = 30_
     }
     }
     await say(sock, `MAIL FROM:<${args.from}>`, [250], "the server rejected the sender");
-    const recipients = [args.to, args.cc ?? "", args.bcc ?? ""]
-      .join(",")
-      .split(/[,;]/)
-      .map((r) => r.trim())
-      .filter(Boolean)
-      .map((r) => (firstAngleValue(r) ?? r).trim());
+    const recipients = envelopeRecipients(args);
     if (recipients.length === 0) throw new Error("no recipient");
     for (const rcpt of recipients) {
       await say(sock, `RCPT TO:<${rcpt}>`, [250, 251], `the server rejected ${rcpt}`);

@@ -310,6 +310,8 @@
       "noAnswer": "{{provider}} n'a pas répondu. La requête est peut-être arrivée.",
       "imageTooBig": "En général, une image est trop grande.",
       "sendAgain": "Renvoyer",
+      "sendAgainInConversation": "Dans la conversation de l'IA, vous pouvez renvoyer la demande.",
+      "openConversation": "Ouvrir",
       "leaveOutImage": "Laisser l'image de côté",
       "invalidRequest": "Plainva n'a pas pu préparer cette requête. {{sent}} Merci de le signaler comme bogue.",
       "openSetup": "Ouvrir les paramètres",
@@ -862,6 +864,13 @@
         "unreadable": "L'image n'a pas pu être lue.",
         "too-large": "L'image est trop volumineuse pour être envoyée, même réduite (au plus {{max}}).",
         "failed": "L'image n'a pas pu être expliquée : {{reason}}"
+      }
+    },
+    "retry": {
+      "refused": {
+        "redacted": "Depuis cette question, tu fais masquer davantage dans cette conversation. Pose à nouveau la question, elle sera aussi envoyée masquée.",
+        "mood": "Depuis cette question, tu as modifié la propriété qui compte comme humeur. Pose à nouveau la question et le nouveau réglage s’applique.",
+        "unreadable": "Plainva n’a pas pu vérifier ce qui peut aller à un modèle maintenant. Pose à nouveau la question."
       }
     },
     "capture": {
@@ -2851,6 +2860,18 @@
       "rows_many": "{{count}} lignes",
       "rows_other": "{{count}} lignes",
       "sources": "Sources de cette réponse"
+    },
+    "delivery": {
+      "thread": "Écrit aussi dans le fil de commentaires.",
+      "selection": "Ajouté à la note comme proposition.",
+      "gone": "Pas écrit dans la note : la note ou le fil n'existe plus. La réponse est seulement ici.",
+      "resolved": "Pas écrit dans le fil : il a été résolu entre-temps. La réponse est seulement ici.",
+      "movedOn": "Pas écrit dans le fil : il a changé depuis la question. La réponse est seulement ici.",
+      "changed": "Pas proposé : le passage a changé entre-temps. Le texte est seulement ici.",
+      "vault": "Pas écrit : un autre vault est ouvert maintenant. La réponse est seulement ici.",
+      "unsure": "Pas écrit dans la note : Plainva ne peut pas dire avec certitude où va la réponse. Elle est seulement ici.",
+      "postFailed": "La réponse n'a pas pu être écrite dans le fil. Elle est seulement ici.",
+      "proposeFailed": "La proposition n'a pas pu être ajoutée à la note. Le texte est seulement ici."
     }
   },
   "settingsSync": {
@@ -3891,6 +3912,7 @@
     "conflictOpenCopy": "Ouvrir la copie de conflit",
     "fileImportFailed": "Le fichier « {{name}} » n'a pas pu être importé.",
     "print": "Imprimer / Enregistrer en PDF…",
+    "printFailed": "Plainva n'a pas pu imprimer cette note. Réessayez.",
     "exportMarkdown": "Exporter en Markdown…",
     "exportAttachmentsHint": "Les pièces jointes liées (images, etc.) ne sont pas exportées — uniquement le fichier Markdown.",
     "exportFailed": "Échec de l'export.",
@@ -4591,7 +4613,8 @@
     "emptyFolder": "Dossier vide",
     "newFolder": "Nouveau dossier",
     "createFolder": "Créer",
-    "folderExists": "Un dossier portant ce nom existe déjà."
+    "folderExists": "Un dossier portant ce nom existe déjà.",
+    "folderUnreadable": "Impossible de lire ce dossier."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Section « {{anchor}} » introuvable.",
@@ -7858,16 +7881,16 @@
     "title": "Nouveautés dans Plainva {{version}}",
     "lead": "Nouveauté principale",
     "experimental": "Expérimental",
-    "highlight1Title": "Très grandes notes : parties lourdes en texte",
-    "highlight1": "Si une note est trop volumineuse pour être lue avec sa mise en forme, Plainva affiche ses parties les plus lourdes en texte et l'indique au-dessus de la note ; la recherche, les liens, les tags et les tâches continuent de fonctionner.",
-    "highlight2Title": "Sans heure sur le téléphone comme sur ordinateur",
-    "highlight2": "Sur le téléphone, « Aujourd'hui » affiche désormais les tâches « Sans heure » dans les mêmes lignes que sur ordinateur ; ce que vous cochez quitte la liste.",
-    "highlight3Title": "Un menu « Vue » dans la liste des mails",
-    "highlight3": "Vous activez et désactivez désormais « Conversations » dans le menu « Vue » en tête de la liste des mails, sur ordinateur et sur le téléphone.",
-    "highlight4Title": "Plus rapide avec les citations et les listes",
-    "highlight4": "Plainva lit désormais les notes contenant de nombreux callouts, citations ou listes imbriquées en une fraction du temps d'avant.",
+    "highlight1Title": "La conversation avec l'IA en cartes",
+    "highlight1": "Chaque réponse est désormais une carte : en haut figurent le profil qui a répondu et à quel moment, juste en dessous une ligne dit ce qu'a fait l'assistant, et en bas se trouvent les notes sur lesquelles elle s'appuie. « Copier le code » et « Copier le tableau en Markdown » récupèrent le code et les tableaux séparément.",
+    "highlight2Title": "Tableaux dans les citations et les listes",
+    "highlight2": "Dans l'« Aperçu en direct », Plainva affiche désormais les tableaux aussi dans les citations, les callouts et les éléments de liste, et vous les modifiez là comme n'importe quel autre tableau.",
+    "highlight3Title": "Synchronisation, calendrier et e-mail plus rapides",
+    "highlight3": "Le téléphone récupère désormais plusieurs fichiers à la fois, comme l'ordinateur, Google Drive lit plusieurs dossiers à la fois, et après la première synchronisation, il ne reste plus de fichiers en attente d'envoi que le serveur possède déjà. Les calendriers Google chargent leurs événements récurrents en une seule fois, et la liste des e-mails affiche aussitôt ce que l'appareil possède déjà avant de poursuivre la lecture. Quand un service ralentit, Plainva attend au lieu d'abandonner. « Se reconnecter » apparaît moins souvent à tort.",
+    "highlight4Title": "Des réponses dans la fenêtre de contexte",
+    "highlight4": "Si vous avez indiqué une « Fenêtre de contexte » pour un modèle, la conversation répond à partir de ce qui y tient au lieu de s'arrêter, et indique sous la réponse lorsqu'elle ne repose que sur une partie de ce qui a été lu.",
     "highlight5Title": "Améliorations et corrections",
-    "highlight5": "Plainva 0.9.3 apporte des corrections et des mises à jour de sécurité ; les détails figurent dans les notes de version.",
+    "highlight5": "Plainva 0.9.4 apporte des corrections et des mises à jour de sécurité ; les détails figurent dans les notes de version.",
     "readBlog": "Lire l'article de blog",
     "readReleaseNotes": "Lire les notes de version",
     "understand": "Compris"

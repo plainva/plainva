@@ -1,4 +1,4 @@
-import { sameStoredValue } from "@plainva/core";
+import { sameStoredValue, SignInLookupError } from "@plainva/core";
 import { clearMobileCommentWorker, setMobileCommentWorker } from "./commentWorker";
 import type { DeletionJournal, DriveSyncTarget, SettingsOnlySync, SyncWorker } from "./syncModules";
 // The sync's engine, the providers' targets and the encrypted workspace load with the first vault that syncs, not
@@ -19,7 +19,7 @@ import {
   DRIVE_DEFAULT_SCOPE,
 } from "@plainva/core";
 import type { WorkspaceObjectStore } from "@plainva/core/workspace";
-import { assertEndpointConfirmedIn, isStepNoticeError, StepNoticeError, stepInterrupted, stepNotRun, waitForClosingSyncPlace, waitWithDeadline, confirmEndpointsIn, isEndpointConfirmedIn, connectionErrorText, formatListingReport, sayFirstSyncConflictCopies, logDiagnostic, getPlatformServices, type CloudAccountRecord, scaffoldVaultTemplate, toast, type VaultTemplateDefinition, type ServiceConnectionContext, ServiceCheckError, isServiceOff, bindSyncState, rootCreationAllowed, syncStateBindingFor, vaultSyncedBefore, type SyncStateBinding, type SyncStateBindingDecision, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteRetryDelay, encryptedRemoteSettingsPorts, heldFolderMessageKey, markEncryptedRemoteJoined, plainWorkspaceListed, settingsOnlyFolderCheck, workspaceDeparture, type EncryptedRemotePorts, reportingTo } from "@plainva/ui";
+import { assertEndpointConfirmedIn, isStepNoticeError, StepNoticeError, stepInterrupted, stepNotRun, waitForClosingSyncPlace, waitWithDeadline, confirmEndpointsIn, isEndpointConfirmedIn, syncLineText, formatListingReport, sayFirstSyncConflictCopies, logDiagnostic, getPlatformServices, type CloudAccountRecord, scaffoldVaultTemplate, toast, type VaultTemplateDefinition, type ServiceConnectionContext, ServiceCheckError, isServiceOff, bindSyncState, rootCreationAllowed, syncStateBindingFor, vaultSyncedBefore, type SyncStateBinding, type SyncStateBindingDecision, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteRetryDelay, encryptedRemoteSettingsPorts, heldFolderMessageKey, markEncryptedRemoteJoined, plainWorkspaceListed, settingsOnlyFolderCheck, workspaceDeparture, type EncryptedRemotePorts, reportingTo, readStoredSignIn } from "@plainva/ui";
 import { assertEmptyRemoteVault, firstPullFailedAfter, isFirstPullPending as isCoreFirstPullPending } from "@plainva/core";
 import { syncProviderSlot, type MobileSyncProvider } from "./syncSlot";
 import type { StoredAccountToken } from "@plainva/ui";
@@ -68,6 +68,18 @@ import {
   updateVault,
 } from "./vaultRegistry";
 import { loadPart } from "@plainva/ui/partLoad";
+
+/**
+ * A broker lookup that failed is no answer about the sign-in (finding
+ * 2026-12-18). With a refresh token of its own the target goes on with it, as
+ * before; without one, every token request says the lookup failed — which
+ * the sync waits out — instead of running without a token and reading as
+ * signed out.
+ */
+function lookupFailedProvider(error: unknown, ownRefreshToken: string | undefined): ((force: boolean) => Promise<string>) | undefined {
+  if (ownRefreshToken) return undefined;
+  return async () => { throw new SignInLookupError(error); };
+}
 
 /**
  * Mobile sync bootstrap (M3), mirroring the desktop wiring: the engine
@@ -232,7 +244,9 @@ function setState(next: {
   rootMissing?: boolean;
   reason?: string;
 }): void {
-  if (next.message) next = { ...next, message: connectionErrorText(next.message) ?? next.message };
+  // Cut like the desktop's status line (`syncStatusStore.set`): the line, its
+  // history and the diagnostics never carry what a parse failure quoted (review F-B1).
+  if (next.message) next = { ...next, message: syncLineText(next.message) };
   const finished = state.status === "syncing" && next.status === "idle";
   // A temporary failure is recorded too: the surface stops shouting about it,
   // and that is exactly when the history has to keep the raw provider string —
@@ -497,9 +511,12 @@ async function startSyncDecided(v: MobileVault): Promise<void> {
 async function decideStart(v: MobileVault): Promise<{ decision: MobileSyncStart; stored: MobileSyncProvider | null }> {
   const entry = await getVaultEntry(v.vaultId);
   const filesOff = await filesOffForVault(v.vaultId);
-  const stored = entry?.pausedHere ? null : await getStoredProvider(v.vaultId);
+  // A slot that could not be read is asked once more and then said as that,
+  // never taken for no slot (finding 2026-12-18).
+  const read = entry?.pausedHere ? { value: null } : await readStoredSignIn("files", () => getStoredProvider(v.vaultId));
+  const stored = read.value;
   const unconfirmed = !(await isEndpointConfirmedIn(v.vaultId, storedProviderEndpoint(stored)));
-  return { decision: mobileSyncStart({ pausedHere: entry?.pausedHere, filesOff, entryProvider: entry?.provider, stored, unconfirmed }), stored };
+  return { decision: mobileSyncStart({ pausedHere: entry?.pausedHere, filesOff, entryProvider: entry?.provider, stored, unconfirmed, unreadable: !!read.unreadable }), stored };
 }
 
 /** What the status says while nothing runs, as the decision has it. */
@@ -1534,7 +1551,7 @@ async function buildTarget(p: MobileSyncProvider, credKey: string | null, vaultI
         // Awaited, not handed in later: a broker account leaves its own
         // refresh token blank on purpose, so a cycle that started before the
         // provider arrived ran without any token at all and fell into backoff.
-        const provider = await fileBrokerTokenProvider(vaultId, { provider: p.provider, ...p.creds }).catch(() => undefined);
+        const provider = await fileBrokerTokenProvider(vaultId, { provider: p.provider, ...p.creds }).catch((error: unknown) => lookupFailedProvider(error, p.creds.refreshToken));
         if (provider) target.accessTokenProvider = provider;
       }
       return target;
@@ -1559,7 +1576,7 @@ async function buildTarget(p: MobileSyncProvider, credKey: string | null, vaultI
         // Awaited, not handed in later: a broker account leaves its own
         // refresh token blank on purpose, so a cycle that started before the
         // provider arrived ran without any token at all and fell into backoff.
-        const provider = await fileBrokerTokenProvider(vaultId, { provider: p.provider, ...p.creds }).catch(() => undefined);
+        const provider = await fileBrokerTokenProvider(vaultId, { provider: p.provider, ...p.creds }).catch((error: unknown) => lookupFailedProvider(error, p.creds.refreshToken));
         if (provider) target.accessTokenProvider = provider;
       }
       target.onRootFolderCreated = (name) => reportRootFolderCreated(name);
@@ -1660,6 +1677,25 @@ export async function listProviderFolders(p: MobileSyncProvider, path: string, c
  * read as not connected while they synced (plan "Verbinden", V0).
  */
 export async function listStoredProviderFolders(vaultId: string, path: string): Promise<string[]> {
+  const target = await storedProviderTarget(vaultId);
+  return target.listFolders ? target.listFolders(path) : [];
+}
+
+/**
+ * The picker's "new folder" row for a vault's CONNECTED provider, made the way
+ * `listStoredProviderFolders` lists (the phone's twin of the desktop's
+ * `createSyncFolderFromSlots`). "Change cloud folder" made it with
+ * `createProviderFolder`, the connect-time probe: no vault, so a OneDrive slot
+ * behind the one Microsoft sign-in had no token to make it with (review of
+ * 2026-12-20, B1).
+ */
+export async function createStoredProviderFolder(vaultId: string, path: string): Promise<void> {
+  const target = await storedProviderTarget(vaultId);
+  if (target.createFolder) await target.createFolder(path);
+}
+
+/** The target of a vault's stored slot, refused where nothing on this device signs it in. */
+async function storedProviderTarget(vaultId: string): Promise<Awaited<ReturnType<typeof buildTarget>>> {
   const stored = await getStoredProvider(vaultId);
   if (!stored) throw new ServiceCheckError("signin");
   if (stored.provider === "webdav") await allowHttpOrigin(stored.creds.url);
@@ -1670,7 +1706,7 @@ export async function listStoredProviderFolders(vaultId: string, path: string): 
       : true;
   // Nothing on this device opens it: not the slot, not the card.
   if (!ownSignIn && !(target as { accessTokenProvider?: unknown }).accessTokenProvider) throw new ServiceCheckError("signin");
-  return target.listFolders ? target.listFolders(path) : [];
+  return target;
 }
 
 /**
@@ -1899,8 +1935,8 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   if (generation !== startGeneration) return; // stopped meanwhile (finding 4)
   deletionJournal = journal;
   const w = new sync.SyncWorker(engine, target, v.syncRepo!, v.belowChain, v.syncQueue!, syncIntervalMs(), {
-    downloadConcurrency: 2,
-    downloadBufferBytes: 8 * 1024 * 1024,
+    // The phone's download window comes from the core (lever A1), next to the desktop's default.
+    ...sync.PHONE_DOWNLOAD_WINDOW,
     settingsSync,
     deletionJournal: journal,
     ownDeletions: v.ownDeletions,

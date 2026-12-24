@@ -1,5 +1,5 @@
 import type { S3Credentials, WebDavCredentials } from "@plainva/core";
-import { confirmationEndpoint, isEndpointConfirmedIn, isSignedOutSlot, type SyncProviderId } from "@plainva/ui";
+import { confirmationEndpoint, isEndpointConfirmedIn, isSignedOutSlot, readStoredSignIn, type SyncProviderId } from "@plainva/ui";
 import { fileBrokerTokenProvider } from "./accountBroker";
 import {
   credentialManager,
@@ -119,16 +119,23 @@ export function resolveFileSyncAccess(slots: SyncSlots, filesViaBroker: { drive:
   return { provider, ready, blocked, ...(signedOut ? { signedOut } : {}), ...(notConfirmed ? { unconfirmed: true } : {}) };
 }
 
-/** Reads this vault's slots (a missing/unreadable slot counts as absent). */
+/**
+ * Reads this vault's slots for the account page. A missing slot counts as
+ * absent; one that could not be read is asked once more (`readStoredSignIn`)
+ * and then passes for absent too — which on this page claims nothing: an
+ * absent slot blocks no provider, and a card's own sign-in is read where it
+ * says "unreadable" as present (`accountSignedInHere`). The vault's sync
+ * status names it (`VaultContext`, review F10).
+ */
 export async function loadSyncSlots(vaultPath: string): Promise<SyncSlots> {
-  const [drive, onedrive, dropbox, s3, webdav] = await Promise.all([
-    credentialManager.getDriveCredentials(vaultPath).catch(() => null),
-    credentialManager.getOneDriveCredentials(vaultPath).catch(() => null),
-    credentialManager.getDropboxCredentials(vaultPath).catch(() => null),
-    credentialManager.getS3Credentials(vaultPath).catch(() => null),
-    credentialManager.getWebDavCredentials(vaultPath).catch(() => null),
-  ]);
-  return { drive, onedrive, dropbox, s3, webdav };
+  const reads = await Promise.all([
+    readStoredSignIn("drive", () => credentialManager.getDriveCredentials(vaultPath)),
+    readStoredSignIn("onedrive", () => credentialManager.getOneDriveCredentials(vaultPath)),
+    readStoredSignIn("dropbox", () => credentialManager.getDropboxCredentials(vaultPath)),
+    readStoredSignIn("s3", () => credentialManager.getS3Credentials(vaultPath)),
+    readStoredSignIn("webdav", () => credentialManager.getWebDavCredentials(vaultPath)),
+  ] as const);
+  return { drive: reads[0].value, onedrive: reads[1].value, dropbox: reads[2].value, s3: reads[3].value, webdav: reads[4].value };
 }
 
 /** The full answer for a vault, broker included. */

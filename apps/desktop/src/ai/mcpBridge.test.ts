@@ -87,6 +87,13 @@ describe("the MCP bridge", () => {
     }
   });
 
+  it("only get_recent and get_tasks need no argument: the only tools a client could call with null arguments before rmcp 3.13", () => {
+    // Since rmcp 3.13 a call with `null` arguments is refused before Plainva sees it (`mcp/mod.rs`,
+    // `a_call_with_null_arguments_is_refused_and_an_omitted_or_empty_one_goes_on`); Dependency_Updates.md names these two.
+    const free = mcpToolSpecs().filter((spec) => ((spec.inputSchema as { required?: string[] }).required ?? []).length === 0);
+    expect(free.map((spec) => spec.name).sort()).toEqual(["get_recent", "get_tasks"]);
+  });
+
   it("serves the tools of the MCP surface, says which of them only read, and names the arguments that are paths", () => {
     const specs = mcpToolSpecs();
     expect(specs.map((s) => s.name)).toEqual(toolsFor("mcp").map((t) => t.name));

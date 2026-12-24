@@ -1,4 +1,4 @@
-import { connectionFailureCode, isRequestSendFailure } from "@plainva/core";
+import { connectionFailureCode, isRequestSendFailure, isSignInUnreadable, type SignInVerdict } from "@plainva/core";
 import { classifyAuthError, isApiNotEnabled } from "./authErrors";
 import { serviceConnectionFailure, type ConnectionTranslate } from "./serviceConnection";
 import { unconfirmedEndpointInText } from "./endpointConfirmation";
@@ -42,16 +42,20 @@ export interface PimAccountFailureView {
  * more about an account that has worked before than the assistant's sentences,
  * which are about a first sign-in.
  */
-export function pimAccountFailure(message: string, provider: string, t: ConnectionTranslate): PimAccountFailureView {
+export function pimAccountFailure(message: string, provider: string, t: ConnectionTranslate, kept?: SignInVerdict | null): PimAccountFailureView {
   // An address this device has not confirmed (F57): no failure of the
   // account, no sign-in to offer - the address waits for Confirm (review of F57, O-5).
   const unconfirmed = unconfirmedEndpointInText(message);
   if (unconfirmed) return { title: t("cloudAccounts.confirmAddress", { address: unconfirmed }), text: t("cloudAccounts.confirmAddressHint"), raw: message, signIn: false };
+  // The stored sign-in could not be read for a long time (finding
+  // 2026-12-18): the device's own store failed, nobody refused anything.
+  if (isSignInUnreadable(message)) return { title: t("connectRun.failedOnDevice"), text: t("settings.storedAccessFailed"), raw: message, signIn: false };
   // The desktop's HTTP stack words a request that never got an answer as "error
   // sending request for url (…)"; that is no connection too — unless a
   // certificate is the reason, which `connectionFailureCode` names.
   const sendFailure = isRequestSendFailure(message) && !connectionFailureCode(message)?.startsWith("TLS_");
-  const kind = sendFailure ? "network" : classifyAuthError(message);
+  // The kept verdict decides whether signing in again helps (review B-1).
+  const kind = sendFailure ? "network" : classifyAuthError(message, kept);
   const apiOff = isApiNotEnabled(message);
   // Checked before the kind: the registration is right here, the API is simply off in the person's own project.
   const text = apiOff

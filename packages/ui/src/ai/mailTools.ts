@@ -2,8 +2,11 @@ import { onlyWhiteSpace, type IDatabaseAdapter } from "@plainva/core";
 import { inertLine, type QuarantinedText, type ToolManifest, type ToolOutcome } from "@plainva/core/ai";
 import { listMailAccounts, mailAccountKind } from "../mail/mailAccounts";
 import { cachedEnvelopes, cachedMessage } from "../mail/mailCache";
-import { fetchMessage, listEnvelopes, listMailboxesFor, searchEnvelopes } from "../mail/mailClient";
+import { fetchMessage, listEnvelopes, listMailboxesFor, mailRef, searchEnvelopes } from "../mail/mailClient";
 import type { MailEnvelope, MailMessage } from "../mail/types";
+import { MAIL_MAILBOX_CHANGED } from "../mail/transport";
+import { errorText } from "../lib/errorText";
+import { hasVisibleText } from "../mail/visibleText";
 import { textsAsShown } from "./fieldsInEngine";
 import { checkFailure, readableBody, readableBodyInEngine, type ReadableBody } from "./quarantineText";
 
@@ -47,7 +50,12 @@ export interface MailSource {
   newest(account: MailSourceAccount, folder: string, limit: number): Promise<{ messages: MailEnvelope[]; offline: boolean }>;
   /** Messages of a folder that match, newest first — the account's own search. */
   search(account: MailSourceAccount, folder: string, query: string): Promise<MailEnvelope[]>;
-  message(account: MailSourceAccount, folder: string, id: string): Promise<MailMessage | null>;
+  /**
+   * One message, at the epoch its number was listed under (`uidValidity`, plan
+   * `mail-einzelaktion-epoche`; absent for an account whose ids do not move).
+   * Over IMAP a renumbered folder refuses with `MAIL_MAILBOX_CHANGED`.
+   */
+  message(account: MailSourceAccount, folder: string, id: string, uidValidity?: number): Promise<MailMessage | null>;
 }
 
 /** The inbox by the name every IMAP server gives it; the Graph client maps it to its well-known folder. */
@@ -86,11 +94,16 @@ export function vaultMailSource(vaultKey: string, db: () => IDatabaseAdapter | n
       const stored = await config(account.id);
       return stored ? searchEnvelopes(vaultKey, stored, folder, query) : [];
     },
-    async message(account, folder, id) {
+    async message(account, folder, id, uidValidity) {
       const stored = await config(account.id);
       if (!stored) return null;
-      const copy = await cachedMessage(db(), stored.id, folder, id).catch(() => null);
-      return copy ?? fetchMessage(vaultKey, stored, folder, id);
+      // The copy on this device reads as it did before epochs were kept.
+      const copy = await cachedMessage(db(), stored.id, folder, id, uidValidity).catch(() => null);
+      if (copy) return copy;
+      // A number without its epoch is never asked of the network: `readMail`
+      // tells the model to list again.
+      const ref = mailRef(stored, id, uidValidity);
+      return ref ? fetchMessage(vaultKey, stored, folder, ref) : null;
     },
   };
 }
@@ -122,16 +135,29 @@ function plainName(value: unknown): string | null {
 
 /**
  * A message's handle: enough to find it again in a later turn without any
- * state — the account (by the start of its id), the folder, the message id.
- * It is the model's to copy, so each part is checked when it comes back.
+ * state — the account (by the start of its id), the folder, the message id,
+ * and where the id is an IMAP UID the epoch it was listed under (plan
+ * `mail-einzelaktion-epoche`): across a renumbering the same number names
+ * another message, and a follow-up question turns later must not read that
+ * one. It is the model's to copy, so each part is checked when it comes back.
  */
-export function mailHandle(account: Pick<MailSourceAccount, "id">, folder: string, id: string): string {
-  return [account.id.slice(0, 8), encodeURIComponent(folder), encodeURIComponent(id)].join("/");
+export function mailHandle(account: Pick<MailSourceAccount, "id">, folder: string, id: string, uidValidity?: number): string {
+  const parts = [account.id.slice(0, 8), encodeURIComponent(folder), encodeURIComponent(id)];
+  if (uidValidity !== undefined && Number.isInteger(uidValidity) && uidValidity >= 0) parts.push(String(uidValidity));
+  return parts.join("/");
 }
 
-export function parseMailHandle(handle: string, accounts: readonly MailSourceAccount[]): { account: MailSourceAccount; folder: string; id: string } | null {
+export function parseMailHandle(
+  handle: string,
+  accounts: readonly MailSourceAccount[],
+): { account: MailSourceAccount; folder: string; id: string; uidValidity?: number } | null {
   const parts = handle.trim().split("/");
-  if (parts.length !== 3 || parts.some((part) => !part)) return null;
+  if ((parts.length !== 3 && parts.length !== 4) || parts.some((part) => !part)) return null;
+  let uidValidity: number | undefined;
+  if (parts.length === 4) {
+    if (!/^(0|[1-9]\d{0,9})$/.test(parts[3]!) || Number(parts[3]) > 0xffffffff) return null;
+    uidValidity = Number(parts[3]);
+  }
   // Exactly one account: a handle that fits two addresses none.
   const matching = accounts.filter((account) => account.id.slice(0, 8) === parts[0]);
   if (matching.length !== 1) return null;
@@ -146,7 +172,8 @@ export function parseMailHandle(handle: string, accounts: readonly MailSourceAcc
   }
   if (!folder) return null;
   const idFits = account.numericIds ? /^[1-9]\d{0,9}$/.test(id) : /^[A-Za-z0-9+/=_-]{1,512}$/.test(id);
-  return idFits ? { account, folder, id } : null;
+  if (!idFits || (uidValidity !== undefined && !account.numericIds)) return null;
+  return { account, folder, id, ...(uidValidity !== undefined ? { uidValidity } : {}) };
 }
 
 /**
@@ -182,6 +209,10 @@ function capped(text: string | undefined, max: number): string {
   const at = line.lastIndexOf(" ", max);
   return `${at > max / 2 ? line.slice(0, at) : line.slice(0, max)} …`;
 }
+
+/** What stands for a sender with no visible character, where the reader shows `mail.unknownSender`. */
+export const UNKNOWN_SENDER = "(unknown sender)";
+const senderLine = (sender: string) => (hasVisibleText(sender) ? sender : UNKNOWN_SENDER);
 
 /** What stands for a field the mail has but whose every word the reader shows out of reading order. */
 const LEFT_OUT = "(left out: not in reading order on screen)";
@@ -234,7 +265,7 @@ function documentOf(head: Pick<ShownHead, "subject" | "from" | "to"> & { files?:
   // Plainva's own finding is no content of the mail (review B7-8, S-3): for the assistant it goes beside the text, not into it.
   if (findingApart && body.finding) return { title: head.subject, text: "", links: [], truncated: false, finding: body.finding, note: body.text };
   const files = (head.files ?? []).filter(Boolean);
-  const lines = [`From: ${head.from}`, head.to ? `To: ${head.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${head.subject}`, files.length ? `Files: ${files.join("; ")}` : ""].filter(Boolean).join("\n");
+  const lines = [`From: ${senderLine(head.from)}`, head.to ? `To: ${head.to}` : "", `Date: ${stamp(message.dateTs)}`, `Subject: ${head.subject}`, files.length ? `Files: ${files.join("; ")}` : ""].filter(Boolean).join("\n");
   return { title: head.subject, text: `${lines}\n\n${body.text || "(The message has no text.)"}`, links: body.links, truncated: body.truncated };
 }
 
@@ -250,7 +281,7 @@ function size(bytes: number): string {
 function headLines(head: ShownHead | null, message: MailMessage, account: MailSourceAccount, folder: string): string[] {
   const where = `Account: ${inertLine(account.label, 80)}, folder ${inertLine(folder, 80)}`;
   if (!head) return [`Date: ${stamp(message.dateTs)}`, where];
-  const lines = [`Message: ${capped(head.subject, SUBJECT_MAX) || "(no subject)"}`, `From: ${capped(head.from, SENDER_MAX) || "(unknown)"}`];
+  const lines = [`Message: ${capped(head.subject, SUBJECT_MAX) || "(no subject)"}`, `From: ${senderLine(capped(head.from, SENDER_MAX))}`];
   const to = capped(head.to, 200);
   if (to) lines.push(`To: ${to}`);
   lines.push(`Date: ${stamp(message.dateTs)}`, where);
@@ -273,6 +304,8 @@ export const LIST_CHECK_FAILED = "[Plainva's check of which words of these sende
 /** What the model is told where a list's senders and subjects were too long to check in time. */
 export const LIST_TOO_LONG_TO_CHECK = "[These senders and subjects are too long for Plainva to check in time which of their words the mail list shows, so they are left out above. The person can read them in the mail app.]";
 const NO_MESSAGE = "No message with this handle. search_mail lists messages with their handles.";
+/** A handle from before the folder was renumbered, or from before handles named the epoch: list again. */
+const LIST_AGAIN = "This handle no longer names a message for sure: the folder may have been renumbered since it was listed. Call search_mail again and use the new handle.";
 
 async function searchMail(source: MailSource, a: Record<string, unknown>, signal?: AbortSignal): Promise<ToolOutcome> {
   const all = await source.accounts();
@@ -329,8 +362,8 @@ async function searchMail(source: MailSource, a: Record<string, unknown>, signal
   const lines = shown.map(({ account, folder, envelope }, n) => {
     const marks = [envelope.seen ? "" : "unread", envelope.flagged ? "flagged" : "", envelope.hasAttachments ? "attachment" : ""].filter(Boolean).join(", ");
     const where = several ? ` · ${inertLine(account.label, 40)}` : "";
-    const head = fields ? `${capped(fields[2 * n], SENDER_MAX) || "(unknown)"} · ${capped(fields[2 * n + 1], SUBJECT_MAX) || "(no subject)"}` : "(sender and subject not checked)";
-    return `- ${stamp(envelope.dateTs)} · ${head}${marks ? ` · ${marks}` : ""}${where} (message "${mailHandle(account, folder, envelope.id)}")`;
+    const head = fields ? `${senderLine(capped(fields[2 * n], SENDER_MAX))} · ${capped(fields[2 * n + 1], SUBJECT_MAX) || "(no subject)"}` : "(sender and subject not checked)";
+    return `- ${stamp(envelope.dateTs)} · ${head}${marks ? ` · ${marks}` : ""}${where} (message "${mailHandle(account, folder, envelope.id, envelope.uidValidity)}")`;
   });
   const what = query ? `matching "${inertLine(query, 120)}"` : "newest first";
   const head = `Mail in ${named ? `the folder "${inertLine(named, 80)}"` : "the inbox"}, ${what}:`;
@@ -346,12 +379,18 @@ async function readMail(source: MailSource, a: Record<string, unknown>, signal?:
   if (!accounts.length) return { content: NO_ACCOUNT };
   const at = typeof a.message === "string" ? parseMailHandle(a.message, accounts) : null;
   if (!at) return { content: NO_MESSAGE, isError: true };
+  // A number without the epoch it was listed under (a list read offline from
+  // the copy) reads the copy as before; the source asks nothing of the network
+  // for it, and where there is no copy the model lists again.
+  const unproven = at.account.numericIds && at.uidValidity === undefined;
   let message: MailMessage | null;
   try {
-    message = await source.message(at.account, at.folder, at.id);
-  } catch {
+    message = await source.message(at.account, at.folder, at.id, at.uidValidity);
+  } catch (error) {
+    if (errorText(error).includes(MAIL_MAILBOX_CHANGED)) return { content: LIST_AGAIN, isError: true };
     message = null;
   }
+  if (!message && unproven) return { content: LIST_AGAIN, isError: true };
   if (!message) return { content: "The message could not be read: it may have been moved or deleted, or its account cannot be reached.", isError: true };
   // A message is read in one pass that holds the interface while it runs; the
   // interface gets its turn first, so reading many mails one after another

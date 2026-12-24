@@ -95,6 +95,19 @@ export function aiFailureText(t: T, failure: ModelFailure, recipient: string | F
       return isPlatformReason(failure.reason) ? t(`ai.error.platform.${failure.reason}`, { provider }) : t("ai.error.platform.unavailable", { provider });
     case "kept_on_device":
       return t("ai.error.keptOnDevice", { provider });
+    case "retry_refused":
+      // The words of the first send of the same door: "Send again" refuses what that send would refuse now.
+      if (failure.reason === "unchecked") return t("ai.image.refused.unchecked");
+      // Less is set to go since the question — more redacted, another mood property —, or it could not be checked: the
+      // same words at every door.
+      if (failure.reason === "redactedSince") return t("ai.retry.refused.redacted");
+      if (failure.reason === "moodChanged") return t("ai.retry.refused.mood");
+      if (failure.reason === "unreadable") return t("ai.retry.refused.unreadable");
+      if (failure.surface === "image") return t("ai.image.refused.denied");
+      if (failure.surface === "thread") return failure.reason === "encrypted" ? t("ai.thread.refused.encrypted") : t("ai.thread.refused.denied");
+      if (failure.surface === "selection")
+        return failure.reason === "encrypted" ? t("ai.selection.refused.encrypted") : failure.reason === "withheld" ? t("ai.selection.refused.withheld") : t("ai.selection.refused.denied");
+      return t("ai.learn.refused.denied");
     case "local_only":
       return said(t("ai.error.localOnly", { provider, sent }));
     case "window_too_small":

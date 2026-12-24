@@ -332,6 +332,8 @@
       "noAnswer": "{{provider}} nie odpowiedział. Żądanie mogło dotrzeć.",
       "imageTooBig": "Zwykle obraz jest za duży.",
       "sendAgain": "Wyślij ponownie",
+      "sendAgainInConversation": "W rozmowie z AI możesz wysłać to ponownie.",
+      "openConversation": "Otwórz",
       "leaveOutImage": "Pomiń obraz",
       "invalidRequest": "Plainva nie mógł przygotować tego zapytania. {{sent}} Zgłoś to jako błąd.",
       "openSetup": "Otwórz ustawienia",
@@ -908,6 +910,13 @@
         "unreadable": "Nie udało się odczytać obrazu.",
         "too-large": "Obraz jest za duży do wysłania, nawet po pomniejszeniu (najwyżej {{max}}).",
         "failed": "Nie udało się wyjaśnić obrazu: {{reason}}"
+      }
+    },
+    "retry": {
+      "refused": {
+        "redacted": "Od tego pytania w tej rozmowie zakrywasz więcej. Zadaj pytanie ponownie, a ono również zostanie wysłane z zakryciem.",
+        "mood": "Od tego pytania zmieniłeś, która właściwość jest uznawana za nastrój. Zadaj pytanie ponownie, a obowiązywać będzie nowe ustawienie.",
+        "unreadable": "Plainva nie mogła sprawdzić, co może teraz trafić do modelu. Zadaj pytanie ponownie."
       }
     },
     "capture": {
@@ -2946,6 +2955,18 @@
       "rows_many": "{{count}} wierszy",
       "rows_other": "{{count}} wiersza",
       "sources": "Źródła tej odpowiedzi"
+    },
+    "delivery": {
+      "thread": "Zapisano też w wątku komentarzy.",
+      "selection": "Dodano do notatki jako propozycję.",
+      "gone": "Nie zapisano w notatce: notatki lub wątku już nie ma. Odpowiedź jest tylko tutaj.",
+      "resolved": "Nie zapisano w wątku: w międzyczasie został rozwiązany. Odpowiedź jest tylko tutaj.",
+      "movedOn": "Nie zapisano w wątku: zmienił się od czasu pytania. Odpowiedź jest tylko tutaj.",
+      "changed": "Nie zaproponowano: w międzyczasie fragment się zmienił. Tekst jest tylko tutaj.",
+      "vault": "Nie zapisano: teraz otwarty jest inny vault. Odpowiedź jest tylko tutaj.",
+      "unsure": "Nie zapisano w notatce: Plainva nie może mieć pewności, gdzie należy odpowiedź. Jest tylko tutaj.",
+      "postFailed": "Nie udało się zapisać odpowiedzi w wątku. Jest tylko tutaj.",
+      "proposeFailed": "Nie udało się dodać propozycji do notatki. Tekst jest tylko tutaj."
     }
   },
   "settingsSync": {
@@ -3988,6 +4009,7 @@
     "conflictOpenCopy": "Otwórz kopię konfliktu",
     "fileImportFailed": "Nie udało się zaimportować pliku '{{name}}'.",
     "print": "Drukuj / Zapisz jako PDF…",
+    "printFailed": "Plainva nie mogła wydrukować tej notatki. Spróbuj jeszcze raz.",
     "exportMarkdown": "Eksportuj jako Markdown…",
     "exportAttachmentsHint": "Powiązane załączniki (obrazy itp.) nie są eksportowane — tylko plik Markdown.",
     "exportFailed": "Eksport nie powiódł się.",
@@ -4706,7 +4728,8 @@
     "emptyFolder": "Pusty folder",
     "newFolder": "Nowy folder",
     "createFolder": "Utwórz",
-    "folderExists": "Folder o tej nazwie już istnieje."
+    "folderExists": "Folder o tej nazwie już istnieje.",
+    "folderUnreadable": "Nie można odczytać tego folderu."
   },
   "dialogs": {
     "anchorNotFoundMsg": "Nie znaleziono sekcji „{{anchor}}”.",
@@ -8022,16 +8045,16 @@
     "title": "Co nowego w Plainva {{version}}",
     "lead": "Największa nowość",
     "experimental": "Eksperymentalne",
-    "highlight1Title": "Bardzo duże notatki: ciężkie części jako tekst",
-    "highlight1": "Jeśli notatka jest zbyt duża, by czytać ją z formatowaniem, Plainva pokazuje jej najcięższe części jako tekst i informuje o tym nad notatką; wyszukiwanie, linki, tagi i zadania nadal działają.",
-    "highlight2Title": "Bez godziny na telefonie jak na komputerze",
-    "highlight2": "Na telefonie „Dzisiaj” pokazuje teraz zadania „Bez godziny” w tych samych wierszach co na komputerze; to, co odhaczysz, znika z listy.",
-    "highlight3Title": "Menu „Widok” na liście poczty",
-    "highlight3": "„Konwersacje” włączasz i wyłączasz teraz w menu „Widok” u góry listy poczty, na komputerze i na telefonie.",
-    "highlight4Title": "Szybciej przy cytatach i listach",
-    "highlight4": "Notatki z wieloma calloutami, cytatami lub zagnieżdżonymi listami Plainva czyta teraz w ułamku dotychczasowego czasu.",
+    "highlight1Title": "Rozmowa z AI jako karty",
+    "highlight1": "Każda odpowiedź jest teraz kartą: u góry widać, który profil i kiedy odpowiedział, pod spodem wiersz z tym, co zrobił asystent, a u dołu notatki, na których się opiera. „Kopiuj kod” i „Kopiuj tabelę jako Markdown” pobierają kod i tabele osobno.",
+    "highlight2Title": "Tabele w cytatach i listach",
+    "highlight2": "W „Podglądzie na żywo” Plainva rysuje teraz tabele także w cytatach, calloutach i elementach list, a Ty edytujesz je tam jak każdą inną tabelę.",
+    "highlight3Title": "Szybsza synchronizacja, kalendarz i e-mail",
+    "highlight3": "Telefon pobiera teraz, tak jak komputer, kilka plików naraz, Google Drive czyta kilka folderów jednocześnie, a po pierwszej synchronizacji nie zostają już do wysłania pliki, które serwer już ma. Kalendarze Google wczytują wydarzenia cykliczne za jednym razem, a lista e-maili od razu pokazuje to, co urządzenie już ma, zanim doczyta resztę. Gdy usługa hamuje, Plainva czeka, zamiast się poddać. „Zaloguj się ponownie” rzadziej pojawia się niesłusznie.",
+    "highlight4Title": "Odpowiedzi w oknie kontekstowym",
+    "highlight4": "Jeśli podałeś dla modelu „Okno kontekstowe”, rozmowa odpowiada na podstawie tego, co się w nim mieści, zamiast przerywać, i pod odpowiedzią mówi, gdy opiera się ona tylko na części przeczytanego materiału.",
     "highlight5Title": "Ulepszenia i poprawki",
-    "highlight5": "Plainva 0.9.3 przynosi poprawki i aktualizacje bezpieczeństwa; szczegóły są w informacjach o wydaniu.",
+    "highlight5": "Plainva 0.9.4 przynosi poprawki i aktualizacje bezpieczeństwa; szczegóły są w informacjach o wydaniu.",
     "readBlog": "Przeczytaj wpis na blogu",
     "readReleaseNotes": "Przeczytaj informacje o wydaniu",
     "understand": "Zrozumiano"

@@ -94,16 +94,6 @@ test.beforeEach(async ({ page }) => {
         }
         if (cmd === 'plugin:sql|select_one') return null;
         if (cmd === 'register_write_root') return 'mock-root:' + String(args.path).replace(/\/$/, '');
-        if (cmd === 'checked_path_exists' || cmd === 'checked_read_text_file' || cmd === 'checked_read_dir') {
-          const root = String(args.rootId).replace(/^mock-root:/, '').replace(/\/$/, '');
-          const rel = String(args.relPath).replace(/^\/+/, '');
-          const path = rel ? `${root}/${rel}` : root;
-          const present = !!fs[path];
-          if (cmd === 'checked_path_exists') return present;
-          if (!present) return null;
-          if (cmd === 'checked_read_dir') return (window as any).__TAURI_INTERNALS__.invoke('plugin:fs|read_dir', { path });
-          return fs[path];
-        }
         if (cmd === 'plugin:fs|exists') {
           const p = args.path.endsWith('/') ? args.path.slice(0, -1) : args.path;
           return !!fs[p];

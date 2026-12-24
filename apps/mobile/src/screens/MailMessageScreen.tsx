@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Ban, BellOff, Copy, ExternalLink, FileText, Link2, ListChecks, Mail, MailOpen, MoreVertical, Paperclip, PenLine, Reply, ReplyAll, Forward, Star, Trash2, TriangleAlert } from "lucide-react";
 import { AreaBoundary, Banner, Button, createTaskInDatabase, DockedToolbar, EmptyState, formatDateAndTime, getPlatformServices, ICON, IconButton, plainvaProducer, toast, useStableHandler, type LinkTarget } from "@plainva/ui";
 import type { ForwardSource, MailAccountConfig, MailMessage, MailboxInfo } from "@plainva/ui/mail";
-import { parseUnsubscribe, preferredRoute, mailErrorText } from "@plainva/ui/mail";
+import { parseUnsubscribe, preferredRoute, mailErrorText, senderOrUnknown } from "@plainva/ui/mail";
 import {
   applyFrameFit,
   attachMailLinks,
@@ -15,6 +15,8 @@ import {
   useMailCanvas,
   buildReplyBody,
   buildForwardBody,
+  replyFieldText,
+  replyTarget,
   replyAllRecipients,
   cacheMessage,
   cachedMessage,
@@ -43,6 +45,10 @@ import {
   setMessageSeen,
   AUTO_READ_DELAY_MS,
   shouldScheduleAutoRead,
+  actionRef,
+  mailRef,
+  type ActionRow,
+  type MailRef,
 } from "@plainva/ui/mail";
 
 /** No hold — hoisted so the effect below does not allocate on every render. */
@@ -87,6 +93,9 @@ export function MailMessageScreen({
   onReply,
   flagged: initialFlagged = false,
   seen: initialSeen = false,
+  uidValidity,
+  proof,
+  onStale,
 }: {
   vault: MobileVault;
   accountId: string;
@@ -103,6 +112,12 @@ export function MailMessageScreen({
   /** Read state from the list, for the same reason: without it the auto-read
    *  timer would re-mark an already read message on every visit. */
   seen?: boolean;
+  /** The epoch the list read the number under; or, where it knew none, what
+   *  proves the message after a fresh read (plan `mail-einzelaktion-epoche`). */
+  uidValidity?: number;
+  proof?: ActionRow;
+  /** An IMAP message with neither: a path from before the epoch was kept. */
+  onStale?: (place: { accountId: string; mailbox: string }) => void;
 }) {
   const { t, i18n } = useTranslation();
   const [account, setAccount] = useState<MailAccountConfig | null>(null);
@@ -121,6 +136,19 @@ export function MailMessageScreen({
   const [stale, setStale] = useState(false);
   const [menu, setMenu] = useState(false);
   const vaultId = mailVaultId();
+  /**
+   * The reference every action here takes: the epoch the list named, or the
+   * one a fresh read proves for the row it was opened from (`actionRef`).
+   * Kept once found — the message does not change its epoch while it is open.
+   */
+  const ref = useRef<MailRef | null>(null);
+  const refNow = useStableHandler(async (acct: MailAccountConfig): Promise<MailRef> => {
+    if (ref.current) return ref.current;
+    const known = mailRef(acct, messageId, uidValidity);
+    const found = known ?? (await actionRef(vaultId ?? "", acct, mailbox, messageId, proof));
+    ref.current = found;
+    return found;
+  });
 
   useEffect(() => {
     void listMobileMailAccounts().then((rows) => setAccount(rows.find((a) => a.id === accountId) ?? null));
@@ -128,14 +156,19 @@ export function MailMessageScreen({
 
   useEffect(() => {
     if (!vaultId || !account) return;
+    if (!mailRef(account, messageId, uidValidity) && !proof) {
+      onStale?.({ accountId, mailbox });
+      return;
+    }
     let cancelled = false;
     // Cache first (F4a): a message read once appears instantly while the fetch
     // runs. Remote images stay blocked either way, so nothing loads early.
-    void cachedMessage(vault?.db, accountId, mailbox, messageId).then((warm) => {
+    void cachedMessage(vault?.db, accountId, mailbox, messageId, uidValidity).then((warm) => {
       if (cancelled || !warm) return;
       setMessage((shown) => shown ?? warm);
     });
-    void fetchMessage(vaultId, account, mailbox, messageId)
+    void refNow(account)
+      .then((at) => fetchMessage(vaultId, account, mailbox, at))
       .then((m) => {
         if (cancelled) return;
         setMessage(m);
@@ -144,7 +177,7 @@ export function MailMessageScreen({
       .catch(async (e) => {
         if (cancelled) return;
         // Offline: show the copy from when it was last read, and say so.
-        const cached = await cachedMessage(vault?.db, accountId, mailbox, messageId);
+        const cached = await cachedMessage(vault?.db, accountId, mailbox, messageId, uidValidity);
         if (cached) {
           setMessage(cached);
           setStale(true);
@@ -303,7 +336,7 @@ export function MailMessageScreen({
       return;
     const timer = setTimeout(() => {
       setSeen(true);
-      void setMessageSeen(vaultId, account, mailbox, messageId, true).catch(() => undefined);
+      void refNow(account).then((at) => setMessageSeen(vaultId, account, mailbox, at, true)).catch(() => undefined);
     }, AUTO_READ_DELAY_MS);
     return () => clearTimeout(timer);
   }, [vaultId, account, mailbox, messageId, message, seen, held]);
@@ -313,7 +346,7 @@ export function MailMessageScreen({
     setHeld(!next);
     setSeen(next);
     if (!vaultId || !account) return;
-    void setMessageSeen(vaultId, account, mailbox, messageId, next).catch((e) => toast.error(describe(e, t)));
+    void refNow(account).then((at) => setMessageSeen(vaultId, account, mailbox, at, next)).catch((e) => toast.error(describe(e, t)));
   };
 
   /** Spam / not spam (S12) — the folder list is loaded above. */
@@ -328,6 +361,7 @@ export function MailMessageScreen({
         account,
         folders: boxes,
         items: [{ mailbox, uid: messageId }],
+        refOf: () => refNow(account),
         confirmCreate: () => mConfirm({ title: t("mail.junkNoFolderTitle"), message: t("mail.junkNoFolderMsg") }),
       });
       if (out.kind !== "done") {
@@ -385,7 +419,7 @@ export function MailMessageScreen({
     const next = !flagged;
     setFlagged(next); // optimistic: the star must answer the tap at once
     try {
-      await setMessageFlagged(vaultId, account, mailbox, messageId, next);
+      await setMessageFlagged(vaultId, account, mailbox, await refNow(account), next);
     } catch (e) {
       setFlagged(!next);
       toast.error(describe(e, t));
@@ -400,7 +434,7 @@ export function MailMessageScreen({
       const out = await undoMoveToTrash(
         {
           listNewest: async (box, limit) => (await listEnvelopes(vaultId, account, box, 0, limit)).messages,
-          moveMessage: (from, id, to) => moveMessage(vaultId, account, from, id, to),
+          moveMessage: async (from, found, to) => moveMessage(vaultId, account, from, await actionRef(vaultId, account, from, found.id, found), to),
         },
         { subject: message.subject, dateTs: message.dateTs, from: message.from },
         trash,
@@ -436,11 +470,11 @@ export function MailMessageScreen({
       const inTrash = isTrashMailbox(mailbox, boxes);
       if (inTrash) {
         if (!(await mConfirm({ title: t("mail.deleteForeverConfirm"), danger: true }))) return;
-        await deleteMessagePermanently(vaultId, account, mailbox, messageId);
+        await deleteMessagePermanently(vaultId, account, mailbox, await refNow(account));
         toast.success(t("mail.deleted"));
       } else if (trash) {
         const from = mailbox;
-        await moveMessage(vaultId, account, mailbox, messageId, trash);
+        await moveMessage(vaultId, account, mailbox, await refNow(account), trash);
         toast.success(t("mail.movedToTrash"), {
           label: t("common.undo"),
           run: () => void undoMove(trash, from),
@@ -466,7 +500,7 @@ export function MailMessageScreen({
     if (!vaultId || !account) return;
     setBusy(true);
     try {
-      const base64 = await fetchAttachment(vaultId, account, mailbox, messageId, index);
+      const base64 = await fetchAttachment(vaultId, account, mailbox, await refNow(account), index);
       const path = await saveMailAttachment(vault.files, getMobileSettings().mailFolder, name, base64, mime);
       // The index hears of the file now, not at the next full scan (finding 2026-10-12).
       void vault.reindexPaths([path]);
@@ -540,7 +574,7 @@ export function MailMessageScreen({
       // the note happens to be new — one rule for both shells (`addEmlToMailNote`).
       const eml =
         mode === "eml"
-          ? await addEmlToMailNote({ adapter: vault.files, message, note: res, folder, fetchRaw: () => fetchRawMessage(vaultId, account, mailbox, messageId) })
+          ? await addEmlToMailNote({ adapter: vault.files, message, note: res, folder, fetchRaw: async () => fetchRawMessage(vaultId, account, mailbox, await refNow(account)) })
           : { emlPath: null, added: false };
       if (eml.emlPath) filed.push(eml.emlPath);
       void vault.reindexPaths(filed);
@@ -684,7 +718,7 @@ export function MailMessageScreen({
         )}
 
           <div className="m-mailmeta">
-            <p className="m-mailmeta-from">{message.from}</p>
+            <p className="m-mailmeta-from">{senderOrUnknown(message.from, t("mail.unknownSender"))}</p>
             <p className="m-mailmeta-to">{message.to}</p>
             {/* The day as before, the clock through the one formatter (finding X4): no seconds, one spelling. */}
             <p className="m-mailmeta-date" data-testid="mail-reader-date">
@@ -769,7 +803,7 @@ export function MailMessageScreen({
           )}
 
           <DockedToolbar aria-label={t("mail.messageActions")} className="m-mail-actions">
-            <Button variant="tonal" onClick={() => onReply(replyDraft(message.from))}>
+            <Button variant="tonal" onClick={() => onReply(replyDraft(replyFieldText(replyTarget(message))))}>
               <Reply size={ICON.ui} />
               {t("mail.reply")}
             </Button>

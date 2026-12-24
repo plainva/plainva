@@ -141,8 +141,9 @@ export function openWorkspaceCatalog(
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
-  } catch (cause) {
-    throw new WorkspaceProtocolError("format", "catalog body is not JSON", { cause });
+  } catch {
+    // No `cause`: a parse failure quotes its input, here decrypted plaintext.
+    throw new WorkspaceProtocolError("format", "catalog body is not JSON");
   }
   protocolAssert(canonicalJson(parsed) === text, "canonical", "catalog body is not canonical JSON");
   const body = parsed as WorkspaceCatalogBody;

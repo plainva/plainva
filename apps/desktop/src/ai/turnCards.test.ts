@@ -391,11 +391,15 @@ describe("a read of several notes in a run that reads one note at a time (review
         ],
       },
     }) as never;
-  const names = (rec: never, oneAtATime?: boolean) => transcriptOf(rec, oneAtATime ? { oneAtATime } : {}).flatMap((item) => (item.kind === "steps" ? item.steps.map((step) => `${step.id}:${step.name}:${step.state}`) : []));
+  /** As the view names the steps: with the calls of the run under way as it started them (`LiveRun.tools`). */
+  const as = (...calls: [string, string][]) => calls.map(([id, name]) => ({ id, name }));
+  const names = (rec: never, started?: { id: string; name: string }[]) => transcriptOf(rec, started === undefined ? {} : { started }).flatMap((item) => (item.kind === "steps" ? item.steps.map((step) => `${step.id}:${step.name}:${step.state}`) : []));
 
   it("is named the read of one note while it has not answered", () => {
-    expect(names(conversation([]), true)).toEqual(["a:read_note:open", "b:read_note:open"]);
+    expect(names(conversation([]), as(["a", "read_note"], ["b", "read_note"]))).toEqual(["a:read_note:open", "b:read_note:open"]);
     expect(names(conversation([]))).toEqual(["a:read_notes:open", "b:read_notes:open"]);
+    // A call the run has not started yet is named as the model called it until the run starts it.
+    expect(names(conversation([]), as(["a", "read_note"]))).toEqual(["a:read_note:open", "b:read_notes:open"]);
   });
 
   it("keeps the name its answer gives it, and a call the run never let run keeps the name it was called by", () => {
@@ -403,7 +407,37 @@ describe("a read of several notes in a run that reads one note at a time (review
       { type: "tool_result", callId: "a", name: "read_notes", content: "A", sources: ["A.md"], firstOnly: true },
       { type: "tool_result", callId: "b", name: "read_notes", content: "Not run: the user stopped the run.", isError: true },
     ];
-    expect(names(conversation(results), true)).toEqual(["a:read_note:done", "b:read_notes:failed"]);
+    expect(names(conversation(results), as(["a", "read_note"], ["b", "read_note"]))).toEqual(["a:read_note:done", "b:read_notes:failed"]);
+  });
+
+  it("goes back to the name it was called by when it answers without reading: as the stored conversation names it (P2)", () => {
+    // Arguments that do not hold: the call fails before it reads a note, and its answer carries no `firstOnly`.
+    const failed = [{ type: "tool_result", callId: "a", name: "read_notes", content: "Invalid arguments: paths", isError: true }];
+    expect(names(conversation([]), as(["a", "read_note"]))[0]).toBe("a:read_note:open");
+    expect(names(conversation(failed), as(["a", "read_note"]))[0]).toBe("a:read_notes:failed");
+    expect(names(conversation(failed))[0]).toBe("a:read_notes:failed");
+  });
+
+  it("is only a step of the run under way: an open read of an earlier run keeps its name (P3)", () => {
+    const earlier = {
+      id: "c1",
+      runs: [],
+      conversation: {
+        turns: [
+          { role: "user", parts: [{ type: "text", text: "Q" }] },
+          { role: "assistant", parts: [{ type: "tool_call", id: "old", name: "read_notes", args: { paths: ["A.md"] } }] },
+          { role: "user", parts: [{ type: "text", text: "Q2" }] },
+          { role: "assistant", parts: [{ type: "tool_call", id: "new", name: "read_notes", args: { paths: ["B.md"] } }] },
+        ],
+      },
+    } as never;
+    // Only the run under way's own calls are named by it: a step of an earlier run is none of them.
+    expect(names(earlier, as(["new", "read_note"]))).toEqual(["old:read_notes:open", "new:read_note:open"]);
+  });
+
+  it("keeps the name the model called it by where the run started it so: a call the run does not offer (nachzug-4, b)", () => {
+    const refused = [{ type: "tool_result", callId: "a", name: "read_notes", content: "No such tool here.", isError: true }];
+    expect(names(conversation([]), as(["a", "read_notes"]))[0]).toBe("a:read_notes:open");
+    expect(names(conversation(refused), as(["a", "read_notes"]))[0]).toBe("a:read_notes:failed");
   });
 });
-
