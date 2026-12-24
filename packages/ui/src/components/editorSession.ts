@@ -46,7 +46,7 @@ import { coveredTopMargins } from "./lineJump";
 import { minimalDocChange } from "../lib/textDiff";
 import { countWords } from "../lib/wordCount";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
-import { copyOut, dragEnded, dragOut, dropIn, dropInputFilter, editorCopyVault, pasteIn } from "./editorClipboard";
+import { copyOut, dragEnded, dragOut, dropIn, dropInputFilter, editorCopyVault, pasteIn, prepareCopyHtmlOnSelection } from "./editorClipboard";
 import { spellcheckAttr, spellcheckFor, subscribeSpellcheck, type WritingPurpose } from "../lib/spellcheck";
 import { spellcheckExemptions } from "./spellcheckExemptions";
 import type { EditorTriggerDeps } from "./editorTriggers";
@@ -603,6 +603,7 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // CodeMirror's focus (review of 02.12., F4/F5).
     cfg.touchInput ? [drawnSelectionFocus, drawnSelectionWatch((selection) => deps.current.onDrawnSelection?.(selection))] : [],
     dropInputFilter,
+    prepareCopyHtmlOnSelection,
     // The vault a copy from this editor is filed under (editorClipboard.ts): the phone names its vault by id.
     editorCopyVault.of(cfg.copyVault ?? cfg.vaultPath),
     // Smart paste (#10): clipboard image -> embed; URL over selection -> link.

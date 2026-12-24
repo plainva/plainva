@@ -5,7 +5,7 @@
  * raw HTML as literal text; Obsidian's reading view hides comments too, and
  * the managed-index marker must stay invisible).
  */
-import { isHtmlCommentOnly, remarkBrToBreak, remarkHtmlCheckbox, remarkMappedBreaks, remarkStripHighlightMarks, remarkStripHtmlComments, remarkTagPills, remarkTaskStates } from "@plainva/ui";
+import { isHtmlCommentOnly, remarkBrToBreak, remarkHtmlCheckbox, remarkMappedBreaks, remarkStripHighlightMarks, remarkStripHtmlComments, remarkTagPills, remarkTaskStates } from "@plainva/ui/readerRemarkSteps";
 import remarkGfm from "remark-gfm";
 import { loadPart } from "@plainva/ui/partLoad";
 

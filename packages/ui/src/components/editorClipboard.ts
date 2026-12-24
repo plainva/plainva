@@ -31,9 +31,9 @@ import { syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "./incrementalBlocks";
 import { isEditorInteractive } from "./editorInteractive";
 import { readAsTextTouches } from "./readAsText";
-import { copyMarkdownToHtml } from "../lib/copyHtml";
 import { markdownToHtml } from "../lib/markdownToHtml";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
+import { loadPart } from "../lib/partLoad";
 
 /** A copy out of a Plainva editor, as it is remembered. */
 export interface PlainvaCopy {
@@ -231,9 +231,43 @@ function listMarkerLength(text: string, i: number): number {
   return (d === 46 || d === 41) && isBlankOrEnd(text, j + 1) ? j + 1 - i : 0;
 }
 
+/**
+ * The part that builds the rich HTML (`copyHtml.ts`, with the reading view's remark steps) is not in the start
+ * bundle (bundle budget, review of issue 209): it loads once a person selects in an editor, or with the first
+ * copy. A copy never waits for it and never fails on it: until it is there, and where it never loads, a copy
+ * carries the HTML the editor gave before (`markdownToHtml`). Only other programs see the difference; the copy's
+ * id, and with it the Markdown a paste in Plainva gets back, are the same either way, and nothing written into a
+ * note depends on the part (Performance_Notes.md, "What is written never depends on whether a chunk has loaded").
+ */
+type CopyHtmlPart = typeof import("../lib/copyHtml");
+let copyHtmlPart: CopyHtmlPart | null = null;
+let copyHtmlLoading = false;
+let loadCopyHtmlPart: () => Promise<CopyHtmlPart> = () => loadPart(() => import("../lib/copyHtml"));
+
+/** Starts loading the rich HTML's part, once; a load that failed is tried again by the next call. */
+export function prepareCopyHtml(): void {
+  if (copyHtmlPart || copyHtmlLoading) return;
+  copyHtmlLoading = true;
+  loadCopyHtmlPart().then(
+    (part) => {
+      copyHtmlPart = part;
+      copyHtmlLoading = false;
+    },
+    () => {
+      copyHtmlLoading = false;
+    },
+  );
+}
+
+/** A selection in the editor is what comes before a copy: the rich HTML's part loads then, not at the start. */
+export const prepareCopyHtmlOnSelection = EditorView.updateListener.of((update) => {
+  if (!copyHtmlPart && update.selectionSet && update.state.selection.ranges.some((r) => !r.empty)) prepareCopyHtml();
+});
+
 /** The HTML of a copy for other programs (see `copyGetsRichHtml`). */
 function copyHtmlOf(markdown: string): string {
-  return copyGetsRichHtml(markdown) ? copyMarkdownToHtml(markdown) : markdownToHtml(markdown);
+  if (!copyHtmlPart) prepareCopyHtml();
+  return copyHtmlPart && copyGetsRichHtml(markdown) ? copyHtmlPart.copyMarkdownToHtml(markdown) : markdownToHtml(markdown);
 }
 
 /**
@@ -625,4 +659,15 @@ export function forgetCopyInThisWindowForTests(): void {
 /** Tests: the clock the age of a copy is read with (`null`: the real one). */
 export function setCopyClockForTests(now: (() => number) | null): void {
   clock = now ?? (() => Date.now());
+}
+
+/**
+ * Tests: how the rich HTML's part loads (`null`: the app's own load) and whether it is there. `"loaded"` waits for
+ * it, `"absent"` forgets it, so the next copy loads it anew through `load`.
+ */
+export async function setCopyHtmlPartForTests(state: "loaded" | "absent", load: (() => Promise<CopyHtmlPart>) | null = null): Promise<void> {
+  loadCopyHtmlPart = load ?? (() => loadPart(() => import("../lib/copyHtml")));
+  copyHtmlPart = null;
+  copyHtmlLoading = false;
+  if (state === "loaded") copyHtmlPart = await loadCopyHtmlPart();
 }

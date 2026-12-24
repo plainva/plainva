@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ReactMarkdown from "react-markdown";
-import { copyMarkdownToHtml } from "@plainva/ui";
+import { copyMarkdownToHtml } from "@plainva/ui/copyHtml";
 import { READER_REMARK_PLUGINS } from "../components/markdownReaderModel";
 import { COPY_CORPUS } from "../components/copyPasteCorpus";
 

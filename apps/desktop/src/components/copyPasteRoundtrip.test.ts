@@ -10,7 +10,8 @@ import { markdown } from "@codemirror/lang-markdown";
 import type { EditorView } from "@codemirror/view";
 import type { i18n as I18nInstance } from "i18next";
 import { undo } from "@codemirror/commands";
-import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, copyMarkdownToHtml, createEditorSession, dropIn, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, setCopyClockForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, createEditorSession, dropIn, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, setCopyClockForTests, setCopyHtmlPartForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { copyMarkdownToHtml } from "@plainva/ui/copyHtml";
 import { EditorView as CMView } from "@codemirror/view";
 import { forceFullParse } from "../test-parse";
 import { collectPerVaultLocalStorageKeys } from "../services/vaultForget";
@@ -43,6 +44,9 @@ beforeAll(() => {
   Range.prototype.getBoundingClientRect = () => zeroRect;
   Range.prototype.getClientRects = () => ({ length: 0, item: () => null, [Symbol.iterator]: [][Symbol.iterator] }) as unknown as DOMRectList;
 });
+
+// The rich HTML's part is loaded for the file's tests; the tests of its absence set their own and give it back.
+beforeAll(() => setCopyHtmlPartForTests("loaded"));
 
 /** A clipboard as a web view hands it to the page: types and their text. */
 class Clipboard {
@@ -1034,4 +1038,79 @@ describe("a link copied in Plainva pastes in Plainva as the link (issue #213)", 
       });
     }
   }
+});
+
+describe("the rich HTML's part is not in the start: a copy never waits for it (bundle budget, review of #209)", () => {
+  const text = "## Steps **now**\n\n- [ ] Call [[Anna|her]]\n  - b";
+  const doc = `Before\n\n${text}\n\nAfter\n`;
+  const at = "Before\n\n".length;
+  afterEach(() => setCopyHtmlPartForTests("loaded"));
+
+  /**
+   * Copy, paste back, cut and paste back in the live preview of each shell (the source mode copies its text raw, with
+   * no HTML, part or not); the clipboard's HTML is what the editor gave before.
+   */
+  function roundTripWithoutThePart(): number {
+    let checked = 0;
+    for (const phone of [false, true]) {
+      for (const mode of ["live"] as const) {
+        const view = editor(doc, mode, phone);
+        const from = copyStart(view.state, at, at + text.length);
+        const clipboard = copy(view, at, at + text.length);
+        const html = clipboard.getData("text/html");
+        expect(html, `${mode} phone ${phone}`).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${markdownToHtml(text.slice(from - at))}</div>`);
+        const target = editor("", mode, phone);
+        expect(paste(target, clipboard), `${mode} phone ${phone}: paste`).toBe(text.slice(from - at));
+        const cut = copy(view, at, at + text.length, "cut");
+        expect(view.state.doc.toString(), `${mode} phone ${phone}: cut`).toBe(doc.slice(0, from) + doc.slice(at + text.length));
+        expect(paste(view, cut, from), `${mode} phone ${phone}: cut, paste back`).toBe(doc);
+        checked++;
+      }
+    }
+    return checked;
+  }
+
+  it("while the part has not arrived yet, every copy, paste and cut is what it is with the part, and a selection asks for it", async () => {
+    let asked = 0;
+    await setCopyHtmlPartForTests("absent", () => {
+      asked++;
+      return new Promise(() => {});
+    });
+    expect(roundTripWithoutThePart()).toBe(2);
+    // The first selection asked for it, and an outstanding load is not asked for again.
+    expect(asked).toBe(1);
+  });
+
+  it("where the part never loads, a copy goes on with the HTML of before, and the next selection asks again", async () => {
+    let asked = 0;
+    await setCopyHtmlPartForTests("absent", () => {
+      asked++;
+      return Promise.reject(new Error("no part"));
+    });
+    expect(roundTripWithoutThePart()).toBe(2);
+    expect(asked).toBe(1);
+    // Once the failure is in, the next selection asks again; the copy after it still carries the HTML of before.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const view = editor(doc);
+    const html = copy(view, at, at + text.length).getData("text/html");
+    expect(asked).toBe(2);
+    expect(html).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${markdownToHtml(text)}</div>`);
+  });
+
+  it("once a selection has loaded the part, the next copy carries the HTML built as the reading view builds it", async () => {
+    let arrived!: () => void;
+    const ready = new Promise<void>((resolve) => (arrived = resolve));
+    await setCopyHtmlPartForTests("absent", () =>
+      import("@plainva/ui/copyHtml").then((part) => {
+        arrived();
+        return part;
+      }),
+    );
+    const view = editor(doc);
+    view.dispatch({ selection: EditorSelection.single(at, at + 2) });
+    await ready;
+    await Promise.resolve();
+    const html = copy(view, at, at + text.length).getData("text/html");
+    expect(html).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${copyMarkdownToHtml(text)}</div>`);
+  });
 });
