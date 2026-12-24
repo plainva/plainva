@@ -880,14 +880,23 @@ export class SyncEngine {
             }
             throw err;
           }
-          // A move whose source this device did not know (`absent`) uploads as
-          // any upload of the new name would: expecting what the row there
-          // knows — this device's own version, which it may overwrite, or no
-          // file, where another device's is not replaced. Not the move's
-          // `absent`: the new name may hold a version this device synced
-          // (a note deleted and a new one moved onto its name).
-          const uploadExpects = op.expectedRemote?.kind === "absent" && this.stateRepo
-            ? expectedRemoteOf(await this.stateRepo.getSyncState(op.new_path))
+          // The upload expects what the row at the new name knows — this
+          // device's own version, which it may overwrite, or no file, where
+          // another device's is not replaced:
+          // - for a move whose source this device did not know (`absent`).
+          //   Not the move's `absent`: the new name may hold a version this
+          //   device synced (a note deleted and a new one moved onto its name);
+          // - for any move whose row at the new name carries no base: this
+          //   device never saw a version there. A move counts as known when an
+          //   upload of its source went out without an answer (the push
+          //   journal) — that upload may also never have reached the server,
+          //   and the missing source says so. Uploading without a condition
+          //   then replaced another device's note created under the name
+          //   meanwhile (review 2 of loeschen-ohne-basis, H1).
+          // A row with a base keeps the move's expectation, as before.
+          const rowAtNew = this.stateRepo ? await this.stateRepo.getSyncState(op.new_path) : null;
+          const uploadExpects = this.stateRepo && (op.expectedRemote?.kind === "absent" || !rowAtNew?.base_sha256)
+            ? expectedRemoteOf(rowAtNew)
             : op.expectedRemote;
           const movedFrom = op.file_path;
           op = { ...op, operation: "write", file_path: op.new_path, new_path: undefined, content, expectedRemote: uploadExpects };

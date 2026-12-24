@@ -20,6 +20,8 @@ import { SyncWorker } from "../../src/sync/SyncWorker.js";
 import { WebDavSyncTarget } from "../../src/sync/WebDavSyncTarget.js";
 import { DropboxSyncTarget } from "../../src/sync/DropboxSyncTarget.js";
 import { DriveSyncTarget } from "../../src/sync/DriveSyncTarget.js";
+import { S3SyncTarget } from "../../src/sync/S3SyncTarget.js";
+import { s3Bucket } from "../helpers/s3BucketFake.js";
 
 /**
  * A deletion or a move of a file this device never synced must not touch
@@ -41,7 +43,7 @@ afterEach(async () => {
   while (closers.length > 0) await closers.pop()!();
 });
 
-type Kind = "webdav" | "drive" | "dropbox";
+type Kind = "webdav" | "drive" | "dropbox" | "s3";
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const enc = new TextEncoder();
 const THEIRS = "written on the other device\n";
@@ -66,6 +68,15 @@ function server(kind: Kind) {
       target: () => new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, drive.fetchFn) as ISyncTarget,
       files: () => Object.fromEntries([...drive.files().entries()].filter(([k]) => !k.startsWith(".plainva")).map(([k, v]) => [k, text(v)])),
       put: async (p: string, t: string) => { drive.put(p, enc.encode(t)); },
+    };
+  }
+  if (kind === "s3") {
+    const bucket = s3Bucket();
+    const creds = { endpoint: "http://127.0.0.1:9000", region: "us-east-1", bucket: "vault", accessKeyId: "k", secretAccessKey: "s" };
+    return {
+      target: () => new S3SyncTarget(creds as never, bucket.fetchFn as never, 30000) as ISyncTarget,
+      files: () => Object.fromEntries([...bucket.objects.entries()].filter(([k]) => !k.startsWith(".plainva") && !k.endsWith("/")).map(([k, v]) => [k, text(v.body)])),
+      put: async (p: string, t: string) => { bucket.objects.set(p, { body: enc.encode(t), etag: `x${Math.random().toString(36).slice(2)}`, at: Date.now() }); },
     };
   }
   const box = dropboxApiFake({ writeMs: 0, retryAfter: "0.001" });
@@ -132,6 +143,51 @@ async function device(target: ISyncTarget, root?: string) {
 const CONFIRMED = { confirmed: true } as never;
 /** The device's own files, without its backups. */
 const own = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([k]) => !k.startsWith(".plainva")));
+
+/** A target whose pushes fail after the first `pass` of them: `before` the remote sees one, or `after` it applied it (the answer is lost). */
+function failing(real: ISyncTarget) {
+  const gate = { pass: Infinity, pushes: 0, mode: "before" as "before" | "after" };
+  const push = real.push.bind(real);
+  real.push = async (op: SyncOperation) => {
+    if (++gate.pushes > gate.pass) {
+      if (gate.mode === "after") await push(op);
+      throw new Error(`network: the push broke off (${gate.mode})`);
+    }
+    return push(op);
+  };
+  return { target: real, gate };
+}
+
+describe("chains through a refused or failed step, at four services (second review of loeschen-ohne-basis)", () => {
+  for (const kind of ["webdav", "drive", "dropbox", "s3"] as const) {
+    describe(kind, () => {
+      it("a new note renamed, its upload broken off, another device makes the old name, renamed back: that device's note stays (H1)", async () => {
+        for (const pass of [0, 1, 2]) for (const mode of ["before", "after"] as const) {
+          const srv = server(kind);
+          const { target, gate } = failing(srv.target());
+          const d = await device(target);
+          await d.first();
+          await d.app.writeTextFile("k1.md", "k1\n");
+          await d.app.writeTextFile("keep.md", "k\n");
+          await d.settle();
+          await d.app.writeTextFile("n1.md", "mine n1\n");
+          await d.app.renameItem("n1.md", "r1.md");
+          Object.assign(gate, { pass, pushes: 0, mode });
+          await d.cycle().catch(() => undefined);
+          gate.pass = Infinity;
+          await srv.put("n1.md", THEIRS);
+          await d.app.renameItem("r1.md", "n1.md");
+          for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+          const label = `${pass} ${mode}`;
+          expect(Object.values(srv.files()), label).toContain(THEIRS);
+          expect([...Object.values(srv.files()), ...Object.values(await d.files())], label).toContain("mine n1\n");
+        }
+      });
+
+    });
+  }
+
+});
 
 describe("Google Drive: an upload that expects no file at its name (drive-ziel-ueberschrieben)", () => {
   it("is refused where a live file lies; an id remembered for a file deleted since is no file, and the upload creates it", async () => {
