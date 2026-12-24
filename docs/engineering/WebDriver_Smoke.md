@@ -260,26 +260,88 @@ stayed longer in the panel printed the app.
 
 Since then the command answers when the operation has ended
 (`src-tauri/src/print_native.rs`, AppKit's `didRunSelector`), the page keeps
-the host exactly that long (no timer), a second print while one runs is the
-same print, and the print styles depend only on the host being there, not on
-a flag or on what the window shows.
+the host exactly that long (no timer), and the print styles depend only on
+the host being there, not on a flag or on what the window shows: every child
+of `<body>` other than the host is hidden, the app's root as much as a portal
+or a toast. A failed print raises `PrintFailed` and the menu path hands it to
+the caller (`printFromMenu`); on macOS there is no fallback to the page's
+`window.print()`, which WebKit ignores there.
+
+A second print while one is pending asks the native side first
+(`print_in_progress`) about the earlier print's ticket — every print carries
+a fresh id from the page. The answer is "over" only when that is proven:
+AppKit called the operation's `didRunSelector` (the answer never reached the
+page), or AppKit released the operation without calling it (the delegate
+holds a weak reference to it, read on the main thread only). Everything else
+is "running": the panel open; the job rendering after the panel has closed,
+when no print panel hangs at the window — the sheet decides nothing; a ticket
+the native side has not seen yet (a second print right after the first); a
+question that fails or is asked off the main thread. While the earlier print
+runs, a second print starts nothing and touches no host: a job renders from
+the page as it is then, and two hosts would both print. Only a print proven
+over is let go — its host goes, a late answer from it changes nothing — and
+the new print starts. The native side holds the same rule for every caller:
+it refuses to start an operation at a window where one still runs, so two
+jobs never render from one page (a page reloaded while a job renders gets an
+error, not a second job). Known limit: an operation that AppKit keeps without
+ever answering keeps the print running, and further prints do nothing until
+the page reloads — as before 0.9.4.
+
+Each print starts from a copy of the shared print settings, and what the
+person chooses in the panel holds for that print only. Handing the choices
+on with `NSPrintInfo.setSharedPrintInfo` after a successful run was tried:
+the shared settings carried the chosen scale right after the run and were
+back to the default at the next print (run `50698985174`), so it is not
+built.
 
 The smoke cannot drive the print panel. A build with the cargo feature
 `print-smoke` (only the macOS job of `native-smoke.yml` builds it;
 `src/printSmokeIsolation.test.ts` keeps it out of every other build, the
 release and the Labs configs) has the command
-`smoke_print_to_file(path, dwellMs)`: the next print skips the panel and saves
-to `path` — after `dwellMs`, which stands for the time a person spends in the
-panel. Everything else is the real export: the menu path
+`smoke_print_to_file(path, dwellMs, panel)`: the next print saves to `path`
+— after `dwellMs`, which stands for the time a person spends in the panel;
+with `panel` the real panel opens as a sheet and the hook ends it with OK
+after `dwellMs`. `smoke_print_options(holdAnswer)` shapes the next operation
+only: a held answer stands for a print whose answer never reaches the page — the operation has
+ended natively (`smoke_print_release_held` ends the page's wait without an answer). Everything else is the real export: the menu path
 (`plainva-print-active` → `printElement`), the host, its teardown, the
 operation and its end.
 
 - **P1** — a long note (120 sections) printed at once: the PDF has at least
-  three pages, the note's first and last line, and no text of the sidebar (a
-  note named `print-decoy-sidebar`).
-- **P2** — the same with 65 s in "the panel", past the old deadline. Before
-  the fix P2 printed one page of the app (run `50408168863`); since then both
-  print the 16 pages of the note.
+  three pages, the note's first and last line, no text of the sidebar (a note
+  named `print-decoy-sidebar`) and none of a toast-like element appended to
+  `<body>` (`print-decoy-portal-3b8e`).
+- **P2** — the same with 65 s in "the panel", past the old deadline. Before the fix P2 printed one page of the
+  app (run `50408168863`); since then both print the 16 pages of the note.
+- **P3** — a print whose answer is held (it ended natively, the page never
+  hears), then a second print: the native side says nothing runs, the second
+  prints the note, and the late end of the first changes nothing on the page.
+- **P4** — the real panel as a sheet: while it is open the native side says
+  a print is in progress, a second print is the same print and the host
+  stays; when the sheet ends, the operation answers once and the host goes.
+  Ending the sheet from outside (`endSheet:returnCode:` with OK) does not run
+  the job — no PDF, the operation answers "not completed" (run
+  `50679600809`) — so that the note prints whole after time in the real
+  panel is not proven by the smoke; P2 stands in for that time.
+- **P5** — a second print while the first job renders, with the progress
+  panel on as in a real print (P1–P4 run without it, so they say nothing
+  about a sheet while a job renders): the native side says the print is in
+  progress before the first job answers, the second print is the same print
+  — one operation, one host —, and the PDF is the whole note. The long
+  note's job renders for about 2 s (P1's PDF is written about 2 s after the
+  print); the page asks over and over from the moment the print starts, no
+  clock decides, and a job that ended before the first question makes P5
+  red, never silently green.
+  The native log notes at each question whether a sheet hangs at the window.
+- **P6** — a note of 1000 sections (136 855 characters), opened in the live
+  view and printed, prints whole (its last paragraph is in the PDF) and once,
+  after its read view is drawn; `print.json` also records how long that view
+  took (`readerDrawnMs`), the number behind the print's deadline
+  (`READER_WAIT_MS` in `apps/desktop/src/services/printWhenReady.ts`, 20 s;
+  measured on 2026-12-21, run `50874748904`: 648 ms, print started after
+  591 ms, PDF of 144 pages after 1.6 s). Until
+  0.9.4 the print looked for the read view after two frames, and such a note
+  silently printed nothing (runs `50810150394`, `50810170160`, `50825329753`).
 
 The PDF is read with PDFKit; `wdio-logs/print.json` records pages, first and
 last line, the page's view of the print and the native side's log

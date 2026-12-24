@@ -141,8 +141,8 @@ describe("the cost of opening a Microsoft mailbox", () => {
     expect(folders.value.map((f) => f.name)).toEqual(walkOrder());
     expect(page.value.unseen).toBe(42);
     expect(page.value.messages).toHaveLength(50);
-    // The requests go four at a time (the mailbox's gate, shared with the
-    // calendar: `inGraphMailboxSlot`), level by level, not one folder with
+    // The requests go four at a time (the mailbox's gate,
+    // `inGraphMailboxSlot`), level by level, not one folder with
     // children after the other: 2 600 ms before, 1 100 with a gate of three,
     // 800 with four (plan `mail-abruf`); the bound leaves one wait of room.
     expect(folders.ms).toBeLessThanOrEqual(9 * LATENCY_MS);

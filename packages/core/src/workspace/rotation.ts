@@ -1,3 +1,4 @@
+import { keptErrorText } from "../parseErrorText.js";
 import { createWorkspaceObjectId } from "./identity.js";
 import type { WorkspaceRekeyJob, WorkspaceRekeyMode, WorkspaceStateStore } from "./state.js";
 
@@ -58,7 +59,8 @@ export async function resumeWorkspaceRekey(state: WorkspaceStateStore): Promise<
     if (job.completed === job.total) { job.phase = "complete"; job.completedAt = job.updatedAt; }
     job.lastError = null;
   } catch (error) {
-    job.lastError = error instanceof Error ? error.message.slice(0, 1000) : String(error).slice(0, 1000);
+    // Cut before it is shortened: a shortened text may keep a parse excerpt's head without its tail.
+    job.lastError = keptErrorText(error instanceof Error ? error.message : String(error)).slice(0, 1000);
   }
   meta.rekeyJob = job;
   await state.saveMeta(meta);

@@ -99,7 +99,8 @@ export function createPimRuntime(opts: {
       // confirmed gets no target, like a sign-out: the stored password stays
       // here (F57). The sync and "Check connection" say why (`syncTarget`).
       if (!(await isEndpointConfirmedIn(opts.vaultPath, confirmationEndpoint(creds.url)))) return null;
-      return new CalDavPimTarget({ url: creds.url, user: creds.user, pass: creds.pass }, httpFetch);
+      // A series the expansion could not finish is said in the diagnostics log.
+      return new CalDavPimTarget({ url: creds.url, user: creds.user, pass: creds.pass }, httpFetch, undefined, { onDiagnostic: (line) => logDiagnostic("pim", line) });
     }
     const auth = buildPimAuthProvider(opts.vaultPath, account.id, creds);
     return creds.kind === "google" ? new GooglePimTarget(auth, httpFetch) : new GraphPimTarget(auth, httpFetch);

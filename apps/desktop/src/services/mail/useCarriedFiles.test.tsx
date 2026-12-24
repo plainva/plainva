@@ -237,6 +237,16 @@ describe("a file that did not come", () => {
     expect(latest.rows[0].file.detail).toBeUndefined();
   });
 
+  it("asks nothing for an IMAP original carried without its epoch, and names it changed", async () => {
+    // A UID without the epoch it was read under may name another message now
+    // (plan mail-einzelaktion-epoche): its files are never fetched blind.
+    const { uidValidity: _gone, ...blind } = source;
+    await mount({ source: blind });
+    await settle();
+    expect(batches).toHaveLength(0);
+    expect(latest.rows.map((row) => row.file.failure)).toEqual(["changed", "changed", "changed"]);
+  });
+
   it("is never asked for again when it is not a file", async () => {
     // What a Microsoft mailbox answers for an attached Outlook item or a link:
     // asking again would not change it, so it stays behind and `retry` passes it.

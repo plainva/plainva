@@ -3,7 +3,7 @@ import { appConfirm, appConfirmOption, dialogStore } from "../services/appDialog
 import { copyDesktopNoteLink } from "../services/noteLinkReceiver";
 import { confirmDeletion, countAffectedFiles } from "../services/deleteConfirm";
 import { requestCascadeDelete } from "../services/cascadeDelete";
-import { AreaBoundary, EmptyState, ICON, toast, errorText, useSearchPages, Button, MoveBlockedError, moveItemName } from "@plainva/ui";
+import { AreaBoundary, EmptyState, ICON, toast, errorText, useSearchPages, Button, MoveBlockedError, moveItemName, folderListFailureText } from "@plainva/ui";
 import { meaningActive, useLocalEmbeddings } from "@plainva/ui";
 import { openVaultItem, VaultItemNotOpenable } from "../services/vaultOpener";
 import { isHiddenPath, isInternalPath, toPathIdentity, VaultQueryService, type SearchOccurrence, type SearchResult } from "@plainva/core";
@@ -1557,6 +1557,7 @@ export const FileTree: React.FC<{
       )}
       {moveSources !== null && vaultAdapter && (
         <SyncFolderPickerModal
+          listErrorText={folderListFailureText}
           allowRoot
           title={t("fileTree.moveTitle")}
           rootLabel={vaultPath ? vaultNameOf(vaultPath) : "Vault"}

@@ -6,7 +6,7 @@ import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseReb
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
 import { announceCredentials } from "../services/credentialsAnnouncement";
 import { FILE_MOVED_EVENT, takeChainRelocated, tellPathChange, type FileMovedDetail } from "../services/fileMoved";
-import { MANUAL_REFRESH_TRIGGER, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
+import { MANUAL_REFRESH_TRIGGER, keptErrorText, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
 import { desktopChainPorts } from "../services/vaultChainPorts";
@@ -114,7 +114,7 @@ import { createIncrementalIndexQueue, IncrementalIndexQueue } from "../services/
 import { createWatchBatchCollector, toEnqueueArgs } from "../services/watchBatch";
 import { AUTO_REFRESH_LIMITS, buildRefreshToast, planAutoRefresh, runVaultRefresh, type VaultRefreshResult } from "@plainva/ui";
 import type { PimRuntime } from "../services/pim/pimRuntime";
-import { runTaskSync } from "../services/pim/taskSync";
+import { recordConfirmedTaskDeletions, runTaskSync } from "../services/pim/taskSync";
 import {
   initTaskDeletion,
   pendingTaskDeletions,
@@ -1377,8 +1377,15 @@ export const VaultProvider: React.FC<{
       // is poked so the provider deletion happens the moment the window closes
       // instead of waiting for the next poll.
       initTaskDeletion({
+        // An order is carried out only by this vault's reconcile.
+        vault: path,
         // "Undo" is the person's: a write of theirs, also when the way out cuts it short.
         writeTextFile: (p, c) => personVaultAdapter.writeTextFile(p, c),
+        // A deletion whose window has closed outlives quitting, reloading and a
+        // crash (`aufgaben-loeschung-ueber-neustart`): kept on the task's state
+        // row in this vault's PIM data. Only called once a window has closed,
+        // seconds after the runtime below exists.
+        recordArmed: (orders) => recordConfirmedTaskDeletions(pimRuntime.cache, orders),
         runTaskSync: () => void runTaskSyncNow(),
         onRestored: (paths) => indexQueue.enqueue(paths, { source: "tasks" }),
       });
@@ -1785,7 +1792,7 @@ export const VaultProvider: React.FC<{
                   })
                   .catch(async (e) => {
                     console.error("[VaultContext] background encrypted workspace start failed", e);
-                    const message = e instanceof Error ? e.message : String(e);
+                    const message = keptErrorText(e instanceof Error ? e.message : String(e));
                     const errored = { ...activeSecurityStatus, phase: "error" as const, lastError: message.slice(0, 1000) };
                     await saveWorkspaceSecurityStatus(path, errored).catch(reportingTo("workspace:status"));
                     syncStatusStore.set(path, { status: "error", message, provider: syncProvider });
@@ -1978,7 +1985,7 @@ export const VaultProvider: React.FC<{
       } catch (e) {
         console.error("Failed to start SyncWorker", e);
         if (workspaceSecurityStatus) {
-          const message = e instanceof Error ? e.message : String(e);
+          const message = keptErrorText(e instanceof Error ? e.message : String(e));
           resolvedWorkspaceSecurityStatus = { ...workspaceSecurityStatus, phase: "error", lastError: message.slice(0, 1000) };
           await saveWorkspaceSecurityStatus(path, resolvedWorkspaceSecurityStatus).catch(reportingTo("workspace:status"));
           syncStatusStore.set(path, { status: "error", message, provider: syncProvider });

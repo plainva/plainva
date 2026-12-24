@@ -1,5 +1,5 @@
 import { projectPublicationFeedbackForOwner } from "@plainva/core/workspace";
-import { type IVaultAdapter } from "@plainva/core";
+import { keptStrings, type IVaultAdapter } from "@plainva/core";
 import {
   acceptWorkspacePairing,
   approveWorkspacePairing,
@@ -169,11 +169,16 @@ function forgetPublications(vaultId: string): void {
 
 export async function getMobileWorkspaceStatus(vaultId: string): Promise<MobileWorkspaceStatus | null> {
   const value = await Preferences.get({ key: statusKey(vaultId) });
-  return value.value ? JSON.parse(value.value) as MobileWorkspaceStatus : null;
+  const status = value.value ? JSON.parse(value.value) as MobileWorkspaceStatus : null;
+  // A status kept by a version that kept a parse failure's words is shown cut
+  // (finding 2026-12-19, second line). Reading never writes (review K1): a
+  // write-back after the read would put the read state over a newer one saved
+  // meanwhile. The stored value is cut by its next save.
+  return keptStrings(status);
 }
 
 async function saveStatus(vaultId: string, status: MobileWorkspaceStatus): Promise<void> {
-  await Preferences.set({ key: statusKey(vaultId), value: JSON.stringify(status) });
+  await Preferences.set({ key: statusKey(vaultId), value: JSON.stringify(keptStrings(status)) });
   // A workspace set up, joined or recovered here: a decommission that stopped midway before is over (`leavingKey`).
   await Preferences.remove({ key: leavingKey(vaultId) });
   // The screens listen for this; guarded so the service also works where no DOM

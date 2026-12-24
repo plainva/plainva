@@ -16,6 +16,11 @@
  * A `checked_*` command this script does not know fails with its name instead of answering nothing: the guard
  * `src/e2eCheckedFs.test.ts` holds that every `checked_*` command the Rust handler lists is answered here.
  *
+ * `read_clipboard_text` (`src-tauri/src/clipboard_read.rs`, the system's clipboard text where WebKitGTK refuses a
+ * script read) is answered here too: the pages' "system" is the browser, so its answer is the browser's clipboard.
+ * The desktop asks it only under Linux after the web view refused; a Linux runner's WebKit can refuse where a spec
+ * granted no clipboard permission, and then the page gets what the browser holds, as WebKitGTK's reader would.
+ *
  * Installed for every spec by `clockedTest.ts`, before the spec's own script; a page that sets no
  * `__TAURI_INTERNALS__` is not touched. Runs in the page (addInitScript): no imports, no closures over the runner.
  */
@@ -32,6 +37,12 @@ export function installTauriCheckedFsCommands(): void {
     if (value instanceof Date) return value.getTime();
     if (typeof value === "string" && value !== "" && !Number.isNaN(Date.parse(value))) return Date.parse(value);
     return null;
+  };
+  // The browser's clipboard as the system's, outside the page's own refusal (the stand-in of `read_clipboard_text`).
+  const clipboardText = async (): Promise<string> => {
+    const text = await navigator.clipboard.readText().catch(() => null);
+    if (typeof text !== "string") throw "clipboard read unavailable";
+    return text;
   };
   const answer = async (cmd: string, args: any, options: unknown): Promise<unknown> => {
     switch (cmd) {
@@ -92,6 +103,7 @@ export function installTauriCheckedFsCommands(): void {
   const wrap = (inner: (...a: unknown[]) => unknown) =>
     async function invoke(this: unknown, cmd: string, args: any, options: unknown) {
       if (typeof cmd === "string" && cmd.startsWith("checked_")) return answer(cmd, args, options);
+      if (cmd === "read_clipboard_text") return clipboardText();
       return inner.call(this, cmd, args, options);
     };
   // Another init script (the transaction commands, `tauriTransactions.ts`) may wrap the same property and the same

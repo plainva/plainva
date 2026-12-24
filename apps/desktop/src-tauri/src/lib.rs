@@ -25,8 +25,10 @@ mod macos_spellcheck;
 mod linux_spellcheck;
 mod leave;
 mod device_clock;
+mod header_lines;
 mod mail_imap;
 mod mail_pool;
+mod clipboard_read;
 mod mail_smtp;
 mod mail_sieve;
 mod model_store;
@@ -542,6 +544,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             device_clock::device_clock,
+            clipboard_read::read_clipboard_text,
             window_retire::window_retire,
             window_retire::window_retiring,
             window_retire::window_closed_by_page,
@@ -616,7 +619,10 @@ pub fn run() {
             oauth_loopback_cancel,
             oauth_token_request,
             print_native::print_webview,
+            print_native::print_in_progress,
             print_native::smoke_print_to_file,
+            print_native::smoke_print_options,
+            print_native::smoke_print_release_held,
             print_native::smoke_print_log,
             set_webview_spellcheck,
             tray::tray_enable,

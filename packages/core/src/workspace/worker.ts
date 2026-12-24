@@ -1,3 +1,4 @@
+import { keptErrorText } from "../parseErrorText.js";
 import { canonicalJson } from "../settingsSync/canonicalJson.js";
 import { isTextFile } from "../sync/fileType.js";
 import type { SyncProgress, SyncStatus, SyncErrorReason } from "../sync/SyncWorker.js";
@@ -704,7 +705,7 @@ export class EncryptedWorkspaceWorker {
       } catch (error) {
         if (isWorkspaceSyncAborted(error, signal)) throw error;
         const message = error instanceof Error ? error.message : String(error);
-        await this.state.updateCommentOutbox(entry.outboxId, { attempts: entry.attempts + 1, lastError: message.slice(0, 500) });
+        await this.state.updateCommentOutbox(entry.outboxId, { attempts: entry.attempts + 1, lastError: keptErrorText(message).slice(0, 500) });
         blocked.add(entry.commentId);
         this.commentPathsChanged.add(entry.path);
         // A provider outage or refused authentication affects the whole outbox.

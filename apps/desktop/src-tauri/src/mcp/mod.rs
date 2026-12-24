@@ -1985,6 +1985,9 @@ mod tests {
         state.set_writes(app.handle(), "c1", true).unwrap();
         let list = ask(&mut client, recent(2, "tools/list", serde_json::json!({}), false)).await;
         assert_eq!(list["id"], 2, "{list}");
+        // Since rmcp 3.15 every result to a client of 2026-07-28 says its type, as that revision asks; a client of an
+        // earlier revision gets none (`an_answer_that_names_plainvas_folders_in_any_spelling_or_waits_where_no_plan_may_is_withheld`).
+        assert_eq!(list["result"]["resultType"], "complete", "{list}");
 
         // It asks to hear what changes in its tools — and only that.
         send(&mut client, recent(7, "subscriptions/listen", serde_json::json!({ "notifications": { "toolsListChanged": true } }), false)).await;
