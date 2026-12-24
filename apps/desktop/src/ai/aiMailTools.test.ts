@@ -6,6 +6,7 @@ import {
   eventHandle,
   eventLine,
   eventReport,
+  HEAD_LIMIT_NOTE,
   mailDocument,
   mailHandle,
   mailToolOutcome,
@@ -212,6 +213,20 @@ describe("the mail tools", () => {
     expect(plain.text.endsWith("See https://example.org/a and https://example.org/a again, and http://intranet/x.\nBye")).toBe(true);
     expect(plain.links).toEqual([{ text: "", url: "https://example.org/a" }]);
     expect(mailDocument({ ...offer, html: null, text: "x".repeat(60_000) }).truncated).toBe(true);
+  });
+
+  it("tells the model a message was not read in full where the reader says so, beside its text (review sec-0-9-11-1, F1)", async () => {
+    const cut: MailMessage = { ...offer, to: "", headLimit: true };
+    const out = await run(read, { message: "a1b2c3d4/INBOX/48/9", question: "?" }, source({ message: async () => cut }));
+    expect(out.content.split("\n").pop()).toBe(HEAD_LIMIT_NOTE);
+    expect(out.content).not.toContain("To: ");
+    // Plainva's own sentence, not the mail's: never in what the reader in quarantine reads.
+    expect(out.quarantine!.text).not.toContain("Plainva did not read");
+    const whole = await run(read, { message: "a1b2c3d4/INBOX/48/9", question: "?" }, source());
+    expect(whole.content).not.toContain(HEAD_LIMIT_NOTE);
+    // An empty To alone is no sign of a limit (review mail-kopf-grenzen-1, M7).
+    const noTo = await run(read, { message: "a1b2c3d4/INBOX/48/9", question: "?" }, source({ message: async () => ({ ...offer, to: "" }) }));
+    expect(noTo.content).not.toContain("Plainva did not read");
   });
 });
 
