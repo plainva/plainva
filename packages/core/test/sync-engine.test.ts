@@ -274,6 +274,11 @@ describe("SyncEngine", () => {
     // marker it knows): at the old name none, at the new one this.
     db.mockedResults.push([]);
     db.mockedResults.push([row]);
+    // Whether this device knew the source (loeschen-ohne-basis): no row at
+    // the old name, none below it, the row with its base at the new one.
+    db.mockedResults.push([]);
+    db.mockedResults.push([]);
+    db.mockedResults.push([row]);
     db.mockedResults.push([row]);
     target.renameSourceMissingPaths.add("Data.csv");
     vault.files.set("Renamed.csv", new Uint8Array([42]));

@@ -64,6 +64,14 @@ export interface SyncOperation {
    * `RemoteChangedError` otherwise. Absent: the write is unconditional, as
    * before. Targets that cannot condition a write (Drive) ignore it; the
    * engine's probe (3b) is their guard.
+   *
+   * Deletions: the version of the merge base (`marker`), or `absent` where
+   * this device never knew a version of the path — then a file the remote
+   * holds there is another device's and is not deleted (`RemoteChangedError`);
+   * a folder decides as without an expectation (F44). Moves: `absent` where
+   * this device never knew the source — then a file there, or a folder holding
+   * a file, is not moved: `renameSourceMissing`, and the engine uploads this
+   * device's file at the new name (loeschen-ohne-basis, 2026-12-24).
    */
   expectedRemote?: ExpectedRemote;
   /**

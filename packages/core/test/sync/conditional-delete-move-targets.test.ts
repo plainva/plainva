@@ -30,14 +30,17 @@ const text = (data: Uint8Array | undefined) => new TextDecoder().decode(data);
 const marker = (value: string): ExpectedRemote => ({ kind: "marker", marker: value });
 const del = (path: string, expectedRemote?: ExpectedRemote): SyncOperation =>
   ({ id: 1, file_path: path, operation: "delete", retry_count: 0, next_retry_at: 0, queued_at: 0, ...(expectedRemote ? { expectedRemote } : {}) });
-const move = (from: string, to: string): SyncOperation =>
-  ({ id: 1, file_path: from, new_path: to, operation: "rename", retry_count: 0, next_retry_at: 0, queued_at: 0 });
+const move = (from: string, to: string, expectedRemote?: ExpectedRemote): SyncOperation =>
+  ({ id: 1, file_path: from, new_path: to, operation: "rename", retry_count: 0, next_retry_at: 0, queued_at: 0, ...(expectedRemote ? { expectedRemote } : {}) });
+/** This device never knew a version of the path at the remote (loeschen-ohne-basis). */
+const UNSEEN: ExpectedRemote = { kind: "absent" };
 
 describe("what a deletion expects (the engine)", () => {
-  it("the base's marker; nothing where the row has none or there is no row", () => {
-    expect(expectedDeletionOf({ base_etag: "e1" })).toEqual(marker("e1"));
-    expect(expectedDeletionOf({ base_etag: null })).toBeUndefined();
-    expect(expectedDeletionOf(null)).toBeUndefined();
+  it("the base's marker; none where the base has no marker; no file where this device never knew a version", () => {
+    expect(expectedDeletionOf({ base_sha256: "s1", base_etag: "e1" })).toEqual(marker("e1"));
+    expect(expectedDeletionOf({ base_sha256: "s1", base_etag: null })).toBeUndefined();
+    expect(expectedDeletionOf({ base_sha256: null, base_etag: null })).toEqual(UNSEEN);
+    expect(expectedDeletionOf(null)).toEqual(UNSEEN);
   });
 });
 
@@ -91,6 +94,42 @@ describe("WebDAV", () => {
     await t.push(del("a.md"));
     expect(dav.files.has("a.md")).toBe(false);
     expect(requests.map((r) => r.method)).toEqual(["PROPFIND", "DELETE"]);
+  });
+
+  it("a file this device never saw is not deleted, nor moved: it is another device's (loeschen-ohne-basis)", async () => {
+    quiet();
+    const { dav, t, put, requests } = target();
+    put("a.md", "theirs");
+    await expect(t.push(del("a.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    await expect(t.push(move("a.md", "b.md", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    expect(text(dav.files.get("a.md")!.bytes)).toBe("theirs");
+    expect(dav.files.has("b.md")).toBe(false);
+    expect(requests.some((r) => r.method === "DELETE" || r.method === "MOVE")).toBe(false);
+    // Nothing there: the deletion is done, the move finds its source missing.
+    await expect(t.push(del("c.md", UNSEEN))).resolves.toBeUndefined();
+    await expect(t.push(move("c.md", "d.md", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+  });
+
+  it("a move of a source this device never saw onto a file is refused as a moved remote (A1)", async () => {
+    quiet();
+    const { dav, t, put } = target();
+    put("a.md", "theirs");
+    put("b.md", "also theirs");
+    await expect(t.push(move("a.md", "b.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    expect(text(dav.files.get("a.md")!.bytes)).toBe("theirs");
+    expect(text(dav.files.get("b.md")!.bytes)).toBe("also theirs");
+  });
+
+  it("a folder this device never saw moves only while it holds no file; one with a file stays", async () => {
+    const { dav, t } = target();
+    await dav.fetch(`${dav.url}Theirs/`, { method: "MKCOL" });
+    await dav.fetch(`${dav.url}Theirs/a.md`, { method: "PUT", body: bytes("theirs") });
+    await expect(t.push(move("Theirs", "Mine", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    expect(text(dav.files.get("Theirs/a.md")!.bytes)).toBe("theirs");
+    expect(dav.folders.has("Mine")).toBe(false);
+    await dav.fetch(`${dav.url}Empty/`, { method: "MKCOL" });
+    await t.push(move("Empty", "Moved", UNSEEN));
+    expect([dav.folders.has("Empty"), dav.folders.has("Moved")]).toEqual([false, true]);
   });
 
   it("a move never replaces its destination: Overwrite: F, and a refusal leaves both files", async () => {
@@ -181,6 +220,28 @@ describe("S3", () => {
     expect(objects.has("a.md")).toBe(false);
   });
 
+  it("an object this device never saw is not deleted, nor moved: it is another device's (loeschen-ohne-basis)", async () => {
+    quiet();
+    const { objects, t, put, requests } = bucket();
+    put("a.md", "theirs");
+    await expect(t.push(del("a.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    await expect(t.push(move("a.md", "b.md", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    expect(text(objects.get("a.md")!.body)).toBe("theirs");
+    expect(objects.has("b.md")).toBe(false);
+    expect(requests.some((r) => r.method === "DELETE" || (r.method === "PUT" && r.headers["x-amz-copy-source"]))).toBe(false);
+    // A folder of another device's objects moves with none of them.
+    put("Theirs/a.md", "theirs");
+    await expect(t.push(move("Theirs", "Mine", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    expect(text(objects.get("Theirs/a.md")!.body)).toBe("theirs");
+    expect([...objects.keys()].some((k) => k.startsWith("Mine"))).toBe(false);
+    // Nothing there: the deletion is done.
+    await expect(t.push(del("c.md", UNSEEN))).resolves.toBeUndefined();
+    // An empty folder (its marker only) moves: nothing of anyone's is in it.
+    put("Empty/", "");
+    await t.push(move("Empty", "Moved", UNSEEN));
+    expect([objects.has("Empty/"), objects.has("Moved/")]).toEqual([false, true]);
+  });
+
   it("a move never copies over an object at its destination", async () => {
     quiet();
     const { objects, t, put } = bucket();
@@ -216,6 +277,20 @@ describe("OneDrive", () => {
       const rest = decodeURIComponent(url.slice(ROOT.length));
       const p = rest.replace(/:?\?.*$/, "").replace(/:$/, "");
       const current = items.get(p);
+      // A folder is the items below its path: its children, and a PATCH moves them all.
+      const below = (folder: string) => [...items.keys()].filter((k) => k.startsWith(`${folder}/`));
+      if (method === "GET" && p.endsWith(":/children")) {
+        const folder = p.slice(0, -":/children".length);
+        const names = new Map<string, boolean>();
+        for (const k of below(folder)) { const [head, ...tail] = k.slice(folder.length + 1).split("/"); names.set(head!, tail.length > 0 || names.get(head!) === true); }
+        if (names.size === 0) return json(404, { error: { code: "itemNotFound" } });
+        return json(200, { value: [...names].map(([name, folder]) => (folder ? { name, folder: {} } : { name, file: {} })) });
+      }
+      if (method === "PATCH" && !current && below(p).length > 0) {
+        const to = JSON.parse(init.body).name as string;
+        for (const k of below(p)) { items.set(`${to}${k.slice(p.length)}`, items.get(k)!); items.delete(k); }
+        return json(200, { id: `id-${to}`, name: to, folder: {} });
+      }
       if (method === "GET") return current ? json(200, itemJson(p)) : json(404, { error: { code: "itemNotFound" } });
       if (method === "DELETE") {
         if (!current) return json(404, { error: { code: "itemNotFound" } });
@@ -254,6 +329,29 @@ describe("OneDrive", () => {
     store("a.md", "theirs");
     await expect(t.push(del("a.md", marker("c0")))).rejects.toBeInstanceOf(RemoteChangedError);
     expect(text(items.get("a.md")!.body)).toBe("theirs");
+  });
+
+  it("a file this device never saw is not deleted, nor moved: it is another device's (loeschen-ohne-basis)", async () => {
+    quiet();
+    const { items, t, store, requests } = drive();
+    store("a.md", "theirs");
+    await expect(t.push(del("a.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    await expect(t.push(move("a.md", "b.md", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    expect(text(items.get("a.md")!.body)).toBe("theirs");
+    expect(items.has("b.md")).toBe(false);
+    expect(requests.some((r) => r.method === "DELETE" || r.method === "PATCH")).toBe(false);
+    // Nothing there: the deletion is done.
+    await expect(t.push(del("c.md", UNSEEN))).resolves.toBeUndefined();
+  });
+
+  it("a folder this device never saw moves only while it holds no file; one with a file stays", async () => {
+    const { items, t, store } = drive();
+    store("Theirs/a.md", "theirs");
+    await expect(t.push(move("Theirs", "Mine", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    expect([...items.keys()]).toEqual(["Theirs/a.md"]);
+    // One this device knew moves with what is in it, as before.
+    await t.push(move("Theirs", "Known"));
+    expect([...items.keys()]).toEqual(["Known/a.md"]);
   });
 
   it("a move never replaces its destination: conflictBehavior=fail, refused as a moved remote", async () => {
@@ -322,6 +420,19 @@ describe("Dropbox", () => {
     expect(text(files.get("a.md")!.body)).toBe("theirs");
   });
 
+  it("a file this device never saw is not deleted, nor moved: it is another device's (loeschen-ohne-basis)", async () => {
+    quiet();
+    const { files, calls, t, put } = account();
+    put("a.md", "theirs");
+    await expect(t.push(del("a.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    await expect(t.push(move("a.md", "b.md", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    put("c.md", "also theirs");
+    await expect(t.push(move("a.md", "c.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    expect(text(files.get("a.md")!.body)).toBe("theirs");
+    expect(files.has("b.md")).toBe(false);
+    expect(calls.some((c) => c.endpoint === "files/delete_v2" || c.endpoint === "files/move_v2")).toBe(false);
+  });
+
   it("a move onto an existing name is refused as a moved remote, both files kept", async () => {
     quiet();
     const { files, t, put } = account();
@@ -340,9 +451,11 @@ describe("Google Drive", () => {
     let seq = 0;
     const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
     const byId = (id: string) => [...files].find(([, f]) => f.id === id);
+    const requests: { method: string; url: string }[] = [];
     const fetchFn = async (url: string, init: any) => {
       const u = decodeURIComponent(String(url));
       const method = init.method as string;
+      requests.push({ method, url: u });
       if (method === "GET" && u.includes("/drive/v3/files?") && u.includes("vnd.google-apps.folder")) return json(200, { files: [{ id: "root-folder", name: "Plainva" }] });
       if (method === "GET" && u.includes("/drive/v3/files?")) {
         const name = u.match(/name='([^']*)'/)?.[1] ?? "";
@@ -366,7 +479,7 @@ describe("Google Drive", () => {
     };
     const t = new DriveSyncTarget({ clientId: "cid", clientSecret: "s", refreshToken: "r", accessToken: "a" }, fetchFn as any);
     const put = (name: string, md5: string) => files.set(name, { id: `id${++seq}`, md5 });
-    return { files, t, put };
+    return { files, t, put, requests };
   }
 
   it("asks right before deleting: the version this device saw goes", async () => {
@@ -382,6 +495,16 @@ describe("Google Drive", () => {
     put("a.md", "m2");
     await expect(t.push(del("a.md", marker("m1")))).rejects.toBeInstanceOf(RemoteChangedError);
     expect(files.get("a.md")!.md5).toBe("m2");
+  });
+
+  it("a file this device never saw is not deleted, nor moved: it is another device's (loeschen-ohne-basis)", async () => {
+    quiet();
+    const { files, t, put, requests } = drive();
+    put("a.md", "m1");
+    await expect(t.push(del("a.md", UNSEEN))).rejects.toBeInstanceOf(RemoteChangedError);
+    await expect(t.push(move("a.md", "b.md", UNSEEN))).resolves.toEqual({ renameSourceMissing: true });
+    expect([...files.keys()]).toEqual(["a.md"]);
+    expect(requests.some((r) => r.method === "DELETE" || r.method === "PATCH")).toBe(false);
   });
 
   it("a move never puts a second file of the destination's name beside it; a change of letter case still goes", async () => {

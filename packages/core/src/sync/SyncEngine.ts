@@ -55,12 +55,20 @@ export function expectedRemoteOf(state: { base_sha256: string | null; base_etag:
 /**
  * What a DELETE of a file with this sync row expects on the remote
  * (Fehlerliste 0.9.0 A1): the version of its merge base — the one this device
- * saw last. Another device's change since then is not deleted with it. A row
- * without a marker, and a path without a row (a folder, a file never synced),
- * delete unconditionally, as before.
+ * saw last. Another device's change since then is not deleted with it.
+ *
+ * Where this device never knew a version of the path — no row, or a row
+ * without a base (a file created here and deleted before it went up, a
+ * folder, which has no row): `absent`. A file the remote holds there is then
+ * another device's, created under the same name meanwhile, and is not
+ * deleted (loeschen-ohne-basis, 2026-12-24); a folder decides as before (F44).
+ * A row with a base but no marker (a server that sent no ETag) deletes
+ * unconditionally, as before.
  */
-export function expectedDeletionOf(state: { base_etag: string | null } | null): ExpectedRemote | undefined {
-  return state?.base_etag ? { kind: "marker", marker: state.base_etag } : undefined;
+export function expectedDeletionOf(state: { base_sha256: string | null; base_etag: string | null } | null): ExpectedRemote | undefined {
+  if (state?.base_etag) return { kind: "marker", marker: state.base_etag };
+  if (!state?.base_sha256) return { kind: "absent" };
+  return undefined;
 }
 
 function isRemoteChanged(err: unknown): boolean {
@@ -90,6 +98,7 @@ export class SyncEngine {
   private readonly refusals = new Map<string, number>();
   /** Paths refused since the worker last asked: reconciled in its next pull whatever the listing says. */
   private readonly reconcileAgain = new Set<string>();
+  private fullListingWished = false;
 
   /**
    * The paths whose upload the remote refused since the last call — the
@@ -101,6 +110,19 @@ export class SyncEngine {
     const paths = new Set(this.reconcileAgain);
     this.reconcileAgain.clear();
     return paths;
+  }
+
+  /**
+   * Whether the next pull should list in full (loeschen-ohne-basis): a push
+   * left another device's file at the remote — a deletion refused, a move
+   * whose source this device never knew — which the pull before it skipped,
+   * the deletion or move still waiting. A listing of changes only would not
+   * carry it again, and it would come here only with the next full listing.
+   */
+  takeFullListingWish(): boolean {
+    const wished = this.fullListingWished;
+    this.fullListingWished = false;
+    return wished;
   }
 
   /** Paths the worker took and could not reconcile (not listed, the cycle ended early): asked for again. */
@@ -705,6 +727,11 @@ export class SyncEngine {
           // The row may have moved with the file already (the app moves it at once).
           const before = (await this.stateRepo.getSyncState(op.file_path)) ?? (op.new_path ? await this.stateRepo.getSyncState(op.new_path) : null);
           knownBeforeMove = before?.remote_etag ?? null;
+          // A move of what this device never knew at the remote moves nothing
+          // of another device's there (loeschen-ohne-basis): the target finds
+          // the source missing for this device, and the engine uploads this
+          // device's file at the new name (below).
+          op.expectedRemote = (await this.knewSourceOf(op)) ? undefined : { kind: "absent" };
         }
         let result;
         let deletedOnNewMarker = false;
@@ -737,6 +764,7 @@ export class SyncEngine {
             if (this.stateRepo) await this.stateRepo.deleteSyncState(op.file_path);
             await this.queue.markSynced(op.id, op.file_path, op.file_path);
             this.reconcileAgain.add(op.file_path);
+            this.fullListingWished = true;
             consecutiveFailures = 0;
             continue;
           }
@@ -786,6 +814,8 @@ export class SyncEngine {
           // Treating that as success would leave the file under NO remote path;
           // upload the local content at the new path instead.
           console.warn(`[SyncEngine] rename source missing remotely, uploading ${op.new_path} instead`);
+          // Left at the remote as another device's: it comes here (above).
+          if (op.expectedRemote?.kind === "absent") this.fullListingWished = true;
           let directory = false;
           try {
             directory = (await this.vault.getFileInfo?.(op.new_path))?.isDirectory ?? false;
@@ -981,8 +1011,28 @@ export class SyncEngine {
     return (await this.queue.getPendingDeletePaths()).some((path) => path.startsWith(prefix));
   }
 
+  /**
+   * Whether this device knew the source of a move at the remote: a version of
+   * the file (a base, on the row at the old or the new name), or of a file
+   * below the folder. A folder has no row of its own (F60).
+   */
+  private async knewSourceOf(op: SyncOperation): Promise<boolean> {
+    if (!this.stateRepo) return true;
+    const known = (state: { base_sha256: string | null; base_etag: string | null } | null | undefined) => !!(state?.base_sha256 || state?.base_etag);
+    const ends = [op.file_path, ...(op.new_path ? [op.new_path] : [])];
+    for (const path of ends) {
+      if (known(await this.stateRepo.getSyncState(path))) return true;
+      if (await this.stateRepo.knowsBelow(path)) return true;
+    }
+    return false;
+  }
+
   private async deleteWhereOnlyTheMarkerMoved(op: SyncOperation): Promise<boolean> {
-    const base = this.stateRepo ? (await this.stateRepo.getSyncState(op.file_path))?.base_sha256 : null;
+    // The bytes this device saw last: its base, or — for a file whose upload
+    // went out but whose answer never came (the push journal) — those of that
+    // upload: the remote copy is then this device's own.
+    const state = this.stateRepo ? await this.stateRepo.getSyncState(op.file_path) : null;
+    const base = state?.base_sha256 ?? state?.pending_push_sha ?? null;
     if (!base || !this.target.stat) return false;
     const found = await this.target.stat(op.file_path);
     if (!found?.etag) return false;

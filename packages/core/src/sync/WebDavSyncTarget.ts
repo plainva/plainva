@@ -394,6 +394,9 @@ export class WebDavSyncTarget implements ISyncTarget {
       // only while the server holds no file in it (F44): another device may
       // have put a note there since this one last looked, and whatever is
       // there decides on its own, file by file.
+      // What this device never knew at the remote (loeschen-ohne-basis): a
+      // file there is another device's, created under this name meanwhile.
+      if (op.expectedRemote?.kind === "absent" && await this.stat(op.file_path)) throw new RemoteChangedError(op.file_path, "a file this device never saw");
       if (!expected && await this.folderHoldsFiles(op.file_path)) throw new RemoteChangedError(op.file_path, "the folder holds files");
       const stat = () => this.stat(op.file_path);
       const condition = expected && this.conditions.conditionsHold ? WebDavSyncTarget.conditionFor(expected) : null;
@@ -423,6 +426,14 @@ export class WebDavSyncTarget implements ISyncTarget {
       // the server refuse (412) instead. Not for a change of letter case
       // only: on a server that folds case the destination IS the source.
       const caseOnly = foldsToSameName(op.file_path, op.new_path);
+      // A source this device never knew at the remote is another device's
+      // (loeschen-ohne-basis): it stays, and the engine uploads this device's
+      // file at the new name — unless a file lies there (A1). A folder only
+      // where it holds a file.
+      if (op.expectedRemote?.kind === "absent" && (await this.stat(op.file_path) || await this.folderHoldsFiles(op.file_path))) {
+        if (!caseOnly && await this.stat(op.new_path)) throw new RemoteChangedError(op.new_path, "the destination exists");
+        return { renameSourceMissing: true };
+      }
       const res = await this.request("MOVE", url, {
         headers: {
           ...this.headers,
