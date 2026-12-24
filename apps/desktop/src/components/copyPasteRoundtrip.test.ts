@@ -10,7 +10,9 @@ import { markdown } from "@codemirror/lang-markdown";
 import type { EditorView } from "@codemirror/view";
 import type { i18n as I18nInstance } from "i18next";
 import { undo } from "@codemirror/commands";
-import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, createEditorSession, dropIn, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, setCopyClockForTests, setCopyHtmlPartForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, createEditorSession, dropIn, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, pasteWithoutText, planPaste, setCopyClockForTests, setCopyHtmlPartForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
 import { copyMarkdownToHtml } from "@plainva/ui/copyHtml";
 import { EditorView as CMView } from "@codemirror/view";
 import { forceFullParse } from "../test-parse";
@@ -1112,5 +1114,208 @@ describe("the rich HTML's part is not in the start: a copy never waits for it (b
     await Promise.resolve();
     const html = copy(view, at, at + text.length).getData("text/html");
     expect(html).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${copyMarkdownToHtml(text)}</div>`);
+  });
+});
+
+describe("a line without readable text, cut or copied without a selection, pastes back as the line (review 3 of #209, H6)", () => {
+  const shells = { desktop: readFileSync(join(__dirname, "Editor.tsx"), "utf8"), phone: readFileSync(join(__dirname, "../../../mobile/src/EditorHost.tsx"), "utf8") };
+
+  /**
+   * Both shells' `handlePaste`, in their order: a file, a link over a selection (`planPaste`), then a paste with HTML and
+   * no text (`pasteWithoutText`, issue #214); the session's paste of a copy (`pasteIn`) comes after it. The source check
+   * below holds the shells to this order.
+   */
+  function shellPaste(event: ClipboardEvent, view: EditorView): boolean {
+    const cd = event.clipboardData;
+    if (!cd) return false;
+    const sel = view.state.selection.main;
+    const plan = planPaste(Array.from(cd.files || []), cd.getData("text/plain"), { empty: sel.empty, text: view.state.sliceDoc(sel.from, sel.to) });
+    if (plan.kind === "link") {
+      event.preventDefault();
+      view.dispatch({ changes: { from: sel.from, to: sel.to, insert: plan.insert }, selection: { anchor: sel.from + plan.insert.length }, userEvent: "input" });
+      return true;
+    }
+    return pasteWithoutText(event, view, () => Promise.resolve({ pastedHtmlText: () => "" }));
+  }
+
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  /** Each a note and the line the caret stands on: every one's readable text is empty. */
+  const LINES: Array<[string, string, string]> = [
+    ["a blank line", "a\n\nb\n", ""],
+    ["a setext underline", "Title\n===\nb\n", "==="],
+    ["a table's divider", "| a | b |\n| --- | --- |\n| c | d |\n", "| --- | --- |"],
+    ["a fence's opening", "x\n```\ncode\n```\ny\n", "```"],
+    ["a fence's closing", "x\n~~~\ncode\n~~~\ny\n", "~~~"],
+    ["an empty quote line", "> one\n>\n> two\n", ">"],
+    ["an HTML comment line", "a\n<!-- note -->\nb\n", "<!-- note -->"],
+  ];
+  /** The caret on the line `text`; for the closing fence the last such line. */
+  function lineStart(doc: string, text: string, name: string): number {
+    const lines = doc.split("\n");
+    const index = name.includes("closing") ? lines.lastIndexOf(text) : lines.indexOf(text);
+    return lines.slice(0, index).join("\n").length + (index > 0 ? 1 : 0);
+  }
+
+  async function round(view: EditorView, at: number, how: "cut" | "copy"): Promise<string> {
+    view.focus();
+    view.dispatch({ selection: EditorSelection.cursor(at) });
+    const clipboard = new Clipboard();
+    fire(view, how, clipboard);
+    // A cut: the caret where the line stood, on the line that came after it; a copy: where it was.
+    view.dispatch({ selection: EditorSelection.cursor(Math.min(at, view.state.doc.length)) });
+    fire(view, "paste", clipboard);
+    await settle();
+    return view.state.doc.toString();
+  }
+
+  it("both shells hand a paste to the session only after a file, a link and HTML without text", () => {
+    for (const [name, source] of Object.entries(shells)) {
+      // From the shell's handler to its end: the plan first, HTML without text last, nothing between its return and the close.
+      const from = source.search(/handlePaste(?: = |: )\(event/);
+      expect(from, name).toBeGreaterThan(-1);
+      const handler = /^[\s\S]*?return pasteWithoutText\(event, view\);\s*\}/.exec(source.slice(from))?.[0] ?? "";
+      expect(handler, name).toContain("planPaste(");
+      expect(handler.match(/return pasteWithoutText\(/g), name).toHaveLength(1);
+    }
+  });
+
+  it("a cut and a paste back give the note again, and a copy and a paste give the line twice, in both shells", async () => {
+    // Before review 3 these lost the line: the shell took the copy for HTML without text and pasted its text, nothing.
+    // `main` pastes the line's readable text (empty for `===`, a comment); a copy out of Plainva pastes the line as written.
+    let checked = 0;
+    for (const [name, doc, text] of LINES) {
+      const at = lineStart(doc, text, name);
+      const twice = doc.slice(0, at) + `${text}\n` + doc.slice(at);
+      for (const phone of [false, true]) {
+        for (const mode of ["live", "source"] as const) {
+          for (const how of ["cut", "copy"] as const) {
+            const view = editor(doc, mode, phone, "/vaults/A", { deps: { handlePaste: shellPaste } });
+            expect(await round(view, at, how), `${name} ${how} ${mode} phone ${phone}`).toBe(how === "cut" ? doc : twice);
+            checked++;
+          }
+        }
+      }
+    }
+    expect(checked).toBe(LINES.length * 2 * 2 * 2);
+  });
+
+  it("the menu's paste of such a copy (the clipboard's formats) gives the line back too", () => {
+    for (const [name, doc, text] of LINES) {
+      const at = lineStart(doc, text, name);
+      const view = editor(doc);
+      view.focus();
+      view.dispatch({ selection: EditorSelection.cursor(at) });
+      const clipboard = new Clipboard();
+      fire(view, "cut", clipboard);
+      expect(clipboard.getData("text/plain"), name).toBe("");
+      view.dispatch({ selection: EditorSelection.cursor(Math.min(at, view.state.doc.length)) });
+      pasteClipboardText(view, { plain: clipboard.getData("text/plain"), html: clipboard.getData("text/html") });
+      expect(view.state.doc.toString(), name).toBe(doc);
+    }
+  });
+
+  it("HTML without text from another program still pastes its text: only a copy out of Plainva goes past it", async () => {
+    const read: string[] = [];
+    const view = editor("a\n", "live", false, "/vaults/A", { deps: { handlePaste: (event, v) => pasteWithoutText(event, v, () => Promise.resolve({ pastedHtmlText: (html: string) => (read.push(html), "late") })) } });
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    const foreign = new Clipboard();
+    foreign.setData("text/plain", "");
+    foreign.setData("text/html", "<p>late</p>");
+    fire(view, "paste", foreign);
+    await settle();
+    expect(view.state.doc.toString()).toBe("latea\n");
+    // A copy's mark the device does not know (another device, expired): still not "HTML without text"; CodeMirror's paste, as before.
+    const unknown = new Clipboard();
+    unknown.setData("text/plain", "");
+    unknown.setData("text/html", `<div ${COPY_ATTRIBUTE}="00000000-0000-4000-8000-000000000000"></div>`);
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    fire(view, "paste", unknown);
+    await settle();
+    expect(read).toEqual(["<p>late</p>"]);
+    expect(view.state.doc.toString()).not.toContain("latelate");
+  });
+});
+
+describe("a copy never fails on its HTML (review 3 of #209, F1)", () => {
+  afterEach(() => setCopyHtmlPartForTests("loaded"));
+  const text = "## Steps **now**\n";
+  const throwing = () =>
+    setCopyHtmlPartForTests("loaded", async () => ({
+      ...(await import("@plainva/ui/copyHtml")),
+      copyMarkdownToHtml: () => {
+        throw new RangeError("Maximum call stack size exceeded");
+      },
+    }));
+
+  it("where building the HTML throws, a copy and a cut put the readable text alone on the clipboard, and the cut still cuts", async () => {
+    await throwing();
+    for (const phone of [false, true]) {
+      const view = editor(`a\n${text}b\n`, "live", phone);
+      const clipboard = copy(view, 2, 2 + text.length - 1);
+      expect(clipboard.types, `phone ${phone}`).toEqual(["text/plain"]);
+      expect(clipboard.getData("text/plain")).toBe(markdownToPlainText(text.trimEnd()));
+      const cut = copy(view, 2, 2 + text.length - 1, "cut");
+      expect(cut.types).toEqual(["text/plain"]);
+      expect(view.state.doc.toString()).toBe("a\n\nb\n");
+    }
+  });
+
+  it("the phone's selection bar and the menu's way through the clipboard API write the text, where they wrote nothing", async () => {
+    await throwing();
+    const written: string[] = [];
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { write: async () => { throw new Error("must not write HTML"); }, writeText: async (t: string) => { written.push(t); } } });
+    const exec = (document as unknown as { execCommand?: unknown }).execCommand;
+    (document as unknown as { execCommand: () => boolean }).execCommand = () => false;
+    try {
+      await writeNoteCopy(text, "/vaults/A");
+      const view = editor(`a\n${text}b\n`);
+      view.dispatch({ selection: EditorSelection.single(2, 2 + text.length - 1) });
+      await expect(copyFromView(view, false)).resolves.toBe(true);
+      expect(written).toEqual([markdownToPlainText(text), markdownToPlainText(text.trimEnd())]);
+    } finally {
+      (document as unknown as { execCommand?: unknown }).execCommand = exec;
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
+  });
+});
+
+describe("a reader's copy of a heading writes its marks only where the line is the heading's own (review 3 of #209, F2)", () => {
+  const readerDoc = "Intro\n\n## Title here\n\n> ## Quoted\n";
+  const reader = () => editor(readerDoc, "live", true, "/vaults/A", { editable: false });
+  const title = readerDoc.indexOf("Title");
+  const quoted = readerDoc.indexOf("Quoted");
+  const into = (clipboard: Clipboard, doc: string, at: number) => {
+    const view = editor(doc);
+    view.dispatch({ selection: EditorSelection.cursor(at) });
+    fire(view, "paste", clipboard);
+    return view.state.doc.toString();
+  };
+
+  it("not at the start of a written line, a table's row, in a fence, nor behind a quote's mark for a quoted heading", () => {
+    // One copy is remembered at a time: each is taken right before its paste.
+    const heading = () => copy(reader(), title, title + "Title here".length + 1);
+    const quote = () => copy(reader(), quoted, quoted + "Quoted".length + 1);
+    expect(into(heading(), "Para text\n", 0)).toBe("Title here\nPara text\n");
+    expect(into(heading(), "| a | b |\n| - | - |\n| c | d |\n", 20)).toBe("| a | b |\n| - | - |\nTitle here\n| c | d |\n");
+    expect(into(heading(), "```\n\n```\n", 4)).toBe("```\nTitle here\n\n```\n");
+    expect(into(heading(), "~~~\n\n~~~\n", 4)).toBe("~~~\nTitle here\n\n~~~\n");
+    expect(into(quote(), "> one\n> \n", 8)).toBe("> one\n> Quoted\n\n");
+    // Where the line is the heading's own, the marks as before.
+    expect(into(heading(), "", 0)).toBe("## Title here\n");
+    expect(into(heading(), "- \n", 2)).toBe("- ## Title here\n\n");
+    expect(into(heading(), "> \n", 2)).toBe("> ## Title here\n\n");
+    expect(into(quote(), "\n", 0)).toBe("> ## Quoted\n\n");
+    // Over a selection: what stands after the selection counts, not what it replaces.
+    const over = (doc: string, from: number, to: number) => {
+      const view = editor(doc);
+      view.dispatch({ selection: EditorSelection.single(from, to) });
+      fire(view, "paste", heading());
+      return view.state.doc.toString();
+    };
+    expect(over("Para text\nnext\n", 0, 9)).toBe("## Title here\n\nnext\n");
+    expect(over("Para text\nnext\n", 0, 4)).toBe("Title here\n text\nnext\n");
   });
 });

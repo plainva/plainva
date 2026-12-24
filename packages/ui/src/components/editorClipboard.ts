@@ -34,6 +34,7 @@ import { readAsTextTouches } from "./readAsText";
 import { markdownToHtml } from "../lib/markdownToHtml";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
 import { loadPart } from "../lib/partLoad";
+import { COPY_ATTRIBUTE, copyIdInHtml } from "../lib/editorCopyMark";
 
 /** A copy out of a Plainva editor, as it is remembered. */
 export interface PlainvaCopy {
@@ -55,8 +56,7 @@ export interface PlainvaCopy {
   lead?: number;
 }
 
-/** The attribute that names the copy in the HTML fragment. */
-export const COPY_ATTRIBUTE = "data-plainva-copy";
+export { COPY_ATTRIBUTE } from "../lib/editorCopyMark";
 
 /**
  * How the copy lies outside the vault, by the draft journal's rules (`draftJournal.ts`): the key
@@ -273,10 +273,20 @@ function copyHtmlOf(markdown: string): string {
 /**
  * What a copy puts on the clipboard: readable text, HTML naming the copy, and the copy to
  * remember. `plain` is the readable text as the editor's output filter gave it, where there is one.
+ *
+ * `html` is null where building it threw (a stack overflow on some deeply nested passages, review
+ * 3, F1): then the copy is its readable text alone, as before #209, and is not remembered. A copy
+ * never fails on its HTML.
  */
-export function copyFormats(markdown: string, vault: string, linewise = false, plain = markdownToPlainText(markdown), lead = 0): { plain: string; html: string; copy: PlainvaCopy } {
+export function copyFormats(markdown: string, vault: string, linewise = false, plain = markdownToPlainText(markdown), lead = 0): { plain: string; html: string | null; copy: PlainvaCopy } {
   const copy: PlainvaCopy = { id: newCopyId(), markdown, plain, linewise, vault, at: clock(), ...(lead > 0 ? { lead } : {}) };
-  return { plain, html: `<div ${COPY_ATTRIBUTE}="${copy.id}">${copyHtmlOf(markdown)}</div>`, copy };
+  let html: string | null;
+  try {
+    html = `<div ${COPY_ATTRIBUTE}="${copy.id}">${copyHtmlOf(markdown)}</div>`;
+  } catch {
+    html = null;
+  }
+  return { plain, html, copy };
 }
 
 /**
@@ -314,8 +324,6 @@ export function rememberCopy(copy: PlainvaCopy): void {
   remember(copy);
 }
 
-const COPY_ID_IN_HTML = new RegExp(`${COPY_ATTRIBUTE}\\s*=\\s*["']?([0-9A-Za-z-]{8,64})`);
-
 /** The clipboard's formats, as a paste, a drop or the clipboard API hands them over. */
 export interface ClipboardText {
   plain: string;
@@ -328,8 +336,7 @@ export interface ClipboardText {
  * since, and the Markdown is what the person copied.
  */
 export function copyOnClipboard(data: ClipboardText): PlainvaCopy | null {
-  if (!data.html || !data.html.includes(COPY_ATTRIBUTE)) return null;
-  const id = COPY_ID_IN_HTML.exec(data.html)?.[1];
+  const id = data.html ? copyIdInHtml(data.html) : null;
   const copy = id ? recall(id) : null;
   if (!copy) return null;
   return sameLines(data.plain) === sameLines(copy.plain) ? copy : null;
@@ -421,19 +428,45 @@ export function copiedRanges(state: EditorState, live = false, view?: EditorView
 /** Where a heading's marks make a heading: at a line's start, behind blanks, quote marks and list markers only. */
 const HEADING_PLACE = /^(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])[ \t])*$/;
 
-/** Whether marks written at `pos` begin a heading (`HEADING_PLACE`). */
-function headingPlace(state: EditorState, pos: number): boolean {
-  return HEADING_PLACE.test(state.sliceDoc(state.doc.lineAt(pos).from, pos));
+/** Blocks whose lines are text as written: marks there are no heading (review 3, F2). */
+const LITERAL_BLOCK = /^(?:FencedCode|CodeBlock|HTMLBlock|CommentBlock|FrontMatter)$/;
+
+function inLiteralBlock(state: EditorState, pos: number): boolean {
+  const tree = syntaxTree(state);
+  for (const side of [-1, 1] as const) {
+    for (let node: SyntaxNode | null = tree.resolveInner(pos, side); node; node = node.parent) {
+      if (LITERAL_BLOCK.test(node.name)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Whether the marks a copy took (`marks`, e.g. `## ` or `> ## `) begin a heading where they are
+ * written over `pos..to` (review 3, F2): only behind blanks, quote marks and list markers
+ * (`HEADING_PLACE`), with nothing after `pos` on the line (else the line's text becomes the
+ * heading, or a table's row falls out of its table), never in code, a fence, HTML, a comment or
+ * front matter, and marks that carry a quote only where no quote mark stands before (else the
+ * quote doubles).
+ */
+function headingPlace(state: EditorState, { from: pos, to }: { from: number; to: number }, marks: string): boolean {
+  const line = state.doc.lineAt(pos);
+  const before = state.sliceDoc(line.from, pos);
+  // What is written replaces `pos..to`: the rest of the line is what stands after it.
+  if (!HEADING_PLACE.test(before) || state.sliceDoc(to, state.doc.lineAt(to).to).trim() !== "") return false;
+  if (marks.includes(">") && before.includes(">")) return false;
+  return !inLiteralBlock(state, pos);
 }
 
 /**
  * The Markdown a copy writes at these places: the marks it took (`lead`) only where every place
  * makes them a heading; elsewhere (inside a line, a table cell) the passage as selected (review 2).
  */
-function markdownAt(copy: Pick<PlainvaCopy, "markdown" | "lead">, state: EditorState | null, places: readonly number[]): string {
+function markdownAt(copy: Pick<PlainvaCopy, "markdown" | "lead">, state: EditorState | null, places: readonly { from: number; to: number }[]): string {
   const lead = copy.lead ?? 0;
   if (lead <= 0) return copy.markdown;
-  return state && places.every((pos) => headingPlace(state, pos)) ? copy.markdown : copy.markdown.slice(lead);
+  const marks = copy.markdown.slice(0, lead);
+  return state && places.every((pos) => headingPlace(state, pos, marks)) ? copy.markdown : copy.markdown.slice(lead);
 }
 
 /**
@@ -453,8 +486,10 @@ export function copyOut(event: ClipboardEvent, view: EditorView): boolean {
   const formats = copyFormats(markdown, view.state.facet(editorCopyVault), linewise, plain, lead);
   data.clearData();
   data.setData("text/plain", formats.plain);
-  data.setData("text/html", formats.html);
-  remember(formats.copy);
+  if (formats.html !== null) {
+    data.setData("text/html", formats.html);
+    remember(formats.copy);
+  }
   if (event.type === "cut" && !view.state.readOnly) {
     view.dispatch({ changes: ranges, scrollIntoView: true, userEvent: "delete.cut" });
   }
@@ -474,8 +509,10 @@ export function dragOut(event: DragEvent, view: EditorView): boolean {
   // The text CodeMirror gives the drag: the selection's, through the output filter.
   const plain = outputFiltered(view.state, view.state.sliceDoc(range.from, range.to));
   const formats = copyFormats(markdown, view.state.facet(editorCopyVault), false, plain, range.from - from);
-  data.setData("text/html", formats.html);
-  remember(formats.copy, "drag");
+  if (formats.html !== null) {
+    data.setData("text/html", formats.html);
+    remember(formats.copy, "drag");
+  }
   return false;
 }
 
@@ -494,7 +531,7 @@ export function dragEnded(): boolean {
  */
 export function insertCopy(view: EditorView, copy: Pick<PlainvaCopy, "markdown" | "linewise" | "lead">): void {
   readPendingInput(view);
-  const places = view.state.selection.ranges.map((range) => (copy.linewise && range.empty ? view.state.doc.lineAt(range.from).from : range.from));
+  const places = view.state.selection.ranges.map((range) => (copy.linewise && range.empty ? { from: view.state.doc.lineAt(range.from).from, to: view.state.doc.lineAt(range.from).from } : { from: range.from, to: range.to }));
   const input = inputFiltered(view, markdownAt(copy, view.state, places));
   const { state } = view;
   const text = state.toText(input);
@@ -579,7 +616,7 @@ export function dropIn(event: DragEvent, view: EditorView): boolean {
   if (!copy) return false;
   // Where CodeMirror's drop places it (`dropPos` in @codemirror/view: the point under the pointer).
   const at = view.posAtCoords({ x: event.clientX, y: event.clientY }, false);
-  droppedCopy = { plain: sameLines(data.getData("text/plain")), markdown: markdownAt(copy, view.state, [at]) };
+  droppedCopy = { plain: sameLines(data.getData("text/plain")), markdown: markdownAt(copy, view.state, [{ from: at, to: at }]) };
   queueMicrotask(() => {
     droppedCopy = null;
   });
@@ -608,8 +645,9 @@ export async function copyFromView(view: EditorView, cut: boolean): Promise<bool
   if (!markdown) return false;
   const doc = view.state.doc;
   const formats = copyFormats(markdown, vault, linewise, outputFiltered(view.state, markdown), lead);
-  await writeFormats(live ? formats : null, markdown);
-  if (live) remember(formats.copy);
+  // The source mode copies the Markdown itself and remembers nothing.
+  await writeFormats(live ? formats : { plain: markdown, html: null });
+  if (live && formats.html !== null) remember(formats.copy);
   if (cut && !view.state.readOnly) {
     // The clipboard API waited: the cut deletes what was copied, and only while the note is as it
     // was then; a selection moved meanwhile is not what was copied (review 2, F10). A note changed
@@ -620,10 +658,13 @@ export async function copyFromView(view: EditorView, cut: boolean): Promise<bool
   return true;
 }
 
-/** Write the formats through the clipboard API; a web view that refuses HTML there gets the text (review 1, F5). */
-async function writeFormats(formats: { plain: string; html: string } | null, raw: string): Promise<void> {
+/**
+ * Write the formats through the clipboard API; a web view that refuses HTML there gets the text
+ * (review 1, F5), and so does a copy without HTML.
+ */
+async function writeFormats(formats: { plain: string; html: string | null }): Promise<void> {
   const clipboard = navigator.clipboard;
-  if (formats && clipboard?.write && typeof ClipboardItem !== "undefined") {
+  if (formats.html !== null && clipboard?.write && typeof ClipboardItem !== "undefined") {
     try {
       await clipboard.write([
         new ClipboardItem({
@@ -637,7 +678,7 @@ async function writeFormats(formats: { plain: string; html: string } | null, raw
     }
   }
   if (!clipboard?.writeText) throw new Error("clipboard write unavailable");
-  await clipboard.writeText(formats ? formats.plain : raw);
+  await clipboard.writeText(formats.plain);
 }
 
 /**
@@ -646,8 +687,8 @@ async function writeFormats(formats: { plain: string; html: string } | null, raw
  */
 export async function writeNoteCopy(markdown: string, vault: string, lead = 0): Promise<void> {
   const formats = copyFormats(markdown, vault, false, markdownToPlainText(markdown), lead);
-  await writeFormats(formats, markdown);
-  remember(formats.copy);
+  await writeFormats(formats);
+  if (formats.html !== null) remember(formats.copy);
 }
 
 /** Tests: this window forgets the copy it holds in memory, as a second window or a restarted app does not know it. */

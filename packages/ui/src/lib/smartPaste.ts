@@ -1,5 +1,6 @@
 import type { EditorView } from "@codemirror/view";
 import { loadPart } from "./partLoad";
+import { copyIdInHtml } from "./editorCopyMark";
 
 /**
  * What a paste into the editor MEANS (S17).
@@ -59,6 +60,12 @@ export interface PasteData {
  * empty `text/plain` and an empty `text/uri-list`, and a `text/html` that is not
  * empty. `null` for every other paste, which goes on exactly as before.
  *
+ * Never a copy out of a Plainva editor (issue #209): a cut of a line without
+ * readable text (a blank line, `===`, a table's divider, a fence, `>`) leaves an
+ * empty `text/plain` and HTML that names the copy. That paste is the editor's
+ * (`pasteIn` inserts the line as copied; a copy it no longer remembers goes to
+ * CodeMirror, as before #209), never "HTML without text" (review 3, H6).
+ *
  * CodeMirror pastes `text/plain`, else `text/uri-list`, and takes the event in
  * any case: a paste with HTML alone inserted nothing, and said nothing.
  */
@@ -66,7 +73,7 @@ export function htmlOnlyPaste(data: PasteData): string | null {
   if ((data.files?.length ?? 0) > 0) return null;
   if (data.getData("text/plain") !== "" || data.getData("text/uri-list") !== "") return null;
   const html = data.getData("text/html");
-  return html.trim() === "" ? null : html;
+  return html.trim() === "" || copyIdInHtml(html) !== null ? null : html;
 }
 
 type HtmlTextPart = { pastedHtmlText: (html: string) => string };
