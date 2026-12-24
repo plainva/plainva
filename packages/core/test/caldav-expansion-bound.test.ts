@@ -466,7 +466,9 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     expect(run.status).toBe(0);
     const { ratio, same } = JSON.parse(run.stdout) as { ratio: number; same: boolean };
     expect(same).toBe(true);
-    expect(ratio).toBeLessThan(1.25);
+    // Said on every run, so a ratio that wavers near the line can be read.
+    console.info(`caldav counting cost: ratio ${ratio.toFixed(3)} (limit 1.25)`);
+    expect(ratio, `counting cost ratio ${ratio.toFixed(3)}`).toBeLessThan(1.25);
   }, 120_000);
 
   it("a task whose LAST-MODIFIED carries a zone that never ends is read without its time, and the list comes", () => {

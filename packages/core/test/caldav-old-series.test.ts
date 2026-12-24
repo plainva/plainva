@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import ICAL from "ical.js";
-import { CalDavPimTarget, EXPANSION_WORK_LIMIT, RETURN_WORK, expandIcsEvents, jumpedStart, type ExpansionWork, type SeriesExpansionCut } from "../src/pim/CalDavPimTarget.ts";
+import { CalDavPimTarget, EXPANSION_WORK_LIMIT, RETURN_WORK, expandIcsEvents, jumpedStart, withMeteredIcal, type ExpansionWork, type SeriesExpansionCut } from "../src/pim/CalDavPimTarget.ts";
 import { eventSubstanceOf } from "../src/pim/eventSubstance.ts";
 
 /**
@@ -503,6 +503,176 @@ describe("expandIcsEvents: a COUNT begun long ago, against stepping from DTSTART
         expect(cuts).toEqual([{ limit: "work", freq: expect.any(String) }]);
         expect(rule).toMatch(/INTERVAL=2;BYDAY|1MO|BYHOUR/);
         for (const row of rows) expect(steppedWindow(ics)).toContainEqual(row);
+      });
+    }
+  }
+});
+
+describe("jumpedStart works no time zone out (review of 24.12., H1)", () => {
+  // An exception far off, or in a zone that is costly to work out, made the
+  // jump alone spend the object's budget on its zone: the series showed
+  // nothing where main showed it whole. The jump reads wall clocks only now.
+  const OLD_ZONE = [
+    "BEGIN:VTIMEZONE", "TZID:X/Old",
+    "BEGIN:STANDARD", "TZOFFSETFROM:+0200", "TZOFFSETTO:+0100", "DTSTART:00011025T030000", "RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU", "END:STANDARD",
+    "BEGIN:DAYLIGHT", "TZOFFSETFROM:+0100", "TZOFFSETTO:+0200", "DTSTART:00010329T020000", "RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU", "END:DAYLIGHT",
+    "END:VTIMEZONE",
+  ];
+  const daily = (dtstart: string, recurrenceId: string, start: string) =>
+    [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", ...VTIMEZONE, ...OLD_ZONE,
+      "BEGIN:VEVENT", "UID:x", "SUMMARY:Standup", `DTSTART;TZID=Europe/Berlin:${dtstart}`, "DURATION:PT30M", "RRULE:FREQ=DAILY", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:x", "SUMMARY:moved", `RECURRENCE-ID;TZID=Europe/Berlin:${recurrenceId}`, `DTSTART;TZID=${start}`, "DURATION:PT30M", "END:VEVENT",
+      "END:VCALENDAR", "",
+    ].join("\r\n");
+  // The five forms of the review, from 1 October 2026 (three weeks before the
+  // window) and from 2011, and a series begun the day before the window.
+  const forms: Array<[string, string, string]> = [
+    ["an occurrence of 3500", "35000101T090000", "Europe/Berlin:35000101T100000"],
+    ["an occurrence of 4000", "40000101T090000", "Europe/Berlin:40000101T100000"],
+    ["an occurrence of 9999", "99990101T090000", "Europe/Berlin:99990101T100000"],
+    ["an occurrence of 2030 moved into a zone from the year 1", "20300105T090000", "X/Old:20300105T100000"],
+    ["an occurrence of 2030 moved to 9999", "20300105T090000", "Europe/Berlin:99990101T090000"],
+  ];
+  const STARTS = [["three weeks before the window", "20261001T090000"], ["2011", "20110105T090000"], ["the day before the window", "20261020T090000"]] as const;
+  for (const [what, recurrenceId, start] of forms) {
+    for (const [when, dtstart] of STARTS) {
+      const ics = daily(dtstart, recurrenceId, start);
+      it(`begun ${when}, ${what}: every occurrence, uncut`, () => {
+        const cuts: SeriesExpansionCut[] = [];
+        const rows = expandedOf(ics, cuts);
+        expect(cuts).toEqual([]);
+        expect(rows).toEqual(steppedWindow(ics));
+        expect(rows.length).toBeGreaterThan(450);
+      });
+      it(`begun ${when}, ${what}: the jump itself does no counted work`, () => {
+        const { master, event } = masterOf(ics);
+        let units = 0;
+        let zones = 0;
+        const counted = withMeteredIcal(
+          { count: (n) => ((units += n), true), zoneExpands: () => void zones++ },
+          () => void jumpedStart(master, event, event.startDate, RANGE_START, LENGTH).from.year
+        );
+        expect(counted).toBe(true);
+        expect({ units, zones }).toEqual({ units: 0, zones: 0 });
+      });
+    }
+  }
+  it("an exception moved to 9999 from a slot in the window: as main, and the cut said there", () => {
+    // ical.js works the exception's own time out where its slot is met: main
+    // does so too (named, not the jump's: main 14 rows and a zone cut).
+    const ics = daily("20261001T090000", "20261105T090000", "Europe/Berlin:99990101T090000");
+    const cuts: SeriesExpansionCut[] = [];
+    const rows = expandedOf(ics, cuts);
+    const reference = steppedWindow(ics).filter((r) => r.start < Date.parse("2026-11-05T00:00:00Z"));
+    for (const row of reference) expect(rows).toContainEqual(row);
+    if (cuts.length > 0) expect(cuts).toEqual([{ limit: "zone", freq: "DAILY" }]);
+  });
+  // The jump compares wall clocks: ical.js keeps an offset between -12 and
+  // +14 hours, which its slack covers. The farthest zones each way, with an
+  // exception near the window.
+  for (const offset of ["-1200", "+1400"]) {
+    for (const [when, dtstart] of [["2011", "20110105T090000"], ["three weeks before the window", "20261001T090000"]] as const) {
+      it(`in a zone ${offset} from UTC, begun ${when}: what stepping shows`, () => {
+        const ics = [
+          "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN",
+          "BEGIN:VTIMEZONE", "TZID:X/Far", "BEGIN:STANDARD", `TZOFFSETFROM:${offset}`, `TZOFFSETTO:${offset}`, "DTSTART:19700101T000000", "END:STANDARD", "END:VTIMEZONE",
+          "BEGIN:VEVENT", "UID:x", "SUMMARY:Standup", `DTSTART;TZID=X/Far:${dtstart}`, "DURATION:PT30M", "RRULE:FREQ=DAILY", "END:VEVENT",
+          "BEGIN:VEVENT", "UID:x", "SUMMARY:moved", "RECURRENCE-ID;TZID=X/Far:20261015T090000", "DTSTART;TZID=X/Far:20261025T090000", "DURATION:PT30M", "END:VEVENT",
+          "END:VCALENDAR", "",
+        ].join("\r\n");
+        const cuts: SeriesExpansionCut[] = [];
+        const rows = expandedOf(ics, cuts);
+        expect(cuts).toEqual([]);
+        expect(rows).toEqual(steppedWindow(ics));
+        expect(rows.some((r) => r.title === "moved")).toBe(true);
+      });
+    }
+  }
+  const FAR_ZONE = (offset: string) => ["BEGIN:VTIMEZONE", "TZID:X/Far", "BEGIN:STANDARD", `TZOFFSETFROM:${offset}`, `TZOFFSETTO:${offset}`, "DTSTART:19700101T000000", "END:STANDARD", "END:VTIMEZONE"];
+  for (const offset of ["-1200", "+1400"]) {
+    for (const [when, dtstart] of [["2011", "20110105T090000"], ["three weeks before the window", "20261001T090000"]] as const) {
+      it(`in a zone ${offset} from UTC, begun ${when}, no exception: the first day of the window too`, () => {
+        const ics = [
+          "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", ...FAR_ZONE(offset),
+          "BEGIN:VEVENT", "UID:x", "SUMMARY:Standup", `DTSTART;TZID=X/Far:${dtstart}`, "DURATION:PT30M", "RRULE:FREQ=DAILY", "END:VEVENT",
+          "END:VCALENDAR", "",
+        ].join("\r\n");
+        const cuts: SeriesExpansionCut[] = [];
+        const rows = expandedOf(ics, cuts);
+        expect(cuts).toEqual([]);
+        expect(rows).toEqual(steppedWindow(ics));
+        expect(rows[0]!.start).toBeLessThan(RANGE_START + DAY);
+      });
+    }
+  }
+  // An exception moved into the zone farthest behind UTC, its wall clock
+  // before the window's start and its real time in it: it holds the jump.
+  for (const [what, ending] of [["DURATION", "DURATION:PT1H"], ["DTEND", "DTEND;TZID=X/Far:20261021T040000"]] as const) {
+    for (const [when, dtstart] of [["2011", "20110105T090000Z"], ["2026-10-01", "20261001T090000Z"]] as const) {
+      it(`a UTC series from ${when}, an exception moved into a zone -1200 (${what}): shown`, () => {
+        const ics = [
+          "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", ...FAR_ZONE("-1200"),
+          "BEGIN:VEVENT", "UID:x", "SUMMARY:Standup", `DTSTART:${dtstart}`, "DURATION:PT30M", "RRULE:FREQ=DAILY", "END:VEVENT",
+          "BEGIN:VEVENT", "UID:x", "SUMMARY:moved", "RECURRENCE-ID:20261010T090000Z", "DTSTART;TZID=X/Far:20261021T030000", ending, "END:VEVENT",
+          "END:VCALENDAR", "",
+        ].join("\r\n");
+        const cuts: SeriesExpansionCut[] = [];
+        const rows = expandedOf(ics, cuts);
+        expect(cuts).toEqual([]);
+        expect(rows).toEqual(steppedWindow(ics));
+        expect(rows.some((r) => r.title === "moved" && r.start > RANGE_START)).toBe(true);
+      });
+    }
+  }
+  it("the jump of every form with exceptions works no zone out either", () => {
+    for (const freq of FREQS)
+      for (const ending of ENDINGS) {
+        const { master, event } = masterOf(build({ freq, years: 15, ending, exceptions: true }).ics);
+        let zones = 0;
+        withMeteredIcal({ count: () => true, zoneExpands: () => void zones++ }, () => void jumpedStart(master, event, event.startDate, RANGE_START, LENGTH).from.year);
+        expect({ freq, ending, zones }).toEqual({ freq, ending, zones: 0 });
+      }
+  });
+});
+
+describe("expandIcsEvents: long occurrences and long exceptions before the window (review of 24.12.)", () => {
+  const utcDaily = (dtstart: string, duration: string, exception?: string[]) =>
+    [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN",
+      "BEGIN:VEVENT", "UID:x", "SUMMARY:Daily", `DTSTART:${dtstart}`, `DURATION:${duration}`, "RRULE:FREQ=DAILY", "END:VEVENT",
+      ...(exception ? ["BEGIN:VEVENT", "UID:x", "SUMMARY:moved long", ...exception, "END:VEVENT"] : []),
+      "END:VCALENDAR", "",
+    ].join("\r\n");
+  // M3: the series' own length goes off the target, or an occurrence that
+  // began before the window and lasts into it is lost.
+  for (const [when, dtstart] of [["2011", "20110105T090000Z"], ["2026-09-01", "20260901T090000Z"]] as const) {
+    for (const duration of ["P10D", "P20D", "P40D"]) {
+      it(`daily from ${when}, each ${duration} long: what stepping shows`, () => {
+        const ics = utcDaily(dtstart, duration);
+        const cuts: SeriesExpansionCut[] = [];
+        const rows = expandedOf(ics, cuts);
+        expect(cuts).toEqual([]);
+        expect(rows).toEqual(steppedWindow(ics));
+        // The first row began a whole length before the window.
+        expect(rows[0]!.start).toBeLessThan(RANGE_START - 9 * DAY);
+      });
+    }
+  }
+  // M5: an exception that begins before the window and lasts into it holds
+  // the jump by its end, not its start (the review's form `m5case.ts`).
+  for (const [when, dtstart, slot, start] of [
+    ["2026-10-01", "20261001T090000Z", "20261005T090000Z", "20261012T090000Z"],
+    ["2011", "20110105T090000Z", "20261005T090000Z", "20261012T090000Z"],
+  ] as const) {
+    for (const ending of ["DURATION:P12D", "DURATION:P20D", "DTEND:20261024T090000Z", "DTEND:20261101T090000Z"]) {
+      it(`daily from ${when}, an exception from 12 October to ${ending}: shown`, () => {
+        const ics = utcDaily(dtstart, "PT1H", [`RECURRENCE-ID:${slot}`, `DTSTART:${start}`, ending]);
+        const cuts: SeriesExpansionCut[] = [];
+        const rows = expandedOf(ics, cuts);
+        expect(cuts).toEqual([]);
+        expect(rows).toEqual(steppedWindow(ics));
+        expect(rows.some((r) => r.title === "moved long")).toBe(true);
       });
     }
   }

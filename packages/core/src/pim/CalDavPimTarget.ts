@@ -59,6 +59,37 @@ import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./
  */
 const DAY_MS = 24 * 3600_000;
 
+/**
+ * A time's wall clock read as UTC, in milliseconds: its fields only, no time
+ * zone worked out (`jumpedStart`). NaN where the fields make no date.
+ */
+function wallClockMs(t: InstanceType<typeof ICAL.Time>): number {
+  const at = new Date(0);
+  at.setUTCFullYear(t.year, t.month - 1, t.day);
+  at.setUTCHours(t.isDate ? 0 : t.hour, t.isDate ? 0 : t.minute, t.isDate ? 0 : t.second, 0);
+  return at.getTime();
+}
+
+/**
+ * Where an exception ends, as a wall clock (`wallClockMs`): its DTEND, or
+ * its start plus its DURATION (a negative one as none), or a day for a date
+ * without either. Undefined where that is no number. Nothing of it works a
+ * zone out or steps a time, unlike `Event.endDate`.
+ */
+function exceptionEndWallMs(exception: InstanceType<typeof ICAL.Event>): number | undefined {
+  const component = exception.component;
+  const end = component.getFirstPropertyValue("dtend") as InstanceType<typeof ICAL.Time> | null;
+  const start = component.getFirstPropertyValue("dtstart") as InstanceType<typeof ICAL.Time> | null;
+  let ms = Number.NaN;
+  if (end && typeof end === "object") ms = wallClockMs(end);
+  else if (start && typeof start === "object") {
+    const duration = component.getFirstPropertyValue("duration") as InstanceType<typeof ICAL.Duration> | null;
+    const seconds = duration && typeof duration === "object" ? duration.toSeconds() : start.isDate ? 86_400 : 0;
+    ms = wallClockMs(start) + Math.max(0, seconds) * 1000;
+  }
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
 function gcd(a: number, b: number): number {
   return b === 0 ? a : gcd(b, a % b);
 }
@@ -115,6 +146,14 @@ function weekdaysOnly(rule: InstanceType<typeof ICAL.Recur>): Set<number> | null
  * - not past an exception (RECURRENCE-ID) whose own dates reach the range:
  *   ical.js finds it at its original time, so that time must still be
  *   stepped over;
+ * - worked out from wall clocks only (`wallClockMs`): ical.js keeps every
+ *   UTC offset between -12 and +14 hours (`UtcOffset` wraps any other; a
+ *   floating time takes the device's), less than the period the new start
+ *   stays short of the target (a day at least) and the two days of slack at
+ *   an exception, so a wall clock is as good as the real time here. Nothing
+ *   here works a time zone out or steps a time, so the jump never spends the
+ *   object's budget on a date the expansion itself would not need (review of 24.12., H1: an exception moved to the year
+ *   9999 made the zone's work alone cut a daily series to nothing);
  * - no exception with RANGE=THISANDFUTURE (review of 21.12., H1): ical.js
  *   moves and lengthens every later occurrence by it, so an occurrence whose
  *   slot lies before the target can reach the range.
@@ -149,21 +188,26 @@ export function jumpedStart(
     : rule.freq === "MINUTELY" ? interval / gcd(interval, 1440)
     : null;
   if (!periodDays || !perDay || !Number.isInteger(periodDays)) return stay;
+  // The latest real time the new start may have.
   let target = rangeStartTs - Math.max(0, durationMs) - 2 * DAY_MS;
-  const startTs = start.toJSDate().getTime();
-  // Whole periods of whole days before a time, one day short of it for the
-  // clock changes in between.
-  const periodsBefore = (ts: number) => Math.floor((ts - startTs) / DAY_MS / periodDays) - 1;
+  const startWall = wallClockMs(start);
+  if (!Number.isFinite(startWall)) return stay;
+  // Whole periods of whole days from DTSTART's wall clock to a real time,
+  // one period short: the new start's real time lies before it whatever its
+  // zone's offset.
+  const periodsBefore = (ts: number) => Math.floor((ts - startWall) / DAY_MS / periodDays) - 1;
   // A series begun shortly before the range is stepped from DTSTART, and its
-  // exceptions are not worked out here (a time zone they need goes into the
-  // budget only where the expansion itself needs it).
+  // exceptions are not read.
   if (!(periodsBefore(target) > 0)) return stay;
   const exceptions = event.exceptions as unknown as Record<string, InstanceType<typeof ICAL.Event>>;
   for (const id of Object.keys(exceptions)) {
     const exception = exceptions[id];
-    const end = (exception.endDate ?? exception.startDate)?.toJSDate().getTime();
-    const original = exception.recurrenceId?.toJSDate().getTime();
-    if (end === undefined || original === undefined || !Number.isFinite(original)) return stay;
+    const end = exceptionEndWallMs(exception);
+    const slot = exception.component.getFirstPropertyValue("recurrence-id") as InstanceType<typeof ICAL.Time> | null;
+    const original = slot && typeof slot === "object" ? wallClockMs(slot) : Number.NaN;
+    if (end === undefined || !Number.isFinite(original)) return stay;
+    // May it reach the range (two days, more than any offset)? Then its slot
+    // is still stepped over, two days before its wall clock.
     if (end > rangeStartTs - 2 * DAY_MS) target = Math.min(target, original - 2 * DAY_MS);
   }
   const periods = periodsBefore(target);
@@ -175,9 +219,14 @@ export function jumpedStart(
     days === null ? Math.round((periods * periodDays * perDay) / interval)
     : periods * days.size;
   const skipped = rule.count ? Math.min(rule.count, proven) : 0;
+  // The new start is DTSTART's wall clock that many days on, set field by
+  // field: whole days keep its time of day, and nothing is stepped.
+  const movedDay = new Date(startWall + periods * periodDays * DAY_MS);
   const moved = start.clone();
-  moved.adjust(periods * periodDays, 0, 0, 0);
-  return moved.toJSDate().getTime() < target ? { from: moved, skipped } : stay;
+  moved.year = movedDay.getUTCFullYear();
+  moved.month = movedDay.getUTCMonth() + 1;
+  moved.day = movedDay.getUTCDate();
+  return { from: moved, skipped };
 }
 
 /**
@@ -581,11 +630,6 @@ const xmlText = (text: string): string => text.replace(/&/g, "&amp;").replace(/<
 
 /** The pause before a read that got a 401 is sent once more (`davRequest`). */
 export const CALDAV_UNAUTHORIZED_RETRY_MS = 1000;
-
-export interface CalDavTargetOptions {
-  /** A line for the diagnostics log (no title, no address): a series the expansion did not finish. */
-  onDiagnostic?: (line: string) => void;
-}
 
 export class CalDavPimTarget implements IPimTarget {
   readonly provider = "caldav" as const;
