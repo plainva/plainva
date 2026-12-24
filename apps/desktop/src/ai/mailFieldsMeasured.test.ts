@@ -45,7 +45,7 @@ vi.mock("../../../../packages/ui/src/mail/mailAccounts", async (original) => ({
 const { fetchMessage, listEnvelopes, listFlaggedEnvelopes, searchEnvelopes, setMailPlatform, cachedEnvelopes, cachedMessage, EngineBudgetError, MAIL_BODY_FORMAT } = await import("@plainva/ui/mail");
 const { mailHandle, mailToolOutcome } = await import("@plainva/ui/ai");
 const { CHECK_FAILED_BODY, TOO_LONG_TO_CHECK_BODY } = await import("../../../../packages/ui/src/ai/quarantineText");
-const { LIST_CHECK_FAILED, LIST_TOO_LONG_TO_CHECK, UNKNOWN_SENDER } = await import("../../../../packages/ui/src/ai/mailTools");
+const { HEAD_LIMIT_NOTE, LIST_CHECK_FAILED, LIST_TOO_LONG_TO_CHECK, UNKNOWN_SENDER } = await import("../../../../packages/ui/src/ai/mailTools");
 const { clearDiagnosticsForTests, getDiagnostics } = await import("../../../../packages/ui/src/services/diagnosticsLog");
 
 // Built at run time: a steering character is never written into a source file as itself.
@@ -217,6 +217,23 @@ describe("a check that breaks is one finding wherever it breaks (review B7-14, r
     expect(outcome?.quarantine).toBeUndefined();
     expect(outcome?.content.split("\n").map((line) => line.split(":")[0])).toEqual(["Date", "Account"]);
     expect(getDiagnostics().some((entry) => entry.source === "ai:mail-check")).toBe(true);
+  });
+
+  it("a message not read in full reaches the reader and the model with its flag, the head's check broken or not (review mail-kopf-grenzen-1, M2, M6)", async () => {
+    const cut = rawMessage as typeof rawMessage & { headLimit?: true };
+    cut.headLimit = true;
+    try {
+      // The desktop's transport sets it; the mail client hands it on to the reader.
+      expect((await fetchMessage("/v", ACCOUNT, "INBOX", { id: "7", uidValidity: 1 })).headLimit).toBe(true);
+      measure.fail = new RangeError("Invalid code point NaN");
+      const outcome = await read();
+      expect(outcome?.finding).toBe("check_failed");
+      expect(outcome?.content.split("\n").map((line) => line.split(":")[0])).toEqual(["Date", "Account", HEAD_LIMIT_NOTE.split(":")[0]]);
+      expect(outcome?.content.split("\n").pop()).toBe(HEAD_LIMIT_NOTE);
+    } finally {
+      delete cut.headLimit;
+    }
+    expect((await fetchMessage("/v", ACCOUNT, "INBOX", { id: "7", uidValidity: 1 })).headLimit).toBeUndefined();
   });
 
   it("a throw before the measurement — in the walk that makes the body's view — ends as one in it", async () => {
