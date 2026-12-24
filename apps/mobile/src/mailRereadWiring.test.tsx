@@ -61,8 +61,8 @@ vi.mock("@plainva/ui/mail", async (importOriginal) => ({
     const newest = [...server.uids].sort((a, b) => b - a);
     const from = beforeId === undefined || server.graph ? newest.slice(offset) : newest.filter((u) => u < Number(beforeId));
     const messages = from.slice(0, limit).map(envelopeOf);
-    // As `listEnvelopes` says it: a page below the list with fewer than asked for is the end.
-    return { total: newest.length, unseen: 0, messages, ...(below && messages.length < limit ? { end: true } : {}) } as unknown as RawImapEnvelopePage;
+    // As `listEnvelopes` says it: a page below the list ends it where no more lay below than were asked for.
+    return { total: newest.length, unseen: 0, messages, ...(below && from.length <= limit ? { end: true } : {}) } as unknown as RawImapEnvelopePage;
   }),
 }));
 

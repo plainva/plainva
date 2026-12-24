@@ -528,17 +528,19 @@ function addressLabel(who: GraphMessageEnvelope["from"]): string {
  * two pages moved every later one up by one, and the first of the next page was
  * never shown. Now it asks below the date of the last row shown:
  *
- *   `$filter=receivedDateTime le <that date>&$orderby=receivedDateTime desc`
+ *   `$filter=receivedDateTime lt <the second after>&$orderby=receivedDateTime desc`
  *
- * Every message of that date or older comes, the rows of that date already
+ * Every message of that second or older comes, the rows of that second already
  * shown among them; `unseenRows` in the shells drops those. So `$top` is the
- * page plus the rows of that date on screen (`sameDate`): the page holds a full
+ * page plus the rows of that second on screen (`sameDate`): the page holds a full
  * page of new rows wherever the folder has them, in whatever order Graph puts
  * messages of one second — a full page of rows already shown is never taken
  * for the end. Over `GRAPH_TOP_MAX` (a thousand messages of one second) it asks
- * for one page within that date by `$skip`, the old way inside one second.
+ * for one page within that second by `$skip`, the old way inside one second.
+ * The list ends only where an answer was short and named no link to more
+ * (`end`); a count that falls short never takes "Load more" (`totalAfterMore`).
  *
- * Where Graph refuses the form (400 or 422, never a throttling or a server
+ * Where Graph refuses the form (400, 422 or 501, never a throttling or a server
  * error), the same page is asked for by `$skip`, and that mailbox stays on the
  * old way for the session (`pagesBySkipOnly`); the user sees no new error.
  * Search (`$search`, one page) and the flagged list (one page) never paged by
@@ -571,7 +573,7 @@ export async function graphListEnvelopes(
   if (below && offset > 0 && below.dateTs > 0 && below.sameDate >= 1 && !pagesBySkipOnly.has(rt)) {
     const within = limit + below.sameDate <= GRAPH_TOP_MAX;
     const top = within ? limit + below.sameDate : limit;
-    const q = `${messagesOf}&$filter=receivedDateTime le ${graphDateLiteral(below.dateTs)}&$orderby=receivedDateTime desc&$top=${top}${within ? "" : `&$skip=${below.sameDate}`}&$count=true`;
+    const q = `${messagesOf}&$filter=receivedDateTime lt ${graphDateLiteral(secondAfter(below.dateTs))}&$orderby=receivedDateTime desc&$top=${top}${within ? "" : `&$skip=${below.sameDate}`}&$count=true`;
     try {
       page = await envelopeRequest(rt, q, top);
       // Counted is every message of that date or older; the rows above it are on screen.
@@ -603,14 +605,28 @@ export function graphDateLiteral(ts: number): string {
   return new Date(ts).toISOString().replace(/\.000Z$/, "Z");
 }
 
-/** Whether Graph refused the form of a request (not a throttling, not a server error): its status 400 or 422. */
+/**
+ * The start of the second after the one `ts` falls in. The page asks for
+ * everything before it (`lt`), never for everything up to `ts` (`le`): where
+ * Graph stores the time finer than the second it writes, `le` would leave out
+ * the unseen mail of that second stored after it (review
+ * `mail-abruf-nachzug-2-1`, F-D). `sameDate` counts the rows of that second.
+ */
+export function secondAfter(ts: number): number {
+  return Math.floor(ts / 1000) * 1000 + 1000;
+}
+
+/**
+ * Whether Graph refused the form of a request (not a throttling, not a server
+ * error): its status 400, 422 or 501 ("not implemented" names the form too).
+ */
 export function graphRefusedForm(error: unknown): boolean {
   const text = error instanceof Error ? error.message : String(error);
   // `graphJson`'s words: "Graph mail GET <path> failed: <status> <body>"; a path has no " failed: " of its own.
   const at = text.startsWith("Graph mail GET /") ? text.indexOf(" failed: ") : -1;
   if (at < 0) return false;
   const status = text.slice(at + 9, at + 13);
-  return /^(400|422)(\s|$)/.test(status);
+  return /^(400|422|501)(\s|$)/.test(status);
 }
 
 interface EnvelopeRequest {
@@ -620,19 +636,33 @@ interface EnvelopeRequest {
   ended: boolean;
 }
 
-/** One page of envelopes, following `@odata.nextLink` while it is short of `want`. */
+/**
+ * One page of envelopes, following `@odata.nextLink` while it is short of
+ * `want`. A message comes once over the whole chain: Graph builds the link by
+ * `$skip`, so a change of the folder meanwhile can hand a row of one answer
+ * back in the next (review `mail-abruf-nachzug-2-1`, H3).
+ */
 async function envelopeRequest(rt: GraphMailRuntime, first: string, want: number): Promise<EnvelopeRequest> {
   const value: GraphMessageEnvelope[] = [];
+  const taken = new Set<string>();
   let count: number | undefined;
+  // What Graph handed over, a row handed back again among it: the chain is short only where this is.
+  let handed = 0;
   let path = first;
   for (let links = 0; ; links++) {
     const page = await graphJson<{ value?: GraphMessageEnvelope[]; "@odata.count"?: number; "@odata.nextLink"?: string }>(rt, "GET", path);
     if (count === undefined && typeof page["@odata.count"] === "number") count = page["@odata.count"];
-    value.push(...(page.value ?? []));
+    handed += page.value?.length ?? 0;
+    for (const m of page.value ?? []) {
+      if (taken.has(m.id)) continue;
+      taken.add(m.id);
+      value.push(m);
+    }
     const next = page["@odata.nextLink"];
     if (value.length >= want) return { value: value.slice(0, want), count, ended: false };
     // The link is an absolute URL; only one to Graph itself is followed (graphJson sends the token with it).
-    if (!next) return { value, count, ended: true };
+    // No link: the end only where Graph handed over fewer than asked for, never because a repeat was dropped.
+    if (!next) return { value, count, ended: handed < want };
     if (links >= NEXT_LINKS_MAX || !next.startsWith(`${GRAPH}/`)) return { value, count, ended: false };
     path = next.slice(GRAPH.length);
   }

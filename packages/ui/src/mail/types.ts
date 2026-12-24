@@ -76,7 +76,7 @@ export interface MailListBelow {
   lastId: string;
   /** Its date in ms (Graph's `receivedDateTime`; 0 where it has none). */
   dateTs: number;
-  /** How many rows of the list carry exactly that date, the last one among them. */
+  /** How many rows of the list fall in the second of that date, the last one among them. */
   sameDate: number;
   /** How many rows the list shows. */
   shown: number;
@@ -211,6 +211,15 @@ export interface RawImapEnvelopePage {
   total: number;
   unseen: number;
   messages: RawImapEnvelope[];
+  /**
+   * Proven: no message lies below the ones returned — the page reached the
+   * oldest message by sequence, or the UIDs searched below it were no more
+   * than were asked for. A short page alone proves nothing: `UID FETCH` leaves
+   * out a message expunged since the search (RFC 3501 §6.4.8), so the page can
+   * be one short with more below (review `mail-abruf-nachzug-2-1`, H2). Absent
+   * from a transport that does not say: then only an empty page is the end.
+   */
+  ended?: boolean;
 }
 
 export interface RawImapMessage {

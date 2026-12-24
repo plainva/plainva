@@ -5,6 +5,7 @@ import {
   forgetAllGraphMailRuntimes,
   graphDateLiteral,
   graphRefusedForm,
+  secondAfter,
   GRAPH_TOP_MAX,
   listBelow,
   listEnvelopes,
@@ -21,7 +22,7 @@ import {
 /**
  * "Load more" of a Microsoft mailbox pages below the date of the last row shown
  * (plan `mail-abruf-nachzug-2`, B-1; `graphListEnvelopes`), against a played
- * Graph folder that reads `$filter=receivedDateTime le …`, `$orderby`, `$top`,
+ * Graph folder that reads `$filter=receivedDateTime lt|le …`, `$orderby`, `$top`,
  * `$skip` and `$count` as Graph documents them. The shell loop below is the one
  * both shells run (`listBelow`, `unseenRows`, `totalAfterMore`); the old way is
  * the same loop without `below`, by `$skip`. Nothing here is checked against a
@@ -49,6 +50,10 @@ interface Folder {
   nextHost: string;
   /** Graph refuses a `$filter` with this status (0: it does not). */
   refuseFilter: number;
+  /** `receivedDateTime` as stored (`ts`, to the millisecond) written in whole seconds: "hid" truncates, "sec" writes `ts`. */
+  written: "sec" | "hid";
+  /** Runs after each answer: another device changes the folder while a page's chain is read. */
+  afterAnswer: ((url: string) => void) | null;
   requests: string[];
   rand: () => number;
 }
@@ -78,10 +83,11 @@ function answer(url: string): Response {
   if (filter && folder.refuseFilter) return json({ error: { code: "InefficientFilter" } }, folder.refuseFilter);
   let list = [...folder.messages];
   if (filter) {
-    const m = /^receivedDateTime le (\S+)$/.exec(filter);
+    const m = /^receivedDateTime (le|lt) (\S+)$/.exec(filter);
     if (!m) return json({ error: { code: "BadRequest" } }, 400);
-    const at = Date.parse(m[1]);
-    list = list.filter((x) => x.ts <= at);
+    const at = Date.parse(m[2]);
+    // Compared at the precision stored, whatever is written.
+    list = list.filter((x) => (m[1] === "le" ? x.ts <= at : x.ts < at));
   }
   expect(u.searchParams.get("$orderby")).toBe("receivedDateTime desc");
   const tieKey = new Map(list.map((x) => [x.id, folder.ties === "stable" ? 0 : folder.rand()]));
@@ -92,7 +98,7 @@ function answer(url: string): Response {
   const window = list.slice(skip, skip + top);
   const shown = window.slice(0, folder.cap);
   const body: Record<string, unknown> = {
-    value: shown.map((x) => ({ id: x.id, subject: x.id, receivedDateTime: new Date(x.ts).toISOString().replace(".000Z", "Z"), isRead: true })),
+    value: shown.map((x) => ({ id: x.id, subject: x.id, receivedDateTime: new Date(folder.written === "hid" ? Math.floor(x.ts / 1000) * 1000 : x.ts).toISOString().replace(".000Z", "Z"), isRead: true })),
   };
   if (u.searchParams.get("$count") === "true") body["@odata.count"] = list.length;
   if (shown.length < window.length) {
@@ -106,7 +112,7 @@ function answer(url: string): Response {
 
 beforeEach(() => {
   forgetAllGraphMailRuntimes();
-  folder = { messages: [], ties: "stable", cap: Infinity, nextHost: "https://graph.microsoft.com", refuseFilter: 0, requests: [], rand: rng(1) };
+  folder = { messages: [], ties: "stable", cap: Infinity, nextHost: "https://graph.microsoft.com", refuseFilter: 0, written: "sec", afterAnswer: null, requests: [], rand: rng(1) };
   const secrets = new Map<string, unknown>([[mailSecretKey(VAULT, account.id), { refreshToken: "r" }]]);
   setPlatformServices({
     loadSettings: async () => ({ get: async () => undefined, set: async () => {}, delete: async () => true, keys: async () => [], save: async () => {} }),
@@ -120,7 +126,9 @@ beforeEach(() => {
   const api = (async (input: RequestInfo | URL) => {
     const url = String(input);
     folder.requests.push(url);
-    return answer(url);
+    const out = answer(url);
+    folder.afterAnswer?.(url);
+    return out;
   }) as typeof fetch;
   const token = (async () => json({ access_token: "tok", refresh_token: "r", expires_in: 3600 })) as typeof fetch;
   const transport = new Proxy({} as MailTransport, { get: () => () => { throw new Error("the Graph backend must not use the IMAP transport"); } });
@@ -170,14 +178,36 @@ describe("Graph: Load more pages below the date of the last row", () => {
     const more = folder.requests.filter((u) => u.includes("%24filter") || u.includes("$filter"));
     expect(more.length).toBeGreaterThan(0);
     const second = new URL(more[0]!);
-    // The 50th row is the second of three with that date: two of it are on screen.
-    expect(second.searchParams.get("$filter")).toBe(`receivedDateTime le ${graphDateLiteral(BASE - 16_000)}`);
+    // The 50th row is the second of three with that date: two of it are on screen. Asked for is all before the next second.
+    expect(second.searchParams.get("$filter")).toBe(`receivedDateTime lt ${graphDateLiteral(BASE - 15_000)}`);
     expect(second.searchParams.get("$top")).toBe(String(PAGE + 2));
     expect(second.searchParams.get("$skip")).toBeNull();
   });
 
   it("writes a date as Graph does, in whole seconds", () => {
     expect(graphDateLiteral(Date.UTC(2026, 11, 24, 9, 5, 7))).toBe("2026-12-24T09:05:07Z");
+    expect(secondAfter(Date.UTC(2026, 11, 24, 9, 5, 7))).toBe(Date.UTC(2026, 11, 24, 9, 5, 8));
+    expect(secondAfter(Date.UTC(2026, 11, 24, 9, 5, 7, 999))).toBe(Date.UTC(2026, 11, 24, 9, 5, 8));
+  });
+
+  it("where Graph stores the time finer than the second it writes, every mail of the last row's second still comes (F-D)", async () => {
+    // Review mail-abruf-nachzug-2-1, probe P2: four mails a second, at .000, .250, .500 and .750, all written as the second.
+    folder.written = "hid";
+    folder.messages = Array.from({ length: 120 }, (_, i) => ({ id: `m${String(i).padStart(5, "0")}`, ts: BASE - Math.floor(i / 4) * 1000 + (3 - (i % 4)) * 250 }));
+    const rows = await readFolder(false);
+    expect(ids(rows).sort()).toEqual(folder.messages.map((m) => m.id).sort());
+    expect(new Set(ids(rows)).size).toBe(rows.length);
+  });
+
+  it("a row of the list's last second deleted on another device keeps Load more until the end is proven (H1)", async () => {
+    // Review mail-abruf-nachzug-2-1, probe P1: 102 mails in their own seconds, the 50th on screen deleted after the
+    // first page; the folder ends one row after the next page. A count one short takes no button.
+    fill(102, (i) => i);
+    const rows = await readFolder(false, (page, shown) => {
+      if (page === 1) folder.messages = folder.messages.filter((m) => m.id !== idOf(shown[shown.length - 1]!));
+    });
+    const kept = new Set(folder.messages.map((m) => m.id));
+    expect(ids(rows).filter((id) => kept.has(id)).sort()).toEqual([...kept].sort());
   });
 
   it("without a change between two pages it shows what the old way shows, in the same order", async () => {
@@ -258,6 +288,55 @@ describe("Graph: Load more pages below the date of the last row", () => {
     expect(oldLost).toBeGreaterThan(20);
   });
 
+  it("a row handed back by the next link after a change meanwhile comes once (H3)", async () => {
+    // Review mail-abruf-nachzug-2-1, matrix "stable, cap 37, mid": Graph builds the link by $skip; a mail moved in
+    // below the seam while the chain is read hands the last row of one answer back in the next.
+    for (const cap of [20, 37]) {
+      forgetAllGraphMailRuntimes();
+      fill(300, (i) => i);
+      folder.cap = cap;
+      const rows = await readFolder(false, (page, shown) => {
+        if (page > 3) return;
+        const seam = shown[shown.length - 1]!.dateTs;
+        folder.afterAnswer = (url) => {
+          if (!url.includes("/messages")) return;
+          folder.afterAnswer = null;
+          folder.messages.push({ id: `in${page}`, ts: seam - 500 });
+        };
+      });
+      expect(new Set(ids(rows)).size, `cap ${cap}: a row twice`).toBe(rows.length);
+      // A mail moved in above the next seam shows at the next read again (as it always did); every other one is here.
+      const on = new Set(ids(rows));
+      expect(folder.messages.filter((m) => !m.id.startsWith("in") && !on.has(m.id))).toEqual([]);
+    }
+  });
+
+  it("a page whose chain stops at the bound of links, or at a link to elsewhere, keeps Load more (M7)", async () => {
+    // Review mail-abruf-nachzug-2-1, probes P5 and P6.
+    fill(200, (i) => i);
+    folder.cap = 1;
+    const first = await listEnvelopes(VAULT, account, "INBOX", 0, PAGE);
+    let rows = addressRows(first.messages, PLACE);
+    expect(rows).toHaveLength(21);
+    const asked = folder.requests.length;
+    const next = await listEnvelopes(VAULT, account, "INBOX", rows.length, PAGE, listBelow(rows));
+    expect(folder.requests.length - asked).toBe(22);
+    expect(next.end).toBeUndefined();
+    rows = [...rows, ...unseenRows(rows, addressRows(next.messages, PLACE))];
+    expect(rows.length < totalAfterMore(next, rows.length)).toBe(true);
+
+    forgetAllGraphMailRuntimes();
+    folder.cap = 20;
+    folder.nextHost = "https://graph.microsoft.com.evil.example";
+    const top = await listEnvelopes(VAULT, account, "INBOX", 0, PAGE);
+    rows = addressRows(top.messages, PLACE);
+    const elsewhere = await listEnvelopes(VAULT, account, "INBOX", rows.length, PAGE, listBelow(rows));
+    expect(elsewhere.end).toBeUndefined();
+    rows = [...rows, ...unseenRows(rows, addressRows(elsewhere.messages, PLACE))];
+    expect(rows.length < totalAfterMore(elsewhere, rows.length)).toBe(true);
+    expect(folder.requests.every((u) => u.startsWith("https://graph.microsoft.com/v1.0/"))).toBe(true);
+  });
+
   it("follows a short answer's @odata.nextLink until the page is full, and only to Graph itself", async () => {
     fill(130, (i) => i);
     folder.cap = 20;
@@ -291,10 +370,15 @@ describe("Graph: where the form is refused, the old way", () => {
     expect(folder.requests.filter((u) => new URL(u).searchParams.get("$filter")).length).toBeGreaterThan(0);
   });
 
-  it("a 422 is a refusal too; a server error or a throttling is not, and is said as it was", async () => {
-    fill(80, (i) => i);
-    folder.refuseFilter = 422;
-    expect(await readFolder(false)).toHaveLength(80);
+  it("a 422 or a 501 is a refusal too; a server error or a throttling is not, and is said as it was", async () => {
+    for (const status of [422, 501]) {
+      forgetAllGraphMailRuntimes();
+      fill(80, (i) => i);
+      folder.refuseFilter = status;
+      folder.requests.length = 0;
+      expect(await readFolder(false)).toHaveLength(80);
+      expect(folder.requests.filter((u) => new URL(u).searchParams.get("$filter"))).toHaveLength(1);
+    }
     for (const status of [500, 503, 429]) {
       forgetAllGraphMailRuntimes();
       folder.refuseFilter = status;
@@ -307,6 +391,8 @@ describe("Graph: where the form is refused, the old way", () => {
   it("reads a refusal only off Graph's own words for a GET", () => {
     expect(graphRefusedForm(new Error("Graph mail GET /me/mailFolders/inbox/messages?x failed: 400 {}"))).toBe(true);
     expect(graphRefusedForm(new Error("Graph mail GET /me/x failed: 422"))).toBe(true);
+    expect(graphRefusedForm(new Error("Graph mail GET /me/x failed: 501 {}"))).toBe(true);
+    expect(graphRefusedForm(new Error("Graph mail GET /me/x failed: 500 {}"))).toBe(false);
     expect(graphRefusedForm(new Error("Graph mail GET /me/x?$filter=a le b&$orderby=c desc failed: 400 {}"))).toBe(true);
     expect(graphRefusedForm(new Error("Graph mail GET /me/x failed: 4000"))).toBe(false);
     expect(graphRefusedForm(new Error("Graph mail GET /me/x failed: 429"))).toBe(false);
@@ -331,16 +417,19 @@ describe("the end of a folder", () => {
     expect(first.end).toBeUndefined();
   });
 
-  it("an IMAP page below the last UID with fewer messages than asked for ends the folder", async () => {
+  it("an IMAP page below the last UID ends the folder only where the transport proved it, or where it is empty", async () => {
     const imap: MailAccountConfig = { id: "imap1", label: "x", host: "imap.example.org", port: 993, user: "u" };
     const asked: unknown[] = [];
+    // What the transport answers below the list: its rows, and whether it proved nothing lies below them.
+    let answer: { n: number; ended?: boolean } = { n: 3, ended: true };
     const transport = new Proxy({} as MailTransport, {
       get: (_t, name) => {
         if (name === "listEnvelopes") {
           return async (_c: unknown, args: { limit: number; beforeUid?: number }) => {
             asked.push(args.beforeUid);
-            const n = args.beforeUid ? 3 : args.limit;
-            return { total: 200, unseen: 0, messages: Array.from({ length: n }, (_, i) => ({ uid: 900 - i, uidValidity: 1, subject: "", from: "", dateTs: BASE, seen: true, flagged: false })) };
+            const n = args.beforeUid ? answer.n : args.limit;
+            const messages = Array.from({ length: n }, (_, i) => ({ uid: 900 - i - (args.beforeUid ? 50 : 0), uidValidity: 1, subject: "", from: "", dateTs: BASE, seen: true, flagged: false }));
+            return { total: 200, unseen: 0, messages, ...(args.beforeUid && answer.ended !== undefined ? { ended: answer.ended } : {}) };
           };
         }
         return () => { throw new Error(`no ${String(name)} here`); };
@@ -360,15 +449,28 @@ describe("the end of a folder", () => {
     expect(asked).toEqual([undefined, 851]);
     expect(next.end).toBe(true);
     expect(totalAfterMore(next, rows.length + next.messages.length)).toBe(53);
+    // Short, and not proven (H2: a mail expunged between the search and the fetch): the button stays.
+    for (const short of [{ n: 49, ended: false }, { n: 49 }]) {
+      answer = short;
+      const page = await listEnvelopes(VAULT, imap, "INBOX", rows.length, PAGE, listBelow(rows));
+      expect(page.end, JSON.stringify(short)).toBeUndefined();
+      expect(totalAfterMore(page, rows.length + 49)).toBeGreaterThan(rows.length + 49);
+    }
+    // A full page is never the end unless proven (M19); an empty one always is.
+    answer = { n: PAGE, ended: false };
+    expect((await listEnvelopes(VAULT, imap, "INBOX", rows.length, PAGE, listBelow(rows))).end).toBeUndefined();
+    answer = { n: 0 };
+    expect((await listEnvelopes(VAULT, imap, "INBOX", rows.length, PAGE, listBelow(rows))).end).toBe(true);
   });
 
-  it("names the last row by its server id, its date and the rows of that date", () => {
+  it("names the last row by its server id, its date and the rows of that second", () => {
+    // The rows of the last row's second, whatever its milliseconds (`secondAfter`).
     const rows = addressRows([
-      { id: "9", dateTs: 5, subject: "", from: "", seen: true, flagged: false },
-      { id: "8", dateTs: 3, subject: "", from: "", seen: true, flagged: false },
-      { id: "7", dateTs: 3, subject: "", from: "", seen: true, flagged: false },
+      { id: "9", dateTs: 5000, subject: "", from: "", seen: true, flagged: false },
+      { id: "8", dateTs: 3999, subject: "", from: "", seen: true, flagged: false },
+      { id: "7", dateTs: 3000, subject: "", from: "", seen: true, flagged: false },
     ], PLACE);
-    expect(listBelow(rows)).toEqual({ lastId: "7", dateTs: 3, sameDate: 2, shown: 3 });
+    expect(listBelow(rows)).toEqual({ lastId: "7", dateTs: 3000, sameDate: 2, shown: 3 });
     expect(listBelow([])).toBeUndefined();
   });
 });

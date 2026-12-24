@@ -148,6 +148,12 @@ pub struct MailEnvelopePage {
     /// and status bar show this, not the total.
     pub unseen: u32,
     pub messages: Vec<MailEnvelope>,
+    /// Proven: no message lies below the ones returned (the page reached
+    /// sequence 1, or the UIDs searched below it were no more than asked for).
+    /// A short page alone proves nothing: `UID FETCH` leaves out a message
+    /// expunged since the search. The TypeScript transport says the same
+    /// (`RawImapEnvelopePage.ended`, review `mail-abruf-nachzug-2-1`, H2).
+    pub ended: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -913,7 +919,7 @@ fn list_page<T: std::io::Read + std::io::Write>(
     if let Some((lo, hi)) = range {
         if !sequence_moved(session) {
             if lo > hi {
-                return Ok(MailEnvelopePage { total, unseen, messages: Vec::new() });
+                return Ok(MailEnvelopePage { total, unseen, messages: Vec::new(), ended: true });
             }
             if let Ok(fetches) = session.fetch(format!("{lo}:{hi}"), envelope_fetch_items()) {
                 let mut read: Vec<(u32, u32)> = fetches.iter().filter_map(|f| f.uid.map(|uid| (f.message, uid))).collect();
@@ -924,7 +930,8 @@ fn list_page<T: std::io::Read + std::io::Write>(
                 if whole_stretch(&read, fetches.len(), lo, hi) && all_below && !sequence_moved(session) {
                     let mut messages: Vec<MailEnvelope> = fetches.iter().filter_map(|f| fetch_to_envelope(f, mb.uid_validity)).collect();
                     messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
-                    return Ok(MailEnvelopePage { total, unseen, messages });
+                    // The range reached sequence 1: nothing lies below it.
+                    return Ok(MailEnvelopePage { total, unseen, messages, ended: lo == 1 });
                 }
             }
         }
@@ -955,9 +962,11 @@ fn page_the_old_way<T: std::io::Read + std::io::Write>(
     } else if offset > 0 {
         uids = uids.into_iter().skip(offset as usize).collect();
     }
+    // Ended by what the search found below, never by how many the fetch returns.
+    let ended = uids.len() <= limit.max(1) as usize;
     uids.truncate(limit.max(1) as usize);
     if uids.is_empty() {
-        return Ok(MailEnvelopePage { total, unseen, messages: Vec::new() });
+        return Ok(MailEnvelopePage { total, unseen, messages: Vec::new(), ended: true });
     }
     let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let fetches = session
@@ -970,7 +979,7 @@ fn page_the_old_way<T: std::io::Read + std::io::Write>(
         }
     }
     messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
-    Ok(MailEnvelopePage { total, unseen, messages })
+    Ok(MailEnvelopePage { total, unseen, messages, ended })
 }
 
 /// The `want` messages below the `offset` newest, as a sequence range; empty is `lo > hi`.
@@ -3591,8 +3600,8 @@ mod list_page_tests {
         page_the_old_way(session, &mb, offset, limit, unseen, before_uid).expect("reads")
     }
 
-    fn shape(page: &MailEnvelopePage) -> (u32, u32, Vec<(u32, bool, String)>) {
-        (page.total, page.unseen, page.messages.iter().map(|m| (m.uid, m.seen, m.subject.clone())).collect())
+    fn shape(page: &MailEnvelopePage) -> (u32, u32, bool, Vec<(u32, bool, String)>) {
+        (page.total, page.unseen, page.ended, page.messages.iter().map(|m| (m.uid, m.seen, m.subject.clone())).collect())
     }
 
     /// xorshift: every history can be replayed from its seed.
@@ -3777,6 +3786,50 @@ mod list_page_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_short_page_of_the_old_way_is_no_end_while_messages_lie_below_it() {
+        // Review `mail-abruf-nachzug-2-1`, H2: a message expunged between `UID SEARCH ALL` and `UID FETCH` is left
+        // out of the fetch (RFC 3501 §6.4.8), the page is one short, and more lies below. Only what the search found
+        // below says whether the page ended. The page sizes of both shells: 50 on the desktop, 30 on the phone.
+        for limit in [50u32, 30] {
+            let server = Rc::new(RefCell::new(Server::new(200, 3, 7, ExpungedFetch::No)));
+            let mut s = session(&server);
+            let first = list_page(&mut s, "INBOX", 0, limit, None).expect("reads");
+            assert!(!first.ended, "{limit}");
+            let before = first.messages.last().map(|m| m.uid);
+            let messages = server.borrow().messages.clone();
+            // The fetch by sequence number leaves one out: the page goes the old way.
+            server.borrow_mut().hidden_by_sequence = Some(messages[200 - limit as usize - 3].id);
+            let doomed = messages[200 - limit as usize - 5].id;
+            server.borrow_mut().before_command = Some(Box::new(move |srv: &mut Server| {
+                if srv.log.last().is_some_and(|l| l.to_ascii_uppercase().starts_with("UID FETCH")) {
+                    srv.messages.retain(|m| m.id != doomed);
+                }
+            }));
+            let page = list_page(&mut s, "INBOX", limit, limit, before).expect("reads");
+            server.borrow_mut().before_command = None;
+            assert!(server.borrow().log.iter().any(|l| l.starts_with("UID SEARCH ALL")), "{limit}: read the old way");
+            assert_eq!(page.messages.len(), limit as usize - 1, "{limit}: one short");
+            assert!(!page.ended, "{limit}: more lies below");
+            let lowest = page.messages.last().map(|m| m.uid).expect("a row");
+            assert!(server.borrow().messages.iter().any(|m| m.uid < lowest), "{limit}");
+        }
+        // The last page: the search finds no more below than asked for, and the page ends, short or not.
+        let server = Rc::new(RefCell::new(Server::new(40, 3, 7, ExpungedFetch::No)));
+        let first = list_page(&mut session(&server), "INBOX", 0, 30, None).expect("reads");
+        let hidden = server.borrow().messages[2].id;
+        server.borrow_mut().hidden_by_sequence = Some(hidden);
+        let last = list_page(&mut session(&server), "INBOX", 30, 30, first.messages.last().map(|m| m.uid)).expect("reads");
+        assert_eq!(last.messages.len(), 10);
+        assert!(last.ended);
+        // A full page by sequence number reaching sequence 1 ends; one above it does not.
+        let server = Rc::new(RefCell::new(Server::new(60, 3, 7, ExpungedFetch::No)));
+        let first = list_page(&mut session(&server), "INBOX", 0, 30, None).expect("reads");
+        let second = list_page(&mut session(&server), "INBOX", 30, 30, first.messages.last().map(|m| m.uid)).expect("reads");
+        assert_eq!(second.messages.len(), 30);
+        assert!(!first.ended && second.ended);
     }
 
     /// A later page of 300 messages, the page above it read rightly; then `bend` changes how the server answers.

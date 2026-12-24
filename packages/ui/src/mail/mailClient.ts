@@ -78,8 +78,9 @@ export async function listEnvelopes(
   below?: MailListBelow
 ): Promise<MailEnvelopePage> {
   // "Load more" names the last row shown (`listBelow`): IMAP pages below its
-  // UID, Graph below its date (`graphListEnvelopes`). A page below it with
-  // fewer messages than asked for is the end of the folder (`end`).
+  // UID, Graph below its date (`graphListEnvelopes`). A page below it ends the
+  // folder (`end`) only where the transport proved nothing lies below
+  // (`ended`), or where it came back empty — never because it was short.
   const page: MailEnvelopePage = mailAccountKind(account) === "microsoft"
     ? await graphListEnvelopes(vaultPath, account, mailbox, offset, limit, below)
     : await withMailCredentials(vaultPath, account, credential => mailTransport().listEnvelopes(credential, {
@@ -91,7 +92,7 @@ export async function listEnvelopes(
       total: raw.total,
       unseen: raw.unseen,
       messages: raw.messages.map(toEnvelope),
-      ...(below && raw.messages.length < limit ? { end: true } : {}),
+      ...(below && (raw.ended === true || raw.messages.length === 0) ? { end: true } : {}),
     }));
   // The mailbox answered: from now on it is a working account on every device,
   // never an entry a failed setup left behind (finding 2026-09-24).
