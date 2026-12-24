@@ -750,6 +750,11 @@ async function playChains(d: Awaited<ReturnType<typeof device>>, srv: ReturnType
       ops.push(`rename ${dir} -> ${to}`);
       folderMoves.push({ from: dir, at: ops.length });
       for (const y of subjects) if (!y.gone && y.path.startsWith(`${dir}/`)) { y.was.push(y.path); y.path = to + y.path.slice(dir.length); }
+    } else if (r < 0.55 && dir) {
+      // Its folder deleted, with every note in it, synced or not.
+      await d.app.deleteItem(dir, true, CONFIRMED);
+      ops.push(`delete ${dir}/`);
+      for (const y of subjects) if (!y.gone && y.path.startsWith(`${dir}/`)) y.gone = true;
     } else {
       const back = x.was.length > 0 && random() < 0.3 ? x.was[x.was.length - 1]! : null;
       const where = random() < 0.3 ? pick(["", "S", "U"]) : dir;
