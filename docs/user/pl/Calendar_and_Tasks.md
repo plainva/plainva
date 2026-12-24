@@ -1,6 +1,6 @@
 # Kalendarz i zewnętrzne zadania
 
-Stan na: 2026-12-22
+Stan na: 2026-12-24
 
 Plainva może połączyć Twoje istniejące konta kalendarza i zadań — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Kalendarz + Tasks) i **Microsoft** (kalendarz Outlook + To Do) — i pracować z nimi w obu kierunkach. Twoje notatki pozostają centrum: wydarzenia stają się notatkami ze spotkań, a zewnętrzne listy zadań odzwierciedlają się jako zwykłe notatki w Twojej [domyślnej bazie zadań](Tasks.md).
 
@@ -81,7 +81,7 @@ Nowe listy zadań są **zaznaczone od początku** — inaczej niż kalendarze, k
 
 **Usuwanie działa w obie strony — ale tylko wtedy, gdy to potwierdzisz.** Usuń notatkę zadania w Plainva, a zadanie zostanie usunięte także u dostawcy. Masz wtedy osiem sekund: powiadomienie na dole zawiera przycisk **Cofnij**, a jedno kliknięcie przywraca notatkę **wraz z jej treścią**, zanim cokolwiek dotrze do dostawcy. Dopiero gdy okno się zamknie, zadanie zostaje usunięte.
 
-Ta reguła ma celowo dwa ograniczenia. **Sam brak pliku niczego nie usuwa.** Jeśli notatka zniknie bez Twojego udziału — niedokończona synchronizacja, folder, który jeszcze nie dotarł — zadanie u dostawcy pozostaje nietknięte. A **zamknięcie Plainvy przed upływem ośmiu sekund niczego nie usuwa**; bezpiecznym skutkiem przerwanego usuwania jest to, że zadanie nadal istnieje. Gdy okno się zamknie, usunięcie obowiązuje, nawet jeśli potem zamkniesz Plainvę albo konto akurat jest nieosiągalne: zostaje wysłane, gdy tylko konto znów odpowie. Jeśli do tego czasu notatka wróciła albo zadanie zostało zmienione u dostawcy, nic nie zostaje usunięte; po 30 dniach bez połączenia usunięcie wygasa, a zadanie zostaje. Jeśli zadanie zostało w tym czasie zmienione u dostawcy, Plainva przerywa usuwanie i to zgłasza — cudza zmiana nie znika po cichu.
+Ta reguła ma celowo dwa ograniczenia. **Sam brak pliku niczego nie usuwa.** Jeśli notatka zniknie bez Twojego udziału — niedokończona synchronizacja, folder, który jeszcze nie dotarł — zadanie u dostawcy pozostaje nietknięte. A **zamknięcie Plainvy przed upływem ośmiu sekund niczego nie usuwa**; bezpiecznym skutkiem przerwanego usuwania jest to, że zadanie nadal istnieje. Gdy okno się zamknie, usunięcie obowiązuje, nawet jeśli potem zamkniesz Plainvę albo konto akurat jest nieosiągalne: zostaje wysłane, gdy tylko konto znów odpowie, a po ponownym uruchomieniu aplikacji najwcześniej 15 minut po starcie. Jeśli do tego czasu notatka wróciła albo zadanie zostało zmienione u dostawcy, nic nie zostaje usunięte; po 30 dniach bez połączenia usunięcie wygasa, a zadanie zostaje. Jeśli zadanie zostało w tym czasie zmienione u dostawcy, Plainva przerywa usuwanie i to zgłasza — cudza zmiana nie znika po cichu.
 
 **To obowiązuje na obu urządzeniach.** Synchronizacja działa też na telefonie — zadania są tam importowane, istniejące notatki są rozpoznawane zamiast tworzone podwójnie, a Twoje zmiany są wysyłane do dostawcy. Jedyna różnica dotyczy okna cofania: na komputerze zamknięcie Plainvy anuluje usunięcie; na telefonie robi to wysłanie aplikacji w tło. W obu przypadkach zadanie zostaje.
 
