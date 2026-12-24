@@ -214,6 +214,19 @@ function keptCounter(): number {
   }
 }
 
+/**
+ * A restored window comes back under its saved label: the counter steps past
+ * that label's number, so no fresh window is named like a restored one later
+ * in this run, also after it closed or the central page reloaded (review of
+ * 2026-12-21, F-N3).
+ */
+function reserveLabel(label: string): void {
+  const n = Number(/-(\d+)$/.exec(label)?.[1]);
+  if (!Number.isSafeInteger(n) || n <= 0) return;
+  counter = Math.max(counter, keptCounter(), n);
+  keepCounter(counter);
+}
+
 function keepCounter(n: number): void {
   try {
     globalThis.sessionStorage?.setItem(COUNTER_KEY, String(n));
@@ -484,9 +497,10 @@ export async function openAuxWindow(params: {
     params.onClosed?.();
     // On macOS the window is hidden first and destroyed a moment later, not
     // destroyed here at once (src/services/windowRetire.ts). `nextLabel` hands
-    // its label to no fresh window, not even after a reload of this page; a
-    // restore under a saved label that waits is refused by Tauri (a named
-    // limit in window_retire.rs).
+    // its label to no fresh window, not even after a reload of this page, and
+    // steps past the labels restored in this run (`reserveLabel`); a restore
+    // under a saved label that waits is refused by Tauri (a named limit in
+    // window_retire.rs).
     if (detectMac()) {
       event.preventDefault();
       await retireWindow(label).catch(() => win.destroy().catch(() => {}));
@@ -636,6 +650,7 @@ export async function restoreAuxWindows(vaultPath: string): Promise<AuxWindowRec
   const opened: AuxWindowRecord[] = [];
   for (const rec of saved) {
     const bounds = rec.bounds && isReachable(rec.bounds, monitors) ? rec.bounds : undefined;
+    reserveLabel(rec.label);
     try {
       opened.push(
         await openAuxWindow({
