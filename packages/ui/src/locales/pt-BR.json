@@ -6586,6 +6586,7 @@
     "bodyUnreadable": "Esta mensagem não pode ser exibida com segurança, por isso o Plainva não mostra o conteúdo dela.",
     "remoteBlocked": "Conteúdo remoto bloqueado ({{n}})",
     "remoteBlockedJunk": "Na pasta de spam, o Plainva não carrega imagens remotas, mesmo que normalmente sejam sempre carregadas. {{n}} bloqueadas.",
+    "headLimit": "O cabeçalho desta mensagem é incomumente grande e não foi lido por completo. A data ou anexos podem estar faltando, e o texto pode ser exibido incorretamente. Para guardar a mensagem completa, salve-a como nota com “+ .eml”.",
     "captured": "E-mail salvo: {{name}}",
     "captureNote": "Salvar como nota",
     "reply": "Responder",
