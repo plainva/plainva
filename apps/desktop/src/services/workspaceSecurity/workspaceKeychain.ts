@@ -5,6 +5,7 @@ import {
   aeadNonce,
   canonicalJson,
   keptStrings,
+  sameStoredValue,
   utf8Decode,
   wipeBytes,
   type KdfParams,
@@ -141,15 +142,58 @@ export async function getWorkspaceSecurityStatus(vaultPath: string): Promise<Wor
   // A status kept by a version that kept a parse failure's words is shown cut
   // (finding 2026-12-19, second line). Reading never writes (review K1): a
   // write-back after the read would put the read state over a newer one saved
-  // meanwhile. The stored value is cut by its next save.
+  // meanwhile. The stored value is cut once per session at the vault's open
+  // (`scrubWorkspaceSecurityStatus`), in turn with every write.
   return keptStrings(status);
 }
 
+/**
+ * Every write of a vault's status, one after the other: a cut of the stored
+ * value reads and writes in its own turn, so it never puts what it read over
+ * a status saved meanwhile in this window.
+ */
+const statusTurns = new Map<string, Promise<unknown>>();
+function inStatusTurn<T>(vaultPath: string, run: () => Promise<T>): Promise<T> {
+  const key = workspaceSecurityStatusKey(vaultPath);
+  const next = (statusTurns.get(key) ?? Promise.resolve()).then(run, run);
+  statusTurns.set(key, next.catch(() => undefined));
+  return next;
+}
+
 export async function saveWorkspaceSecurityStatus(vaultPath: string, status: WorkspaceSecurityPublicStatus): Promise<void> {
-  const store = await getSettingsStore();
-  await store.set(workspaceSecurityStatusKey(vaultPath), keptStrings(status));
-  await store.save();
+  await inStatusTurn(vaultPath, async () => {
+    const store = await getSettingsStore();
+    await store.set(workspaceSecurityStatusKey(vaultPath), keptStrings(status));
+    await store.save();
+  });
   window.dispatchEvent(new CustomEvent("plainva-workspace-security-changed"));
+}
+
+const statusCutThisSession = new Set<string>();
+
+/**
+ * Cuts a status kept by a version that kept a parse failure's words where it
+ * lies (review B1: until its next save it stayed whole in the settings file).
+ * Once per vault and session, at its open, in turn with every write; a value
+ * the cut leaves as it is is not written. Returns whether it wrote. Limit: a
+ * second window saving between this read and this write is not in the turn;
+ * the value read is looked at again just before the write.
+ */
+export async function scrubWorkspaceSecurityStatus(vaultPath: string): Promise<boolean> {
+  if (statusCutThisSession.has(vaultPath)) return false;
+  statusCutThisSession.add(vaultPath);
+  return inStatusTurn(vaultPath, async () => {
+    const store = await getSettingsStore();
+    const key = workspaceSecurityStatusKey(vaultPath);
+    const stored = (await store.get<WorkspaceSecurityPublicStatus>(key)) ?? null;
+    const cut = keptStrings(stored);
+    if (cut === stored || cut === null) return false;
+    const again = (await store.get<WorkspaceSecurityPublicStatus>(key)) ?? null;
+    if (!sameStoredValue(again, stored)) return false;
+    await store.set(key, cut);
+    await store.save();
+    return true;
+  });
 }
 
 async function storedEnvelope(vaultPath: string): Promise<StoredWorkspaceRuntime | null> {
@@ -371,9 +415,11 @@ export async function clearWorkspaceRuntime(vaultPath: string): Promise<void> {
   keyAbsent.add(vaultPath);
   hereChanged();
   await credentialManager.removeSecret(secretKey(vaultPath));
-  const store = await getSettingsStore();
-  await store.delete(workspaceSecurityStatusKey(vaultPath));
-  await store.save();
+  await inStatusTurn(vaultPath, async () => {
+    const store = await getSettingsStore();
+    await store.delete(workspaceSecurityStatusKey(vaultPath));
+    await store.save();
+  });
 }
 
 /**

@@ -1414,10 +1414,12 @@ async function boot(entry: VaultEntry, signal?: AbortSignal): Promise<MobileVaul
   const containerExisted = await adapter.exists("");
   await adapter.initialize();
   // The encrypted workspace's keys and runtime load with the vault, not with the start (performance plan L5).
-  const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime } = await loadPart(() => import("./mobileWorkspaceSecurity"));
+  const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime, scrubMobileWorkspaceStatus } = await loadPart(() => import("./mobileWorkspaceSecurity"));
   // Read as it is: nothing at an open lifts an encryption or ends a workspace (review B2, round 8) — a decommission
   // that stopped midway is the Security area's to offer again (`mobileDecommissionUnfinished`).
   const workspaceStatus = await getMobileWorkspaceStatus(entry.id);
+  // A status an older version kept with a parse failure's words is cut where it lies (review B1); shown cut already.
+  if (workspaceStatus) void scrubMobileWorkspaceStatus(entry.id).catch(reportingTo("workspace:status-cut"));
   const workspaceRuntime = workspaceStatus ? await loadMobileWorkspaceRuntime(entry.id) : null;
 
   // Registry creation intent AND a previously absent container are required.
