@@ -301,6 +301,27 @@ test('deleting a note with unsaved text in this window saves it first: the snaps
   expect(await mockFile(page, '/test-vault/Welcome.md')).toBeUndefined();
 });
 
+// The same for a folder: an open note in it with unsaved text is saved before
+// the folder goes, and the deletion's snapshot of it holds the last text.
+test('deleting a folder whose note holds unsaved text saves the note first: its snapshot holds the last text', async ({ page }) => {
+  await openVault(page);
+  const tree = page.getByTestId('file-tree');
+  await tree.getByText('Archiv', { exact: true }).click();
+  await tree.getByText('R-0412', { exact: true }).click();
+  const editor = page.locator('.cm-content').first();
+  await expect(editor).toContainText('R-0412');
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' ungespeichert');
+  await deleteViaTree(page, 'Archiv');
+  await expect.poll(() => mockFile(page, '/test-vault/Archiv/R-0412.md')).toBeUndefined();
+  const kept = await page.evaluate(() => Object.entries((window as any).mockFs)
+    .filter(([k]) => k.startsWith('/test-vault/.plainva/backups/') && k.includes('R-0412.md.')).sort(([a], [b]) => a.localeCompare(b)).map(([, v]) => String(v)));
+  expect(kept.at(-1)).toBe('# R-0412 ungespeichert');
+  await page.waitForTimeout(2500);
+  expect(await mockFile(page, '/test-vault/Archiv/R-0412.md')).toBeUndefined();
+});
+
 // Point 4 of the coordinator: between the save and the deletion no second save
 // may start that brings the note back — not the autosave of what is typed
 // while the first save is on its way, not the tab's flush on closing, not a

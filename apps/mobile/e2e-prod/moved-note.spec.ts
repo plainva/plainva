@@ -432,6 +432,12 @@ test.describe("a note that is OPEN while it is moved outside Plainva (issue 110)
       await expect(page.locator(".m-draftbanner")).toBeVisible({ timeout: 20_000 });
       await page.waitForTimeout(2500);
       expect(await readVaultFile(page, "4 blog/link-50.md")).toBe(foreign);
+      // Nor did the kept text go anywhere beside it (a conflict copy): it waits in the journal alone.
+      const names = await page.evaluate(async () => {
+        const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+        return (await fs.readdir({ path: "vault/4 blog", directory: "DATA" })).files.map((f) => f.name).sort();
+      });
+      expect(names).toEqual(["link-50.md", "other.md"]);
     } finally {
       sql.close();
     }
