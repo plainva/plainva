@@ -8,6 +8,7 @@ import { isTextFile, mergeableText } from "./fileType.js";
 import { hasAppleDoubleHeader, isAppleDoubleName, isSystemJunkPath } from "../vault/systemJunk.js";
 import { unsyncableCopyPath } from "./unsyncablePaths.js";
 import { isWorkspaceNamespacePath } from "../workspace/path.js";
+import { UnsyncableFileError } from "./errorKind.js";
 
 async function sha256Bytes(bytes: Uint8Array): Promise<string> {
   const hashBuffer = await globalThis.crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -750,8 +751,11 @@ export class SyncEngine {
         // the remote holds that upload's bytes; otherwise as unknown: the
         // upload may never have arrived, and the file there is another
         // device's (umbenennen-nach-gescheitertem-hochladen, 2026-12-25).
+        const proven = op.operation === "rename" && this.stateRepo && op.remote_known === REMOTE_KNOWN_IF_OWN_UPLOAD
+          ? await this.provenOwnUploads(op)
+          : null;
         if (op.operation === "rename" && this.stateRepo
-          && (op.remote_known === 0 || (op.remote_known === REMOTE_KNOWN_IF_OWN_UPLOAD && !(await this.remoteHoldsOwnUploads(op))))) {
+          && (op.remote_known === 0 || (op.remote_known === REMOTE_KNOWN_IF_OWN_UPLOAD && !proven))) {
           op.expectedRemote = { kind: "absent" };
         }
         let result;
@@ -795,7 +799,7 @@ export class SyncEngine {
           // reconcile compares with that file (`replaceRefusedRename`).
           if (op.operation === "rename" && op.new_path && isRemoteChanged(err)) {
             console.warn(`[SyncEngine] not moving ${op.file_path} onto ${op.new_path}: ${(err as Error).message}; the old name is deleted and the new one compared instead`);
-            await this.queue.replaceRefusedRename(op);
+            await this.queue.replaceRefusedRename(op, proven, (path) => this.vault.exists(path));
             this.reconcileAgain.add(op.new_path);
             consecutiveFailures = 0;
             continue;
@@ -1064,35 +1068,40 @@ export class SyncEngine {
   }
 
   /**
-   * Whether the remote holds, at the source of a move, the bytes of every
-   * upload of this device whose answer never came and that the move was
-   * queued on (`own_uploads`): for a file one download, for a folder one per
-   * such file below it. Asked only for a move queued on those uploads alone
-   * (`REMOTE_KNOWN_IF_OWN_UPLOAD`). Nothing recorded, a file missing, other
-   * bytes, or no answer: false, and the move goes as one of a file the remote
-   * never had from this device. Named limit: a folder some of whose uploads
-   * arrived and some not moves as unknown; the copies that arrived stay at
-   * the old name and come here as the remote's files.
+   * The uploads of this device whose answers never came and that a move was
+   * queued on (`own_uploads`), by their paths at its source, where the remote
+   * holds the bytes of every one of them: for a file one download, for a
+   * folder one per such file below it. Asked only for a move queued on those
+   * uploads alone (`REMOTE_KNOWN_IF_OWN_UPLOAD`). Nothing recorded, a file
+   * missing, other bytes, or a file the service will not hand out
+   * (`UnsyncableFileError`, not this device's text): null, and the move goes
+   * as one of a file the remote never had from this device. No answer decides
+   * nothing: the error goes up, and the move waits and asks again like any
+   * push that failed (nachzug, F1). Named limit: a folder some of whose
+   * uploads arrived and some not moves as unknown; the copies that arrived
+   * stay at the old name and come here as the remote's files.
    */
-  private async remoteHoldsOwnUploads(op: SyncOperation): Promise<boolean> {
+  private async provenOwnUploads(op: SyncOperation): Promise<Map<string, string> | null> {
     let uploads: Record<string, string>;
     try {
       uploads = op.own_uploads ? JSON.parse(op.own_uploads) as Record<string, string> : {};
     } catch {
-      return false;
+      return null;
     }
-    const entries = Object.entries(uploads);
-    if (entries.length === 0) return false;
-    try {
-      for (const [below, sha] of entries) {
-        const bytes = await this.target.download(below ? `${op.file_path}/${below}` : op.file_path);
-        if (!bytes || (await sha256Bytes(bytes)) !== sha) return false;
+    const proven = new Map<string, string>();
+    for (const [below, sha] of Object.entries(uploads)) {
+      const path = below ? `${op.file_path}/${below}` : op.file_path;
+      let bytes: Uint8Array | null;
+      try {
+        bytes = await this.target.download(path);
+      } catch (err) {
+        if (err instanceof UnsyncableFileError) return null;
+        throw err;
       }
-      return true;
-    } catch (err) {
-      console.warn(`[SyncEngine] could not compare ${op.file_path} with this device's uploads before moving it: ${(err as Error).message}; it moves as a file the remote never had from here`);
-      return false;
+      if (!bytes || (await sha256Bytes(bytes)) !== sha) return null;
+      proven.set(path, sha);
     }
+    return proven.size > 0 ? proven : null;
   }
 
   /**

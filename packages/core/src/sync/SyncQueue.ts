@@ -37,22 +37,41 @@ function endpoints(op: SyncOperation): string[] {
  * (umbenennen-nach-gescheitertem-hochladen, 2026-12-25); a deletion asks the
  * remote's bytes in any case (`SyncEngine.deleteWhereOnlyTheMarkerMoved`) and
  * records 0.
+ *
+ * One row with a base answers it (`LIMIT 1`); only a move without one reads
+ * the uploads, and at most `MAX_OWN_UPLOADS` of them: a folder holding more
+ * records none, and its move goes as one the remote never had from here —
+ * duplicates where the uploads did arrive, never another device's note
+ * moved. A proof of that size would cost a download each.
  */
 async function knownAtRemote(sql: SqlStatements, path: string, withUpload: boolean): Promise<{ known: number; uploads: string | null }> {
   const prefix = `${path}/`;
-  const rows = await sql.query<{ path: string; based: number; pending_push_sha: string | null }>(
-    `SELECT path, (base_sha256 IS NOT NULL OR base_etag IS NOT NULL) AS based, pending_push_sha
-     FROM sync_state
+  const based = await sql.queryOne<{ known: number }>(
+    `SELECT 1 AS known FROM sync_state
      WHERE (path = ? COLLATE BINARY OR substr(path, 1, length(?)) = ? COLLATE BINARY)
-       AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL OR pending_push_sha IS NOT NULL)`,
+       AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL)
+     LIMIT 1`,
     [path, prefix, prefix]
   );
-  if (rows.some((row) => row.based)) return { known: 1, uploads: null };
-  if (!withUpload || rows.length === 0) return { known: 0, uploads: null };
-  const uploads: Record<string, string> = {};
-  for (const row of rows) uploads[row.path === path ? "" : row.path.substring(prefix.length)] = row.pending_push_sha!;
+  if (based) return { known: 1, uploads: null };
+  if (!withUpload) return { known: 0, uploads: null };
+  const rows = await sql.query<{ path: string; pending_push_sha: string }>(
+    `SELECT path, pending_push_sha FROM sync_state
+     WHERE (path = ? COLLATE BINARY OR substr(path, 1, length(?)) = ? COLLATE BINARY)
+       AND pending_push_sha IS NOT NULL
+     LIMIT ?`,
+    [path, prefix, prefix, MAX_OWN_UPLOADS + 1]
+  );
+  if (rows.length === 0) return { known: 0, uploads: null };
+  if (rows.length > MAX_OWN_UPLOADS) return { known: REMOTE_KNOWN_IF_OWN_UPLOAD, uploads: null };
+  // No prototype: a name such as `__proto__` is a key like any other.
+  const uploads: Record<string, string> = Object.create(null);
+  for (const row of rows) uploads[row.path === path ? "" : row.path.substring(prefix.length)] = row.pending_push_sha;
   return { known: REMOTE_KNOWN_IF_OWN_UPLOAD, uploads: JSON.stringify(uploads) };
 }
+
+/** The most uploads a move records to prove (`knownAtRemote`); each costs a download when it goes. */
+export const MAX_OWN_UPLOADS = 100;
 
 /**
  * Manages the offline queue and basic synchronization state.
@@ -333,21 +352,38 @@ export class SyncQueue {
    * no longer has goes the way of any such folder (`seenFolders`). The MOVE
    * itself retires.
    */
-  async replaceRefusedRename(op: SyncOperation): Promise<void> {
+  async replaceRefusedRename(
+    op: SyncOperation,
+    proven?: ReadonlyMap<string, string> | null,
+    here?: (path: string) => Promise<boolean>
+  ): Promise<void> {
     if (op.operation !== "rename" || !op.new_path) return;
     const from = op.file_path, to = op.new_path;
     const at = Date.now();
     await this.db.transaction(async (tx) => {
-      const moved = await tx.query<{ path: string; base_etag: string | null }>(
-        `SELECT path, base_etag FROM sync_state WHERE path = ? COLLATE BINARY OR substr(path, 1, length(?)) = ? COLLATE BINARY`,
+      const moved = await tx.query<{ path: string; base_etag: string | null; pending_push_sha: string | null }>(
+        `SELECT path, base_etag, pending_push_sha FROM sync_state WHERE path = ? COLLATE BINARY OR substr(path, 1, length(?)) = ? COLLATE BINARY`,
         [to, to + "/", to + "/"]
       );
-      const pairs = moved.map(({ path, base_etag }) => ({ newPath: path, oldPath: path === to ? from : from + path.substring(to.length), known: !!base_etag }));
+      const pairs = moved.map(({ path, base_etag, pending_push_sha }) => ({
+        newPath: path,
+        oldPath: path === to ? from : from + path.substring(to.length),
+        known: base_etag ? 1 : pending_push_sha ? 0 : null,
+      }));
       // Only this device's own files go at the old name, each on the version
       // it saw last (F44): never the folder, which may hold another device's
       // files, and not a file it never saw on the remote. An old name that
       // has a row of its own again is another file and stays.
-      const deletions: string[] = [];
+      //
+      // A file whose only claim there is an upload without answer goes as one
+      // the remote never had from here (`remote_known` 0): what lies there is
+      // deleted only where it holds the bytes of that upload
+      // (`SyncEngine.deleteWhereOnlyTheMarkerMoved`), and another device's
+      // note stays (umbenennen-nach-gescheitertem-hochladen-nachzug, F2).
+      const deletions: { path: string; known: number }[] = [];
+      // A file lies at the old name here again (a later move brought it
+      // back): that name is not this move's to delete.
+      const livesHere = async (path: string) => (await here?.(path)) ?? false;
       for (const { newPath, oldPath, known } of pairs) {
         const taken = await tx.queryOne<{ path: string }>(`SELECT path FROM sync_state WHERE path = ? COLLATE BINARY`, [oldPath]);
         if (taken) {
@@ -355,14 +391,25 @@ export class SyncQueue {
           continue;
         }
         await tx.execute(`UPDATE sync_state SET path = ? WHERE path = ? COLLATE BINARY`, [oldPath, newPath]);
-        if (known) deletions.push(oldPath);
+        if (known === 1 || (known === 0 && !(await livesHere(oldPath)))) deletions.push({ path: oldPath, known });
       }
-      deletions.sort();
-      for (const path of deletions) {
-        // Each one this device saw there (`known` above).
+      // The remote's files at the old name this device proved its own before
+      // the move (`proven`, by the bytes of its uploads without answer) go
+      // too, also where their rows have moved on with later moves of the file
+      // and none came back above: each on a row that names that upload, so
+      // the deletion takes only those bytes (nachzug, F2).
+      for (const [path, sha] of proven ?? []) {
+        if (deletions.some((d) => d.path === path) || await livesHere(path)) continue;
+        if (await tx.queryOne(`SELECT path FROM sync_state WHERE path = ? COLLATE BINARY`, [path])) continue;
+        await tx.execute(`INSERT INTO sync_state (path, pending_push_sha) VALUES (?, ?)`, [path, sha]);
+        deletions.push({ path, known: 0 });
+      }
+      deletions.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+      for (const { path, known } of deletions) {
+        // Each one this device saw there or sent there (`known` above).
         await tx.execute(
-          `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, 'delete', ?, ?, 1)`,
-          [path, at, at]
+          `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, 'delete', ?, ?, ?)`,
+          [path, at, at, known]
         );
       }
       for (const { newPath } of pairs) {

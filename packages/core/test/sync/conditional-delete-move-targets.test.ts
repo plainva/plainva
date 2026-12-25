@@ -11,6 +11,7 @@ import { SyncStateRepository } from "../../src/vault/SyncStateRepository.js";
 import { realSqlite } from "../helpers/realSqlite.js";
 import { MemoryVaultAdapter } from "../helpers/memoryVault.js";
 import { createHash } from "node:crypto";
+import { UnsyncableFileError } from "../../src/sync/errorKind.js";
 import { byteExactDav } from "../helpers/byteExactDav.js";
 
 /**
@@ -369,6 +370,65 @@ describe("OneDrive", () => {
       await new SyncEngine(queue, t, vault, repo).processQueue();
       expect(Object.fromEntries([...items].map(([k, v]) => [k, new TextDecoder().decode(v.body)]))).toEqual(expected);
       await db.close();
+    }
+  });
+
+  describe("a move on an upload without answer, asked again (umbenennen-nach-gescheitertem-hochladen-nachzug)", () => {
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+    const mine = "mine X\n";
+    const THEIRS_HERE = "written on the other device\n";
+    async function setUp(atServer: string) {
+      const remote = drive();
+      remote.store("X.md", atServer);
+      const db = await realSqlite();
+      const queue = new SyncQueue(db);
+      const repo = new SyncStateRepository(db);
+      const vault = new MemoryVaultAdapter();
+      await vault.writeTextFile("Y.md", mine);
+      const engine = new SyncEngine(queue, remote.t, vault, repo);
+      const files = () => Object.fromEntries([...remote.items].map(([k, v]) => [k, new TextDecoder().decode(v.body)]));
+      return { ...remote, db, queue, repo, engine, files };
+    }
+
+    for (const [label, atServer, expected] of [
+      ["its own bytes there: moved once the answer comes", mine, { "Y.md": mine }],
+      ["another device's note there: it stays once the answer comes", THEIRS_HERE, { "X.md": THEIRS_HERE, "Y.md": mine }],
+    ] as const) {
+      it(`no answer to the comparison decides nothing, the move waits and asks again; ${label}`, async () => {
+        const { t, db, queue, repo, engine, files } = await setUp(atServer);
+        await repo.setPendingPushSha("X.md", sha(mine));
+        await queue.queueRename("X.md", "Y.md");
+        const download = vi.spyOn(t, "download").mockRejectedValueOnce(new Error("network: no answer"));
+        await engine.processQueue();
+        expect(download).toHaveBeenCalledTimes(1);
+        expect(files()).toEqual({ "X.md": atServer });
+        expect(await db.query("SELECT operation, retry_count, remote_known FROM offline_queue")).toEqual([{ operation: "rename", retry_count: 1, remote_known: 2 }]);
+        await db.execute("UPDATE offline_queue SET next_retry_at = 0");
+        await engine.processQueue();
+        expect(files()).toEqual(expected);
+        await db.close();
+      });
+    }
+
+    it("a file the service will not hand out is no proof: the move goes as one the remote never had from here", async () => {
+      const { t, db, queue, repo, engine, files } = await setUp(THEIRS_HERE);
+      await repo.setPendingPushSha("X.md", sha(mine));
+      await queue.queueRename("X.md", "Y.md");
+      vi.spyOn(t, "download").mockRejectedValueOnce(new UnsyncableFileError("X.md", "cannotDownloadAbusiveFile"));
+      await engine.processQueue();
+      expect(files()).toEqual({ "X.md": THEIRS_HERE, "Y.md": mine });
+      await db.close();
+    });
+
+    for (const [label, recorded] of [["nothing recorded", null], ["what is recorded is no JSON", "{not json"], ["an empty record", "{}"]] as const) {
+      it(`a move to be proven with ${label} goes as unknown: another device's note stays`, async () => {
+        const { db, repo, engine, files } = await setUp(THEIRS_HERE);
+        await repo.setPendingPushSha("Y.md", sha(mine));
+        await db.execute("INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known, own_uploads) VALUES ('X.md', 'rename', 'Y.md', 1, 2, ?)", [recorded]);
+        await engine.processQueue();
+        expect(files()).toEqual({ "X.md": THEIRS_HERE, "Y.md": mine });
+        await db.close();
+      });
     }
   });
 
