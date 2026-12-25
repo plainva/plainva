@@ -18,9 +18,9 @@ on:
   workflow_dispatch:
     inputs:
       driver_close_probe:
-        description: 'macOS only, diagnosis of #210: the driver closes the capture window it stands on - "paused" five times with a pause after each close, "immediate" ten times without one, as the first S4c run did; diagnosis of the 19.12. crash: "close-rounds" repeats the rounds of S4b 90 times, "close-early" closes it by Esc the moment its page takes it 60 times, "close-busy" closes it by its x while its page animates 60 times, "close-aux" opens and closes an auxiliary window 40 times (off in every normal run)'
+        description: 'macOS only, diagnosis of #210: the driver closes the capture window it stands on - "paused" five times with a pause after each close, "immediate" ten times without one, as the first S4c run did; diagnosis of the 19.12. crash: "close-rounds" repeats the rounds of S4b 90 times, "close-early" closes it by Esc the moment its page takes it 60 times, "close-busy" closes it by its x while its page animates 60 times, "close-aux" opens and closes an auxiliary window 40 times; Linux and macOS, F10 measurement: "close-reload" types into an auxiliary window, reloads the central page and closes the window (off in every normal run)'
         type: choice
-        options: ['off', 'paused', 'immediate', 'close-rounds', 'close-early', 'close-busy', 'close-aux']
+        options: ['off', 'paused', 'immediate', 'close-rounds', 'close-early', 'close-busy', 'close-aux', 'close-reload']
         default: 'off'
   schedule:
     - cron: '23 5 * * 1'
@@ -91,6 +91,9 @@ jobs:
         run: node apps/desktop/scripts/driver-warmup.mjs --label "linux"
       - name: Native smoke
         run: xvfb-run --auto-servernum pnpm --filter desktop test:native
+        env:
+          # Only "close-reload" runs here (F10 measurement); the other values are macOS probes.
+          PLAINVA_SMOKE_DRIVER_CLOSE_PROBE: ${{ inputs.driver_close_probe || 'off' }}
       - name: Upload driver logs
         if: failure()
         uses: actions/upload-artifact@v7

@@ -26,6 +26,7 @@ import { useVaultWeekStart } from "./services/weekStartVault";
 import { useApp } from "./contexts/AppContext";
 import { virtualTabMeta } from "./components/graph/virtualPaths";
 import { getWindowBus } from "./services/windowBus";
+import { answerOwnerReady, onOwnerReady } from "./services/ownerReady";
 import { routeOpenThroughOwner } from "./services/openRouting";
 import { PRESET_CONTENT } from "./services/windowManager";
 import { copyDesktopNoteLink, hasNoteLink } from "./services/noteLinkReceiver";
@@ -271,20 +272,26 @@ export function AuxApp() {
     () => layout.panes.flatMap((p) => p.tabs.map((tb) => tb.history[tb.historyIndex])),
     [layout],
   );
+  const sendContents = useCallback(() => {
+    if (!label) return;
+    void (async () => {
+      try {
+        const bus = await getWindowBus();
+        await bus.request("window-contents", { label, active: activePath, contents });
+      } catch {
+        /* no owner listening */
+      }
+    })();
+  }, [label, activePath, contents]);
   useEffect(() => {
     if (!label) return;
-    const id = window.setTimeout(() => {
-      void (async () => {
-        try {
-          const bus = await getWindowBus();
-          await bus.request("window-contents", { label, active: activePath, contents });
-        } catch {
-          /* no owner listening */
-        }
-      })();
-    }, 200);
+    const id = window.setTimeout(sendContents, 200);
     return () => window.clearTimeout(id);
-  }, [label, activePath, contents]);
+  }, [label, sendContents]);
+  // A central page that reloaded knows nothing of this window: it says again
+  // what it is and what it has open (F10, `ownerReady.ts`).
+  useEffect(() => answerOwnerReady(), []);
+  useEffect(() => onOwnerReady(sendContents), [sendContents]);
 
   // Geometry belongs to the owner's window list so a restart can restore it
   // (E5). Debounced: a drag fires continuously, and this ends in a write to

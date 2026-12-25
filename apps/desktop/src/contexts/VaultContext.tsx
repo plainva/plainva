@@ -99,6 +99,7 @@ import { CALENDAR_TAB_PATH } from "../components/graph/virtualPaths";
 import { openClientVault, type ClientVaultServices } from "../services/clientVault";
 import { readDailyDayOfPath } from "../services/dailyNaming";
 import { getWindowBus } from "../services/windowBus";
+import { onOwnerReady } from "../services/ownerReady";
 import { applyMirroredSyncStatus, askSyncStatus, broadcastIndexChanged, installOwnerBus, installSyncStatusMirror, type OwnerCommentDeps, type OwnerWorkspaceHistoryDeps } from "../services/ownerBus";
 import { createClientSyncWorker } from "../services/clientSyncWorker";
 import { createRemoteIndexer, type IndexerApi } from "../services/remoteIndexer";
@@ -2311,12 +2312,17 @@ export const VaultProvider: React.FC<{
         });
     };
     tell(clientVault);
+    // A central page that reloaded starts with no holders: told again (F10).
+    const offReady = onOwnerReady(() => tell(clientVault));
     // Released on the way out, never in the cleanup: this effect re-runs on
     // every switch, and a release there would tear the old runtime down before
     // the new hold arrives — for a switch back to the same vault, twice over.
     const drop = () => tell(null);
     window.addEventListener("beforeunload", drop);
-    return () => window.removeEventListener("beforeunload", drop);
+    return () => {
+      offReady();
+      window.removeEventListener("beforeunload", drop);
+    };
   }, [isClient, windowLabel, clientVault]);
 
   const loadClientVault = async (path: string) => {

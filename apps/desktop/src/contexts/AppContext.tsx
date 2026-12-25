@@ -180,9 +180,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let stop: (() => void) | null = null;
     let cancelled = false;
     void installOwnerAppBus()
-      .then((off) => {
-        if (cancelled) off();
-        else stop = off;
+      .then(async (off) => {
+        if (cancelled) {
+          off();
+          return;
+        }
+        stop = off;
+        // After a reload of this page the windows an earlier one opened live
+        // on: taken in, then told to say what they are (F10). Once the
+        // requests above are answered here, or their answers would be lost.
+        const { adoptLiveAuxWindows, announceOwnerReady } = await loadPart(() => import("../services/windowManager"));
+        await adoptLiveAuxWindows();
+        if (!cancelled) await announceOwnerReady();
       })
       .catch((e) => console.warn("[AppContext] no window bus in this window", e));
     return () => {

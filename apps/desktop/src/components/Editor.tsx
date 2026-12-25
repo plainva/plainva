@@ -21,7 +21,7 @@ import { MarkdownReader } from "./MarkdownReader";
 import { registerTabDocument, type TransferredDocument } from "../services/tabTransfer";
 import { TabTransferError } from "../services/tabTransferError";
 import { parkEditorSuggestion, clearEditorSuggestion } from "../services/editorSuggestionPark";
-import { AreaBoundary, askDiscard, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
+import { AreaBoundary, askDiscard, preloadEditorMenu, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
 import { DocumentHeaderRead } from "./DocumentHeaderRead";
 import { NoteDatabaseBar } from "./NoteDatabaseBar";
 import { isVirtualPath } from "./graph/virtualPaths";
@@ -2030,7 +2030,9 @@ export const Editor: React.FC<{
           case "align-center": next = setColumnAlign(model, colIndex, "center"); break;
           case "align-right": next = setColumnAlign(model, colIndex, "right"); break;
         }
-        view.dispatch({ changes: { from, to: safeTo, insert: table.write(next) }, userEvent: "input" });
+        // Nothing is written where the range is no longer a table that can be written in place.
+        const text = table.write(next);
+        if (text !== null) view.dispatch({ changes: { from, to: safeTo, insert: text }, userEvent: "input" });
         view.focus();
       }
     }
@@ -3074,6 +3076,8 @@ export const Editor: React.FC<{
     if (isLoading || isReadMode || notText || !activePath || loadedPathRef.current !== activePath) return;
     const parent = editorContainerRef.current;
     if (!parent) return;
+    // The menu's copy, cut and paste run inside their click once the editor stands (review 4 of issue #209).
+    void preloadEditorMenu();
     const session = createEditorSession({
       parent,
       doc: contentRef.current,
