@@ -266,6 +266,56 @@ describe("a damaged keychain entry carries no text of its secret", () => {
     vi.unstubAllGlobals();
   });
 
+  // Review B1: the read leaves the stored value whole; the open cuts it where it lies, once, in turn with saves.
+  it("the stored status is cut where it lies, once per session, never over a newer one (B1)", async () => {
+    const said = (() => { try { JSON.parse(`Geheim\nPasswort`); } catch (e) { return (e as Error).message; } return ""; })();
+    const leaks = (text: string) => carriesSecret(text) || text.includes("Passwort") || text.includes("'G'");
+    const stored = new Map<string, unknown>();
+    let sets = 0;
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { dispatchEvent: () => true }));
+    const { scrubWorkspaceSecurityStatus, saveWorkspaceSecurityStatus, workspaceSecurityStatusKey } = await import("./workspaceSecurity/workspaceKeychain");
+    fileStore.get.mockImplementation((async (k: string) => stored.get(k)) as never);
+    fileStore.set.mockImplementation((async (k: string, value: unknown) => { sets++; stored.set(k, value); }) as never);
+    const key = workspaceSecurityStatusKey("/v-b1");
+    stored.set(key, { phase: "error", lastError: `start: ${said}` });
+    expect(await scrubWorkspaceSecurityStatus("/v-b1")).toBe(true);
+    expect(leaks(JSON.stringify(stored.get(key)))).toBe(false);
+    expect((stored.get(key) as { phase: string }).phase).toBe("error");
+    // Once per session: a second open writes nothing.
+    stored.set(key, { phase: "error", lastError: `start: ${said}` });
+    sets = 0;
+    expect(await scrubWorkspaceSecurityStatus("/v-b1")).toBe(false);
+    expect(sets).toBe(0);
+    // A clean status is not written.
+    const clean = workspaceSecurityStatusKey("/v-b1-clean");
+    stored.set(clean, { phase: "active", lastError: null });
+    expect(await scrubWorkspaceSecurityStatus("/v-b1-clean")).toBe(false);
+    expect(sets).toBe(0);
+    // A save while the cut is reading lands after the cut, never under it.
+    const race = workspaceSecurityStatusKey("/v-b1-race");
+    stored.set(race, { phase: "error", lastError: `start: ${said}` });
+    fileStore.get.mockImplementationOnce((async (k: string) => {
+      const value = stored.get(k);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return value;
+    }) as never);
+    const cutting = scrubWorkspaceSecurityStatus("/v-b1-race");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    await saveWorkspaceSecurityStatus("/v-b1-race", { phase: "active", lastError: null } as never);
+    await cutting;
+    expect(stored.get(race)).toEqual({ phase: "active", lastError: null });
+    vi.unstubAllGlobals();
+  });
+
+  it("both shells cut the stored status at the vault's open (B1)", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const desktop = readFileSync(resolve(__dirname, "../contexts/VaultContext.tsx"), "utf8");
+    const phone = readFileSync(resolve(__dirname, "../../../mobile/src/services/vaultService.ts"), "utf8");
+    expect(desktop).toMatch(/scrubWorkspaceSecurityStatus\(path\)\.catch\(reportingTo\(/);
+    expect(phone).toMatch(/scrubMobileWorkspaceStatus\(entry\.id\)\.catch\(reportingTo\(/);
+  });
+
   it("the second line: workspace status, status line, activation, area diagnostics (N1, N2)", async () => {
     const said = (() => { try { JSON.parse(`Geheim\nPasswort`); } catch (e) { return (e as Error).message; } return ""; })();
     expect(carriesSecret(said) || said.includes("'G'")).toBe(true);

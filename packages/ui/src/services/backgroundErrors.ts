@@ -24,6 +24,7 @@
  * was saved, deleted or sent that was not, a line in the export is not enough:
  * `reportVisible` says it on screen too, with what failed.
  */
+import { withoutParseExcerpt } from "@plainva/core";
 import { logDiagnosticCounted } from "./diagnosticsLog";
 import { toast } from "./toastStore";
 
@@ -46,7 +47,9 @@ export function describeBackgroundError(error: unknown): string {
     // An error whose name or message throws on reading: its kind is all there is.
     raw = "";
   }
-  const first = raw.split("\n", 1)[0]!.trim();
+  // Cut before shortening: a shortened text may have lost the words that
+  // mark what a parse failure quoted (review of geheimnis-im-parse-fehler-nachzug-2).
+  const first = withoutParseExcerpt(raw).split("\n", 1)[0]!.trim();
   const message = first.length > 160 ? `${first.slice(0, 160)}…` : first;
   return `${kind}${message ? `: ${message}` : ""}`;
 }
