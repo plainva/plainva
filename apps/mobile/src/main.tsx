@@ -13,7 +13,7 @@ import "@plainva/ui/styles/ui.css";
 import "@plainva/ui/themes/index.css";
 import "./mobile.css";
 import { withoutParseExcerpt } from "@plainva/core";
-import { describeAreaError, installCompositionEnterGuard, installSystemMenuFocusGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
+import { describeAreaError, installCompositionEnterGuard, installFieldHtmlOnlyPaste, installSystemMenuFocusGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
 import { initMobileSettings } from "./services/mobileSettings";
 import { initWindowClass } from "./services/windowClass";
 import { initDeviceClock } from "./platform/deviceClock";
@@ -194,6 +194,9 @@ async function boot(): Promise<void> {
   // A field keeps its edit while the system's own text menu stands over it
   // (lib/systemMenuFocus.ts); the desktop installs the same guard.
   installSystemMenuFocusGuard();
+  // A paste with HTML and no text into an input or a text area inserts its text (issue 214, lib/smartPaste.ts);
+  // the desktop installs the same at start.
+  installFieldHtmlOnlyPaste();
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <FatalBoundary>
