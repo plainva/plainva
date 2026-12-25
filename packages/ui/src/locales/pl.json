@@ -3822,6 +3822,10 @@
     "movedFileStillLooking": "Trwa wyszukiwanie w innych miejscach vaultu…",
     "vanishedAsk": "Pliku nie ma już w tym miejscu. Niezapisane zmiany są zachowane — wybierz, gdzie teraz jest plik, a zmiany przejdą razem z nim.",
     "vanishedGone": "Ten plik został usunięty poza Plainva. Niezapisane zmiany są tu zachowane.",
+    "vanishedDeleted": "Ten plik został usunięty. Niezapisane zmiany są tu zachowane.",
+    "vanishedOccupied": "Inny plik ma teraz tę nazwę. Niezapisane zmiany są tu zachowane.",
+    "vanishedOpenOther": "Otwórz inny plik",
+    "vanishedDraftFailed": "Nie udało się zachować zmian jako szkicu. Notatka pozostaje otwarta.",
     "vanishedRestore": "Zapisz tutaj ponownie",
     "notTextTitle": "Ten plik nie jest tekstem",
     "notTextBody": "Rozszerzenie mówi, że to tekst, a zawartość nie. Plainva go nie wyświetla, ponieważ zapisanie uszkodziłoby plik.",
@@ -8312,7 +8316,15 @@
     "transferBlockedByDraft": "Karta nie została przeniesiona: to okno musiałoby przełączyć vault, a jest tu otwarta wiadomość z niezapisanymi danymi.",
     "transferUnknown": "Główne okno jeszcze nie potwierdziło odbioru. Szkic pozostaje tutaj; sprawdź stan ponownie.",
     "transferPending": "Przenoszenie karty. Pozostanie otwarta tutaj, aż główne okno potwierdzi odbiór.",
-    "transferCheck": "Sprawdź stan ponownie"
+    "transferCheck": "Sprawdź stan ponownie",
+    "transferReason": {
+      "gone": "Plik „{{name}}” nie znajduje się już tam, gdzie pokazuje go ta karta: został przeniesiony lub usunięty.",
+      "notOpenedInTime": "Główne okno nie otworzyło karty na czas.",
+      "otherChanges": "W głównym oknie ta notatka ma inne niezapisane zmiany.",
+      "mainUnavailable": "Główne okno nie jest gotowe.",
+      "source": "To okno nie mogło przekazać karty.",
+      "other": "Przyczyna: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Otwórz",

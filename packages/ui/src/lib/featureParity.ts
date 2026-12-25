@@ -785,6 +785,38 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-09-19",
   },
   {
+    id: "vanished-card-who-deleted",
+    title: "The card of a note gone with unsaved text says who deleted it",
+    area: "editor",
+    kind: "gap",
+    desktop: "partial",
+    mobile: "partial",
+    mobileReason:
+      "The note screen says it as the desktop's editor does, and the sync deletes through " +
+      "the chain there, so its card is right. The database and image screens " +
+      "(MissingFileState.tsx) still say \"removed outside Plainva\" for any file gone while " +
+      "they hold a change, because the chain's word does not reach them; the same follow-up " +
+      "strand as on the desktop (loeschen-mit-ungespeichertem-text-nachzug).",
+    desktopReason:
+      "Both shells say \"This file was deleted\" where the chain told the editor of the " +
+      "deletion and \"removed outside Plainva\" where nothing of Plainva can have done it " +
+      "(vanishedGoneKey in movedNote.ts; issue #209, maintainer 2026-12-21). On the phone " +
+      "the sync deletes through the chain, so a file found gone without that word was " +
+      "removed outside. On the desktop the sync deletes outside the chain and the file " +
+      "watcher cannot tell it from another app: while a sync runs, a file removed by another " +
+      "app is said to be deleted too (\"a sync switched on\" is the worker the vault holds, not " +
+      "a cycle under way: the watcher hears of a sync's deletion only after the cycle ended). " +
+      "A second window holds a stand-in worker whatever the vault does (clientSyncWorker.ts), " +
+      "so there the card always says deleted. And three surfaces still say \"removed outside " +
+      "Plainva\" for any file gone while they hold a change, because the word of the chain " +
+      "does not reach them - a deletion through it closes their tab: the image tab " +
+      "(ImageViewer.tsx), the database tab (MissingFileView.tsx) and the phone's database and " +
+      "image screens (MissingFileState.tsx). Closing it means the desktop sync telling what it " +
+      "deleted and those surfaces hearing it; follow-up strand " +
+      "loeschen-mit-ungespeichertem-text-nachzug in the implementation plan.",
+    verified: "2026-12-25",
+  },
+  {
     id: "blockers-follow-their-event",
     title: "Blockers follow their event, and a moved or changed blocker asks",
     area: "pim",

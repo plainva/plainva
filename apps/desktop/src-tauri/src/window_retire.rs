@@ -50,7 +50,10 @@
 //!   for a window that is gone already.
 //! - Should `Destroyed` not come after a queued destroy, the label waits
 //!   `DESTROYED_WITHIN` (10 s) and is then freed all the same: in those
-//!   seconds no opener brings the window back. Is the window still there
+//!   seconds no Rust opener brings the window back (`live_window`). The
+//!   capture's shortcut is the one opener that does: after its 2 s it finds
+//!   the hidden window by label (`quickCapture.ts`, the first limit above).
+//!   Is the window still there
 //!   after the deadline (hidden, its destroy queued and never run), an opener
 //!   finds that old window and brings it forward. That is meant: an old
 //!   window rather than none, and the label is never unusable for good.
@@ -60,12 +63,13 @@
 //! - A claim (`window_closed_by_page`) that fails three times is reported and
 //!   given up: the backend keeps that window's close, as before the handler
 //!   was in place.
-//! - After the central page reloaded, the new page does not take over the
-//!   auxiliary windows the old one opened: their close is the backend's, and
-//!   the guard's question is not asked for them (review of 2026-12-20, F10;
-//!   the class is open, a plan is to come).
-//! - A window restored under a saved label is not checked against windows
-//!   that live on under that label (only fresh labels skip them).
+//! - After the central page reloaded, the new page takes over the auxiliary
+//!   windows the old one opened (`adoptLiveAuxWindows` in `windowManager.ts`,
+//!   review of 2026-12-20, F10). Left open is the gap until it has: a close
+//!   in it is the backend's, and the guard's question is not asked.
+//! - `restoreAuxWindows` skips the labels of windows that were taken over.
+//!   Left open is a label whose window is retiring: it is neither taken over
+//!   nor checked when a window is restored under it.
 //! - At the app's exit, MCP and ACP programs end together, but a program that
 //!   does not go waits out its grace period on the main thread (up to 4 s).
 
@@ -88,6 +92,14 @@ pub const RETIRE_WAIT: Option<Duration> = None;
 pub struct Retiring(Mutex<(u64, HashMap<String, u64>)>);
 
 impl Retiring {
+    /// Whether this retirement still waits under its label: a later one under
+    /// the same label is not this one's to destroy or free.
+    fn holds(&self, label: &str, number: u64) -> bool {
+        self.0
+            .lock()
+            .map(|inner| inner.1.get(label) == Some(&number))
+            .unwrap_or(false)
+    }
     /// Starts a retirement; `None` when one waits under this label already.
     fn begin(&self, label: &str) -> Option<u64> {
         let mut inner = self.0.lock().ok()?;
@@ -177,7 +189,13 @@ fn retire_after_with<R: Runtime>(
         let inner = handle.clone();
         let _ = handle.run_on_main_thread(move || {
             // Looked up again: a window that went meanwhile (the app exited,
-            // something else destroyed it) is not touched.
+            // something else destroyed it) is not touched. Nor one that is not
+            // this retirement's any more: had the window gone and a new one
+            // under its label begun its own retirement in these 500 ms, the
+            // label would name that window (review of 2026-12-21, F-N2).
+            if !inner.state::<Retiring>().holds(&label, number) {
+                return;
+            }
             let queued = inner
                 .get_webview_window(&label)
                 .is_some_and(|window| destroy(&window));
@@ -186,7 +204,7 @@ fn retire_after_with<R: Runtime>(
             // opener that found it would bring forward a window that vanishes
             // (review of 2026-12-20, F9). Nothing queued: free it now.
             if !queued {
-                inner.state::<Retiring>().end(&label);
+                inner.state::<Retiring>().end_if(&label, number);
                 return;
             }
             // The fallback: should `Destroyed` never come, the label is freed
@@ -503,9 +521,14 @@ mod tests {
     fn the_commands_ask_for_the_caller_the_webview_is() {
         // Review of 2026-12-20, F16: the caller is the web view that invoked,
         // never a label the page names.
+        // Only the code above the tests: the lines looked for stand in this
+        // test as well, so the whole file always held them (review of
+        // 2026-12-21, F-N1).
         let source = include_str!("window_retire.rs");
-        assert!(source.contains("retire_from_page(&app, webview.label(), &label, retire)"));
-        assert!(source.contains("claim_from_page(&app, webview.label(), &label)"));
+        let code = source.split(concat!("#[cfg", "(test)]")).next().unwrap();
+        assert!(code.len() < source.len(), "the tests are cut off");
+        assert!(code.contains("retire_from_page(&app, webview.label(), &label, retire)"));
+        assert!(code.contains("claim_from_page(&app, webview.label(), &label)"));
     }
 
     #[test]
@@ -649,6 +672,30 @@ mod tests {
         );
         handle.state::<Retiring>().end_if(CAPTURE_WINDOW, later.unwrap());
         assert!(!handle.state::<Retiring>().contains(CAPTURE_WINDOW));
+    }
+
+    #[test]
+    fn a_retirement_overtaken_under_its_label_destroys_and_frees_nothing() {
+        // Review of 2026-12-21, F-N2: the window went by another hand while it
+        // waited, and a new window under its label began its own retirement.
+        let app = app_with(&[CAPTURE_WINDOW]);
+        let handle = app.handle().clone();
+        let (seen, destroy) = recorder();
+        retire_after(&handle, CAPTURE_WINDOW, WAIT, destroy());
+        std::thread::sleep(HALF_WAY);
+        on_destroyed(&handle, CAPTURE_WINDOW);
+        let later = handle.state::<Retiring>().begin(CAPTURE_WINDOW);
+        assert!(later.is_some());
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(
+            destroyed(&seen).is_empty(),
+            "the earlier wait does not destroy the later window"
+        );
+        assert!(
+            handle.state::<Retiring>().contains(CAPTURE_WINDOW),
+            "nor free the later retirement"
+        );
+        handle.state::<Retiring>().end_if(CAPTURE_WINDOW, later.unwrap());
     }
 
     #[test]

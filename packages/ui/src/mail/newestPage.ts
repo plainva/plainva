@@ -1,4 +1,5 @@
-import { parseUnifiedId } from "./unified";
+import type { MailEnvelopePage, MailListBelow } from "./types";
+import { parseUnifiedId, uidOf } from "./unified";
 
 /**
  * The most rows a folder read again on screen asks for in one request
@@ -48,4 +49,32 @@ export function listedHere(rows: readonly { id: string }[], place: { accountId: 
 export function unseenRows<T extends { id: string }>(shown: readonly T[], page: readonly T[]): T[] {
   const ids = new Set(shown.map((row) => row.id));
   return page.filter((row) => !ids.has(row.id));
+}
+
+/**
+ * Where "Load more" goes on from: the last row of the list on screen, named by
+ * its server id and its date (`MailListBelow`), and how many rows of the list
+ * share that date's second. `undefined` for an empty list.
+ */
+export function listBelow(rows: readonly { id: string; dateTs: number }[]): MailListBelow | undefined {
+  const last = rows[rows.length - 1];
+  if (!last) return undefined;
+  // The rows of the last row's second: Graph pages below it by whole seconds (`secondAfter`).
+  const second = Math.floor(last.dateTs / 1000);
+  let sameDate = 0;
+  for (const row of rows) if (Math.floor(row.dateTs / 1000) === second) sameDate++;
+  return { lastId: uidOf(last.id), dateTs: last.dateTs, sameDate, shown: rows.length };
+}
+
+/**
+ * The length of the folder after a "Load more" brought `page` and the list
+ * shows `shown` rows: where nothing lay below the list (`page.end`) that is
+ * the list itself, whatever arrived above it since, so the button goes. Only
+ * a proven end takes the button: otherwise the folder is at least one longer
+ * than the list. A count can fall one short where another device deleted a
+ * row the list still shows (review `mail-abruf-nachzug-2-1`, H1); the button
+ * then stays, and the tap after it proves the end.
+ */
+export function totalAfterMore(page: MailEnvelopePage, shown: number): number {
+  return page.end ? shown : Math.max(page.total, shown + 1);
 }

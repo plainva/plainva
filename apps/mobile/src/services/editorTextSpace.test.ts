@@ -64,7 +64,7 @@ if (found.functions.length !== functions.length || found.methods.length !== meth
 // The refusal for a file that is no text is the core's (`NotTextFileError`): handed in below, as the service imports it.
 if (!/export \{ NotTextFileError \}/.test(serviceSource)) throw new Error("the phone's refusal for a file that is no text moved — re-point this harness");
 const serviceCompiled = ts.transpileModule(
-  "const lastPersistedText = new Map(); const editorBaseText = new Map(); const editorTextShape = new Map(); const keptTexts = new Map();\n" +
+  "const lastPersistedText = new Map(); const goneUnder = new Set(); const editorBaseText = new Map(); const editorTextShape = new Map(); const keptTexts = new Map();\n" +
   found.functions.join("\n") + "\n" +
   "const vaultOps = {" + found.methods.join(",\n") + "}; const noteSaver = " + found.saver + ";\n",
   { compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None } }).outputText;
@@ -141,6 +141,8 @@ async function open(path: string) {
   const deps = {
     noteSaver: phone.noteSaver, path, vault, session, sessionRef, vaultOps: phone.vaultOps,
     getLastPersistedText: phone.getLastPersistedText, rememberPersistedText: phone.rememberPersistedText, editorDiskText: phone.editorDiskText,
+    // The file is not gone from under this editor here (issue #209).
+    isGoneUnder: () => false,
     decideDirtyExternalUpdate, onVanishedRef: { current: null }, toast: { error: () => {} }, t: (key: string) => key,
     noteConflict: (target: string) => { conflicts.push(target); }, console: { error: () => {} }, window: events, CustomEvent,
   };

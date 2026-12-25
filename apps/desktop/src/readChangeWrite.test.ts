@@ -69,7 +69,7 @@ const SITES: Record<string, Site[]> = {
   "packages/ui/src/mail/mailCapture.ts": [["reads and writes path in captureMailAsNote", 1, `${NEW_FILE} (a mail filed as a note; a note of that name is read to see whether it is this mail)`]],
   "apps/desktop/src/components/Editor.tsx": [
     ["reads and writes activePath in unlockManagedIndex", 1, EDITOR_TEXT],
-    ["reads and writes to in carryAndFollow (callback)", 1, EDITOR_WITHOUT_CHAIN],
+    ["reads and writes target in carryAndFollow (callback)", 1, EDITOR_WITHOUT_CHAIN],
   ],
   // The editor save both shells share (stability plan R6, before it the desktop's `persistText`).
   "packages/ui/src/lib/editorSave.ts": [["reads and writes path in writeEditorSave", 1, EDITOR_WITHOUT_CHAIN]],

@@ -3628,6 +3628,10 @@
     "movedFileStillLooking": "Zoekt nog elders in de vault…",
     "vanishedAsk": "Het bestand staat niet meer op deze plek. Je niet-opgeslagen wijzigingen blijven bewaard — kies waar het nu staat, dan gaan ze mee.",
     "vanishedGone": "Dit bestand is buiten Plainva verwijderd. Je niet-opgeslagen wijzigingen blijven hier bewaard.",
+    "vanishedDeleted": "Dit bestand is verwijderd. Je niet-opgeslagen wijzigingen blijven hier bewaard.",
+    "vanishedOccupied": "Een ander bestand heeft nu deze naam. Je niet-opgeslagen wijzigingen blijven hier bewaard.",
+    "vanishedOpenOther": "Het andere bestand openen",
+    "vanishedDraftFailed": "Je wijzigingen konden niet als concept worden bewaard. De notitie blijft geopend.",
     "vanishedRestore": "Hier opnieuw opslaan",
     "notTextTitle": "Dit bestand is geen tekst",
     "notTextBody": "De extensie zegt tekst, de inhoud niet. Plainva toont het niet, omdat opslaan het bestand zou beschadigen.",
@@ -7974,7 +7978,15 @@
     "transferBlockedByDraft": "Het tabblad is niet overgedragen: dit venster zou daarvoor van vault moeten wisselen, en hier staat een bericht met niet-opgeslagen invoer open.",
     "transferUnknown": "Het hoofdvenster heeft nog niet bevestigd. Je concept blijft hier; controleer de status opnieuw.",
     "transferPending": "Het tabblad wordt overgedragen. Het blijft hier open totdat het hoofdvenster de ontvangst bevestigt.",
-    "transferCheck": "Status opnieuw controleren"
+    "transferCheck": "Status opnieuw controleren",
+    "transferReason": {
+      "gone": "Het bestand ‘{{name}}’ staat niet meer waar dit tabblad het toont: het is verplaatst of verwijderd.",
+      "notOpenedInTime": "Het hoofdvenster heeft het tabblad niet op tijd geopend.",
+      "otherChanges": "In het hoofdvenster heeft deze notitie andere niet-opgeslagen wijzigingen.",
+      "mainUnavailable": "Het hoofdvenster is niet gereed.",
+      "source": "Dit venster kon het tabblad niet overdragen.",
+      "other": "Reden: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Openen",

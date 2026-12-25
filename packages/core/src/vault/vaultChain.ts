@@ -1,5 +1,5 @@
 import { BackupVaultAdapter, type BackupVaultAdapterOptions } from "./BackupVaultAdapter.js";
-import { ConflictAwareVaultAdapter } from "./ConflictAwareVaultAdapter.js";
+import { ConflictAwareVaultAdapter, type VaultPathChange } from "./ConflictAwareVaultAdapter.js";
 import { ConflictFileStore } from "./ConflictFileStore.js";
 import type { IVaultAdapter, VaultStorageReader } from "./IVaultAdapter.js";
 import { QueueingVaultAdapter } from "./QueueingVaultAdapter.js";
@@ -118,6 +118,12 @@ export interface VaultChainPorts {
   onQueueEntry?: (report: QueueEntryReport) => void;
   /** The conflict guard merged a change from outside with the app's and wrote the result. */
   onAutoMerged?: (path: string, mergedText: string) => void;
+  /**
+   * A move, a rename or a removal landed through the chain's top, whoever asked
+   * for it (issue #209): the place a shell tells every surface still showing
+   * the old path. Called after the change, outside its lock; never awaited.
+   */
+  onPathChanged?: (change: VaultPathChange) => void;
   /** A write turned line ends the file's shape does not keep. */
   onLineEndsConverted?: (path: string, eol: TextFileShape["eol"]) => void;
   kind: VaultChainKind;
@@ -155,6 +161,7 @@ export function buildVaultChain(ports: VaultChainPorts): VaultChain {
     const refusing = ports.remote ? new StructureRefusingVaultAdapter(versions) : null;
     const files = new ConflictAwareVaultAdapter(refusing ?? versions, conflictFiles, ports.onAutoMerged, versions, ports.kind, ports.onLineEndsConverted);
     files.setRootCheck(rootCheckOf(ports.storage));
+    files.setPathChangeListener(ports.onPathChanged ?? null);
     return { files, belowChain: versions, queueing: null, permissions: null, syncRepo: null, links: refusing ? UNINDEXED_VAULT_CHAIN : UNINDEXED_LOCAL_VAULT_CHAIN };
   }
 
@@ -168,5 +175,6 @@ export function buildVaultChain(ports: VaultChainPorts): VaultChain {
   const syncRepo = new SyncStateRepository(ports.index.db, versions, ports.deviceId);
   const files = new ConflictAwareVaultAdapter(queueing, syncRepo, ports.onAutoMerged, workspace?.state ?? syncRepo, ports.kind, ports.onLineEndsConverted);
   files.setRootCheck(rootCheckOf(ports.storage));
+  files.setPathChangeListener(ports.onPathChanged ?? null);
   return { files, belowChain: versions, queueing, permissions, syncRepo, links: workspace ? WORKSPACE_VAULT_CHAIN : PLAIN_VAULT_CHAIN };
 }

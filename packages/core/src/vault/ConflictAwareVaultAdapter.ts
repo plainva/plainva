@@ -7,6 +7,18 @@ import { withPathMutation } from "./pathMutation.js";
 import { ConflictSessions, conflictDiagnostic, conflictSessionKey, type ConflictBytesResolution, type ConflictEditSession, type ConflictResolution, type ConflictSessionGate, type ConflictWriter, type EditorWriteResult, type PreservingConflictWriter } from "./conflictSession.js";
 import { hasUnkeptLineEnds, readTextShape, withKeptLineEnds, type TextFileShape } from "../textFileShape.js";
 
+/**
+ * A move or a removal that landed in the vault through this chain (Sammelplan
+ * § 3.172 no. 5, issue #209). Every rename path of a shell — tree, editor
+ * menu, a database row, the assistant, the sync — ends in `renameItem` or
+ * `deleteItem` here, so this is the one place that can tell every surface
+ * showing the old path. A folder's move or removal is one change for its whole
+ * subtree.
+ */
+export type VaultPathChange =
+  | { kind: "moved"; from: string; to: string }
+  | { kind: "removed"; path: string };
+
 export class ConflictError extends Error {
   public conflictPath?: string;
   constructor(message: string, conflictPath?: string) {
@@ -119,6 +131,9 @@ async function sha256BytesHex(bytes: Uint8Array): Promise<string> {
  * rename rewrites, not the draft of a conflict. Whoever means to replace such
  * a file — a restored version, a copy that takes its place — writes bytes.
  */
+/** How long a failed move's check of the disk may take before it says nothing (`tellIfLanded`). */
+const LANDED_CHECK_MS = 2_000;
+
 export class ConflictAwareVaultAdapter implements IVaultAdapter {
   /**
    * Handed on from the inner adapter where it has one (`indexReadsOf`); the
@@ -302,6 +317,42 @@ export class ConflictAwareVaultAdapter implements IVaultAdapter {
 
   /** Whether the storage under the chain is still the place the vault was opened at (`IVaultAdapter.sameRootAsOpened`). */
   private rootCheck: (() => Promise<boolean | null>) | null = null;
+
+  /** Who hears of a move or removal that landed (`VaultChainPorts.onPathChanged`). */
+  private pathChanged: ((change: VaultPathChange) => void) | null = null;
+
+  /** Handed on by `buildVaultChain`. */
+  setPathChangeListener(listener: ((change: VaultPathChange) => void) | null): void {
+    this.pathChanged = listener;
+  }
+
+  /** Told after the lock is left: a listener that writes (an editor carrying its text) must not wait on itself. */
+  private tellPathChanged(change: VaultPathChange): void {
+    if (!this.pathChanged) return;
+    try { this.pathChanged(change); } catch (error) { console.error("[ConflictAwareVaultAdapter] a path change listener failed", error); }
+  }
+
+  /**
+   * A step under the move or removal that failed AFTER the disk changed (the
+   * queue entry, say) still changed what lives where: said all the same, once
+   * the disk proves it. Only with someone listening, and never before the
+   * failure goes on to the caller (first review, F5): the check runs beside
+   * it, and a storage that does not answer within `LANDED_CHECK_MS` says
+   * nothing.
+   */
+  private tellIfLanded(change: VaultPathChange): void {
+    if (!this.pathChanged) return;
+    const check = (async () => {
+      if (change.kind === "removed") return !(await this.inner.exists(change.path));
+      return !(await this.inner.exists(change.from)) && await this.inner.exists(change.to);
+    })();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<false>((resolve) => { timer = setTimeout(() => resolve(false), LANDED_CHECK_MS); });
+    void Promise.race([check, late])
+      .then((landed) => { if (landed) this.tellPathChanged(change); }, () => {})
+      .finally(() => clearTimeout(timer));
+  }
+
 
   /** The storage's own answer, handed on by `buildVaultChain`. */
   setRootCheck(check: (() => Promise<boolean | null>) | null): void {
@@ -970,10 +1021,18 @@ export class ConflictAwareVaultAdapter implements IVaultAdapter {
   }
 
   async deleteItem(path: string, recursive?: boolean, confirmation?: DeletionConfirmation): Promise<void> {
-    return this.runExclusive(path, async () => {
-      await this.requireResolved(path);
-      return this.inner.deleteItem(path, recursive, confirmation);
-    });
+    let reached = false;
+    try {
+      await this.runExclusive(path, async () => {
+        await this.requireResolved(path);
+        reached = true;
+        return this.inner.deleteItem(path, recursive, confirmation);
+      });
+    } catch (error) {
+      if (reached) this.tellIfLanded({ kind: "removed", path });
+      throw error;
+    }
+    this.tellPathChanged({ kind: "removed", path });
   }
 
   async deleteItemIfUnchanged(path: string, expectedSha256: string): Promise<boolean> {
@@ -988,15 +1047,27 @@ export class ConflictAwareVaultAdapter implements IVaultAdapter {
       if ((await sha256BytesHex(bytes)) !== expectedSha256) return false;
       await this.inner.deleteItem(path);
       return true;
+    }).then((removed) => {
+      if (removed) this.tellPathChanged({ kind: "removed", path });
+      return removed;
     });
   }
 
   async renameItem(oldPath: string, newPath: string): Promise<void> {
-    return withPathMutation(this.mutationScope, [oldPath, newPath], async () => {
-      await this.requireResolved(oldPath);
-      await this.requireResolved(newPath);
-      return this.inner.renameItem(oldPath, newPath);
-    });
+    const change: VaultPathChange = { kind: "moved", from: oldPath, to: newPath };
+    let reached = false;
+    try {
+      await withPathMutation(this.mutationScope, [oldPath, newPath], async () => {
+        await this.requireResolved(oldPath);
+        await this.requireResolved(newPath);
+        reached = true;
+        return this.inner.renameItem(oldPath, newPath);
+      });
+    } catch (error) {
+      if (reached) this.tellIfLanded(change);
+      throw error;
+    }
+    this.tellPathChanged(change);
   }
 
   private async requireResolved(path: string): Promise<void> {

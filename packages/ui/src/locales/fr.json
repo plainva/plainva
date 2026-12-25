@@ -3725,6 +3725,10 @@
     "movedFileStillLooking": "Recherche en cours ailleurs dans le vault…",
     "vanishedAsk": "Le fichier n'est plus à cet endroit. Vos modifications non enregistrées sont conservées — choisissez où il se trouve maintenant, elles le suivront.",
     "vanishedGone": "Ce fichier a été supprimé en dehors de Plainva. Vos modifications non enregistrées sont conservées ici.",
+    "vanishedDeleted": "Ce fichier a été supprimé. Vos modifications non enregistrées sont conservées ici.",
+    "vanishedOccupied": "Un autre fichier porte maintenant ce nom. Vos modifications non enregistrées sont conservées ici.",
+    "vanishedOpenOther": "Ouvrir l'autre fichier",
+    "vanishedDraftFailed": "Vos modifications n'ont pas pu être conservées comme brouillon. La note reste ouverte.",
     "vanishedRestore": "Enregistrer ici à nouveau",
     "notTextTitle": "Ce fichier n'est pas du texte",
     "notTextBody": "Son extension annonce du texte, son contenu non. Plainva ne l'affiche pas, car l'enregistrer l'endommagerait.",
@@ -8143,7 +8147,15 @@
     "transferBlockedByDraft": "L’onglet n’a pas été transféré : cette fenêtre devrait changer de vault, et un message contenant une saisie non enregistrée y est ouvert.",
     "transferUnknown": "La fenêtre principale n’a pas encore confirmé. Votre brouillon reste ici ; vérifiez à nouveau l’état.",
     "transferPending": "Transfert de l’onglet. Il reste ouvert ici jusqu’à la confirmation de la fenêtre principale.",
-    "transferCheck": "Vérifier à nouveau"
+    "transferCheck": "Vérifier à nouveau",
+    "transferReason": {
+      "gone": "Le fichier « {{name}} » n’est plus là où cet onglet l’affiche : il a été déplacé ou supprimé.",
+      "notOpenedInTime": "La fenêtre principale n’a pas ouvert l’onglet à temps.",
+      "otherChanges": "Dans la fenêtre principale, cette note a d’autres modifications non enregistrées.",
+      "mainUnavailable": "La fenêtre principale n’est pas prête.",
+      "source": "Cette fenêtre n’a pas pu transmettre l’onglet.",
+      "other": "Raison : {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Ouvrir",

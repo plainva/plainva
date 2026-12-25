@@ -1,6 +1,6 @@
 # Primeiros Passos
 
-Última revisão: 2026-12-08
+Última revisão: 2026-12-18
 
 Esta página leva você da instalação ao primeiro trabalho de verdade: abrir ou criar um vault, conhecer a interface e entender os três modos do editor.
 
@@ -209,7 +209,7 @@ A barra lateral direita não pode ficar abaixo de **200 px** — nenhuma seção
 
 ## Devolver uma aba
 
-Em uma janela separada ou em uma segunda janela completa, clique com o botão direito na aba e escolha **Voltar à janela principal**. Texto, seleção, visualização, rolagem, histórico e fixação são mantidos. A aba de origem só fecha após a confirmação. Sem ela, a aba e o rascunho permanecem disponíveis. Se a janela principal tivesse de trocar de vault enquanto há nela uma mensagem aberta com dados não salvos, ela não recebe a aba: vem para a frente e avisa, e a aba fica onde está. Os favoritos são atualizados em todas as janelas.
+Em uma janela separada ou em uma segunda janela completa, clique com o botão direito na aba e escolha **Voltar à janela principal**. Texto, seleção, visualização, rolagem, histórico e fixação são mantidos. A aba de origem só fecha após a confirmação. Sem ela, a aba e o rascunho permanecem disponíveis. Se a nota for renomeada ou movida nesse meio-tempo, nesta ou em outra janela, a aba chega com o novo nome; se a devolução falhar, o diálogo informa o motivo. Se a janela principal tivesse de trocar de vault enquanto há nela uma mensagem aberta com dados não salvos, ela não recebe a aba: vem para a frente e avisa, e a aba fica onde está. Renomear, mover ou excluir em uma janela chega a todas as janelas: as abas abertas mostram o novo nome, junto com o texto que ainda não tinha sido salvo; a aba de uma nota excluída fecha, a menos que contenha texto não salvo. Os favoritos são atualizados em todas as janelas.
 
 ## Favoritos de pastas
 
