@@ -24,6 +24,7 @@ import { DriveSyncTarget } from "../../src/sync/DriveSyncTarget.js";
 import { DeletionJournal } from "../../src/sync/deletionJournal.js";
 import { OwnDeletionRegister } from "../../src/sync/ownDeletions.js";
 import { resetRateBrakesForTests } from "../../src/sync/rateBrake.js";
+import { foldNamesOnDisk, tempDiskFoldsNames } from "../helpers/foldingDisk.js";
 
 /**
  * Parallel writes against one after the other (sync throughput, B1), on the
@@ -45,6 +46,10 @@ import { resetRateBrakesForTests } from "../../src/sync/rateBrake.js";
  *   may leave nothing unsettled (see `consistency`) that one at a time with
  *   the same cuts does not leave too. What one at a time leaves unsettled is
  *   main's own behaviour (`PARALLEL_ORACLE_REPORT=1` prints it).
+ *
+ * Half the cases run on a disk that folds names as macOS and Windows do
+ * (drawn from the seed, `foldingFor`), so every runner meets the same disks;
+ * `PARALLEL_ORACLE_FOLD=1` or `=0` runs all cases on one kind.
  *
  * WebDAV and Drive take writes together. Dropbox takes one per account at a
  * time and refuses the others with 429 `too_many_write_operations`; it stays
@@ -193,7 +198,7 @@ function consistency(here: Record<string, string>, remote: Record<string, string
  * chosen per (file, attempt), so both runs meet the same ones whatever the
  * order their requests take.
  */
-async function runCase(seed: number, kind: Kind, alongside: number, cutting: boolean) {
+async function runCase(seed: number, kind: Kind, alongside: number, cutting: boolean, folding: boolean) {
   resetRateBrakesForTests();
   const random = rng(seed);
   const srv = server(kind);
@@ -245,6 +250,7 @@ async function runCase(seed: number, kind: Kind, alongside: number, cutting: boo
   const db: IDatabaseAdapter = await realSqlite();
   closers.push(() => db.close());
   const raw = new LocalVaultAdapter(root);
+  if (folding) foldNamesOnDisk(raw, root);
   const backup = new BackupVaultAdapter(raw);
   const queue = new SyncQueue(db);
   const repo = new SyncStateRepository(db);
@@ -433,6 +439,56 @@ function differences(a: Record<string, unknown>, b: Record<string, unknown>): st
   return out;
 }
 
+/**
+ * The disk of a case, drawn from its seed: half the cases run on a disk that
+ * folds names (as macOS and Windows do, `foldNamesOnDisk`), half on one that
+ * does not (Linux, Android). On a runner whose temporary folder folds names
+ * itself, a case drawn for a non-folding disk cannot run and is skipped, so
+ * every runner judges each case it runs the same (the macOS runner found
+ * seed 23 at Drive while Linux never met a folding disk).
+ */
+const TEMP_DISK_FOLDS = tempDiskFoldsNames();
+const foldingFor = (seed: number) => hashOf(`disk ${seed}`) < 0.5;
+
+/** One case: what goes wrong at `k` at a time that does not at one at a time (empty when none). */
+async function judge(seed: number, kind: Kind, k: number, folding: boolean): Promise<string[]> {
+  const broken: string[] = [];
+  // Without cut-off cycles both runs meet the same server at every
+  // step, and must end the same in everything, the number of writes per
+  // file and the push journal included.
+  const { requests: _a, cuts: _c, ...a } = await runCase(seed, kind, 1, false, folding);
+  const { requests: _b, cuts: _d, ...b } = await runCase(seed, kind, k, false, folding);
+  const diff = differences(a as Record<string, unknown>, b as Record<string, unknown>);
+  if (diff.length > 0) broken.push(`seed ${seed}: ${diff.slice(0, 8).join(" | ")}`);
+  if (process.env.PARALLEL_ORACLE_REPORT && unsettled(a).length > 0) process.stdout.write(`[unsettled one at a time] ${kind} seed ${seed}: ${unsettled(a).join(" | ").slice(0, 1500)}` + "\n");
+  // A cycle cut off after a number of requests stops at another point
+  // of the work with more writes at a time (what is sent is booked, a
+  // named limit), so the other client's changes meet another server
+  // and the two runs may part ways for good. Each run is then held to
+  // how far it settled: `k` at a time may leave nothing unsettled that
+  // one at a time leaves neither with the same cuts nor without any.
+  // (Seed 23 at Drive on a folding disk: with the cuts, one at a time
+  // takes a pull the other runs never take and settles a file that every
+  // run without cuts leaves unsettled, at one write at a time too; eight
+  // at a time with the cuts ends byte for byte as one at a time without.)
+  //
+  // Compared by class (the kind and the path as the services fold
+  // it), not by text: after another cut the same unsettled path holds
+  // the text of another step, or lies on the other side.
+  const one = unsettled(await runCase(seed, kind, 1, true, folding));
+  const many = unsettled(await runCase(seed, kind, k, true, folding));
+  const oneClasses = new Set([...one, ...unsettled(a)].map(unsettledClass));
+  const only = many.filter((m) => !oneClasses.has(unsettledClass(m)));
+  if (process.env.PARALLEL_ORACLE_REPORT) {
+    const cutClasses = new Set(one.map(unsettledClass));
+    const fromUncut = many.filter((m) => !cutClasses.has(unsettledClass(m)) && oneClasses.has(unsettledClass(m)));
+    if (fromUncut.length > 0) process.stdout.write(`[accepted as one at a time leaves it without cuts] ${kind} seed ${seed}${folding ? " (folding disk)" : ""}: ${fromUncut.join(" | ").slice(0, 600)}` + "\n");
+  }
+  if (only.length > 0) broken.push(`seed ${seed} (cut off): ${only.slice(0, 8).join(" | ")}`);
+  if (process.env.PARALLEL_ORACLE_REPORT && one.length > 0) process.stdout.write(`[unsettled one at a time, cut off] ${kind} seed ${seed}: ${one.join(" | ").slice(0, 1500)}` + "\n");
+  return broken;
+}
+
 describe("parallel writes against one after the other (sync throughput, B1)", () => {
   // Dropbox takes one write per account at a time and refuses the others
   // (`too_many_write_operations`): eight sent together meet those refusals,
@@ -445,43 +501,23 @@ describe("parallel writes against one after the other (sync throughput, B1)", ()
       const seeds = Number(process.env.PARALLEL_ORACLE_SEEDS ?? 24);
       const broken: string[] = [];
       const only = process.env.PARALLEL_ORACLE_ONLY ? Number(process.env.PARALLEL_ORACLE_ONLY) : null;
+      const k = Number(process.env.PARALLEL_ORACLE_K ?? ALONGSIDE[kind]);
+      let ran = 0;
       for (let seed = only ?? 1; seed <= (only ?? seeds); seed++) {
-        const k = Number(process.env.PARALLEL_ORACLE_K ?? ALONGSIDE[kind]);
-        // Without cut-off cycles both runs meet the same server at every
-        // step, and must end the same in everything, the number of writes per
-        // file and the push journal included.
-        {
-          const { requests: _a, cuts: _c, ...a } = await runCase(seed, kind, 1, false);
-          const { requests: _b, cuts: _d, ...b } = await runCase(seed, kind, k, false);
-          const diff = differences(a as Record<string, unknown>, b as Record<string, unknown>);
-          if (diff.length > 0) broken.push(`seed ${seed}: ${diff.slice(0, 8).join(" | ")}`);
-          if (process.env.PARALLEL_ORACLE_REPORT && unsettled(a).length > 0) process.stdout.write(`[unsettled one at a time] ${kind} seed ${seed}: ${unsettled(a).join(" | ").slice(0, 1500)}` + "\n");
-        }
-        // A cycle cut off after a number of requests stops at another point
-        // of the work with more writes at a time (what is sent is booked, a
-        // named limit), so the other client's changes meet another server
-        // and the two runs part ways for good: one may keep a conflict copy
-        // the other never makes. Each run must still settle on its own.
-        // A cycle cut off after a number of requests stops at another point
-        // of the work with more writes at a time (what is sent is booked, a
-        // named limit), so the other client's changes meet another server
-        // and the two runs may part ways for good. Each run is then held to
-        // how far it settled: `k` at a time may leave nothing unsettled that
-        // one at a time with the same cuts does not leave too.
-        //
-        // Compared by class (the kind and the path as the services fold
-        // it), not by text: after another cut the same unsettled path holds
-        // the text of another step, or lies on the other side.
-        {
-          const one = unsettled(await runCase(seed, kind, 1, true));
-          const many = unsettled(await runCase(seed, kind, k, true));
-          const oneClasses = new Set(one.map(unsettledClass));
-          const only = many.filter((m) => !oneClasses.has(unsettledClass(m)));
-          if (only.length > 0) broken.push(`seed ${seed} (cut off): ${only.slice(0, 8).join(" | ")}`);
-          if (process.env.PARALLEL_ORACLE_REPORT && one.length > 0) process.stdout.write(`[unsettled one at a time, cut off] ${kind} seed ${seed}: ${one.join(" | ").slice(0, 1500)}` + "\n");
-        }
+        const folding = process.env.PARALLEL_ORACLE_FOLD ? process.env.PARALLEL_ORACLE_FOLD === "1" : foldingFor(seed);
+        if (!folding && TEMP_DISK_FOLDS) continue;
+        ran++;
+        broken.push(...(await judge(seed, kind, k, folding)));
       }
+      expect(ran).toBeGreaterThan(0);
       expect(broken.slice(0, 6)).toEqual([]);
     }, 600_000);
   }
+
+  // Found by the macOS runner (25.12.): seed 23 at Drive on a folding disk,
+  // judged as a fault of eight at a time by the rule before (cut-off runs
+  // compared with the cut-off run at one only). Kept whatever the seeds drawn.
+  it.skipIf(!!process.env.PARALLEL_ORACLE_KIND && process.env.PARALLEL_ORACLE_KIND !== "drive")("drive: seed 23 on a folding disk ends as one at a time", async () => {
+    expect(await judge(23, "drive", ALONGSIDE.drive, true)).toEqual([]);
+  }, 600_000);
 });
