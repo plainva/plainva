@@ -721,6 +721,9 @@ export class DropboxSyncTarget implements ISyncTarget {
       // A folder's deletion takes everything below it: it goes only while
       // Dropbox holds no file in it (F44) — another device may have put a
       // note there since this one last looked, and that note decides on its own.
+      // What this device never knew at the remote (loeschen-ohne-basis): a
+      // file there is another device's, created under this name meanwhile.
+      if (op.expectedRemote?.kind === "absent" && await this.statEntry(op.file_path)) throw new RemoteChangedError(op.file_path, "a file this device never saw");
       if (!expected && await this.folderHoldsFiles(op.file_path)) throw new RemoteChangedError(op.file_path, "the folder holds files");
       if (expected) {
         const entry = await this.statEntry(op.file_path);
@@ -746,6 +749,15 @@ export class DropboxSyncTarget implements ISyncTarget {
 
     if (op.operation === "rename" && op.new_path) {
       if (op.new_path.includes(".CONFLICT")) return;
+      // A source this device never knew at the remote is another device's
+      // (loeschen-ohne-basis): it stays, and the engine uploads this device's
+      // file at the new name — unless a file, or a folder holding one, lies
+      // there (A1; review F4: a folder's files go up without condition). A
+      // folder source only where it holds a file.
+      if (op.expectedRemote?.kind === "absent" && (await this.statEntry(op.file_path) || await this.folderHoldsFiles(op.file_path))) {
+        if (!foldsToSameName(op.file_path, op.new_path) && (await this.statEntry(op.new_path) || await this.folderHoldsFiles(op.new_path))) throw new RemoteChangedError(op.new_path, "the destination exists");
+        return { renameSourceMissing: true };
+      }
       const res = await this.rpc("files/move_v2", {
         from_path: this.dropboxPath(op.file_path),
         to_path: this.dropboxPath(op.new_path),

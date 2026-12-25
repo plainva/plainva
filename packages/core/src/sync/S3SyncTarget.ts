@@ -572,6 +572,9 @@ export class S3SyncTarget implements ISyncTarget {
       // ETag where the store keeps one (AWS since 2024; a store without
       // conditional deletes answers 501 and has had the question).
       const expected = op.expectedRemote?.kind === "marker" ? op.expectedRemote : undefined;
+      // What this device never knew at the remote (loeschen-ohne-basis): a
+      // file there is another device's, created under this name meanwhile.
+      if (op.expectedRemote?.kind === "absent" && await this.headExists(encodeS3Key(key))) throw new RemoteChangedError(op.file_path, "a file this device never saw");
       if (!expected) {
         await this.deleteObject(encodeS3Key(key));
         return;
@@ -605,6 +608,13 @@ export class S3SyncTarget implements ISyncTarget {
       // writes over any object, so the store is asked right before.
       if (fromKey !== toKey && (await this.headExists(encodeS3Key(toKey)) || (await this.listAll(`${toKey}/`)).length > 0)) {
         throw new RemoteChangedError(op.new_path, "the destination exists");
+      }
+
+      // A source this device never knew at the remote is another device's
+      // (loeschen-ohne-basis): it stays, and the engine uploads this device's
+      // file at the new name. A folder only where it holds a file.
+      if (op.expectedRemote?.kind === "absent" && (await this.headExists(encodeS3Key(fromKey)) || (await this.listAll(`${fromKey}/`)).some((child) => !child.key.endsWith("/")))) {
+        return { renameSourceMissing: true };
       }
 
       if (await this.headExists(encodeS3Key(fromKey))) {

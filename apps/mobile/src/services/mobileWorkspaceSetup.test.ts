@@ -335,7 +335,10 @@ describe("mobile encrypted-workspace decommission", () => {
     expect({ prefs: [...prefs.entries()], secrets: [...secrets.keys()], meta: await state.loadMeta() }).toEqual(before);
     expect(await readMobileEncryptionLift("v1")).toBeNull();
     const boot = readFileSync(resolve("src/services/vaultService.ts"), "utf8");
-    expect(boot).toContain('const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime } = await loadPart(() => import("./mobileWorkspaceSecurity"));');
+    // Besides the two reads, the open cuts what a parse failure quoted out of
+    // the stored status, where it lies (B1 of geheimnis-im-parse-fehler-nachzug-2);
+    // that writes no step of a decommission.
+    expect(boot).toContain('const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime, scrubMobileWorkspaceStatus } = await loadPart(() => import("./mobileWorkspaceSecurity"));');
     expect(boot).not.toMatch(/(?:finish|begun|end)MobileDecommission|decommissionMobileWorkspace\(|mobileDecommissionUnfinished\(/);
   });
 

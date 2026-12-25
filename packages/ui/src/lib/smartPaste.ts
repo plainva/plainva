@@ -1,5 +1,8 @@
 import type { EditorView } from "@codemirror/view";
 import { loadPart } from "./partLoad";
+import { pasteTextIntoView } from "./pasteText";
+import i18n from "../i18n";
+import { toast } from "../services/toastStore";
 
 /**
  * What a paste into the editor MEANS (S17).
@@ -87,12 +90,15 @@ function loadHtmlText(): Promise<HtmlTextPart> {
  * history, `input.paste`. Returns whether it took the event; `false` leaves the
  * paste to CodeMirror, as before.
  *
+ * `plan: false` (the mail composer) pastes the text as a text paste there does, with no link around a selection.
+ *
  * Limits, by name: HTML without any text (an image alone) inserts nothing, as
  * before, and says nothing; the parser loads on the first such paste, and if
- * that load fails nothing is inserted (the next paste tries again). The text is
- * inserted once the parser has answered, at the selection of that moment.
+ * that load fails nothing is inserted and the paste says so (`contextMenu.pasteFailed`,
+ * review of issue 214, F4); the next paste tries again. The text is inserted once
+ * the parser has answered, at the selection of that moment: a paste in between goes before it.
  */
-export function pasteWithoutText(event: ClipboardEvent, view: EditorView, load: () => Promise<HtmlTextPart> = loadHtmlText): boolean {
+export function pasteWithoutText(event: ClipboardEvent, view: EditorView, load: () => Promise<HtmlTextPart> = loadHtmlText, options: { plan?: boolean } = {}): boolean {
   const data = event.clipboardData;
   if (!data || view.state.readOnly) return false;
   const html = htmlOnlyPaste(data);
@@ -103,14 +109,83 @@ export function pasteWithoutText(event: ClipboardEvent, view: EditorView, load: 
       const text = pastedHtmlText(html);
       if (text === "" || !view.dom.isConnected || view.state.readOnly) return;
       const sel = view.state.selection.main;
-      const plan = planPaste([], text, { empty: sel.empty, text: view.state.sliceDoc(sel.from, sel.to) });
-      if (plan.kind === "link") {
+      const plan = options.plan === false ? null : planPaste([], text, { empty: sel.empty, text: view.state.sliceDoc(sel.from, sel.to) });
+      if (plan?.kind === "link") {
         view.dispatch({ changes: { from: sel.from, to: sel.to, insert: plan.insert }, selection: { anchor: sel.from + plan.insert.length }, userEvent: "input" });
         return;
       }
-      view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+      pasteTextIntoView(view, text);
     },
-    () => undefined,
+    pasteFailed,
   );
   return true;
+}
+
+/** A paste whose text could not be read out of its HTML (the parser did not load) says so; nothing was inserted. */
+function pasteFailed(): void {
+  toast.error(i18n.t("contextMenu.pasteFailed"));
+}
+
+/**
+ * The `<input>` types a paste writes its text into: those with a selection API (the HTML standard's `selectionStart`
+ * and `setSelectionRange`). Not `email`: it has none (`selectionStart` is null, `setSelectionRange` throws), so the
+ * text could not go to the selection and no `input` event would follow (review 1 of the follow-ups, H1).
+ */
+const TEXT_INPUT_TYPES = new Set(["text", "search", "url", "tel"]);
+
+/**
+ * An HTML-only paste (`htmlOnlyPaste`) into an `<input>` or `<textarea>` (review of issue 214, F2): the platform
+ * inserts nothing there either. Its text goes in as a text paste would put it: at the field's selection of the
+ * moment the parser answered, line breaks as spaces in a one-line field, cut to the field's `maxlength`, announced
+ * with an `input` event (`insertFromPaste`) so a controlled field takes it. Only where no handler took the paste
+ * before (`defaultPrevented`) and the field takes text (not read-only, not disabled). Returns whether it took the
+ * event. Limits, by name: the platform's own undo of the field does not hold this insert (as with the menu's paste
+ * into a field), a load that fails says so as in the editor, and an address field (`type="email"`, the address when
+ * connecting an account) still takes nothing from an HTML-only paste, as before: it has no selection to put it at.
+ */
+export function pasteWithoutTextIntoField(event: ClipboardEvent, load: () => Promise<HtmlTextPart> = loadHtmlText): boolean {
+  if (event.defaultPrevented) return false;
+  const field = event.target;
+  const area = field instanceof HTMLTextAreaElement;
+  if (!area && !(field instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(field.type))) return false;
+  if (field.readOnly || field.disabled) return false;
+  const data = event.clipboardData;
+  if (!data) return false;
+  const html = htmlOnlyPaste(data);
+  if (html === null) return false;
+  event.preventDefault();
+  void load().then(
+    ({ pastedHtmlText }) => {
+      let text = pastedHtmlText(html);
+      if (!area) text = text.replace(/\r\n|\r|\n/g, " ");
+      if (text === "" || !field.isConnected || field.readOnly || field.disabled) return;
+      const value = field.value;
+      const start = field.selectionStart ?? value.length;
+      const end = field.selectionEnd ?? value.length;
+      if (field.maxLength >= 0) text = text.slice(0, Math.max(0, field.maxLength - (value.length - (end - start))));
+      if (text === "") return;
+      const proto = area ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      const next = value.slice(0, start) + text + value.slice(end);
+      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+      if (setter) setter.call(field, next);
+      else field.value = next;
+      field.setSelectionRange(start + text.length, start + text.length);
+      field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: text }));
+    },
+    pasteFailed,
+  );
+  return true;
+}
+
+/**
+ * Both shells install this at start (the desktop in `webviewHardening.ts`, the phone in `main.tsx`): an HTML-only
+ * paste into a field of the page goes the way `pasteWithoutTextIntoField` says. Bubble phase, so a handler of the
+ * field's own (and every CodeMirror editor, which takes its paste) comes first. Returns the uninstall.
+ */
+export function installFieldHtmlOnlyPaste(target: Document = document): () => void {
+  const onPaste = (event: Event) => {
+    pasteWithoutTextIntoField(event as ClipboardEvent);
+  };
+  target.addEventListener("paste", onPaste);
+  return () => target.removeEventListener("paste", onPaste);
 }
