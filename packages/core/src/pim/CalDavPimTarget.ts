@@ -146,14 +146,26 @@ function weekdaysOnly(rule: InstanceType<typeof ICAL.Recur>): Set<number> | null
  * - not past an exception (RECURRENCE-ID) whose own dates reach the range:
  *   ical.js finds it at its original time, so that time must still be
  *   stepped over;
- * - worked out from wall clocks only (`wallClockMs`): ical.js keeps every
- *   UTC offset between -12 and +14 hours (`UtcOffset` wraps any other; a
- *   floating time takes the device's), less than the period the new start
- *   stays short of the target (a day at least) and the two days of slack at
- *   an exception, so a wall clock is as good as the real time here. Nothing
- *   here works a time zone out or steps a time, so the jump never spends the
- *   object's budget on a date the expansion itself would not need (review of 24.12., H1: an exception moved to the year
- *   9999 made the zone's work alone cut a daily series to nothing);
+ * - the range and the exceptions compared by wall clocks only
+ *   (`wallClockMs`, as ical.js's own `toUnixTime` reads the fields): ical.js
+ *   keeps every UTC offset between -12:59 and +14:00 (`UtcOffset` wraps any
+ *   other; a floating time takes the device's), less than the period the new
+ *   start stays short of the target (a day at least) and the two days of
+ *   slack at an exception, so a wall clock is as good as the real time here.
+ *   No time zone is worked out, so the jump never spends the object's budget
+ *   on a date the expansion itself would not need (review of 24.12., H1: an
+ *   exception moved to the year 9999 made the zone's work alone cut a daily
+ *   series to nothing);
+ * - only for a DTSTART from 1753 on, and the new start moved in ical.js's
+ *   own calendar (`Time.adjust`): up to 1752 ical.js counts a February 29
+ *   by the Julian rule where a JavaScript date does not, and its count of a
+ *   COUNT over those years is not the one proven here (review of 25.12.,
+ *   H1: set from a JavaScript date, a series begun before March 1700
+ *   started a day late, and EXDATE and RECURRENCE-ID missed);
+ * - an exception whose values cannot be read (ical.js decodes a value when
+ *   it is first asked for, and throws) gives no jump: the series is stepped
+ *   from DTSTART as without it, never lost for a value the expansion might
+ *   not reach (review of 25.12., H2);
  * - no exception with RANGE=THISANDFUTURE (review of 21.12., H1): ical.js
  *   moves and lengthens every later occurrence by it, so an occurrence whose
  *   slot lies before the target can reach the range.
@@ -190,6 +202,7 @@ export function jumpedStart(
   if (!periodDays || !perDay || !Number.isInteger(periodDays)) return stay;
   // The latest real time the new start may have.
   let target = rangeStartTs - Math.max(0, durationMs) - 2 * DAY_MS;
+  if (!(start.year > 1752)) return stay;
   const startWall = wallClockMs(start);
   if (!Number.isFinite(startWall)) return stay;
   // Whole periods of whole days from DTSTART's wall clock to a real time,
@@ -200,15 +213,20 @@ export function jumpedStart(
   // exceptions are not read.
   if (!(periodsBefore(target) > 0)) return stay;
   const exceptions = event.exceptions as unknown as Record<string, InstanceType<typeof ICAL.Event>>;
-  for (const id of Object.keys(exceptions)) {
-    const exception = exceptions[id];
-    const end = exceptionEndWallMs(exception);
-    const slot = exception.component.getFirstPropertyValue("recurrence-id") as InstanceType<typeof ICAL.Time> | null;
-    const original = slot && typeof slot === "object" ? wallClockMs(slot) : Number.NaN;
-    if (end === undefined || !Number.isFinite(original)) return stay;
-    // May it reach the range (two days, more than any offset)? Then its slot
-    // is still stepped over, two days before its wall clock.
-    if (end > rangeStartTs - 2 * DAY_MS) target = Math.min(target, original - 2 * DAY_MS);
+  try {
+    for (const id of Object.keys(exceptions)) {
+      const exception = exceptions[id];
+      const end = exceptionEndWallMs(exception);
+      const slot = exception.component.getFirstPropertyValue("recurrence-id") as InstanceType<typeof ICAL.Time> | null;
+      const original = slot && typeof slot === "object" ? wallClockMs(slot) : Number.NaN;
+      if (end === undefined || !Number.isFinite(original)) return stay;
+      // May it reach the range (two days, more than any offset)? Then its
+      // slot is still stepped over, two days before its wall clock.
+      if (end > rangeStartTs - 2 * DAY_MS) target = Math.min(target, original - 2 * DAY_MS);
+    }
+  } catch (error) {
+    if (error === WORK_SPENT) throw error;
+    return stay;
   }
   const periods = periodsBefore(target);
   if (!(periods > 0)) return stay;
@@ -219,13 +237,11 @@ export function jumpedStart(
     days === null ? Math.round((periods * periodDays * perDay) / interval)
     : periods * days.size;
   const skipped = rule.count ? Math.min(rule.count, proven) : 0;
-  // The new start is DTSTART's wall clock that many days on, set field by
-  // field: whole days keep its time of day, and nothing is stepped.
-  const movedDay = new Date(startWall + periods * periodDays * DAY_MS);
+  // That many days on in ical.js's calendar: whole days keep the time of
+  // day, and no zone is worked out (`adjust` is counted, about one unit a
+  // thousand days).
   const moved = start.clone();
-  moved.year = movedDay.getUTCFullYear();
-  moved.month = movedDay.getUTCMonth() + 1;
-  moved.day = movedDay.getUTCDate();
+  moved.adjust(periods * periodDays, 0, 0, 0);
   return { from: moved, skipped };
 }
 

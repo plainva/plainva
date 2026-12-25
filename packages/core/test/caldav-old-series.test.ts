@@ -545,7 +545,7 @@ describe("jumpedStart works no time zone out (review of 24.12., H1)", () => {
         expect(rows).toEqual(steppedWindow(ics));
         expect(rows.length).toBeGreaterThan(450);
       });
-      it(`begun ${when}, ${what}: the jump itself does no counted work`, () => {
+      it(`begun ${when}, ${what}: the jump works no zone out, and moving its start costs a unit a thousand days`, () => {
         const { master, event } = masterOf(ics);
         let units = 0;
         let zones = 0;
@@ -554,7 +554,9 @@ describe("jumpedStart works no time zone out (review of 24.12., H1)", () => {
           () => void jumpedStart(master, event, event.startDate, RANGE_START, LENGTH).from.year
         );
         expect(counted).toBe(true);
-        expect({ units, zones }).toEqual({ units: 0, zones: 0 });
+        expect(zones).toBe(0);
+        // `Time.adjust` over the days from DTSTART (5 800 from 2011), counted.
+        expect(units).toBeLessThanOrEqual(7);
       });
     }
   }
@@ -675,5 +677,127 @@ describe("expandIcsEvents: long occurrences and long exceptions before the windo
         expect(rows.some((r) => r.title === "moved long")).toBe(true);
       });
     }
+  }
+});
+
+describe("jumpedStart: ical.js's own calendar, and values it cannot read (review of 25.12.)", () => {
+  // H1: ical.js counts February 29 by the Julian rule up to 1752; the new
+  // start is moved in that calendar, so it is a day stepping reaches.
+  const utc = (dtstart: string, rule: string, inner: string[] = [], more: string[] = []) =>
+    [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN",
+      "BEGIN:VEVENT", "UID:x", "SUMMARY:S", `DTSTART:${dtstart}`, "DURATION:PT1H", `RRULE:${rule}`, ...inner, "END:VEVENT",
+      ...more,
+      "END:VCALENDAR", "",
+    ].join("\r\n");
+  const early: Array<[string, string]> = [
+    ["DAILY INTERVAL=450 from 1700-02-01", utc("17000201T090000Z", "FREQ=DAILY;INTERVAL=450")],
+    ["DAILY INTERVAL=300 from 1700-02-20", utc("17000220T090000Z", "FREQ=DAILY;INTERVAL=300")],
+    ["WEEKLY INTERVAL=40 from 1700-02-20", utc("17000220T090000Z", "FREQ=WEEKLY;INTERVAL=40")],
+    ["DAILY INTERVAL=400 from 1600-01-05", utc("16000105T090000Z", "FREQ=DAILY;INTERVAL=400")],
+    ["WEEKLY INTERVAL=60 from 1600-01-05", utc("16000105T090000Z", "FREQ=WEEKLY;INTERVAL=60")],
+    ["DAILY INTERVAL=3 from 1589-02-28", utc("15890228T090000Z", "FREQ=DAILY;INTERVAL=3")],
+    ["WEEKLY INTERVAL=3 WKST=WE from 1589-02-28", utc("15890228T090000Z", "FREQ=WEEKLY;INTERVAL=3;WKST=WE")],
+    ["DAILY COUNT=739700 from the year 1", utc("00010101T090000Z", "FREQ=DAILY;COUNT=739700")],
+    ["DAILY INTERVAL=3 from 1701", utc("17010105T090000Z", "FREQ=DAILY;INTERVAL=3")],
+  ];
+  for (const [name, ics] of early) {
+    it(`${name}: on the days stepping from DTSTART gives`, () => {
+      const { master, event } = masterOf(ics);
+      // Before 1753 no jump; stepped from DTSTART as on main, what the
+      // budget pays for.
+      if (event.startDate.year <= 1752) expect(jumpedStart(master, event, event.startDate, RANGE_START, LENGTH).from.toString()).toBe(event.startDate.toString());
+      const cuts: SeriesExpansionCut[] = [];
+      const rows = expandedOf(ics, cuts);
+      const reference = steppedWindow(ics);
+      if (cuts.length === 0) {
+        expect(rows).toEqual(reference);
+        expect(rows.length).toBeGreaterThan(0);
+        return;
+      }
+      expect(cuts).toEqual([{ limit: "work", freq: expect.any(String) }]);
+      expect(rows).toEqual(reference.slice(0, rows.length));
+    }, 30_000);
+  }
+  // What ical.js (main, any client on ical.js) wrote for such a series still
+  // meets its occurrence: an EXDATE and a RECURRENCE-ID at stepping's slot.
+  it("DAILY INTERVAL=300 from 1700-02-20: an EXDATE and an exception at the slot stepping gives still meet it", () => {
+    const base = utc("17000220T090000Z", "FREQ=DAILY;INTERVAL=300");
+    const first = [...stepped(base, RANGE_END)].find((slot) => slot.toJSDate().getTime() > RANGE_START)!;
+    const key = first.toString().replace(/[-:]/g, "");
+    const excluded = utc("17000220T090000Z", "FREQ=DAILY;INTERVAL=300", [`EXDATE:${key}`]);
+    expect(expandedOf(excluded)).toEqual(steppedWindow(excluded));
+    expect(expandedOf(excluded).map((r) => r.start)).not.toContain(first.toJSDate().getTime());
+    const moved = utc("17000220T090000Z", "FREQ=DAILY;INTERVAL=300", [], ["BEGIN:VEVENT", "UID:x", "SUMMARY:moved", `RECURRENCE-ID:${key}`, "DTSTART:20270601T120000Z", "DURATION:PT1H", "END:VEVENT"]);
+    expect(expandedOf(moved)).toEqual(steppedWindow(moved));
+    expect(expandedOf(moved).some((r) => r.title === "moved")).toBe(true);
+  });
+
+  // H2: a value of an exception ical.js cannot read; the jump reads every
+  // exception, the expansion only those whose slot it reaches.
+  const berlinDaily = (masterStart: string, exception: string[]) =>
+    [
+      "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", ...VTIMEZONE,
+      "BEGIN:VEVENT", "UID:x", "SUMMARY:Standup", `DTSTART;TZID=Europe/Berlin:${masterStart}`, "DURATION:PT30M", "RRULE:FREQ=DAILY", "END:VEVENT",
+      "BEGIN:VEVENT", "UID:x", "SUMMARY:E", ...exception, "END:VEVENT",
+      "END:VCALENDAR", "",
+    ].join("\r\n");
+  const B = "TZID=Europe/Berlin";
+  const unreadable: Array<[string, string[]]> = [
+    ["DTEND in the year 10000, slot after the window", [`RECURRENCE-ID;${B}:20290105T090000`, `DTSTART;${B}:99991231T233000`, `DTEND;${B}:100000101T003000`]],
+    ["DTEND not a time, slot after the window", [`RECURRENCE-ID;${B}:20290105T090000`, `DTSTART;${B}:20290105T100000`, `DTEND;${B}:2029-01-05 11:00`]],
+    ["DTEND not a time, slot in 2015", [`RECURRENCE-ID;${B}:20150105T090000`, `DTSTART;${B}:20150105T100000`, `DTEND;${B}:2015-01-05 11:00`]],
+    ["DTSTART not a time and no DTEND, slot after the window", [`RECURRENCE-ID;${B}:20290105T090000`, `DTSTART;${B}:2029-01-05 10:00`]],
+    ["DURATION not a duration, slot after the window", [`RECURRENCE-ID;${B}:20290105T090000`, `DTSTART;${B}:20290105T100000`, "DURATION:PXYZ"]],
+  ];
+  for (const [name, exception] of unreadable) {
+    it(`begun three weeks before the window, ${name}: the series, as stepping shows it`, () => {
+      const ics = berlinDaily("20261001T090000", exception);
+      const cuts: SeriesExpansionCut[] = [];
+      const rows = expandedOf(ics, cuts);
+      expect(cuts).toEqual([]);
+      expect(rows).toEqual(steppedWindow(ics));
+      expect(rows.length).toBeGreaterThan(450);
+    });
+    it(`begun in 2011, ${name}: stepped from DTSTART as on main, never thrown`, () => {
+      const ics = berlinDaily("20110105T090000", exception);
+      const cuts: SeriesExpansionCut[] = [];
+      const all = expandIcsEvents(ics, "cal", "/cal/old.ics", '"1"', RANGE_START, RANGE_END, (c) => cuts.push(c));
+      // The master row at least; what the budget pays for, the cut said.
+      expect(all.some((row) => !row.seriesMaster)).toBe(true);
+      for (const cut of cuts) expect(cut.limit).toBe("work");
+    });
+  }
+  // N10: an exception without any time gives no jump (where its slot is
+  // reached, ical.js itself throws, as on main).
+  it("an exception without DTSTART: no jump", () => {
+    for (const masterStart of ["20261001T090000", "20110105T090000"])
+      for (const slot of ["20261003T090000", "20290105T090000"]) {
+        const ics = berlinDaily(masterStart, [`RECURRENCE-ID;${B}:${slot}`, "SUMMARY:no start"]);
+        const { master, event } = masterOf(ics);
+        expect(jumpedStart(master, event, event.startDate, RANGE_START, LENGTH).from.toString()).toBe(event.startDate.toString());
+      }
+    const young = berlinDaily("20261001T090000", [`RECURRENCE-ID;${B}:20290105T090000`, "SUMMARY:no start"]);
+    expect(expandedOf(young)).toEqual(steppedWindow(young));
+  });
+
+  // N8: the two days at an exception's end are more than any offset, -12:59
+  // included: an exception whose wall clock ends 12 h 20 min before the
+  // window and whose real end lies ten minutes in it holds the jump.
+  for (const offset of ["-1230", "-1259"]) {
+    it(`an exception in a zone ${offset} that reaches the window only by its offset: shown`, () => {
+      const ics = [
+        "BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN",
+        "BEGIN:VTIMEZONE", "TZID:X/Far", "BEGIN:STANDARD", `TZOFFSETFROM:${offset}`, `TZOFFSETTO:${offset}`, "DTSTART:19700101T000000", "END:STANDARD", "END:VTIMEZONE",
+        "BEGIN:VEVENT", "UID:x", "SUMMARY:S", "DTSTART:20110105T090000Z", "DURATION:PT30M", "RRULE:FREQ=DAILY", "END:VEVENT",
+        "BEGIN:VEVENT", "UID:x", "SUMMARY:moved", "RECURRENCE-ID:20261001T090000Z", "DTSTART;TZID=X/Far:20261020T180000", "DTEND;TZID=X/Far:20261020T194000", "END:VEVENT",
+        "END:VCALENDAR", "",
+      ].join("\r\n");
+      const cuts: SeriesExpansionCut[] = [];
+      const rows = expandedOf(ics, cuts);
+      expect(cuts).toEqual([]);
+      expect(rows).toEqual(steppedWindow(ics));
+      expect(rows.some((r) => r.title === "moved")).toBe(true);
+    });
   }
 });
