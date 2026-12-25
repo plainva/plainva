@@ -1,6 +1,6 @@
 import type { DeletionConfirmation } from "../vault/IVaultAdapter.js";
 import { IDatabaseAdapter, type SqlStatements } from "../db/IDatabaseAdapter.js";
-import { SyncOperation } from "./ISyncTarget.js";
+import { REMOTE_KNOWN_IF_OWN_UPLOAD, SyncOperation } from "./ISyncTarget.js";
 import { isTwinSpelling } from "./pathIdentity.js";
 import { readIndexedRow, type IndexedRowStamp } from "../vault/indexedRowStamp.js";
 import { EDITED_AT_SQL } from "../vault/editedAt.js";
@@ -26,22 +26,32 @@ function endpoints(op: SyncOperation): string[] {
  * a base on its sync row, or — a folder has no row of its own — on a row
  * below it. Asked before the queue moves any row: every later move of the
  * file takes its row along at once, so by the push the row may stand under
- * another name. `withUpload`: an upload of this device whose answer never came
- * (`pending_push_sha`) counts too — for a move, whose remote copy is then
- * most likely this device's own; a deletion asks the remote's bytes instead
- * (`SyncEngine.deleteWhereOnlyTheMarkerMoved`). Byte for byte: `substr`, not
- * LIKE, which folds ASCII letter case.
+ * another name. Byte for byte: `substr`, not LIKE, which folds ASCII letter
+ * case.
+ *
+ * 1: known. 0: not. `REMOTE_KNOWN_IF_OWN_UPLOAD` (moves only): no base, but
+ * uploads of this device whose answers never came (`pending_push_sha`) —
+ * proof of nothing: an upload may never have reached the remote, and another
+ * device may hold a file of that name there. The engine compares the
+ * remote's bytes with those uploads (`uploads`) before it moves anything
+ * (umbenennen-nach-gescheitertem-hochladen, 2026-12-25); a deletion asks the
+ * remote's bytes in any case (`SyncEngine.deleteWhereOnlyTheMarkerMoved`) and
+ * records 0.
  */
-async function knownAtRemote(sql: SqlStatements, path: string, withUpload: boolean): Promise<boolean> {
+async function knownAtRemote(sql: SqlStatements, path: string, withUpload: boolean): Promise<{ known: number; uploads: string | null }> {
   const prefix = `${path}/`;
-  const row = await sql.queryOne<{ known: number }>(
-    `SELECT 1 AS known FROM sync_state
+  const rows = await sql.query<{ path: string; based: number; pending_push_sha: string | null }>(
+    `SELECT path, (base_sha256 IS NOT NULL OR base_etag IS NOT NULL) AS based, pending_push_sha
+     FROM sync_state
      WHERE (path = ? COLLATE BINARY OR substr(path, 1, length(?)) = ? COLLATE BINARY)
-       AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL${withUpload ? " OR pending_push_sha IS NOT NULL" : ""})
-     LIMIT 1`,
+       AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL OR pending_push_sha IS NOT NULL)`,
     [path, prefix, prefix]
   );
-  return row !== null;
+  if (rows.some((row) => row.based)) return { known: 1, uploads: null };
+  if (!withUpload || rows.length === 0) return { known: 0, uploads: null };
+  const uploads: Record<string, string> = {};
+  for (const row of rows) uploads[row.path === path ? "" : row.path.substring(prefix.length)] = row.pending_push_sha!;
+  return { known: REMOTE_KNOWN_IF_OWN_UPLOAD, uploads: JSON.stringify(uploads) };
 }
 
 /**
@@ -162,7 +172,7 @@ export class SyncQueue {
         }
         await tx.execute(
           `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, ?, ?, ?, ?)`,
-          [path, "delete", at, confirmation?.confirmed ? at : null, (await knownAtRemote(tx, path, false)) ? 1 : 0]
+          [path, "delete", at, confirmation?.confirmed ? at : null, (await knownAtRemote(tx, path, false)).known]
         );
         await tx.execute(
           `UPDATE files SET sync_state = 'local_ahead', is_deleted = 1 WHERE path = ?`,
@@ -216,9 +226,10 @@ export class SyncQueue {
       // original source or destination. The MOVE must precede writes of the
       // local content now living at its destination.
       // Asked before step 4 moves the rows (`knownAtRemote`).
+      const { known, uploads } = await knownAtRemote(tx, oldPath, true);
       await tx.execute(
-        `INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known) VALUES (?, ?, ?, ?, ?)`,
-        [oldPath, "rename", newPath, Date.now(), (await knownAtRemote(tx, oldPath, true)) ? 1 : 0]
+        `INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known, own_uploads) VALUES (?, ?, ?, ?, ?, ?)`,
+        [oldPath, "rename", newPath, Date.now(), known, uploads]
       );
 
       const writes = await tx.query<{ id: number; file_path: string }>(

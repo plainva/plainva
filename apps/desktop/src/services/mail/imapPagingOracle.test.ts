@@ -11,7 +11,9 @@ import { FakeImapServer, type ExpungedFetch, type FakeMessage } from "../../test
  * is refused, answered from cache, or left out).
  *
  * `legacyPage` is the reading until 2026-12, kept here word for word as the
- * answer to compare with.
+ * answer to compare with; since `mail-abruf-nachzug-2` (H2) it says, as both
+ * ways do, whether the search found no more below than were asked for
+ * (`ended`), so the oracle holds the new way to that too.
  */
 
 async function legacyPage(conn: ImapConnection, mailbox: string, offset: number, limit: number, beforeUid?: number): Promise<RawImapEnvelopePage> {
@@ -23,7 +25,7 @@ async function legacyPage(conn: ImapConnection, mailbox: string, offset: number,
   const slice = from.slice(0, limit);
   const messages = await conn.fetchEnvelopes(slice);
   messages.sort((a, b) => b.uid - a.uid);
-  return { total: all.length, unseen, messages };
+  return { total: all.length, unseen, messages, ended: from.length <= limit };
 }
 
 const creds = { host: "imap.example.org", port: 993, user: "me@example.org", pass: "pw" };

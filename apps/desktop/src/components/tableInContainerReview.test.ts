@@ -6,13 +6,14 @@ vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
-import { parseMarkdownTree } from "@plainva/core";
+import { parseCommonMarkTree, parseMarkdownTree } from "@plainva/core";
 import { deleteColumn, deleteRow, insertColumn, insertRow, setCell, setColumnAlign, tableInRange, type TableAlign, type TableModel } from "@plainva/ui";
 import { frontmatterBlock } from "../../../../packages/ui/src/components/frontmatterBlockParser";
-import { anchorAwareHtmlBlock } from "../../../../packages/ui/src/components/anchorBlockParser";
+import { anchorAwareHtmlBlock, startsHtmlBlock } from "../../../../packages/ui/src/components/anchorBlockParser";
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
 import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wikiLinkInline";
 import { tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { HTML_LINE_CACHE_SIZE, startsHtmlBlockAsMarkdown } from "../../../../packages/ui/src/components/tableModel";
 import CASES from "./fixtures/table-in-container-review-1.json";
 
 /**
@@ -93,7 +94,14 @@ function opOf(name: string): (m: TableModel) => TableModel {
   }
 }
 
-type Read = { state: EditorState; doc: string; starts: number[]; tree: MdNode; target: MdNode | undefined; range: { from: number; to: number } | null; model: TableModel | null; write?: (m: TableModel) => string };
+type Read = { state: EditorState; doc: string; starts: number[]; tree: MdNode; target: MdNode | undefined; range: { from: number; to: number } | null; model: TableModel | null; write?: (m: TableModel) => string | null };
+/** The whole tree of `state`, parsed to its end however long that takes. */
+function fullTree(state: EditorState) {
+  for (;;) {
+    const tree = ensureSyntaxTree(state, state.doc.length, 1_000);
+    if (tree) return tree;
+  }
+}
 function readAt(docText: string, line: number): Read {
   const state = EditorState.create({ doc: docText, extensions: [lang] });
   ensureSyntaxTree(state, state.doc.length, 10_000);
@@ -129,7 +137,9 @@ function writesRight(r: Read, line: number, opName: string) {
   const endLine = lineOf(starts, target!.position!.end.offset);
   expect(raw(model), "the editor reads the table as Markdown does").toBe(raw(ref));
   const op = opOf(opName);
-  const written = doc.slice(0, range!.from) + r.write!(op(model)) + doc.slice(range!.to);
+  const text = r.write!(op(model));
+  expect(text, "the table is written").not.toBeNull();
+  const written = doc.slice(0, range!.from) + text! + doc.slice(range!.to);
   expect(written.startsWith(doc.slice(0, starts[line])), "the lines above").toBe(true);
   expect(written.endsWith(doc.slice(range!.to)), "the lines below").toBe(true);
   const wtree = md(written);
@@ -181,30 +191,26 @@ const OPS = ["insertColumn(1)", "deleteColumn(0)", "insertRow(2)", "setCell(body
  * table there (G1 to G4); beside each, the same table where they agree is
  * drawn and written right.
  */
-describe("a table in a container is drawn only where it ends as Markdown ends it (round 2)", () => {
+describe("a table in a container is drawn where it ends as Markdown ends it (round 2; tabellenende-wie-markdown)", () => {
   const T = (c: string) => [`${c}| a | b |`, `${c}| - | - |`, `${c}| 1 | 2 |`];
+  // G1 and G2 forms are drawn since tabellenende-wie-markdown: a line without
+  // a pipe is one more row, as to Markdown, and micromark decides where an
+  // HTML block ends the table. They are in DRAWN below.
+  const G1 = ["foo", "foo bar", "#x", "-x", "+++", "``", "**", "___x", "####### x", "1234567890. x", "[a]: /u", "[^]: x", "[^a b]: x", "<span>x</span>", "[!note] T"].flatMap((f): [string, string, number][] => [
+    [`G1 quote ${f}`, ["Intro", "", ...T("> "), `> ${f}`, "", "Ende"].join("\n"), 2],
+    [`G1 callout ${f}`, ["Intro", "", "> [!note] T", ...T("> "), `> ${f}`, "", "Ende"].join("\n"), 3],
+    [`G1 list in quote ${f}`, ["Intro", "", "> - x", ">", ...T(">   "), `>   ${f}`, "", "Ende"].join("\n"), 4],
+    [`G1 quote in list ${f}`, ["Intro", "", "- x", "", ...T("  > "), `  > ${f}`, "", "Ende"].join("\n"), 4],
+  ]);
   const NOT_DRAWN: [string, string, number][] = [
-    // G1: a line without a pipe below the table is one more row to Markdown.
-    ...["foo", "foo bar", "#x", "-x", "+++", "``", "**", "___x", "####### x", "1234567890. x", "[a]: /u", "[^]: x", "[^a b]: x", "<span>x</span>", "[!note] T"].flatMap((f): [string, string, number][] => [
-      [`G1 quote ${f}`, ["Intro", "", ...T("> "), `> ${f}`, "", "Ende"].join("\n"), 2],
-      [`G1 callout ${f}`, ["Intro", "", "> [!note] T", ...T("> "), `> ${f}`, "", "Ende"].join("\n"), 3],
-      [`G1 list in quote ${f}`, ["Intro", "", "> - x", ">", ...T(">   "), `>   ${f}`, "", "Ende"].join("\n"), 4],
-      [`G1 quote in list ${f}`, ["Intro", "", "- x", "", ...T("  > "), `  > ${f}`, "", "Ende"].join("\n"), 4],
-    ]),
-    ["G1 footnote in quote", ["Text[^1]", "", "> [^1]: a | b", ">     --- | ---", ">     1 | 2", ">     foo", "", "Ende"].join("\n"), 2],
-    // G2: which HTML blocks end a table is not one list for the editor and micromark.
-    ["G2 search", ["Intro", "", ...T("> "), "> <search> | x", "", "Ende"].join("\n"), 2],
+    // Named limit (tabellenende-wie-markdown): the editor's parser (lezer, with
+    // its own list of HTML tags) ends the table at `<source>`, micromark reads
+    // one more row. In a container the editor cannot prove the end: no table.
     ["G2 source", ["Intro", "", ...T("> "), "> <source> | x", "", "Ende"].join("\n"), 2],
-    ["G2 declaration", ["Intro", "", ...T("> "), "> <!x", "", "Ende"].join("\n"), 2],
-    ["G2 div", ["Intro", "", ...T("> "), "> <div>", "", "Ende"].join("\n"), 2],
-    // A row of the table itself starting with `<` (round 3, F1): Markdown
-    // reads an HTML block there, no table. The head hangs on the check of the
-    // table's own lines alone; a body row is caught by the line-below check.
+    // A head that starts an HTML block is no table to Markdown (round 3, F1).
     ...["<search>", "<!x"].flatMap((h): [string, string, number][] => [
       [`F1 head ${h} quote`, ["Intro", "", `> ${h} | b`, "> --- | ---", "> 1 | 2", "", "Ende"].join("\n"), 2],
       [`F1 head ${h} list item`, ["Intro", "", "- x", "", `  ${h} | b`, "  --- | ---", "  1 | 2", "", "Ende"].join("\n"), 4],
-      [`F1 row ${h} quote`, ["Intro", "", "> a | b", "> --- | ---", `> ${h} | 2`, "", "Ende"].join("\n"), 2],
-      [`F1 row ${h} list item`, ["Intro", "", "- x", "", "  a | b", "  --- | ---", `  ${h} | 2`, "", "Ende"].join("\n"), 4],
     ]),
     // G3: a tab after `>` in a quote that holds a list item.
     ["G3 T1", ["Intro", "", "> -\tx", ">", ">\t| a | b |", "> | - | - |", "> | 0 | 1 |", "", "Ende"].join("\n"), 4],
@@ -212,6 +218,13 @@ describe("a table in a container is drawn only where it ends as Markdown ends it
     // G4 (b): a footnote opened on another's label line, rows indented eight below.
     ["G4 b", ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "    1 | 2", "        3 | 4", "", "Ende"].join("\n"), 2],
     ["G4 b all eight", ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "        1 | 2", "        3 | 4", "", "Ende"].join("\n"), 2],
+    // F4: in such a footnote Markdown goes on with text indented four to seven beyond its content.
+    ...[9, 11].map((k): [string, string, number] => [`F4 nested footnote, text at ${k}`, ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "    1 | 2", `${" ".repeat(k)}x`, "", "Ende"].join("\n"), 2]),
+    // A space and a tab after a list marker are three columns: the item's
+    // content starts at four, and a delimiter row at two or three is a lazy
+    // line, no table (the probe of tabellenende-wie-markdown, marker-tab).
+    ...["  ", "   "].map((d): [string, string, number] => [`marker, space and tab, delimiter at ${d.length}`, ["Intro", "", "- \t| a | b |", `${d}| - | - |`, "   | 0 | 1 |", "   foo", "", "Ende"].join("\n"), 2]),
+    ["marker, five blanks", ["Intro", "", "-     | a | b |", "      | - | - |", "      | 0 | 1 |", "", "Ende"].join("\n"), 2],
     // G4 (a), a named limit: every row indented eight.
     ["G4 a", ["Text[^1]", "", "[^1]: [^2]: a | b", "        --- | ---", "        1 | 2", "", "Ende"].join("\n"), 2],
   ];
@@ -221,7 +234,26 @@ describe("a table in a container is drawn only where it ends as Markdown ends it
       expect(r.model, "no table drawn, nothing written").toBeNull();
     });
   }
+  // A row starting an HTML block ends the table before it (round 3, F1, as
+  // micromark reads it since tabellenende-wie-markdown): head and delimiter row.
+  for (const h of ["<search>", "<!x"]) for (const [where, doc, line] of [
+    ["quote", ["Intro", "", "> a | b", "> --- | ---", `> ${h} | 2`, "", "Ende"].join("\n"), 2],
+    ["list item", ["Intro", "", "- x", "", "  a | b", "  --- | ---", `  ${h} | 2`, "", "Ende"].join("\n"), 4],
+  ] as [string, string, number][]) {
+    it(`F1 row ${h} ${where}: the table ends above it, as Markdown reads it`, () => {
+      const r = readAt(doc, line);
+      expect(r.target, "Markdown reads a table here").toBeDefined();
+      expect(r.model, "the editor draws it").toBeTruthy();
+      expect(r.model!.rows).toEqual([]);
+      expect(raw(r.model!)).toBe(raw(mdModel(r.doc, r.target!)));
+    });
+  }
   const DRAWN: [string, string, number][] = [
+    ...G1,
+    ["G1 footnote in quote", ["Text[^1]", "", "> [^1]: a | b", ">     --- | ---", ">     1 | 2", ">     foo", "", "Ende"].join("\n"), 2],
+    ["G2 search", ["Intro", "", ...T("> "), "> <search> | x", "", "Ende"].join("\n"), 2],
+    ["G2 declaration", ["Intro", "", ...T("> "), "> <!x", "", "Ende"].join("\n"), 2],
+    ["G2 div", ["Intro", "", ...T("> "), "> <div>", "", "Ende"].join("\n"), 2],
     ["quote, blank line below", ["Intro", "", ...T("> "), ">", "> foo", "", "Ende"].join("\n"), 2],
     ["quote, end of note", ["Intro", "", ...T("> ")].join("\n"), 2],
     ["quote, a heading below", ["Intro", "", ...T("> "), "> # h", "", "Ende"].join("\n"), 2],
@@ -231,6 +263,9 @@ describe("a table in a container is drawn only where it ends as Markdown ends it
     ["G3 with spaces", ["Intro", "", "> - x", ">", "> | a | b |", "> | - | - |", "> | 0 | 1 |", "", "Ende"].join("\n"), 4],
     ["F1 control quote", ["Intro", "", "> s | b", "> --- | ---", "> 1 | 2", "", "Ende"].join("\n"), 2],
     ["F1 control list item", ["Intro", "", "- x", "", "  s | b", "  --- | ---", "  1 | 2", "", "Ende"].join("\n"), 4],
+    // F4: Markdown ends the table at any line indented one to three beyond such a footnote's content.
+    ...[5, 6, 7].flatMap((k) => ["3 | 4", "x", "- x"].map((t): [string, string, number] => [`F4 nested footnote, ${t} at ${k}`, ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "    1 | 2", `${" ".repeat(k)}${t}`, "", "Ende"].join("\n"), 2])),
+    ["marker, space and tab, rows at four", ["Intro", "", "- \t| a | b |", "    | - | - |", "    | 0 | 1 |", "    foo", "", "Ende"].join("\n"), 2],
     ["G4 rows at four", ["Text[^1]", "", "[^1]: [^2]: a | b", "    --- | ---", "    1 | 2", "", "Ende"].join("\n"), 2],
   ];
   for (const [name, doc, line] of DRAWN) for (const op of OPS) {
@@ -240,4 +275,225 @@ describe("a table in a container is drawn only where it ends as Markdown ends it
       writesRight(r, line, op);
     });
   }
+});
+
+/**
+ * Strand tabellenende-wie-markdown: a line starting with `<` ends a table
+ * where micromark ends it — the reading view's parse decides
+ * (`startsHtmlBlockAsMarkdown`, a line read below a paragraph line), not a
+ * list of tags of the editor's own. This holds the assumption behind it ("a
+ * line that interrupts a paragraph ends a table") against the end micromark
+ * gives the table itself: lines starting with `<` as the table's head, as a
+ * row between two rows and as the line below, free and in each container,
+ * with fixed seeds. Drawn exactly where Markdown reads the table, over exactly
+ * its lines, with its cells.
+ */
+describe("a line starting with `<` ends a table where micromark ends it (tabellenende-wie-markdown)", () => {
+  const CORE = [
+    "<search> | x", "<source> | x", "<!x", "<!X y", "<div>", "</div>", "<DIV class=a>", "<br>", "<span>x</span> | y", "<?php x",
+    "<![CDATA[ x", "<!-- c -->", "<pre>", "<script>", "<style>", "<textarea>", "<a href=x>", "<x-y>", "<table>", "</table>",
+    "<p/>", "<p >", "<ul\tx", "<hr>", "<img src=x>", "< div>", "<3 | x", "<", "<<", "<a", "</a>", "<details>", "<summary>", "<br> x | y",
+  ];
+  const NAMES = ["div", "DiV", "search", "source", "pre", "script", "p", "span", "br", "x-y", "a", "textarea", "details", "table", "hr", "h1", "section", "custom"];
+  const ENDS = [">", " >", "/>", " a=b>", "\t", "", " | x", "> | x", "x", ">x | y"];
+  let seed = 4711;
+  const next = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const RANDOM = Array.from({ length: 60 }, () => `${next(4) === 0 ? "</" : "<"}${NAMES[next(NAMES.length)]}${ENDS[next(ENDS.length)]}`);
+  const LINES = [...new Set([...CORE, ...RANDOM])];
+  // Micromark has no callouts (it reads the title as a head), so they are not here.
+  const CONTEXTS: [string, string[], string][] = [
+    ["free", [], ""],
+    ["quote", [], "> "],
+    ["list item", ["- x", ""], "  "],
+    ["numbered item", ["1. x", ""], "   "],
+    ["list in quote", ["> - x", ">"], ">   "],
+    ["quote in list", ["- x", ""], "  > "],
+    ["footnote", ["Text[^1]", ""], "    "],
+  ];
+  const at = (pre: string, lines: string[]) => lines.map((l) => (l === "" ? pre.trimEnd() : pre + l));
+  const docOf = (ctx: string[], pre: string, table: string[]) => {
+    // A footnote's first table line stands behind its label.
+    const body = at(pre, table);
+    if (pre === "    ") body[0] = `[^1]: ${table[0]}`;
+    return ["Intro", "", ...ctx, ...body, "", "Ende"].join("\n");
+  };
+  const asHead = (l: string) => (l.includes("|") ? l : `${l} | b`);
+  const POSITIONS: [string, (l: string) => string[]][] = [
+    ["head", (l) => [asHead(l), "--- | ---", "1 | 2"]],
+    ["row", (l) => ["a | b", "--- | ---", "1 | 2", l, "3 | 4"]],
+    ["below", (l) => ["a | b", "--- | ---", "1 | 2", l]],
+  ];
+
+  // Named limit: the editor's parser (lezer, with its own list of HTML tags,
+  // `startsHtmlBlock`) ends the table at a line where micromark reads one more
+  // row (`<source>`). Free, the table is drawn up to lezer's end, as on main;
+  // in a container its end is not proven, no table; as a head, lezer reads an
+  // HTML block and there is no table, as on main.
+  const lezerEndsEarlier = (l: string) => startsHtmlBlock(l) && !startsHtmlBlockAsMarkdown(l);
+  it("drawn where micromark reads the table, over its lines, with its cells", () => {
+    const wrong: string[] = [];
+    let drawn = 0;
+    for (const [name, ctx, pre] of CONTEXTS) for (const [pos, table] of POSITIONS) for (const l of LINES) {
+      const doc = docOf(ctx, pre, table(l));
+      const head = 2 + ctx.length;
+      const r = readAt(doc, head);
+      const want = r.target;
+      const label = `${name}, ${pos}: ${JSON.stringify(l)}`;
+      const asMarkdown = () => !!want && !!r.model && !!r.range && lineOf(r.starts, want.position!.end.offset) === lineOf(r.starts, r.range.to) && raw(r.model) === raw(mdModel(r.doc, want));
+      if (lezerEndsEarlier(l) && !asMarkdown()) {
+        // As a head, lezer reads an HTML block and no table at all.
+        const named = pos === "head" ? !r.model : name === "free" ? !!r.range && lineOf(r.starts, r.range.to) === head + 2 : !r.model;
+        if (!named) wrong.push(`${label}: lezer ends the table earlier, ${pos === "head" || name !== "free" ? "not drawn" : "drawn up to there"} expected`);
+        continue;
+      }
+      if (!want) { if (r.model) wrong.push(`${label}: drawn, no table to Markdown`); continue; }
+      if (!r.model || !r.range) { wrong.push(`${label}: not drawn, a table to Markdown`); continue; }
+      drawn++;
+      const end = lineOf(r.starts, want.position!.end.offset);
+      const endNow = lineOf(r.starts, r.range.to);
+      if (end !== endNow) wrong.push(`${label}: ends on line ${endNow}, Markdown on ${end}`);
+      else if (raw(r.model) !== raw(mdModel(r.doc, want))) wrong.push(`${label}: other cells than Markdown's`);
+    }
+    expect(wrong).toEqual([]);
+    expect(drawn, "the forms hold tables to draw").toBeGreaterThan(LINES.length * CONTEXTS.length);
+  });
+
+  it("the CommonMark reading of the line says what the GFM reading says (the cheaper one decides)", () => {
+    const html = (tree: unknown) => (tree as MdNode).children?.[0]?.type === "html";
+    for (const l of LINES) {
+      const cm = html(parseCommonMarkTree(l));
+      expect(cm, JSON.stringify(l)).toBe(html(parseMarkdownTree(l)));
+      expect(startsHtmlBlockAsMarkdown(l), JSON.stringify(l)).toBe(cm);
+    }
+  });
+
+  it("reading only a tag's opening answers as reading the whole line does", () => {
+    const html = (l: string) => (parseCommonMarkTree(l) as MdNode).children?.[0]?.type === "html";
+    // CommonMark's names for kinds 1 and 6, and names that are neither.
+    const names = [
+      "script", "pre", "style", "textarea", "address", "article", "aside", "base", "basefont", "blockquote", "body", "caption", "center", "col",
+      "colgroup", "dd", "details", "dialog", "dir", "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "frame", "frameset",
+      "h1", "h6", "head", "header", "hr", "html", "iframe", "legend", "li", "link", "main", "menu", "menuitem", "nav", "noframes", "ol",
+      "optgroup", "option", "p", "param", "search", "section", "source", "summary", "table", "tbody", "td", "tfoot", "th", "thead", "title",
+      "tr", "track", "ul", "br", "span", "a", "b", "x-y", "del", "img", "custom", "Div", "SCRIPT", "pRe", "h7", "divx", "li2",
+    ];
+    const tails = ["", " ", "\t", ">", "/>", "/", "/ >", " a=b>", " a=b", "> x | y", ">x", " | x", "=", "> ", ">\t", ">\u00a0", " />", " a=\"x > y\" b", "-", "x>", "> <br>", "></x>", ">x</b> | <i>y</i>", " a='>'>", " a=\"x\">  ", " a='>' x", "'>", ">'"];
+    let seed = 815;
+    const next = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    const lines = names.flatMap((n) => tails.flatMap((t) => [`<${n}${t}`, `</${n}${t}`]));
+    for (let i = 0; i < 1500; i++) lines.push(`${next(3) === 0 ? "</" : "<"}${names[next(names.length)]}${tails[next(tails.length)]}${tails[next(tails.length)]}`);
+    for (const l of new Set(lines)) expect(startsHtmlBlockAsMarkdown(l), JSON.stringify(l)).toBe(html(l));
+  });
+
+  it("the cache answers as the parse does, also with more lines than it holds", () => {
+    const html = (l: string) => (parseCommonMarkTree(l) as MdNode).children?.[0]?.type === "html";
+    const many = Array.from({ length: HTML_LINE_CACHE_SIZE * 3 }, (_, i) => (i % 2 === 0 ? `<div id=${i}>` : `<span>${i}</span>`));
+    for (const round of [many, [...many].reverse(), many]) {
+      for (const l of round) expect(startsHtmlBlockAsMarkdown(l), l).toBe(html(l));
+    }
+  });
+});
+
+describe("a table starts where Markdown starts it (tabellenende-wie-markdown, round 1, H1)", () => {
+  // The forms of the review: a table, a line in it that lezer reads as
+  // something else (the `===` of a Setext heading above all), then a line with
+  // a pipe and a delimiter row, where lezer starts a table of its own that to
+  // Markdown is rows of the first. Free tables alike (B1).
+  const CONTAINERS: [string, string, string, string][] = [
+    ["free", "", "", ""], ["quote", "", "> ", "> "], ["list item", "", "- ", "  "], ["item below", "- x\n\n", "  ", "  "], ["numbered item", "", "1. ", "   "],
+    ["list in quote", "", "> - ", ">   "], ["quote in list", "", "- > ", "  > "], ["footnote", "Text[^1]\n\n", "[^1]: ", "    "], ["callout", "> [!note] T\n", "> ", "> "],
+  ];
+  const SEPS = ["===", "=", "==", " ===", "   ===", "=== ", "===\t", "====x", "= =", "---", "- - -", "***", "foo", "<source>", "<source> | x", "    code", "\tcode", "<!-- c -->", "<br>", "[a]: /u", "| = |", "", "# h", "> q"];
+  const HEADS = ["x | y", "| x | y |", "<br>|x", "<br> | y", "<i>x</i> | y", "<span>s</span> | y", "<a href=\"u\">l</a> | y", "<x-y> | z", "< x | y", "<3 | y", "<!x | y", "<div> | y", "<search> | y", "<source> | y", "<span>s</span>"];
+  const DELIMS = ["| - | - |", "- | -", "|-|"];
+  const BELOW = ["", "| 3 | 4 |", "foo"];
+  let seed = 2112;
+  const next = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const docs: [string, string][] = [];
+  for (const [name, before, first, cont] of CONTAINERS) for (const sep of SEPS) {
+    // Every `=` line in full in a quote and free, the rest by a fixed seed.
+    const full = /^ *=/.test(sep) && (name === "quote" || name === "free");
+    const picks = full ? HEADS.flatMap((h) => DELIMS.flatMap((d) => BELOW.map((b) => [h, d, b]))) : Array.from({ length: 3 }, () => [HEADS[next(HEADS.length)], DELIMS[next(DELIMS.length)], BELOW[next(BELOW.length)]]);
+    for (const [hd, dl, below] of picks) {
+      const rows = ["| a | b |", "| - | - |", "| 1 | 2 |", sep, hd, dl, ...(below ? [below] : [])];
+      docs.push([`${name} | ${JSON.stringify(sep)} | ${hd} | ${dl} | ${below}`, before + rows.map((l, i) => (i === 0 ? first : cont) + l).join("\n") + "\n\nEnde\n"]);
+    }
+  }
+  it("every table drawn is Markdown's, from its first line to its last, and a write in it stays in it", () => {
+    const wrong: string[] = [];
+    let drawn = 0, named = 0;
+    for (const [label, text] of docs) {
+      const state = EditorState.create({ doc: text, extensions: [lang] });
+      ensureSyntaxTree(state, state.doc.length, 10_000);
+      const doc = state.doc.toString();
+      const starts = lineStarts(doc);
+      for (let line = 0; line < starts.length; line++) {
+        const r = readAt(doc, line);
+        if (!r.model) continue;
+        // Micromark has no callouts: it reads the title as the head (`writesRight`).
+        if (/^[ \t>-]*>[ \t]*\[!/.test(doc.slice(starts[Math.max(0, line - 1)], starts[line])) && !r.target) continue;
+        drawn++;
+        if (!r.target) { wrong.push(`${label}, line ${line}: drawn, no table starts here to Markdown`); continue; }
+        const mdEnd = lineOf(starts, r.target.position!.end.offset), end = lineOf(starts, r.range!.to);
+        if (mdEnd !== end) {
+          // Named limit: free, lezer ends the table at a line where micromark
+          // reads one more row (`<source>`); it is drawn up to there, as on main.
+          const next = doc.slice(starts[end + 1] ?? doc.length).split("\n")[0];
+          if (label.startsWith("free ") && mdEnd > end && startsHtmlBlock(next) && !startsHtmlBlockAsMarkdown(next)) { named++; continue; }
+          wrong.push(`${label}, line ${line}: ends on line ${end}, Markdown on ${mdEnd}`);
+          continue;
+        }
+        if (raw(r.model) !== raw(mdModel(doc, r.target))) { wrong.push(`${label}, line ${line}: other cells than Markdown's`); continue; }
+        try { writesRight(r, line, 'setCell(head,0,"Zq")'); } catch (e) { wrong.push(`${label}, line ${line}: ${(e as Error).message.split("\n")[0]}`); }
+      }
+    }
+    expect(wrong.slice(0, 20)).toEqual([]);
+    expect(wrong.length).toBe(0);
+    expect(drawn, "the forms hold tables to draw").toBeGreaterThan(docs.length / 4);
+    expect(named, "the named limit occurs among the forms").toBeGreaterThan(0);
+    // In a pre-commit beside other suites it took 34 s
+    // (21.12.), past vitest's 20 s. The bound only stops a hung run.
+  }, 300_000);
+
+  it("draws a table where Markdown starts one below other lines, and none where it does not", () => {
+    // Mutants of the start proof: an opening above whose content is no
+    // paragraph, and a line indented four or more below a table or a paragraph.
+    // Only where lezer starts a table can the editor draw one: a line indented
+    // four or more right below a table's rows is one of its rows to lezer (one
+    // table, the head below never drawn, as on main). Below a `=` line lezer
+    // starts a second table, and there the start proof decides.
+    const T = "| x |\n| - |\n| 1 |";
+    const FORMS = [
+      "- # h\nq\n| a |\n| - |\n| 1 |", "- p\nq\n| a |\n| - |\n| 1 |", "-\nq\n| a |\n| - |\n| 1 |", "> # h\nq\n| a |\n| - |\n| 1 |", "> p\nq\n| a |\n| - |\n| 1 |",
+      "> p\n    deep\n| a |\n| - |\n| 1 |", "- p\n    deep\n| a |\n| - |\n| 1 |", "p\n    deep\n| a |\n| - |\n| 1 |",
+      `${T}\n=\n| a |\n| - |\n| 2 |`, `${T}\n=\n    deep\n| a |\n| - |\n| 2 |`, `${T}\n    deep\n=\n| a |\n| - |\n| 2 |`,
+      `${T}\n=\n    deep\nq\n| a |\n| - |\n| 2 |`, `${T}\nq\n=\n    deep\n| a |\n| - |\n| 2 |`, `${T}\n- x\n    deep\n| a |\n| - |\n| 2 |`,
+      `${T}\n=\n        deep\n| a |\n| - |\n| 2 |`,
+    ];
+    const quoted = (f: string) => f.split("\n").map((l) => "> " + l).join("\n");
+    const inItem = (f: string) => f.split("\n").map((l, i) => (i === 0 ? "- " : "  ") + l).join("\n");
+    const wrong: string[] = [];
+    let starts = 0, drawn = 0;
+    for (const form of FORMS.flatMap((f) => (f.startsWith(T) ? [f, quoted(f), inItem(f)] : [f]))) {
+      const doc = form + "\n\nEnde\n";
+      const state = EditorState.create({ doc, extensions: [lang] });
+      const tree = fullTree(state);
+      const lezer = new Set<number>();
+      tree.iterate({ enter: (n) => { if (n.name === "Table") lezer.add(state.doc.lineAt(n.from).number - 1); } });
+      for (let line = 0; line < form.split("\n").length; line++) {
+        const r = readAt(doc, line);
+        if (!lezer.has(line)) {
+          if (r.model) wrong.push(`${JSON.stringify(form)}, line ${line}: drawn where lezer starts no table`);
+          continue;
+        }
+        starts++;
+        if (r.model) drawn++;
+        if (!!r.model !== !!r.target) wrong.push(`${JSON.stringify(form)}, line ${line}: ${r.model ? "drawn" : "not drawn"}, ${r.target ? "a table" : "no table"} to Markdown`);
+      }
+    }
+    expect(starts, "lezer starts tables in the forms").toBeGreaterThan(FORMS.length);
+    expect(drawn, "and some are drawn").toBeGreaterThan(0);
+    expect(starts - drawn, "and some are not").toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
+  });
 });

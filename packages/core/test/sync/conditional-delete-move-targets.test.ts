@@ -5,7 +5,12 @@ import { OneDriveSyncTarget } from "../../src/sync/OneDriveSyncTarget.js";
 import { DropboxSyncTarget } from "../../src/sync/DropboxSyncTarget.js";
 import { DriveSyncTarget } from "../../src/sync/DriveSyncTarget.js";
 import { RemoteChangedError, type ExpectedRemote, type SyncOperation } from "../../src/sync/ISyncTarget.js";
-import { expectedDeletionOf } from "../../src/sync/SyncEngine.js";
+import { SyncEngine, expectedDeletionOf } from "../../src/sync/SyncEngine.js";
+import { SyncQueue } from "../../src/sync/SyncQueue.js";
+import { SyncStateRepository } from "../../src/vault/SyncStateRepository.js";
+import { realSqlite } from "../helpers/realSqlite.js";
+import { MemoryVaultAdapter } from "../helpers/memoryVault.js";
+import { createHash } from "node:crypto";
 import { byteExactDav } from "../helpers/byteExactDav.js";
 
 /**
@@ -289,6 +294,18 @@ describe("OneDrive", () => {
       requests.push({ method, url, headers, body: typeof init.body === "string" ? init.body : undefined });
       const rest = decodeURIComponent(url.slice(ROOT.length));
       const p = rest.replace(/:?\?.*$/, "").replace(/:$/, "");
+      // An item's bytes (`:/content`): read, and written as a small upload.
+      if (p.endsWith(":/content")) {
+        const at = p.slice(0, -":/content".length);
+        const held = items.get(at);
+        if (method === "GET") return held ? new Response(held.body as BodyInit, { status: 200 }) : json(404, { error: { code: "itemNotFound" } });
+        if (method === "PUT") {
+          if (held && new URL(url).searchParams.get("@microsoft.graph.conflictBehavior") === "fail") return json(409, { error: { code: "nameAlreadyExists" } });
+          if (held && headers["if-match"] && headers["if-match"] !== held.eTag) return json(412, { error: { code: "resourceModified" } });
+          store(at, new TextDecoder().decode(init.body as Uint8Array));
+          return json(held ? 200 : 201, itemJson(at));
+        }
+      }
       const current = items.get(p);
       // A folder is the items below its path: its children, and a PATCH moves them all.
       const below = (folder: string) => [...items.keys()].filter((k) => k.startsWith(`${folder}/`));
@@ -331,6 +348,50 @@ describe("OneDrive", () => {
     const t = new OneDriveSyncTarget({ clientId: "cid", refreshToken: "r", accessToken: "a" } as any, fetchFn as any);
     return { items, folders, requests, t, store };
   }
+
+  it("a move after an upload whose answer never came moves only this device's bytes (umbenennen-nach-gescheitertem-hochladen)", async () => {
+    const mine = "mine X\n";
+    for (const [atServer, expected] of [
+      // The upload never arrived; another device created the name: its note stays.
+      ["written on the other device\n", { "X.md": "written on the other device\n", "Y.md": mine }],
+      // The upload arrived, only its answer was lost: the move moves it.
+      [mine, { "Y.md": mine }],
+    ] as const) {
+      const { items, t, store } = drive();
+      store("X.md", atServer);
+      const db = await realSqlite();
+      const queue = new SyncQueue(db);
+      const repo = new SyncStateRepository(db);
+      const vault = new MemoryVaultAdapter();
+      await vault.writeTextFile("Y.md", mine);
+      await repo.setPendingPushSha("X.md", createHash("sha256").update(mine).digest("hex"));
+      await queue.queueRename("X.md", "Y.md");
+      await new SyncEngine(queue, t, vault, repo).processQueue();
+      expect(Object.fromEntries([...items].map(([k, v]) => [k, new TextDecoder().decode(v.body)]))).toEqual(expected);
+      await db.close();
+    }
+  });
+
+  it("a folder moves on uploads without answer only where every one of them arrived (umbenennen-nach-gescheitertem-hochladen)", async () => {
+    const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+    const { items, t, store } = drive();
+    // a.md arrived; b.md never did, and another device created it meanwhile.
+    store("New/a.md", "mine a\n");
+    store("New/b.md", "written on the other device\n");
+    const db = await realSqlite();
+    const queue = new SyncQueue(db);
+    const repo = new SyncStateRepository(db);
+    const vault = new MemoryVaultAdapter();
+    await vault.writeTextFile("Newer/a.md", "mine a\n");
+    await vault.writeTextFile("Newer/b.md", "mine b\n");
+    await repo.setPendingPushSha("New/a.md", sha("mine a\n"));
+    await repo.setPendingPushSha("New/b.md", sha("mine b\n"));
+    await queue.queueRename("New", "Newer");
+    await new SyncEngine(queue, t, vault, repo).processQueue().catch(() => undefined);
+    expect(new TextDecoder().decode(items.get("New/b.md")!.body)).toBe("written on the other device\n");
+    expect([...items.values()].filter((i) => new TextDecoder().decode(i.body) === "written on the other device\n")).toHaveLength(1);
+    await db.close();
+  });
 
   it("an empty folder this device never saw is deleted: a folder is no file of another device (loeschen-ohne-basis)", async () => {
     const { folders, t } = drive();

@@ -47,15 +47,210 @@ import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./
  * master is emitted once with its RRULE text for the recurrence badge.
  */
 
-/** Safety valve: a broken RRULE must never spin the expansion forever. */
-const MAX_INSTANCES_PER_SERIES = 500;
+/**
+ * A series begun long ago (caldav-alte-serien, review of 20.12.): the
+ * expansion steps from DTSTART, and every step before the window costs as
+ * much as one in it. Under the old limit of 500 steps a daily series begun
+ * more than about 500 days before the window had no occurrence left in the
+ * calendar at all; under the work budget (`EXPANSION_WORK_LIMIT`) it would
+ * be cut about as early. So where it is certain, the expansion starts just
+ * before the window instead (`jumpedStart`), and the budget is spent on the
+ * occurrences a person reads.
+ */
+const DAY_MS = 24 * 3600_000;
+
+/**
+ * A time's wall clock read as UTC, in milliseconds: its fields only, no time
+ * zone worked out (`jumpedStart`). NaN where the fields make no date.
+ */
+function wallClockMs(t: InstanceType<typeof ICAL.Time>): number {
+  const at = new Date(0);
+  at.setUTCFullYear(t.year, t.month - 1, t.day);
+  at.setUTCHours(t.isDate ? 0 : t.hour, t.isDate ? 0 : t.minute, t.isDate ? 0 : t.second, 0);
+  return at.getTime();
+}
+
+/**
+ * Where an exception ends, as a wall clock (`wallClockMs`): its DTEND, or
+ * its start plus its DURATION (a negative one as none), or a day for a date
+ * without either. Undefined where that is no number. Nothing of it works a
+ * zone out or steps a time, unlike `Event.endDate`.
+ */
+function exceptionEndWallMs(exception: InstanceType<typeof ICAL.Event>): number | undefined {
+  const component = exception.component;
+  const end = component.getFirstPropertyValue("dtend") as InstanceType<typeof ICAL.Time> | null;
+  const start = component.getFirstPropertyValue("dtstart") as InstanceType<typeof ICAL.Time> | null;
+  let ms = Number.NaN;
+  if (end && typeof end === "object") ms = wallClockMs(end);
+  else if (start && typeof start === "object") {
+    const duration = component.getFirstPropertyValue("duration") as InstanceType<typeof ICAL.Duration> | null;
+    const seconds = duration && typeof duration === "object" ? duration.toSeconds() : start.isDate ? 86_400 : 0;
+    ms = wallClockMs(start) + Math.max(0, seconds) * 1000;
+  }
+  return Number.isFinite(ms) ? ms : undefined;
+}
+
+function gcd(a: number, b: number): number {
+  return b === 0 ? a : gcd(b, a % b);
+}
+
+/** Where an expansion starts (`jumpedStart`), and how many of the rule's occurrences lie before it. */
+export interface JumpedStart {
+  from: InstanceType<typeof ICAL.Time>;
+  /** Occurrences of the rule between DTSTART and `from`, for a COUNT; 0 where `from` is DTSTART. */
+  skipped: number;
+}
+
+/** ical.js's numbers of the weekdays (`Time.dayOfWeek`, Sunday 1). */
+const WEEKDAY_NUMBERS: Record<string, number> = { SU: 1, MO: 2, TU: 3, WE: 4, TH: 5, FR: 6, SA: 7 };
+
+/**
+ * The weekdays of a WEEKLY rule with INTERVAL 1 whose only BY part is BYDAY
+ * with plain, distinct weekdays (no "1MO"); null for every other rule.
+ */
+function weekdaysOnly(rule: InstanceType<typeof ICAL.Recur>): Set<number> | null {
+  const parts = rule.parts as Record<string, unknown> | undefined;
+  if (rule.freq !== "WEEKLY" || (rule.interval ?? 1) !== 1 || !parts) return null;
+  const keys = Object.keys(parts);
+  if (keys.length !== 1 || keys[0] !== "BYDAY" || !Array.isArray(parts.BYDAY)) return null;
+  const days = new Set<number>();
+  for (const day of parts.BYDAY as unknown[]) {
+    const n = typeof day === "string" ? WEEKDAY_NUMBERS[day] : undefined;
+    if (n === undefined || days.has(n)) return null;
+    days.add(n);
+  }
+  return days.size > 0 ? days : null;
+}
+
+/**
+ * Where the expansion of a series may start instead of its DTSTART: the last
+ * start before the range that the rule reaches in whole periods, so every
+ * occurrence from there on is the one stepping from DTSTART would reach.
+ *
+ * Only where that is certain, otherwise DTSTART itself:
+ * - one RRULE, no RDATE, no EXRULE, no BYSETPOS;
+ * - with a COUNT (it counts from DTSTART) only where the occurrences
+ *   stepped over are a proven number (`skipped`), which the expansion then
+ *   counts as taken: a rule without any BY part (one occurrence a period),
+ *   or a weekly one with INTERVAL 1 whose only BY part is a list of plain
+ *   weekdays (every seven days from DTSTART hold each weekday once; a
+ *   DTSTART on a day the list does not name is the same weekday as the new
+ *   start, so whatever ical.js makes of the one it makes of the other);
+ * - DAILY, WEEKLY, HOURLY or MINUTELY, moved in whole days that are a whole
+ *   number of the rule's periods (ical.js steps the wall clock of DTSTART, and
+ *   whole days keep both its time of day and the rule's phase; a week rule
+ *   moves in whole weeks, so its week and WKST phase stay);
+ * - far enough before the range that the new first instance (ical.js emits
+ *   its start as one even where BYDAY would not) and anything it would have
+ *   emitted before ends before the range: the event's length and two days;
+ * - not past an exception (RECURRENCE-ID) whose own dates reach the range:
+ *   ical.js finds it at its original time, so that time must still be
+ *   stepped over;
+ * - the range and the exceptions compared by wall clocks only
+ *   (`wallClockMs`, as ical.js's own `toUnixTime` reads the fields): ical.js
+ *   keeps every UTC offset between -12:59 and +14:00 (`UtcOffset` wraps any
+ *   other; a floating time takes the device's), less than the period the new
+ *   start stays short of the target (a day at least) and the two days of
+ *   slack at an exception, so a wall clock is as good as the real time here.
+ *   No time zone is worked out, so the jump never spends the object's budget
+ *   on a date the expansion itself would not need (review of 24.12., H1: an
+ *   exception moved to the year 9999 made the zone's work alone cut a daily
+ *   series to nothing);
+ * - only for a DTSTART from 1753 on, and the new start moved in ical.js's
+ *   own calendar (`Time.adjust`): up to 1752 ical.js counts a February 29
+ *   by the Julian rule where a JavaScript date does not, and its count of a
+ *   COUNT over those years is not the one proven here (review of 25.12.,
+ *   H1: set from a JavaScript date, a series begun before March 1700
+ *   started a day late, and EXDATE and RECURRENCE-ID missed);
+ * - an exception whose values cannot be read (ical.js decodes a value when
+ *   it is first asked for, and throws) gives no jump: the series is stepped
+ *   from DTSTART as without it, never lost for a value the expansion might
+ *   not reach (review of 25.12., H2);
+ * - no exception with RANGE=THISANDFUTURE (review of 21.12., H1): ical.js
+ *   moves and lengthens every later occurrence by it, so an occurrence whose
+ *   slot lies before the target can reach the range.
+ *
+ * Runs inside the counted expansion (`expandInto`). Exported for its tests
+ * only: the result of an expansion is the same with or without the jump,
+ * only its cost is not.
+ */
+export function jumpedStart(
+  master: InstanceType<typeof ICAL.Component>,
+  event: InstanceType<typeof ICAL.Event>,
+  start: InstanceType<typeof ICAL.Time>,
+  rangeStartTs: number,
+  durationMs: number
+): JumpedStart {
+  const stay: JumpedStart = { from: start, skipped: 0 };
+  const rules = master.getAllProperties("rrule");
+  if (rules.length !== 1 || master.getAllProperties("rdate").length > 0 || master.getAllProperties("exrule").length > 0) return stay;
+  const rule = rules[0].getFirstValue() as InstanceType<typeof ICAL.Recur> | null;
+  if (!rule || rule.parts?.BYSETPOS) return stay;
+  const parts = Object.keys(rule.parts ?? {});
+  const days = weekdaysOnly(rule);
+  if (rule.count && parts.length > 0 && days === null) return stay;
+  if ((event as unknown as { rangeExceptions?: unknown[] }).rangeExceptions?.length) return stay;
+  const interval = rule.interval && rule.interval > 0 ? rule.interval : 1;
+  // Occurrences of the rule in a day (a WEEKLY rule without BYDAY: one a week).
+  const perDay = rule.freq === "DAILY" ? 1 : rule.freq === "WEEKLY" ? 1 / 7 : rule.freq === "HOURLY" ? 24 : rule.freq === "MINUTELY" ? 1440 : null;
+  const periodDays =
+    rule.freq === "DAILY" ? interval
+    : rule.freq === "WEEKLY" ? 7 * interval
+    : rule.freq === "HOURLY" ? interval / gcd(interval, 24)
+    : rule.freq === "MINUTELY" ? interval / gcd(interval, 1440)
+    : null;
+  if (!periodDays || !perDay || !Number.isInteger(periodDays)) return stay;
+  // The latest real time the new start may have.
+  let target = rangeStartTs - Math.max(0, durationMs) - 2 * DAY_MS;
+  if (!(start.year > 1752)) return stay;
+  const startWall = wallClockMs(start);
+  if (!Number.isFinite(startWall)) return stay;
+  // Whole periods of whole days from DTSTART's wall clock to a real time,
+  // one period short: the new start's real time lies before it whatever its
+  // zone's offset.
+  const periodsBefore = (ts: number) => Math.floor((ts - startWall) / DAY_MS / periodDays) - 1;
+  // A series begun shortly before the range is stepped from DTSTART, and its
+  // exceptions are not read.
+  if (!(periodsBefore(target) > 0)) return stay;
+  const exceptions = event.exceptions as unknown as Record<string, InstanceType<typeof ICAL.Event>>;
+  try {
+    for (const id of Object.keys(exceptions)) {
+      const exception = exceptions[id];
+      const end = exceptionEndWallMs(exception);
+      const slot = exception.component.getFirstPropertyValue("recurrence-id") as InstanceType<typeof ICAL.Time> | null;
+      const original = slot && typeof slot === "object" ? wallClockMs(slot) : Number.NaN;
+      if (end === undefined || !Number.isFinite(original)) return stay;
+      // May it reach the range (two days, more than any offset)? Then its
+      // slot is still stepped over, two days before its wall clock.
+      if (end > rangeStartTs - 2 * DAY_MS) target = Math.min(target, original - 2 * DAY_MS);
+    }
+  } catch (error) {
+    if (error === WORK_SPENT) throw error;
+    return stay;
+  }
+  const periods = periodsBefore(target);
+  if (!(periods > 0)) return stay;
+  // A COUNT that ends before the new start counts as all taken: every one of
+  // its occurrences, and the exceptions of their slots, end before the range
+  // (an exception reaching it holds the target before its own slot).
+  const proven =
+    days === null ? Math.round((periods * periodDays * perDay) / interval)
+    : periods * days.size;
+  const skipped = rule.count ? Math.min(rule.count, proven) : 0;
+  // That many days on in ical.js's calendar: whole days keep the time of
+  // day, and no zone is worked out (`adjust` is counted, about one unit a
+  // thousand days).
+  const moved = start.clone();
+  moved.adjust(periods * periodDays, 0, 0, 0);
+  return { from: moved, skipped };
+}
 
 /**
  * The work an expansion may do for one object (caldav-entfaltung-grenze,
  * review of 21.12.). It runs on the UI thread in both shells, once per object
  * and full pull and again before a delete.
  *
- * The 500 occurrences above do not bound that: ical.js searches inside one
+ * A count of occurrences does not bound that: ical.js searches inside one
  * `next()` until a candidate passes the rule's filters, and checks UNTIL and
  * COUNT only after that search. Measured 21.12. on the desktop: hourly on 29
  * February since 2000 tests 245 000 candidates (0.3 s), minutely on 29
@@ -80,9 +275,13 @@ const MAX_INSTANCES_PER_SERIES = 500;
  * update). A task's LAST-MODIFIED is worked out the same way (`meteredTs`).
  *
  * The numbers, measured 21.12. on the desktop: about 1 microsecond per tested
- * candidate, 36 per returned occurrence in UTC and up to 120 with a TZID; an
- * ordinary series spends at most 500 returns and as many candidates, about
- * 20 000 units. They are typical costs, not a bound on time: the review of
+ * candidate, 36 per returned occurrence in UTC and up to 120 with a TZID; a
+ * daily series spends about 460 returns in the calendar's window (with
+ * `jumpedStart` also one begun long ago), about 20 000 units, and the budget
+ * pays for about 1 200, so an hourly series is cut some six weeks into the
+ * window and says so (caldav-alte-serien; until the expansion runs beside
+ * the UI thread, follow-up `caldav-entfaltung-worker`). They are typical
+ * costs, not a bound on time: the review of
  * 21.12. measured 50 to 750 ms for one cut object (once 2.7 s), and there is
  * no limit per calendar yet.
  *
@@ -1775,14 +1974,25 @@ function expandInto(
   }
   if (!counted) return;
 
-  const expansion = new ICAL.RecurExpansion({ component: master, dtstart: masterEvent.startDate });
   const durationSec = masterEvent.duration ? masterEvent.duration.toSeconds() : 0;
-  let guard = 0;
+  // A series begun long ago starts just before the range (`jumpedStart`); a
+  // COUNT goes on counting the occurrences stepped over. Every step is
+  // counted against the object's budget, there is no other limit.
+  const { from, skipped } = jumpedStart(master, masterEvent, masterEvent.startDate, rangeStartTs, durationSec * 1000);
+  let expansion = new ICAL.RecurExpansion({ component: master, dtstart: from });
+  if (skipped > 0) {
+    const iterators = (expansion as unknown as { ruleIterators?: { occurrence_number?: unknown }[] }).ruleIterators;
+    // `jumpedStart` gives a COUNT only for one RRULE. An ical.js whose
+    // iterator does not keep its count there would count anew from the new
+    // start: then the series steps from DTSTART as without the jump.
+    const iterator = iterators?.length === 1 ? iterators[0] : undefined;
+    if (iterator && typeof iterator.occurrence_number === "number") iterator.occurrence_number += skipped;
+    else expansion = new ICAL.RecurExpansion({ component: master, dtstart: masterEvent.startDate });
+  }
   let next: InstanceType<typeof ICAL.Time> | null;
   for (;;) {
     next = expansion.next();
-    if (!next || guard >= MAX_INSTANCES_PER_SERIES) break;
-    guard++;
+    if (!next) break;
     work.returned++;
     if (!within()) return "cut";
     const occStart = next.toJSDate().getTime();

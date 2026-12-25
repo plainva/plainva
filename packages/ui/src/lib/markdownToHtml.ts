@@ -1,18 +1,18 @@
 /**
- * Copy-as-rich-text (HTML) companion to markdownToPlainText.
+ * Markdown to HTML for mail bodies and calendar descriptions (`mailOut.ts`,
+ * `calendarForm.ts`, `blockFollow.ts`, ...).
  *
- * When copying out of the live preview, CodeMirror only puts text/plain on the
- * clipboard, so pasting into a rich-text target (Google Docs, Word, ...) loses
- * all formatting. editorSession adds a copy/cut handler that ALSO writes the
- * text/html produced here, so rich targets keep the formatting while plain
- * targets still receive markdownToPlainText's output.
+ * The editor's copy no longer uses it: it has its own `copyMarkdownToHtml`
+ * (`copyHtml.ts`), which builds blocks as the reading view does. This one stays
+ * as it was, because a provider may compare against a description it wrote
+ * with it, and a change here would change what is written.
  *
  * Dependency-free: reuses the shared parseInlineMarkdown tokenizer and mirrors
  * the block grammar of markdownToPlainText. The output is a self-contained HTML
  * fragment with no styling; wiki links and non-web links degrade to their
  * display text (they have no meaning outside the vault) and every text/URL is
  * escaped, so nothing can inject markup. Nested lists are flattened to one
- * level (acceptable for a clipboard paste). Pure and unit-testable.
+ * level. Pure and unit-testable.
  */
 
 import { createFenceTracker, readAtxHeading, readBlockquoteLine, readMarkdownListItem, readQuoteDepth, stripQuoteMarkers, type FenceLineKind } from "@plainva/core";

@@ -326,6 +326,52 @@ describe("Plainva native smoke", () => {
     }
   });
 
+  it("S2c a copy in the live preview names itself on the system's clipboard and pastes back as its Markdown (issue #209)", async () => {
+    // The real clipboard of WKWebView: a copy by a real Cmd+C goes to the macOS
+    // pasteboard, and the HTML there must still carry the copy's id for a paste
+    // to give the Markdown back. WebView2 and WebKitGTK are proven in the
+    // Playwright suites; only the Mac's pasteboard is not.
+    if (!isMac) return;
+    const passage = "## Steps **now**\n\n- [ ] Call [[Anna|her]]";
+    const range = await browser.execute((text: string) => {
+      const v = (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: any } } }).cmTile.root.view; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const from = v.state.doc.length;
+      v.dispatch({ changes: { from, insert: `\n\n${text}\n\nEND` } });
+      v.focus();
+      v.dispatch({ selection: { anchor: from + 2, head: from + 2 + text.length } });
+      return [from, from + 2 + text.length];
+    }, passage);
+    mac.activatePlainva();
+    mac.keystroke("c", ["command"]);
+    // The pasteboard is written as the key is handled: asked again for a while, not once (review 2, F12).
+    let html = "";
+    await waitFor(
+      async () => {
+        html = mac.osa("ObjC.import('AppKit'); ObjC.unwrap($.NSPasteboard.generalPasteboard.stringForType('public.html')) || ''", "JavaScript");
+        return html.includes("data-plainva-copy=");
+      },
+      10_000,
+      () => `the pasteboard's HTML after Cmd+C carries no copy id: ${html.slice(0, 300) || "(no HTML)"}`,
+    );
+    console.log(`S2c: the pasteboard's HTML begins ${JSON.stringify(html.slice(0, 160))}`);
+    await browser.execute(() => {
+      const v = (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: any } } }).cmTile.root.view; // eslint-disable-line @typescript-eslint/no-explicit-any
+      v.focus();
+      v.dispatch({ selection: { anchor: v.state.doc.length } });
+    });
+    mac.keystroke("v", ["command"]);
+    await waitFor(
+      async () => (await browser.execute(() => (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString())).endsWith(`END${passage}`),
+      10_000,
+      () => "Cmd+V did not paste the copy's Markdown back",
+    );
+    // The note as it was, for the steps after this one.
+    await browser.execute((from: number) => {
+      const v = (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: any } } }).cmTile.root.view; // eslint-disable-line @typescript-eslint/no-explicit-any
+      v.dispatch({ changes: { from, to: v.state.doc.length } });
+    }, range[0]);
+  });
+
   it("S3 hands the editor to the platform's spell checker", async () => {
     // The device switch is on (wdio.conf seeds it); the editor follows it.
     await browser.waitUntil(async () => (await $(".cm-content").getAttribute("spellcheck")) === "true", {
