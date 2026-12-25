@@ -112,7 +112,7 @@ export function AuxApp() {
   });
   // A move, rename or removal anywhere in the vault reaches this window's tabs (issue #209).
   usePathChangeFollow(vaultPath, renameTabPrefix, closeTabsByPrefix);
-  const tabTransfer = useTabTransferSource(vaultPath, label, layout, selectTab, closeTab);
+  const tabTransfer = useTabTransferSource(vaultPath, label, layout, selectTab, closeTab, vaultAdapter);
 
   // What the shared components ask the shell for (finding 2026-09-07): the
   // version history, "reveal in tree", the note behind a link, the composer,

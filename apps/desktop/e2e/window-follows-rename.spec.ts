@@ -32,8 +32,28 @@ test.beforeEach(async ({ page }) => {
     const broadcastHandlers: number[] = [];
     let nextId = 0;
     /** The stub owner's broadcast to this window, as the real owner's chain sends it (`path-changed`). */
-    const broadcast = (channel: string, payload: unknown) => {
+    // Numbered as the real owner numbers what it tells (`stampPathChange`): the
+    // window tells the changes in this order (second review, F8).
+    let told = 0;
+    const broadcast = (channel: string, payload: any) => {
+      if (channel === 'path-changed') payload = { ...payload, n: ++told, epoch: 'stub-owner' };
       for (const id of broadcastHandlers) callbacks.get(id)?.({ event: 'pv:broadcast', id: 0, payload: { from: 'main', channel, vaultPath: '/test-vault', payload } });
+    };
+    /**
+     * Moves a file twice as the owner's chain would, and says both - the
+     * second first, as the bus may deliver two broadcasts of one window
+     * (Tauri runs every emit as its own task; second review, F8).
+     */
+    (window as any).__moveTwiceToldSwapped = (from: string, between: string, to: string) => {
+      const fs = (window as any).mockFs;
+      fs['/test-vault/' + to] = fs['/test-vault/' + from];
+      delete fs['/test-vault/' + from];
+      const first = ++told, second = ++told;
+      const send = (n: number, change: unknown) => {
+        for (const id of broadcastHandlers) callbacks.get(id)?.({ event: 'pv:broadcast', id: 0, payload: { from: 'main', channel: 'path-changed', vaultPath: '/test-vault', payload: { change, n, epoch: 'stub-owner' } } });
+      };
+      send(second, { kind: 'moved', from: between, to });
+      send(first, { kind: 'moved', from, to: between });
     };
     /** Says a move the stub already made (late word from the owner). */
     (window as any).__tell = (from: string, to: string) => broadcast('path-changed', { change: { kind: 'moved', from, to } });
@@ -323,6 +343,16 @@ test('two renames in a row, and back again, carry the text to where the note is 
   expect(clears).toEqual(expect.arrayContaining(['Doc.md', 'C.md']));
 });
 
+test('two renames told swapped: the tab and its text follow them in the order they landed (second review, F8)', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' vertauscht');
+  // Doc to Zwischen, then Zwischen to Ende; the second word arrives first.
+  await page.evaluate(() => (window as any).__moveTwiceToldSwapped('Doc.md', 'Zwischen.md', 'Ende.md'));
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Ende', { timeout: 10000 });
+  await expect.poll(() => file(page, 'Ende.md'), { timeout: 10000 }).toContain('vertauscht');
+  for (const gone of ['Doc.md', 'Zwischen.md']) expect(await file(page, gone)).toBeUndefined();
+});
+
 test('a note deleted in another window keeps the text typed here and says the file is gone, recreating nothing', async ({ page }) => {
   await openAuxNote(page);
   await typeAtEnd(page, ' behalten');
@@ -336,7 +366,7 @@ test('a note deleted in another window keeps the text typed here and says the fi
 test('another vault\'s move is nothing to this window', async ({ page }) => {
   await openAuxNote(page);
   // The same name moves in another vault; this vault's file stays.
-  await page.evaluate(() => (window as any).__broadcastOther('path-changed', { change: { kind: 'moved', from: 'Doc.md', to: 'Elsewhere.md' } }));
+  await page.evaluate(() => (window as any).__broadcastOther('path-changed', { change: { kind: 'moved', from: 'Doc.md', to: 'Elsewhere.md' }, n: 1, epoch: 'stub-owner' }));
   await page.waitForTimeout(1500);
   await expect(page.getByTestId('aux-titlebar')).toContainText('Doc');
   await expect(page.getByTestId('aux-titlebar')).not.toContainText('Elsewhere');

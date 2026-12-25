@@ -103,16 +103,20 @@ export function isCarrying(path: string): boolean {
  *   in-between name and refuses. It follows wrongly only when the jump comes
  *   together with another note at that name whose text is word for word what
  *   the tab's editor last saved (the identity check holds otherwise).
- * - The trail alone can point wrongly in more ways than the clock: changes
- *   heard out of the order they landed in, a change heard twice and the
- *   second time late (A to B, B to A, then A to B again), and the delay
- *   between a change and the moment this window hears it, which a handed-over
- *   tab's `capturedAt` is compared against. Heard in the order they landed -
- *   as the owner window hears them, synchronously from the chain, and an
- *   auxiliary window over the bus from one sender - the trail never points at
- *   another note. Wherever it does, the identity check before any write
- *   catches it, except where the other note holds word for word what the
- *   editor last saved (two empty notes, two notes fresh from one template).
+ * - The trail is only sound on changes heard in the order they landed. The
+ *   owner window hears them so, synchronously from its chain. An auxiliary
+ *   window hears them over the bus, where Tauri runs every emit as a task of
+ *   its own and two can arrive swapped (second review, F8): it tells them in
+ *   the order the owner numbered them (`pathChangeOrder.ts`), and a change
+ *   that came too late or never leaves a gap (`hearGap`) no trail crosses.
+ *   Where the trail still points wrongly (the clock, above), the identity
+ *   check before any write catches it, except where the other note holds
+ *   word for word what the editor last saved (two empty notes, two notes
+ *   fresh from one template).
+ * - The delay between a change and the moment the sending window heard it:
+ *   a tab handed over is followed from `capturedAt`, and a change the source
+ *   had not heard yet when it took the tab lies before that point. It is not
+ *   followed; the target finds the old name gone and refuses.
  * - A move that rewrites the moved note's own text (a link to itself, an
  *   `index.md` renamed by its title) leaves a file that is no longer what the
  *   editor last saved. Renamed again before the carry wrote (A to B to C), the
@@ -121,7 +125,8 @@ export function isCarrying(path: string): boolean {
  *   looks for where the note went, as for a move outside Plainva; a place it
  *   offers carries the text with one click.
  */
-export interface HeardChange { seq: number; at: number; vaultPath: string; change: PathChange }
+/** A change this window heard; `change: null` is a gap, where the order of what it heard is not proven (second review, F8). */
+export interface HeardChange { seq: number; at: number; vaultPath: string; change: PathChange | null }
 const heard: HeardChange[] = [];
 const HEARD_MAX = 512;
 let lastSeq = 0;
@@ -135,6 +140,15 @@ export function hear(vaultPath: string, change: PathChange, at = Date.now()): nu
   heard.push({ seq: ++lastSeq, at, vaultPath, change });
   if (heard.length > HEARD_MAX) heard.splice(0, heard.length - HEARD_MAX);
   return lastSeq;
+}
+/**
+ * A gap in the record of `vaultPath` (second review, F8): a change of the
+ * owner came out of the order it landed in, or never came. No trail from a
+ * point before it is proven.
+ */
+export function hearGap(vaultPath: string, at = Date.now()): void {
+  heard.push({ seq: ++lastSeq, at, vaultPath, change: null });
+  if (heard.length > HEARD_MAX) heard.splice(0, heard.length - HEARD_MAX);
 }
 /** The newest change this window heard; a later `followNote` from it applies what came after. */
 export function heardSeq(): number {
@@ -152,7 +166,9 @@ export function followNoteIn(log: readonly HeardChange[], vaultPath: string, pat
   // The record must reach back to the point: an older part trimmed away
   // could have held the note's removal.
   const first = log[0];
-  if (first && ("seq" in since ? first.seq > since.seq + 1 : first.at > since.at) && log.length >= HEARD_MAX) return null;
+  // In `at` mode it must keep a change from before the point: changes of the
+  // point's own millisecond may have been trimmed (second review, F9).
+  if (first && ("seq" in since ? first.seq > since.seq + 1 : first.at >= since.at) && log.length >= HEARD_MAX) return null;
   let current = path;
   // The move that put the note where it is now. The same move told again
   // (the bus and the chain both say it, the sync says its own twice) is no
@@ -162,6 +178,8 @@ export function followNoteIn(log: readonly HeardChange[], vaultPath: string, pat
   const again = (change: PathChange) => brought !== null && brought.kind === "moved" && change.kind === "moved" && change.from === brought.from && change.to === brought.to;
   for (const entry of log) {
     if (entry.vaultPath !== vaultPath || !after(entry)) continue;
+    // Past a gap, what this window heard is not proven to be in order (F8).
+    if (entry.change === null) return null;
     if (again(entry.change)) continue;
     const next = pathAfter(current, entry.change);
     if (next === null) return null;

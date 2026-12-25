@@ -68,6 +68,9 @@ vi.mock("./draftJournal", () => ({
   clearDraft: async (_v: string, notePath: string, upToRevision: number) => {
     drafts.push({ kind: "clear", notePath, revision: upToRevision });
   },
+  relocateDrafts: async (_v: string, moves: Array<{ from: string; to: string }>) => {
+    for (const move of moves) drafts.push({ kind: "relocate", notePath: `${move.from}->${move.to}` });
+  },
 }));
 
 const flushed: string[] = [];
@@ -88,6 +91,7 @@ import { readFullTextDamage } from "@plainva/core";
 import { isFirstPullPending, syncStatusStore } from "./syncStatusStore";
 import { applyMirroredSyncStatus, askSyncStatus, installOwnerAppBus, installOwnerBus, installSyncStatusMirror } from "./ownerBus";
 import { resetVaultRuntimes, setHolderVault } from "./vaultRuntimes";
+import { noteChainRelocated } from "./fileMoved";
 import { consumePendingTreeReveal } from "@plainva/ui";
 import {
   findWindowForContent,
@@ -604,6 +608,25 @@ describe("delegated mutations", () => {
     // `null` is how Infinity survives JSON — a forced clear, not "revision 0".
     expect(drafts[1]).toEqual({ kind: "clear", notePath: "A.md", revision: Infinity });
     dispose();
+  });
+
+  it("moves the journal once for a move an auxiliary window asked for, which the chain already took along (second review, F4b)", async () => {
+    expect.hasAssertions();
+    const { aux, dispose } = await setup();
+    try {
+      // The auxiliary window's rename landed through this window's chain, whose
+      // port moved the entries (`vaultChainPorts.ts`) - then the auxiliary
+      // window's own file operation asks for the same move.
+      noteChainRelocated("/vault", "A.md", "B.md");
+      await aux.request("draft-relocate", { vaultPath: "/vault", moves: [{ from: "A.md", to: "B.md" }, { from: "C.md", to: "D.md" }] });
+      expect(drafts).toEqual([{ kind: "relocate", notePath: "C.md->D.md" }]);
+      // A move the chain never told (another vault, or told once already) moves.
+      noteChainRelocated("/other", "E.md", "F.md");
+      await aux.request("draft-relocate", { vaultPath: "/vault", moves: [{ from: "A.md", to: "B.md" }, { from: "E.md", to: "F.md" }] });
+      expect(drafts.slice(1)).toEqual([{ kind: "relocate", notePath: "A.md->B.md" }, { kind: "relocate", notePath: "E.md->F.md" }]);
+    } finally {
+      dispose();
+    }
   });
 
   it("flushes a pending save in this window before the other one writes", async () => {

@@ -23,6 +23,12 @@ export interface TabTransfer {
   document?: TransferredDocument;
   /** When the source took the tab, by its clock (the same machine): the moves the main window may follow start there (issue #209). */
   capturedAt?: number;
+  /**
+   * For a tab without a text (a database, a picture): the size and the time
+   * of change of the file it showed (second review, B4). Renamed or moved on
+   * the way, it is followed only to a file that has both.
+   */
+  stamp?: { size: number; mtime: number };
 }
 export type TransferStatus = "pending" | "applying" | "accepted" | "canceled" | "failed" | "unknown";
 export interface TransferResult { status: TransferStatus; failure?: TransferFailure }
@@ -47,7 +53,8 @@ export class TabTransferManager {
       || snapshot.tab.history[snapshot.tab.historyIndex] !== snapshot.path
       || snapshot.tab.history.some(path => typeof path !== "string")
       || snapshot.id.length > 100 || !snapshot.path
-      || snapshot.capturedAt !== undefined && !Number.isFinite(snapshot.capturedAt)) throw new Error("Invalid tab transfer");
+      || snapshot.capturedAt !== undefined && !Number.isFinite(snapshot.capturedAt)
+      || snapshot.stamp !== undefined && (!Number.isFinite(snapshot.stamp?.size) || !Number.isFinite(snapshot.stamp?.mtime))) throw new Error("Invalid tab transfer");
     const document = snapshot.document;
     if (document && (typeof document.text !== "string" || document.base !== null && typeof document.base !== "string"
       || !["read", "live", "source"].includes(document.viewMode) || !Number.isFinite(document.scrollTop) || document.scrollTop < 0
@@ -167,7 +174,7 @@ export const mainTabTransferPorts: ConstructorParameters<typeof TabTransferManag
     throw new TabTransferError("main-unavailable", "The main vault did not become ready");
   },
   failed(snapshot, failure) {
-    logDiagnostic("window", `tab transfer ${snapshot.id} failed: ${transferDiagnosis(failure, [snapshot.path, failure.path ?? ""])}`);
+    logDiagnostic("window", `tab transfer ${snapshot.id} failed: ${transferDiagnosis(failure)}`);
   },
 };
 export const mainTabTransfers = new TabTransferManager(mainTabTransferPorts);

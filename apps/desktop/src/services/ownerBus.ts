@@ -24,6 +24,7 @@ import {
 } from "./windowManager";
 import { holdersOf, setHolderVault } from "./vaultRuntimes";
 import { clearDraft, recordDraft, relocateDrafts } from "./draftJournal";
+import { takeChainRelocated } from "./fileMoved";
 import { noteDraftWindow, noteDraftsFlushed } from "./windowDraftFlush";
 import { syncStatusStore, type SyncStatusSnapshot } from "./syncStatusStore";
 import type { PimRuntime } from "./pim/pimRuntime";
@@ -857,7 +858,12 @@ export async function installOwnerAppBus(): Promise<() => void> {
 
   offs.push(
     await bus.handle("draft-relocate", async ({ vaultPath, moves }) => {
-      await relocateDrafts(vaultPath, moves);
+      // A move an auxiliary window made landed through this window's chain,
+      // whose port moved the entries already (`noteChainRelocated`); its file
+      // operation asks again from there. Moved twice, a late copy could
+      // overtake a move back (second review, F4b).
+      const untold = moves.filter((move) => !takeChainRelocated(vaultPath, move.from, move.to));
+      if (untold.length) await relocateDrafts(vaultPath, untold);
     }),
   );
 

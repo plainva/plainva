@@ -5,10 +5,11 @@ import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeature
 import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseRebuildOffered, indexDatabaseWorkspace, type IndexDatabaseFailureKind, type IndexDatabaseWorkspace } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
 import { announceCredentials } from "../services/credentialsAnnouncement";
-import { FILE_MOVED_EVENT, takeChainRelocated, tellPathChange, type FileMovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, takeChainRelocated, type FileMovedDetail } from "../services/fileMoved";
 import { MANUAL_REFRESH_TRIGGER, keptErrorText, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
+import { receivePathChange } from "../services/pathChangeOrder";
 import { desktopChainPorts } from "../services/vaultChainPorts";
 import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo, useRef, ReactNode } from "react";
 import { useApp } from "./AppContext";
@@ -2218,8 +2219,9 @@ export const VaultProvider: React.FC<{
         // as the owner's do.
         offs.push(
           // Filed under the vault the owner named; the bus already left out another vault's.
-          await bus.onBroadcast("path-changed", ({ change }, _from, vault) => {
-            if (vault) tellPathChange(vault, change);
+          // Told in the order the owner's chain landed them (F8), not as the bus delivers them.
+          await bus.onBroadcast("path-changed", (message, from, vault) => {
+            if (vault) receivePathChange(vault, from, message);
           }),
         );
         // There is one sync worker, in the owner. This window has no way to

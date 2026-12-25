@@ -426,7 +426,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   // or another, reaches this window's tabs (issue #209).
   usePathChangeFollow(vaultPath, renameTabPrefix, closeTabsByPrefix);
   useTabTransferTarget(vaultPath, vaultAdapter, layoutReady, !windowLabel, adoptTransferredTab);
-  const tabTransfer = useTabTransferSource(vaultPath, windowLabel ?? null, layout, selectTab, closeTab);
+  const tabTransfer = useTabTransferSource(vaultPath, windowLabel ?? null, layout, selectTab, closeTab, vaultAdapter);
 
   // The workspace phase is a value, not a reader: a lock or an unlock changes it
   // and registers the answers anew, so a cycle never asks a stale phase.

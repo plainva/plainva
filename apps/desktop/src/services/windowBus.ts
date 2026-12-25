@@ -114,7 +114,7 @@ export interface BroadcastMap {
    * for it (issue #209): a client's tabs and editors on the old path follow
    * (`tellPathChange`), as the owner's do.
    */
-  "path-changed": { change: import("./fileMoved").PathChange };
+  "path-changed": import("./pathChangeOrder").PathChangeMessage;
   /** A setting the other windows must re-apply (theme, density, font, zoom). */
   "settings-changed": { domain: string };
   /**

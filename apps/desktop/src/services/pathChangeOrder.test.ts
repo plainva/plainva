@@ -1,0 +1,207 @@
+// @vitest-environment node
+import { describe, expect, it } from "vitest";
+import { followNoteIn, type HeardChange, type PathChange } from "./fileMoved";
+import { createPathChangeReceiver, type PathChangeMessage } from "./pathChangeOrder";
+
+/**
+ * The owner's changes over the bus, told in the order they landed (second
+ * review, F8): Tauri spawns every `emit` as its own task, so two broadcasts of
+ * one window can arrive swapped, and the trail is only sound in landing order.
+ */
+
+/** A receiver on a hand-driven clock: `heard` is what the window was told, a gap as `null`. */
+function receiver(waitMs = 1500) {
+  const heard: Array<{ vaultPath: string; change: PathChange | null }> = [];
+  let now = 0;
+  const timers: Array<{ at: number; run: () => void; live: boolean }> = [];
+  const receive = createPathChangeReceiver({
+    tell: (vaultPath, change) => void heard.push({ vaultPath, change }),
+    gap: (vaultPath) => void heard.push({ vaultPath, change: null }),
+    schedule: (run, ms) => { const timer = { at: now + ms, run, live: true }; timers.push(timer); return timer; },
+    cancel: (handle) => { (handle as { live: boolean }).live = false; },
+    waitMs,
+  });
+  const advance = (ms: number) => {
+    now += ms;
+    for (const timer of timers) if (timer.live && timer.at <= now) { timer.live = false; timer.run(); }
+  };
+  return { heard, receive, advance };
+}
+
+const moved = (from: string, to: string): PathChange => ({ kind: "moved", from, to });
+const msg = (n: number, change: PathChange, epoch = "e1"): PathChangeMessage => ({ change, n, epoch });
+
+describe("the owner's changes are told in the order they landed (second review, F8)", () => {
+  it("holds a change that comes early until the one before it arrives", () => {
+    expect.hasAssertions();
+    const { heard, receive } = receiver();
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    receive("/v", "main", msg(3, moved("C.md", "D.md")));
+    expect(heard.map((h) => h.change)).toEqual([moved("A.md", "B.md")]);
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    expect(heard.map((h) => h.change)).toEqual([moved("A.md", "B.md"), moved("B.md", "C.md"), moved("C.md", "D.md")]);
+  });
+
+  it("leaves a gap where a change never comes, and goes on in order", () => {
+    expect.hasAssertions();
+    const { heard, receive, advance } = receiver();
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    receive("/v", "main", msg(4, moved("X.md", "Y.md")));
+    receive("/v", "main", msg(3, moved("C.md", "D.md")));
+    advance(1499);
+    expect(heard).toHaveLength(1);
+    advance(1);
+    expect(heard.map((h) => h.change)).toEqual([moved("A.md", "B.md"), null, moved("C.md", "D.md"), moved("X.md", "Y.md")]);
+    // The lost one, coming after all: a gap, not told.
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    expect(heard.slice(4).map((h) => h.change)).toEqual([null]);
+    // And the count goes on from there.
+    receive("/v", "main", msg(5, moved("Y.md", "Z.md")));
+    expect(heard[heard.length - 1]?.change).toEqual(moved("Y.md", "Z.md"));
+  });
+
+  it("tells a change heard twice once", () => {
+    expect.hasAssertions();
+    const { heard, receive } = receiver();
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    receive("/v", "main", msg(3, moved("C.md", "D.md")));
+    receive("/v", "main", msg(3, moved("C.md", "D.md")));
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    // Told already, delivered again: nothing new, and no gap either - a gap
+    // would refuse every trail across it (two listeners of one window each
+    // hand the receiver the same broadcast).
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    expect(heard.map((h) => h.change)).toEqual([moved("A.md", "B.md"), moved("B.md", "C.md"), moved("C.md", "D.md")]);
+  });
+
+  it("puts the very first two a window hears in order too: every count starts at 1", () => {
+    expect.hasAssertions();
+    const { heard, receive } = receiver();
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    expect(heard).toEqual([]);
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    expect(heard.map((h) => h.change)).toEqual([moved("A.md", "B.md"), moved("B.md", "C.md")]);
+  });
+
+  it("a window that began to listen after the sender told changes waits for them once, then goes on after a gap (named limit)", () => {
+    expect.hasAssertions();
+    const { heard, receive, advance } = receiver();
+    receive("/v", "main", msg(5, moved("E.md", "F.md")));
+    advance(1500);
+    expect(heard.map((h) => h.change)).toEqual([null, moved("E.md", "F.md")]);
+    receive("/v", "main", msg(6, moved("F.md", "G.md")));
+    expect(heard[heard.length - 1]?.change).toEqual(moved("F.md", "G.md"));
+  });
+
+  it("counts each vault and each load of the sender on its own", () => {
+    expect.hasAssertions();
+    const { heard, receive } = receiver();
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    receive("/w", "main", msg(1, moved("P.md", "Q.md")));
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    // The owner loaded again: its count starts anew.
+    receive("/v", "main", msg(1, moved("C.md", "D.md"), "e2"));
+    expect(heard.map((h) => [h.vaultPath, h.change])).toEqual([
+      ["/v", moved("A.md", "B.md")], ["/w", moved("P.md", "Q.md")], ["/v", moved("B.md", "C.md")], ["/v", moved("C.md", "D.md")],
+    ]);
+  });
+
+  it("puts a gap before a change it cannot order", () => {
+    expect.hasAssertions();
+    const { heard, receive } = receiver();
+    receive("/v", "main", { change: moved("A.md", "B.md") });
+    expect(heard.map((h) => h.change)).toEqual([null, moved("A.md", "B.md")]);
+  });
+});
+
+function rng(seed: number) {
+  let s = seed >>> 0;
+  return () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 2 ** 32; };
+}
+
+describe("over the bus, the trail alone never points at another note: swapped, late and lost changes, and notes with the same text", () => {
+  it("over 2000 random histories", () => {
+    expect.hasAssertions();
+    const NAMES = ["A.md", "B.md", "C.md", "D.md", "E.md", "F.md"];
+    let followed = 0, refused = 0, swapped = 0;
+    for (let seed = 1; seed <= 2000; seed++) {
+      const random = rng(seed * 7919);
+      const pick = <T,>(list: readonly T[]) => list[Math.floor(random() * list.length)];
+      // Notes by identity; every text is the same, so no identity check could tell them apart.
+      let notes: Array<{ id: number; path: string }> = [];
+      let nextId = 1;
+      const sent: Array<{ n: number; change: PathChange; noteId: number | null; to: string | null }> = [];
+      // Where every note stood after each change: a change lost at the end, with
+      // none after it, is nothing a receiver can know of (the bus reorders, it
+      // does not lose; a loss stands here for a change far too late).
+      const after: Array<Array<{ id: number; path: string }>> = [];
+      for (let i = 0; i < 4; i++) if (!notes.some((n) => n.path === NAMES[i])) notes.push({ id: nextId++, path: NAMES[i] });
+      for (let i = 0; i < 25; i++) {
+        const r = random();
+        if (r < 0.2) {
+          const path = pick(NAMES);
+          if (!notes.some((n) => n.path === path)) notes.push({ id: nextId++, path });
+        } else if (r < 0.8 && notes.length) {
+          const note = pick(notes);
+          const to = pick(NAMES);
+          if (notes.some((n) => n.path === to)) continue;
+          const from = note.path;
+          note.path = to;
+          sent.push({ n: sent.length + 1, change: moved(from, to), noteId: note.id, to });
+          after.push(notes.map((n) => ({ ...n })));
+        } else if (notes.length) {
+          const note = pick(notes);
+          notes = notes.filter((n) => n !== note);
+          sent.push({ n: sent.length + 1, change: { kind: "removed", path: note.path }, noteId: null, to: null });
+          after.push(notes.map((n) => ({ ...n })));
+        }
+      }
+      // The bus: each message late by a random spell, some far past the wait, some never.
+      const deliveries = sent.flatMap((m, i) => (random() < 0.05 ? [] : [{ m, at: i * 10 + Math.floor(random() * (random() < 0.1 ? 4000 : 60)) }]));
+      deliveries.sort((a, b) => a.at - b.at);
+      if (deliveries.some((d, i) => i > 0 && d.m.n < deliveries[i - 1].m.n)) swapped++;
+      const log: HeardChange[] = [];
+      const toldAt = new Map<number, number>();
+      let clock = 0;
+      const pending: Array<{ at: number; run: () => void; live: boolean }> = [];
+      const receive = createPathChangeReceiver({
+        tell: (vaultPath, change) => {
+          log.push({ seq: log.length + 1, at: clock, vaultPath, change });
+          const original = sent.find((m) => m.change === change);
+          if (original) toldAt.set(original.n, log.length);
+        },
+        gap: (vaultPath) => void log.push({ seq: log.length + 1, at: clock, vaultPath, change: null }),
+        schedule: (run, ms) => { const timer = { at: clock + ms, run, live: true }; pending.push(timer); return timer; },
+        cancel: (handle) => { (handle as { live: boolean }).live = false; },
+      });
+      const runTimers = (until: number) => {
+        for (const timer of pending.sort((a, b) => a.at - b.at)) if (timer.live && timer.at <= until) { clock = timer.at; timer.live = false; timer.run(); }
+      };
+      for (const delivery of deliveries) {
+        runTimers(delivery.at);
+        clock = delivery.at;
+        receive("/v", "main", { change: delivery.m.change, n: delivery.m.n, epoch: "e" });
+      }
+      runTimers(Number.POSITIVE_INFINITY);
+      // What the receiver can know: the world as it stood at the last change it was given.
+      const lastGiven = deliveries.reduce((most, d) => Math.max(most, d.m.n), 0);
+      const known = lastGiven === 0 ? [] : after[lastGiven - 1];
+      // For every move the window was told: where does the trail say that note is now?
+      for (const m of sent) {
+        if (m.noteId === null || m.to === null || m.n > lastGiven) continue;
+        const seq = toldAt.get(m.n);
+        if (seq === undefined) continue;
+        const place = followNoteIn(log, "/v", m.to, { seq });
+        if (place === null) { refused++; continue; }
+        const there = known.find((n) => n.path === place);
+        if (!there) continue; // a missing file: the chain refuses the write
+        followed++;
+        expect(there.id, `seed ${seed}, move ${m.n}`).toBe(m.noteId);
+      }
+    }
+    expect(swapped).toBeGreaterThan(500);
+    expect(followed).toBeGreaterThan(1000);
+    expect(refused).toBeGreaterThan(100);
+  });
+});
