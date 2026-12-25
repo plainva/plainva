@@ -174,10 +174,13 @@ export async function fetchWithRetry(
       }
       throw err;
     }
-    const retryAfter = res.headers?.get?.("Retry-After") ?? null;
+    let retryAfter: string | null;
     let uncounted = false;
-    if (brake) {
-      try {
+    // The place goes back whatever reading the answer throws, its headers
+    // included (review 2 of sync-durchsatz B: a throwing `headers.get` kept it).
+    try {
+      retryAfter = res.headers?.get?.("Retry-After") ?? null;
+      if (brake) {
         const pacing = res.status === 429 || (await opts.throttledResponse?.(res)) === true;
         const busyFor = res.status === 503 ? waitAskedMs(retryAfter) : null;
         if (pacing) {
@@ -188,9 +191,9 @@ export async function fetchWithRetry(
         } else if (res.status < 500) {
           brake.noteServed();
         }
-      } finally {
-        place?.leave();
       }
+    } finally {
+      place?.leave();
     }
     if (res.status === 429 && (attempt < maxAttempts || uncounted)) {
       discardResponse(res);

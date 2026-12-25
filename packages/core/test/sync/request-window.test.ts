@@ -78,6 +78,22 @@ describe("the account's window (sync throughput, B2)", () => {
     expect(brake.inFlight()).toBe(0);
   });
 
+  it("gives a place back when reading the answer's headers throws (review 2 of sync-durchsatz B)", async () => {
+    expect.hasAssertions();
+    const c = clock();
+    const brake = new RateBrake(c.now, () => 0);
+    const broken = async () => {
+      const res = new Response("x", { status: 200 });
+      Object.defineProperty(res, "headers", { value: { get: () => { throw new Error("broken headers"); } } });
+      return res;
+    };
+    for (let i = 0; i < WINDOW_START + 1; i++) {
+      await expect(fetchWithRetry(broken, "read", { brake, sleep: c.sleep })).rejects.toThrow("broken headers");
+    }
+    expect(brake.inFlight()).toBe(0);
+    await expect(fetchWithRetry(async () => new Response("x", { status: 200 }), "read", { brake, sleep: c.sleep })).resolves.toBeInstanceOf(Response);
+  });
+
   it("grows by one for every served answer until the first throttle, then by one for every few, never past the ceiling", async () => {
     expect.hasAssertions();
     const c = clock();

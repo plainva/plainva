@@ -419,6 +419,16 @@ describe("parallel writes (sync throughput, B1)", () => {
     expect(booked).toEqual(["C.md", "F.md"]);
   });
 
+  it("lets a served write between failures end the streak one write at a time too (review 2 of sync-durchsatz B, E3)", async () => {
+    await writes("A.md", "B.md", "C.md", "D.md", "E.md", "F.md");
+    for (const p of ["A.md", "B.md", "D.md", "E.md"]) target.failPaths.add(p);
+    target.hold = false;
+    await engine.processQueue();
+    // A, B fail; C is served and ends the streak; D, E fail: two in a row, below the limit of 3.
+    expect(sent()).toEqual(["write A.md", "write B.md", "write C.md", "write D.md", "write E.md", "write F.md"]);
+    expect(booked).toEqual(["C.md", "F.md"]);
+  });
+
   it("does not send a write of a name on its way once booking the window before it completes a failure streak", async () => {
     await writes("A.md", "B.md", "C.md", "a.md");
     for (const p of ["A.md", "B.md", "C.md"]) target.failPaths.add(p);
@@ -607,6 +617,21 @@ describe("Drive folders under parallel writes (sync throughput, B1)", () => {
     held.shift()!();
     expect(await lookup).toBeTruthy();
     expect(inner.folderToId.has("Old")).toBe(false);
+  });
+
+  it("looks the vault folder up again after a lookup failed: the next upload finds it (review 2 of sync-durchsatz B, D4)", async () => {
+    const drive = driveApiFake();
+    let refuse = true;
+    const fetchFn = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if (refuse && (init.method ?? "GET") === "GET" && decodeURIComponent(String(input)).includes("'Plainva'")) return new Response("bad", { status: 400 });
+      return drive.fetchFn(input, init);
+    };
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, fetchFn);
+    const op = (p: string): SyncOperation => ({ id: 0, file_path: p, operation: "write", content: enc.encode(p), retry_count: 0, next_retry_at: 0, queued_at: 0 } as SyncOperation);
+    await expect(t.push(op("One.md"))).rejects.toThrow();
+    refuse = false;
+    await t.push(op("Two.md"));
+    expect(new TextDecoder().decode(drive.files().get("Two.md")!)).toBe("Two.md");
   });
 
   it("creates a new vault folder once when the first uploads run at once", async () => {

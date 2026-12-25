@@ -59,11 +59,14 @@
  *   request takes its place in the window before it waits out a hold, so at
  *   most the (halved) window goes when the hold ends, and the others follow
  *   one by one as answers come back.
- * - A place is held from before the hold until the answer's headers (or the
- *   request's failure); reading a body afterwards holds none. A request that
- *   hangs holds its place until its own timeout ends it
- *   (`fetchWithTransferTimeout`); a native streamed upload has no timeout
- *   here, and holds its place as long as the uploader takes.
+ * - A place is held from before the hold until the answer (or the request's
+ *   failure). The answer includes its body wherever the request goes through
+ *   `fetchWithTransferTimeout`, which reads the whole body inside `doFetch`:
+ *   a download holds its place for its whole transfer, and large downloads
+ *   take places of the window from lists and other requests. A request that
+ *   hangs holds its place until its own timeout ends it; a native streamed
+ *   upload has no timeout here, and holds its place as long as the uploader
+ *   takes.
  * - A request must not send another request through the same brake from
  *   inside its own (`doFetch` of `fetchWithRetry`): the inner one would wait
  *   for a place the outer one holds. None of the targets does (the token
