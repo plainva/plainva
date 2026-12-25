@@ -1,0 +1,957 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as fs from "node:fs/promises";
+import * as os from "node:os";
+import * as path from "node:path";
+import { realSqlite } from "../helpers/realSqlite.js";
+import { byteExactDav } from "../helpers/byteExactDav.js";
+import { dropboxApiFake } from "../helpers/dropboxApiFake.js";
+import { driveApiFake } from "../helpers/driveApiFake.js";
+import type { ISyncTarget, SyncOperation } from "../../src/sync/ISyncTarget.js";
+import { LocalVaultAdapter } from "../../src/vault/LocalVaultAdapter.js";
+import { BackupVaultAdapter } from "../../src/vault/BackupVaultAdapter.js";
+import { QueueingVaultAdapter } from "../../src/vault/QueueingVaultAdapter.js";
+import { ConflictAwareVaultAdapter } from "../../src/vault/ConflictAwareVaultAdapter.js";
+import { SyncStateRepository } from "../../src/vault/SyncStateRepository.js";
+import { initializeSchema } from "../../src/db/Schema.js";
+import { VaultIndexer } from "../../src/vault/VaultIndexer.js";
+import { SyncQueue } from "../../src/sync/SyncQueue.js";
+import { SyncEngine } from "../../src/sync/SyncEngine.js";
+import { SyncWorker } from "../../src/sync/SyncWorker.js";
+import { WebDavSyncTarget } from "../../src/sync/WebDavSyncTarget.js";
+import { DropboxSyncTarget } from "../../src/sync/DropboxSyncTarget.js";
+import { DriveSyncTarget } from "../../src/sync/DriveSyncTarget.js";
+import { S3SyncTarget } from "../../src/sync/S3SyncTarget.js";
+import { s3Bucket } from "../helpers/s3BucketFake.js";
+
+/**
+ * A deletion or a move of a file this device never synced must not touch
+ * what another device put on the server under that name meanwhile
+ * (loeschen-ohne-basis, 2026-12-24): the device creates a note, deletes or
+ * renames it before its next cycle — or while it is offline — and another
+ * device creates a note of the same name ("Note 1", today's daily note) and
+ * syncs first. Before, the deletion went unconditionally and took the other
+ * device's note; the move took it along under the new name.
+ *
+ * The whole chain of one device runs here — the app's adapters, its index,
+ * its queue, the engine and the worker — against the fakes of three services;
+ * the other two (OneDrive, S3) answer in `conditional-delete-move-targets`.
+ */
+
+const closers: Array<() => Promise<void>> = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  while (closers.length > 0) await closers.pop()!();
+});
+
+type Kind = "webdav" | "drive" | "dropbox" | "s3";
+const text = (b: Uint8Array) => new TextDecoder().decode(b);
+const enc = new TextEncoder();
+const THEIRS = "written on the other device\n";
+
+function server(kind: Kind) {
+  if (kind === "webdav") {
+    const dav = byteExactDav();
+    const url = (q: string) => `${dav.url}${q.split("/").map(encodeURIComponent).join("/")}`;
+    return {
+      target: () => { const t = new WebDavSyncTarget({ url: dav.url, user: "u", pass: "p" }, dav.fetch); t.allowRootCreation = false; return t as ISyncTarget; },
+      files: () => Object.fromEntries([...dav.files.entries()].filter(([k]) => !k.startsWith(".plainva")).map(([k, v]) => [k, text(v.bytes)])),
+      put: async (p: string, t: string) => {
+        const parts = p.split("/");
+        for (let i = 1; i < parts.length; i++) await dav.fetch(`${url(parts.slice(0, i).join("/"))}/`, { method: "MKCOL" });
+        await dav.fetch(url(p), { method: "PUT", body: enc.encode(t) });
+      },
+    };
+  }
+  if (kind === "drive") {
+    const drive = driveApiFake();
+    return {
+      target: () => new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, drive.fetchFn) as ISyncTarget,
+      files: () => Object.fromEntries([...drive.files().entries()].filter(([k]) => !k.startsWith(".plainva")).map(([k, v]) => [k, text(v)])),
+      put: async (p: string, t: string) => { drive.put(p, enc.encode(t)); },
+    };
+  }
+  if (kind === "s3") {
+    const bucket = s3Bucket();
+    const creds = { endpoint: "http://127.0.0.1:9000", region: "us-east-1", bucket: "vault", accessKeyId: "k", secretAccessKey: "s" };
+    return {
+      target: () => new S3SyncTarget(creds as never, bucket.fetchFn as never, 30000) as ISyncTarget,
+      files: () => Object.fromEntries([...bucket.objects.entries()].filter(([k]) => !k.startsWith(".plainva") && !k.endsWith("/")).map(([k, v]) => [k, text(v.body)])),
+      put: async (p: string, t: string) => { bucket.objects.set(p, { body: enc.encode(t), etag: `x${Math.random().toString(36).slice(2)}`, at: Date.now() }); },
+    };
+  }
+  const box = dropboxApiFake({ writeMs: 0, retryAfter: "0.001" });
+  return {
+    target: () => new DropboxSyncTarget({ appKey: "key", refreshToken: "r", accessToken: "a" } as never, box.fetchFn) as ISyncTarget,
+    files: () => Object.fromEntries([...box.files().entries()].filter(([k]) => !k.includes("/.plainva")).map(([k, v]) => [k.replace(/^\/Plainva\//, ""), text(v)])),
+    put: async (p: string, t: string) => { box.put(`/Plainva/${p}`, t); },
+  };
+}
+
+async function localFiles(root: string, dir = ""): Promise<Record<string, string>> {
+  const out: Record<string, string> = {};
+  for (const e of await fs.readdir(path.join(root, dir), { withFileTypes: true })) {
+    const rel = dir ? `${dir}/${e.name}` : e.name;
+    if (e.isDirectory()) Object.assign(out, await localFiles(root, rel));
+    else out[rel] = await fs.readFile(path.join(root, rel), "utf8");
+  }
+  return out;
+}
+
+/** One device: the app's chain of adapters, its index, its queue, its worker. `root` reopens a vault folder. */
+async function device(target: ISyncTarget, root?: string) {
+  for (const m of ["log", "warn", "info"] as const) vi.spyOn(console, m).mockImplementation(process.env.DIAG ? (...a: unknown[]) => void process.stdout.write(`LOG ${a.map(String).join(" ").slice(0, 300)}\n`) : () => undefined);
+  if (!root) {
+    root = await fs.mkdtemp(path.join(os.tmpdir(), "plainva-delete-without-base-"));
+    const made = root;
+    closers.push(async () => { await fs.rm(made, { recursive: true, force: true }); });
+  }
+  const db = await realSqlite();
+  closers.push(async () => { await db.close(); });
+  const raw = new LocalVaultAdapter(root);
+  await raw.initialize();
+  const backup = new BackupVaultAdapter(raw);
+  const queue = new SyncQueue(db);
+  const repo = new SyncStateRepository(db);
+  const app = new ConflictAwareVaultAdapter(new QueueingVaultAdapter(backup, queue), repo);
+  let queued: Promise<unknown> = Promise.resolve();
+  const later = (work: () => Promise<unknown>) => { queued = queued.then(work); };
+  const indexer = new VaultIndexer(raw, db, {
+    isOwnWrite: (p, sha256) => app.wasWrittenByUs(p, sha256),
+    onExternalModification: (p) => later(() => queue.queueWrite(p)),
+    onNewLocalFile: (p) => later(() => queue.queueWrite(p)),
+    onLocalFileDeleted: (p) => later(() => queue.queueDelete(p)),
+  });
+  const engine = new SyncEngine(queue, target, app, repo);
+  const worker = new SyncWorker(engine, target, repo, backup, queue, 60_000);
+  (worker as unknown as { isRunning: boolean }).isRunning = true;
+  const pulled: string[] = [];
+  worker.onFilesChanged = (paths) => void pulled.push(...paths);
+  return {
+    app, queue, repo, root, indexer, db,
+    async cycle() {
+      await worker.runCycle();
+      for (const p of pulled.splice(0)) await indexer.indexPath(p);
+      await queued;
+    },
+    async first() { await indexer.indexVaultFull(); await queued; await this.cycle(); },
+    /** Cycles enough for one path's queued operations (one goes per cycle) and the pull after them. */
+    async settle() { for (let i = 0; i < 4; i++) await this.cycle(); },
+    files: () => localFiles(root),
+  };
+}
+
+const CONFIRMED = { confirmed: true } as never;
+/** The device's own files, without its backups. */
+const own = (files: Record<string, string>) => Object.fromEntries(Object.entries(files).filter(([k]) => !k.startsWith(".plainva")));
+
+/** A target whose pushes fail after the first `pass` of them: `before` the remote sees one, or `after` it applied it (the answer is lost). */
+function failing(real: ISyncTarget) {
+  const gate = { pass: Infinity, pushes: 0, mode: "before" as "before" | "after" };
+  const push = real.push.bind(real);
+  real.push = async (op: SyncOperation) => {
+    if (++gate.pushes > gate.pass) {
+      if (gate.mode === "after") await push(op);
+      throw new Error(`network: the push broke off (${gate.mode})`);
+    }
+    return push(op);
+  };
+  return { target: real, gate };
+}
+
+describe("chains through a refused or failed step, at four services (second review of loeschen-ohne-basis)", () => {
+  for (const kind of ["webdav", "drive", "dropbox", "s3"] as const) {
+    describe(kind, () => {
+      it("a new note renamed, its upload broken off, another device makes the old name, renamed back: that device's note stays (H1)", async () => {
+        for (const pass of [0, 1, 2]) for (const mode of ["before", "after"] as const) {
+          const srv = server(kind);
+          const { target, gate } = failing(srv.target());
+          const d = await device(target);
+          await d.first();
+          await d.app.writeTextFile("k1.md", "k1\n");
+          await d.app.writeTextFile("keep.md", "k\n");
+          await d.settle();
+          await d.app.writeTextFile("n1.md", "mine n1\n");
+          await d.app.renameItem("n1.md", "r1.md");
+          Object.assign(gate, { pass, pushes: 0, mode });
+          await d.cycle().catch(() => undefined);
+          gate.pass = Infinity;
+          await srv.put("n1.md", THEIRS);
+          await d.app.renameItem("r1.md", "n1.md");
+          for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+          const label = `${pass} ${mode}`;
+          expect(Object.values(srv.files()), label).toContain(THEIRS);
+          expect([...Object.values(srv.files()), ...Object.values(await d.files())], label).toContain("mine n1\n");
+        }
+      });
+
+    });
+  }
+
+});
+
+describe("Google Drive: an upload that expects no file at its name (drive-ziel-ueberschrieben)", () => {
+  it("is refused where a live file lies; an id remembered for a file deleted since is no file, and the upload creates it", async () => {
+    for (const m of ["log", "warn", "info"] as const) vi.spyOn(console, m).mockImplementation(() => undefined);
+    const drive = driveApiFake();
+    const t = new DriveSyncTarget({ clientId: "c", clientSecret: "s", refreshToken: "r", rootFolderName: "Plainva" }, drive.fetchFn);
+    const op = (operation: "write" | "delete", content?: string): SyncOperation =>
+      ({ id: 1, file_path: "a.md", operation, ...(content ? { content: enc.encode(content) } : {}), retry_count: 0, next_retry_at: 0, queued_at: 0, expectedRemote: { kind: "absent" } });
+    drive.put("a.md", enc.encode(THEIRS));
+    await expect(t.push(op("write", "mine\n"))).rejects.toThrow(/never saw/);
+    expect(text(drive.files().get("a.md")!)).toBe(THEIRS);
+    // The refused deletion leaves the id remembered; another device deletes the file then.
+    await expect(t.push(op("delete"))).rejects.toThrow(/never saw/);
+    drive.removePath("a.md");
+    await t.push(op("write", "mine\n"));
+    expect(text(drive.files().get("a.md")!)).toBe("mine\n");
+  });
+});
+
+describe("what the queue records of a deletion or a move: whether this device knew the path at the remote (remote_known)", () => {
+  async function recorded(db: Awaited<ReturnType<typeof realSqlite>>) {
+    const rows = await db.query<{ operation: string; file_path: string; new_path: string | null; remote_known: number | null }>(
+      "SELECT operation, file_path, new_path, remote_known FROM offline_queue ORDER BY id",
+    );
+    return rows.map((r) => `${r.operation} ${r.file_path}${r.new_path ? ` -> ${r.new_path}` : ""}: ${r.remote_known}`);
+  }
+
+  it("by a base on its row or on a row below it, letters byte for byte, characters as characters; an upload without answer only for a move, and as one to be proven (2)", async () => {
+    const db = await realSqlite();
+    closers.push(async () => { await db.close(); });
+    const repo = new SyncStateRepository(db);
+    const queue = new SyncQueue(db);
+    await repo.updateBaseState("Known/a.md", "s1", null);
+    await repo.updateBaseState("📁 Emoji/b.md", null, "e1");
+    await repo.updateBaseState("Unseen/c.md", null, null);
+    await repo.updateBaseState("Knownly.md", "s2", "e2");
+    await repo.setPendingPushSha("Sent.md", "p1");
+    for (const p of ["Known", "known", "Unseen", "Know", "📁 Emoji", "📁", "Knownly.md", "Sent.md", "Nothing.md"]) {
+      await queue.queueDeletePaths([p], CONFIRMED);
+    }
+    expect(await recorded(db)).toEqual([
+      "delete Known: 1", "delete known: 0", "delete Unseen: 0", "delete Know: 0", "delete 📁 Emoji: 1",
+      "delete 📁: 0", "delete Knownly.md: 1", "delete Sent.md: 0", "delete Nothing.md: 0",
+    ]);
+    await db.execute("DELETE FROM offline_queue");
+    await queue.queueRename("Sent.md", "Sent 2.md");
+    await queue.queueRename("Unseen", "Unseen 2");
+    await queue.queueRename("📁 Emoji", "Emoji");
+    await queue.queueRename("Nothing.md", "Nothing 2.md");
+    expect(await recorded(db)).toEqual([
+      "rename Sent.md -> Sent 2.md: 2", "rename Unseen -> Unseen 2: 0", "rename 📁 Emoji -> Emoji: 1", "rename Nothing.md -> Nothing 2.md: 0",
+    ]);
+    // What a move on uploads without answer is to prove: the bytes of each, by its path below the source.
+    expect((await db.query<{ own_uploads: string | null }>("SELECT own_uploads FROM offline_queue ORDER BY id")).map((r) => r.own_uploads))
+      .toEqual([JSON.stringify({ "": "p1" }), null, null, null]);
+    await db.execute("DELETE FROM offline_queue");
+    await repo.setPendingPushSha("New/a.md", "p2");
+    await repo.setPendingPushSha("New/sub/b.md", "p3");
+    await queue.queueRename("New", "Newer");
+    expect(await db.query("SELECT remote_known, own_uploads FROM offline_queue")).toEqual([
+      { remote_known: 2, own_uploads: JSON.stringify({ "a.md": "p2", "sub/b.md": "p3" }) },
+    ]);
+  });
+
+  it("decided when queued, whatever row stands at the path later; a deletion moved behind keeps it; an older queue's rows read as not recorded", async () => {
+    const db = await realSqlite();
+    closers.push(async () => { await db.close(); });
+    const repo = new SyncStateRepository(db);
+    const queue = new SyncQueue(db);
+    await repo.updateBaseState("x.md", "s1", "e1");
+    await queue.queueRename("x.md", "y.md");
+    await queue.queueRename("y.md", "z.md");
+    await queue.queueDeletePaths(["z.md"], CONFIRMED);
+    await queue.queueRename("n.md", "m.md");
+    await queue.queueDeletePaths(["m.md"], CONFIRMED);
+    expect(await recorded(db)).toEqual([
+      "rename x.md -> y.md: 1", "rename y.md -> z.md: 1", "delete z.md: 1", "rename n.md -> m.md: 0", "delete m.md: 0",
+    ]);
+    for (const path of ["m.md", "z.md"]) {
+      const op = await db.queryOne<SyncOperation>("SELECT * FROM offline_queue WHERE file_path = ? AND operation = 'delete'", [path]);
+      await queue.requeueDeletionBehind(op!);
+    }
+    expect((await recorded(db)).slice(-2)).toEqual(["delete m.md: 0", "delete z.md: 1"]);
+    // A queue from before: the column comes, its rows have none.
+    await db.execute("ALTER TABLE offline_queue DROP COLUMN remote_known");
+    await db.execute("INSERT INTO offline_queue (file_path, operation, queued_at) VALUES ('old.md', 'delete', 1)");
+    await initializeSchema(db);
+    await initializeSchema(db);
+    expect((await recorded(db)).slice(-1)).toEqual(["delete old.md: null"]);
+  });
+});
+
+describe("a deletion or a move of a file this device never synced (loeschen-ohne-basis)", () => {
+  for (const kind of ["drive", "dropbox", "webdav"] as const) {
+    describe(kind, () => {
+      it("deleting a new note before it is synced leaves another device's note of that name, and brings it here", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "");
+        await d.app.deleteItem("Note 1.md", false, CONFIRMED);
+        await srv.put("Note 1.md", THEIRS);
+        await d.settle();
+        expect(srv.files()).toEqual({ "Note 1.md": THEIRS });
+        expect(own(await d.files())).toEqual({ "Note 1.md": THEIRS });
+      });
+
+      it("lists in full once for a refused deletion, then by changes again", async () => {
+        const srv = server(kind);
+        const listings: Array<"full" | "changes"> = [];
+        const target = srv.target();
+        const pull = target.pull.bind(target);
+        target.pull = (cursor?: string) => { listings.push(cursor === undefined ? "full" : "changes"); return pull(cursor); };
+        const d = await device(target);
+        await d.first();
+        await d.cycle();
+        await d.app.writeTextFile("Note 1.md", "");
+        await d.app.deleteItem("Note 1.md", false, CONFIRMED);
+        await srv.put("Note 1.md", THEIRS);
+        listings.length = 0;
+        await d.settle();
+        await d.cycle();
+        await d.cycle();
+        expect(own(await d.files())).toEqual({ "Note 1.md": THEIRS });
+        // Drive and Dropbox list by changes, and do so again after the one full listing.
+        if (kind !== "webdav") {
+          expect(listings.filter((l) => l === "full")).toHaveLength(1);
+          expect(listings.slice(-2)).toEqual(["changes", "changes"]);
+        }
+      });
+
+      it("a full listing for a refused deletion that cannot pull the file lists in full again, until the file is here (review F3)", async () => {
+        const srv = server(kind);
+        const target = srv.target();
+        const download = target.download.bind(target);
+        let failOnce = false;
+        target.download = async (p: string) => {
+          if (failOnce && p === "Note 1.md") { failOnce = false; throw new Error("network: the download broke off"); }
+          return download(p);
+        };
+        const d = await device(target);
+        await d.first();
+        await d.cycle();
+        await d.app.writeTextFile("Note 1.md", "");
+        await d.app.deleteItem("Note 1.md", false, CONFIRMED);
+        await srv.put("Note 1.md", THEIRS);
+        failOnce = true;
+        await d.settle();
+        await d.cycle();
+        expect(failOnce).toBe(false);
+        expect(own(await d.files())).toEqual({ "Note 1.md": THEIRS });
+      });
+
+      it("renaming a new note before it is synced leaves another device's note of the old name, and uploads this one at the new name", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "mine\n");
+        await d.app.renameItem("Note 1.md", "Mine.md");
+        await srv.put("Note 1.md", THEIRS);
+        await d.settle();
+        expect(srv.files()).toEqual({ "Note 1.md": THEIRS, "Mine.md": "mine\n" });
+        expect(own(await d.files())).toEqual({ "Mine.md": "mine\n", "Note 1.md": THEIRS });
+      });
+
+      it("deleting a new folder before it is synced leaves another device's note in a folder of that name", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.createDir("Project");
+        await d.app.writeTextFile("Project/Plan.md", "mine\n");
+        await d.app.deleteItem("Project", true, CONFIRMED);
+        await srv.put("Project/Plan.md", THEIRS);
+        await d.settle();
+        expect(srv.files()["Project/Plan.md"]).toBe(THEIRS);
+      });
+
+      it("renaming a new folder before it is synced moves nothing of another device's folder of that name", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.createDir("Project");
+        await d.app.writeTextFile("Project/Plan.md", "mine\n");
+        await d.app.renameItem("Project", "Mine");
+        await srv.put("Project/Theirs.md", THEIRS);
+        await d.settle();
+        expect(srv.files()).toEqual({ "Project/Theirs.md": THEIRS, "Mine/Plan.md": "mine\n" });
+        expect(own(await d.files())).toEqual({ "Mine/Plan.md": "mine\n", "Project/Theirs.md": THEIRS });
+      });
+
+      it("an empty folder this device made is still deleted: nothing of anyone's is in it", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.createDir("Empty");
+        await d.settle();
+        const folders = async () => ((await srv.target().pull()).folders ?? []).filter((f) => !f.startsWith(".plainva"));
+        expect(await folders()).toEqual(["Empty"]);
+        await d.app.deleteItem("Empty", true, CONFIRMED);
+        await d.settle();
+        expect(await folders()).toEqual([]);
+      });
+
+      it("a synced note and a synced folder are still deleted and moved, on the version this device saw", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("Gone.md", "gone\n");
+        await d.app.writeTextFile("Old.md", "old\n");
+        await d.app.createDir("Folder");
+        await d.app.writeTextFile("Folder/In.md", "in\n");
+        await d.settle();
+        expect(Object.keys(srv.files()).sort()).toEqual(["Folder/In.md", "Gone.md", "Old.md"]);
+        await d.app.deleteItem("Gone.md", false, CONFIRMED);
+        await d.app.renameItem("Old.md", "New.md");
+        await d.app.renameItem("Folder", "Moved");
+        await d.settle();
+        expect(srv.files()).toEqual({ "New.md": "old\n", "Moved/In.md": "in\n" });
+        expect(own(await d.files())).toEqual({ "New.md": "old\n", "Moved/In.md": "in\n" });
+      });
+
+      it("another device that mirrors a deletion keeps the note in its backups first", async () => {
+        const srv = server(kind);
+        const a = await device(srv.target());
+        const b = await device(srv.target());
+        await a.first();
+        await b.first();
+        // A vault of more than one note: one deletion in a vault of one is a
+        // mass deletion, which no device mirrors without asking.
+        const others = Object.fromEntries([1, 2, 3, 4, 5].map((n) => [`Other ${n}.md`, `other ${n}\n`]));
+        for (const [p, t] of Object.entries(others)) await b.app.writeTextFile(p, t);
+        await b.app.writeTextFile("Shared.md", "kept on b\n");
+        await b.settle();
+        await a.settle();
+        expect(own(await a.files())).toEqual({ ...others, "Shared.md": "kept on b\n" });
+        await a.app.deleteItem("Shared.md", false, CONFIRMED);
+        await a.settle();
+        expect(srv.files()).toEqual(others);
+        await b.settle();
+        const onB = await b.files();
+        expect(own(onB)).toEqual(others);
+        const backups = Object.entries(onB).filter(([k]) => k.startsWith(".plainva/backups/Shared.md."));
+        expect(backups.map(([, v]) => v)).toEqual(["kept on b\n"]);
+      });
+
+      it("after the index is built anew, and after its database is lost, a synced note is still deleted", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("One.md", "one\n");
+        await d.app.writeTextFile("Two.md", "two\n");
+        await d.settle();
+        // "Rebuild index" reads every file again; the sync rows stay.
+        await d.indexer.rebuildIndex("index rebuild");
+        expect((await d.repo.getSyncState("One.md"))?.base_etag).toBeTruthy();
+        await d.app.deleteItem("One.md", false, CONFIRMED);
+        await d.settle();
+        expect(srv.files()).toEqual({ "Two.md": "two\n" });
+        // A damaged database set aside: the vault opens on an empty one. Its
+        // first cycle finds the note on both sides alike and records it.
+        const again = await device(srv.target(), d.root);
+        await again.first();
+        expect((await again.repo.getSyncState("Two.md"))?.base_sha256).toBeTruthy();
+        await again.app.deleteItem("Two.md", false, CONFIRMED);
+        await again.settle();
+        expect(srv.files()).toEqual({});
+        expect(own(await again.files())).toEqual({});
+      });
+
+      it("a note whose upload went out but whose answer never came is still deleted: the remote copy is this device's own", async () => {
+        const srv = server(kind);
+        const inner = srv.target();
+        let loseTheAnswer = false;
+        const target = new Proxy(inner, {
+          get(t, key, receiver) {
+            if (key !== "push") return Reflect.get(t, key, receiver);
+            return async (op: SyncOperation) => {
+              const result = await t.push(op);
+              if (loseTheAnswer && op.operation === "write") { loseTheAnswer = false; throw new Error("network: the answer was lost"); }
+              return result;
+            };
+          },
+        });
+        const d = await device(target);
+        await d.first();
+        loseTheAnswer = true;
+        await d.app.writeTextFile("Sent.md", "sent\n");
+        // One cycle: the next one's pull would find the copy its own and record it.
+        await d.cycle();
+        expect(srv.files()).toEqual({ "Sent.md": "sent\n" });
+        expect((await d.repo.getSyncState("Sent.md"))?.base_sha256 ?? null).toBeNull();
+        await d.app.deleteItem("Sent.md", false, CONFIRMED);
+        // The failed upload is due again (its back-off is a matter of time only).
+        await d.db.execute("UPDATE offline_queue SET next_retry_at = 0");
+        await d.settle();
+        expect(srv.files()).toEqual({});
+        expect(own(await d.files())).toEqual({});
+      });
+
+      it("a new note renamed onto a name another device holds, its old name held too: neither of that device's notes is replaced (drive-ziel-ueberschrieben)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "mine\n");
+        await d.app.renameItem("Note 1.md", "Note 2.md");
+        await srv.put("Note 1.md", "theirs 1\n");
+        await srv.put("Note 2.md", "theirs 2\n");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toMatchObject({ "Note 1.md": "theirs 1\n", "Note 2.md": "theirs 2\n" });
+        expect(Object.values(await d.files())).toContain("mine\n");
+      });
+
+      it("a new folder renamed onto a folder another device holds, with a note of the same name in it: that note is not replaced (drive-ziel-ueberschrieben)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.createDir("P");
+        await d.app.writeTextFile("P/plan.md", "mine\n");
+        await d.app.renameItem("P", "Q");
+        await srv.put("P/theirs-p.md", "tp\n");
+        await srv.put("Q/plan.md", "theirs plan\n");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toMatchObject({ "P/theirs-p.md": "tp\n", "Q/plan.md": "theirs plan\n" });
+        expect(Object.values(await d.files())).toContain("mine\n");
+      });
+
+      it("a new note renamed there and back while another device made its name: compared with that note, not stuck as a move (review F2)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "mine\n");
+        await d.app.renameItem("Note 1.md", "Tmp.md");
+        await d.app.renameItem("Tmp.md", "Note 1.md");
+        await srv.put("Note 1.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()["Note 1.md"]).toBe(THEIRS);
+        expect(Object.values(await d.files())).toContain("mine\n");
+        expect(await d.db.query("SELECT operation, file_path FROM offline_queue")).toEqual([]);
+      });
+
+      it("a new note renamed there and back, its name taken by another device's note that goes again: this one is uploaded (review F2)", async () => {
+        const srv = server(kind);
+        const t = srv.target();
+        const other = srv.target();
+        const push = t.push.bind(t);
+        let gone = false;
+        t.push = async (op: SyncOperation) => {
+          try { return await push(op); } catch (err) {
+            if (!gone && op.operation === "write" && op.file_path === "Note 1.md") { gone = true; await other.push({ ...op, operation: "delete", content: undefined, expectedRemote: undefined }); }
+            throw err;
+          }
+        };
+        const d = await device(t);
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "mine\n");
+        await d.app.renameItem("Note 1.md", "Tmp.md");
+        await d.app.renameItem("Tmp.md", "Note 1.md");
+        await srv.put("Note 1.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(gone).toBe(true);
+        expect(srv.files()["Note 1.md"]).toBe("mine\n");
+        expect(own(await d.files())).toEqual({ "Note 1.md": "mine\n" });
+      });
+
+      it("a move of another device's folder onto a folder of files there is refused: its files would go up without condition (review F4)", async () => {
+        for (const m of ["log", "warn", "info"] as const) vi.spyOn(console, m).mockImplementation(() => undefined);
+        const srv = server(kind);
+        await srv.put("Theirs/a.md", THEIRS);
+        await srv.put("Q/plan.md", "theirs plan\n");
+        const t = srv.target();
+        const move = (to: string): SyncOperation =>
+          ({ id: 1, file_path: "Theirs", new_path: to, operation: "rename", retry_count: 0, next_retry_at: 0, queued_at: 0, expectedRemote: { kind: "absent" } });
+        await expect(t.push(move("Q"))).rejects.toThrow(/destination/);
+        // A folder without a file at the destination is no refusal: the source stays, this device's files go up.
+        await expect(t.push(move("Empty"))).resolves.toEqual({ renameSourceMissing: true });
+        expect(srv.files()).toMatchObject({ "Theirs/a.md": THEIRS, "Q/plan.md": "theirs plan\n" });
+      });
+
+      it("a move and a deletion queued by an older version (nothing recorded) go as they did: the synced notes move and go at the server", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("x.md", "x\n");
+        await d.app.writeTextFile("gone.md", "g\n");
+        await d.settle();
+        await d.app.renameItem("x.md", "y.md");
+        await d.app.deleteItem("gone.md", false, CONFIRMED);
+        await d.db.execute("UPDATE offline_queue SET remote_known = NULL");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toEqual({ "y.md": "x\n" });
+        expect(own(await d.files())).toEqual({ "y.md": "x\n" });
+      });
+
+      // Chains of operations on one note before anything went out: the rows
+      // move on with every move at once, and what this device knew at the
+      // remote is decided when each operation is queued.
+      it("a synced note renamed twice and then deleted is gone everywhere", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("x.md", "x\n");
+        await d.app.writeTextFile("keep.md", "k\n");
+        await d.settle();
+        await d.app.renameItem("x.md", "y.md");
+        await d.app.renameItem("y.md", "z.md");
+        await d.app.deleteItem("z.md", false, CONFIRMED);
+        await d.settle(); await d.settle();
+        expect(srv.files()).toEqual({ "keep.md": "k\n" });
+        expect(own(await d.files())).toEqual({ "keep.md": "k\n" });
+      });
+
+      it("a synced note renamed twice on a server that sent no ETag (a base without a marker) ends under the last name only (review P12)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("x.md", "x\n");
+        await d.settle();
+        await d.db.execute("UPDATE sync_state SET base_etag = NULL");
+        await d.app.renameItem("x.md", "y.md");
+        await d.app.renameItem("y.md", "z.md");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toEqual({ "z.md": "x\n" });
+        expect(own(await d.files())).toEqual({ "z.md": "x\n" });
+      });
+
+      it("a synced note renamed twice, renamed and deleted, renamed there and back, renamed and edited", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        for (const n of ["a", "b", "c", "e"]) await d.app.writeTextFile(`${n}.md`, `${n}\n`);
+        await d.settle();
+        await d.app.renameItem("a.md", "a2.md");
+        await d.app.renameItem("a2.md", "a3.md");
+        await d.app.renameItem("b.md", "b2.md");
+        await d.app.deleteItem("b2.md", false, CONFIRMED);
+        await d.app.renameItem("c.md", "c2.md");
+        await d.app.renameItem("c2.md", "c.md");
+        await d.app.renameItem("e.md", "e2.md");
+        await d.app.writeTextFile("e2.md", "e edited\n");
+        await d.settle(); await d.settle();
+        const expected = { "a3.md": "a\n", "c.md": "c\n", "e2.md": "e edited\n" };
+        expect(srv.files()).toEqual(expected);
+        expect(own(await d.files())).toEqual(expected);
+      });
+
+      it("a synced note moved into a synced folder that is then renamed; a folder renamed and a note in it renamed or deleted", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("x.md", "x\n");
+        await d.app.createDir("F");
+        await d.app.writeTextFile("F/a.md", "a\n");
+        await d.app.createDir("P");
+        await d.app.writeTextFile("P/p.md", "p\n");
+        await d.app.writeTextFile("P/q.md", "q\n");
+        await d.app.writeTextFile("P/r.md", "r\n");
+        await d.settle();
+        await d.app.renameItem("x.md", "F/x.md");
+        await d.app.renameItem("F", "G");
+        await d.app.renameItem("P", "Q");
+        await d.app.renameItem("Q/p.md", "Q/p2.md");
+        await d.app.deleteItem("Q/q.md", false, CONFIRMED);
+        await d.settle(); await d.settle();
+        const expected = { "G/a.md": "a\n", "G/x.md": "x\n", "Q/p2.md": "p\n", "Q/r.md": "r\n" };
+        expect(srv.files()).toEqual(expected);
+        expect(own(await d.files())).toEqual(expected);
+      });
+
+      it("a chain whose first note is new here leaves another device's note of that name, and ends with this one", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("Note 1.md", "mine\n");
+        await d.app.renameItem("Note 1.md", "Mine.md");
+        await d.app.renameItem("Mine.md", "Mine 2.md");
+        await srv.put("Note 1.md", THEIRS);
+        await d.settle(); await d.settle();
+        const expected = { "Mine 2.md": "mine\n", "Note 1.md": THEIRS };
+        expect(srv.files()).toEqual(expected);
+        expect(own(await d.files())).toEqual(expected);
+      });
+
+      it("a new note moved onto the name of a synced note deleted just before takes its place", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("x.md", "old\n");
+        await d.app.writeTextFile("keep.md", "k\n");
+        await d.settle();
+        await d.app.deleteItem("x.md", false, CONFIRMED);
+        await d.app.writeTextFile("n.md", "new\n");
+        await d.app.renameItem("n.md", "x.md");
+        await d.settle(); await d.settle();
+        const expected = { "keep.md": "k\n", "x.md": "new\n" };
+        expect(srv.files()).toEqual(expected);
+        expect(own(await d.files())).toEqual(expected);
+      });
+
+      it("a note whose upload never reached the server is deleted, while another device's note took the name: that note stays", async () => {
+        const srv = server(kind);
+        const inner = srv.target();
+        let failTheUpload = false;
+        const target = new Proxy(inner, {
+          get(t, key, receiver) {
+            if (key !== "push") return Reflect.get(t, key, receiver);
+            return async (op: SyncOperation) => {
+              if (failTheUpload && op.operation === "write") { failTheUpload = false; throw new Error("network: unreachable"); }
+              return t.push(op);
+            };
+          },
+        });
+        const d = await device(target);
+        await d.first();
+        failTheUpload = true;
+        await d.app.writeTextFile("Sent.md", "sent\n");
+        await d.cycle();
+        expect(srv.files()).toEqual({});
+        expect((await d.repo.getSyncState("Sent.md"))?.pending_push_sha ?? null).not.toBeNull();
+        await d.app.deleteItem("Sent.md", false, CONFIRMED);
+        await srv.put("Sent.md", THEIRS);
+        await d.db.execute("UPDATE offline_queue SET next_retry_at = 0");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toEqual({ "Sent.md": THEIRS });
+        expect(own(await d.files())).toEqual({ "Sent.md": THEIRS });
+      });
+
+      it("a note whose upload went out but whose answer never came is moved: the remote copy is this device's own", async () => {
+        const srv = server(kind);
+        const inner = srv.target();
+        let loseTheAnswer = false;
+        const target = new Proxy(inner, {
+          get(t, key, receiver) {
+            if (key !== "push") return Reflect.get(t, key, receiver);
+            return async (op: SyncOperation) => {
+              const result = await t.push(op);
+              if (loseTheAnswer && op.operation === "write") { loseTheAnswer = false; throw new Error("network: the answer was lost"); }
+              return result;
+            };
+          },
+        });
+        const d = await device(target);
+        await d.first();
+        loseTheAnswer = true;
+        await d.app.writeTextFile("Sent.md", "sent\n");
+        await d.cycle();
+        expect(srv.files()).toEqual({ "Sent.md": "sent\n" });
+        await d.app.renameItem("Sent.md", "Moved.md");
+        await d.db.execute("UPDATE offline_queue SET next_retry_at = 0");
+        await d.settle(); await d.settle();
+        expect(srv.files()).toEqual({ "Moved.md": "sent\n" });
+        expect(own(await d.files())).toEqual({ "Moved.md": "sent\n" });
+      });
+    });
+  }
+});
+
+/**
+ * Chains of two to four operations on one note before anything went out —
+ * renamed (to a new name, back, into a folder), its folder renamed, edited,
+ * deleted —, on notes this device synced and on notes new here, in random
+ * order (loeschen-ohne-basis, review round 1: the rows move on with every
+ * move, so what this device knew must be decided when each operation is
+ * queued). Without another device: whatever the order, the server ends as
+ * this device's vault. With another device's note under a name a new note
+ * held for a moment: that note stays, and comes here.
+ *
+ * `CHAIN_ORACLE_SEEDS` runs more seeds (from `CHAIN_ORACLE_FROM`),
+ * `CHAIN_ORACLE_TIMEOUT` gives them time; `CHAIN_ORACLE_DUMP` prints each end
+ * state, for comparing two versions of the engine.
+ */
+function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+interface ChainPlan { ops: string[]; foreign: string | null }
+
+/**
+ * `failed`: the new notes' first uploads fail — `before` the remote saw them,
+ * or `after` it applied them and only the answer was lost — before the chain
+ * goes on (umbenennen-nach-gescheitertem-hochladen): their rows carry the mark
+ * of an upload without answer, which proves nothing of the remote.
+ */
+async function playChains(d: Awaited<ReturnType<typeof device>>, srv: ReturnType<typeof server>, seed: number, withForeign: boolean, failed?: { gate: ReturnType<typeof failing>["gate"]; mode: "before" | "after" }): Promise<ChainPlan> {
+  const random = mulberry32(seed);
+  const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!;
+  const ops: string[] = [];
+  // Synced: two or three notes, some in a folder.
+  const synced = ["k1.md", "S/k2.md", ...(random() < 0.5 ? ["k3.md"] : ["S/k3.md"])];
+  await d.app.createDir("S");
+  for (const p of synced) await d.app.writeTextFile(p, `${p} synced\n`);
+  await d.app.writeTextFile("keep.md", "keep\n");
+  await d.settle();
+  // New here: one or two notes, one maybe in a new folder.
+  const fresh = random() < 0.5 ? ["n1.md"] : ["n1.md", random() < 0.5 ? "T/n2.md" : "n2.md"];
+  for (const p of fresh) {
+    if (p.includes("/")) await d.app.createDir(p.slice(0, p.lastIndexOf("/")));
+    await d.app.writeTextFile(p, `${p} new\n`);
+  }
+  if (failed) {
+    failed.gate.mode = failed.mode;
+    failed.gate.pass = failed.gate.pushes;
+    await d.cycle().catch(() => undefined);
+    failed.gate.pass = Infinity;
+  }
+  const exists = async (p: string) => d.app.exists(p);
+  let counter = 0;
+  const freshName = (dir: string) => `${dir ? `${dir}/` : ""}r${seed}-${++counter}.md`;
+  // Each subject's current path and its earlier names.
+  const subjects = [...new Set([pick(synced), ...fresh.filter(() => random() < 0.8), ...(random() < 0.4 ? [pick(synced)] : [])])]
+    .map((p) => ({ path: p, was: [] as string[], left: 2 + Math.floor(random() * 3), gone: false, isNew: fresh.includes(p) }));
+  // Names a new note held for a moment, and when; folder moves, and when.
+  const passedNames: { path: string; at: number }[] = [];
+  const folderMoves: { from: string; at: number }[] = [];
+  while (subjects.some((x) => !x.gone && x.left > 0)) {
+    const x = pick(subjects.filter((y) => !y.gone && y.left > 0));
+    x.left--;
+    const dir = x.path.includes("/") ? x.path.slice(0, x.path.lastIndexOf("/")) : "";
+    const r = random();
+    if (r < 0.15) {
+      await d.app.deleteItem(x.path, false, CONFIRMED);
+      ops.push(`delete ${x.path}`);
+      x.gone = true;
+    } else if (r < 0.3) {
+      await d.app.writeTextFile(x.path, `${x.path} edited ${seed}\n`);
+      ops.push(`edit ${x.path}`);
+    } else if (r < 0.45 && dir) {
+      // Its folder renamed: every subject in it moves along.
+      const to = `${dir}${++counter}`;
+      if (await exists(to)) continue;
+      await d.app.renameItem(dir, to);
+      ops.push(`rename ${dir} -> ${to}`);
+      folderMoves.push({ from: dir, at: ops.length });
+      for (const y of subjects) if (!y.gone && y.path.startsWith(`${dir}/`)) { y.was.push(y.path); y.path = to + y.path.slice(dir.length); }
+    } else if (r < 0.55 && dir) {
+      // Its folder deleted, with every note in it, synced or not.
+      await d.app.deleteItem(dir, true, CONFIRMED);
+      ops.push(`delete ${dir}/`);
+      for (const y of subjects) if (!y.gone && y.path.startsWith(`${dir}/`)) y.gone = true;
+    } else {
+      const back = x.was.length > 0 && random() < 0.3 ? x.was[x.was.length - 1]! : null;
+      const where = random() < 0.3 ? pick(["", "S", "U"]) : dir;
+      let to = back ?? freshName(where);
+      if (to.includes("/") && !(await exists(to.slice(0, to.lastIndexOf("/"))))) await d.app.createDir(to.slice(0, to.lastIndexOf("/")));
+      if (await exists(to)) to = freshName(dir);
+      await d.app.renameItem(x.path, to);
+      ops.push(`rename ${x.path} -> ${to}`);
+      if (x.isNew) passedNames.push({ path: x.path, at: ops.length });
+      x.was.push(x.path);
+      x.path = to;
+    }
+  }
+  let foreign: string | null = null;
+  if (withForeign) {
+    // A name a new note held for a moment, and that nothing here holds now —
+    // not in a folder this device moved later: a folder's move takes
+    // whatever lies in it along, another device's note too, as before.
+    const here = await d.files();
+    const free = passedNames
+      .filter(({ path, at }) => !folderMoves.some((m) => m.at > at && path.startsWith(`${m.from}/`)))
+      .map(({ path }) => path)
+      .filter((p) => !(p in here) && !Object.keys(here).some((k) => k.startsWith(`${p}/`)));
+    if (free.length > 0) {
+      foreign = pick(free);
+      await srv.put(foreign, THEIRS);
+    }
+  }
+  return { ops, foreign };
+}
+
+describe("a move after an upload whose answer never came (umbenennen-nach-gescheitertem-hochladen)", () => {
+  // The device uploads a new note and gets no answer; before its next cycle it
+  // renames the note. The upload marked the row (`pending_push_sha`), which
+  // is no proof the remote has it: whether it does, the move learns from the
+  // remote's bytes before it moves anything.
+  async function failedUpload(kind: Kind, landed: boolean) {
+    const srv = server(kind);
+    const { target, gate } = failing(srv.target());
+    const d = await device(target);
+    await d.first();
+    gate.mode = landed ? "after" : "before";
+    gate.pass = gate.pushes;
+    await d.app.writeTextFile("X.md", "mine X\n");
+    await d.cycle().catch(() => undefined);
+    gate.pass = Infinity;
+    expect((await d.repo.getSyncState("X.md"))?.pending_push_sha).toBeTruthy();
+    return { srv, d };
+  }
+  const settled = async (d: Awaited<ReturnType<typeof device>>) => {
+    for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+  };
+  for (const kind of ["webdav", "drive", "dropbox", "s3"] as const) {
+    it(`${kind}: the upload never arrived and another device created the name: its note stays, this one goes up at the new name`, async () => {
+      const { srv, d } = await failedUpload(kind, false);
+      await srv.put("X.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      await settled(d);
+      expect(srv.files()).toEqual({ "X.md": THEIRS, "Y.md": "mine X\n" });
+      expect(own(await d.files())).toEqual({ "X.md": THEIRS, "Y.md": "mine X\n" });
+    });
+    it(`${kind}: the upload arrived, only its answer was lost: the move moves it, without a copy`, async () => {
+      const { srv, d } = await failedUpload(kind, true);
+      await d.app.renameItem("X.md", "Y.md");
+      await settled(d);
+      expect(srv.files()).toEqual({ "Y.md": "mine X\n" });
+      expect(own(await d.files())).toEqual({ "Y.md": "mine X\n" });
+    });
+    it(`${kind}: the upload arrived and another device wrote over it: its note stays`, async () => {
+      const { srv, d } = await failedUpload(kind, true);
+      await srv.put("X.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      await settled(d);
+      expect(srv.files()).toEqual({ "X.md": THEIRS, "Y.md": "mine X\n" });
+      expect(own(await d.files())).toEqual({ "X.md": THEIRS, "Y.md": "mine X\n" });
+    });
+  }
+});
+
+describe("chains of operations on one note before anything went out (oracle)", () => {
+  // Where the new notes' uploads arrived and only their answers were lost,
+  // and another device then wrote a note under a name one of them held, a
+  // chain may end apart from this vault — on `main` alike, seed for seed: a
+  // move refused at its destination (`replaceRefusedRename`) earlier in the
+  // chain leaves a note this device deleted or an older version of it at
+  // the remote, or another device's note there without bringing it here.
+  // Named follow-up `umbenennen-kette-nach-verweigerung`. There nothing may
+  // be lost: the other device's note stays at the remote, and every note of
+  // this vault stays here as it was, or in a conflict copy beside it.
+  const keptAll = (expected: Record<string, string>, remote: Record<string, string>, after: Record<string, string>, foreign: string) =>
+    remote[foreign] === THEIRS && Object.entries(expected).every(([p, t]) => p === foreign || after[p] === t
+      || Object.entries(after).some(([q, u]) => u === t && q.startsWith(`${p.replace(/\.md$/, "")}.CONFLICT-`)));
+  const first = Number(process.env.CHAIN_ORACLE_FROM ?? 1);
+  const seeds = first - 1 + Number(process.env.CHAIN_ORACLE_SEEDS ?? 10);
+  for (const kind of ["drive", "dropbox", "webdav"] as const) {
+    it(`${kind}: the server ends as this vault, and another device's note under a name a new note held stays and comes here`, async () => {
+      const failures: string[] = [];
+      for (let seed = first; seed <= seeds; seed++) {
+        for (const [withForeign, mode] of [[false, null], [true, null], [false, "before"], [true, "before"], [false, "after"], [true, "after"]] as const) {
+          const srv = server(kind);
+          const { target, gate } = failing(srv.target());
+          const d = await device(target);
+          await d.first();
+          const plan = await playChains(d, srv, seed, withForeign, mode ? { gate, mode } : undefined);
+          if (withForeign && plan.foreign === null) continue;
+          const before = own(await d.files());
+          for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+          const after = own(await d.files());
+          const remote = srv.files();
+          const expected = plan.foreign ? { ...before, [plan.foreign]: THEIRS } : before;
+          if (process.env.CHAIN_ORACLE_DUMP) process.stdout.write(`CHAIN ${kind} ${seed} ${withForeign} ${mode} ${JSON.stringify(plan.ops)} ${JSON.stringify(Object.entries(remote).sort())} ${JSON.stringify(Object.entries(after).sort())}\n`);
+          const sorted = (o: Record<string, string>) => JSON.stringify(Object.entries(o).sort());
+          const off = sorted(remote) !== sorted(expected) || sorted(after) !== sorted(expected);
+          if (off && !(mode === "after" && plan.foreign && keptAll(expected, remote, after, plan.foreign))) {
+            failures.push(`seed ${seed}${mode ? ` uploads failed ${mode}` : ""} foreign ${plan.foreign}: ${plan.ops.join("; ")}\n  expected ${sorted(expected)}\n  server   ${sorted(remote)}\n  here     ${sorted(after)}`);
+          }
+        }
+      }
+      expect(failures).toEqual([]);
+    }, Number(process.env.CHAIN_ORACLE_TIMEOUT ?? 120_000));
+  }
+});

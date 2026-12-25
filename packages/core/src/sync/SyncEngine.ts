@@ -1,5 +1,5 @@
 import { SyncQueue, REMOTE_REFUSAL } from "./SyncQueue.js";
-import { ISyncTarget, RemoteChangedError, SyncContentRef, type ExpectedRemote, type SyncOperation } from "./ISyncTarget.js";
+import { ISyncTarget, REMOTE_KNOWN_IF_OWN_UPLOAD, RemoteChangedError, SyncContentRef, type ExpectedRemote, type SyncOperation } from "./ISyncTarget.js";
 import type { SyncStateRepository } from "../vault/SyncStateRepository.js";
 import { IVaultAdapter, type VaultFileInfo } from "../vault/IVaultAdapter.js";
 import { findCollidingPath, foldPathForCollision, foldPathNormalization, isTwinSpelling, toPathIdentity, type NameCollision } from "./pathIdentity.js";
@@ -55,11 +55,23 @@ export function expectedRemoteOf(state: { base_sha256: string | null; base_etag:
 /**
  * What a DELETE of a file with this sync row expects on the remote
  * (Fehlerliste 0.9.0 A1): the version of its merge base — the one this device
- * saw last. Another device's change since then is not deleted with it. A row
- * without a marker, and a path without a row (a folder, a file never synced),
- * delete unconditionally, as before.
+ * saw last. Another device's change since then is not deleted with it.
+ *
+ * Where this device never knew a version of the path when it queued the
+ * deletion (`remote_known` 0: a file created here and deleted before it went
+ * up, a folder it never synced): `absent`. A file the remote holds there is
+ * then another device's, created under the same name meanwhile, and is not
+ * deleted (loeschen-ohne-basis, 2026-12-24); a folder decides as before (F44).
+ * Decided when queued, not from the row now: a later move takes the row
+ * along, or brings another file's row to this path. Otherwise — known, or not
+ * recorded (queued by an older version) — as before: a row without a marker
+ * (a server that sent no ETag), or none, deletes unconditionally.
  */
-export function expectedDeletionOf(state: { base_etag: string | null } | null): ExpectedRemote | undefined {
+export function expectedDeletionOf(
+  op: Pick<SyncOperation, "remote_known">,
+  state: { base_etag: string | null } | null
+): ExpectedRemote | undefined {
+  if (op.remote_known === 0) return { kind: "absent" };
   return state?.base_etag ? { kind: "marker", marker: state.base_etag } : undefined;
 }
 
@@ -90,6 +102,7 @@ export class SyncEngine {
   private readonly refusals = new Map<string, number>();
   /** Paths refused since the worker last asked: reconciled in its next pull whatever the listing says. */
   private readonly reconcileAgain = new Set<string>();
+  private fullListingWished = false;
 
   /**
    * The paths whose upload the remote refused since the last call — the
@@ -101,6 +114,24 @@ export class SyncEngine {
     const paths = new Set(this.reconcileAgain);
     this.reconcileAgain.clear();
     return paths;
+  }
+
+  /**
+   * Whether the next pull should list in full (loeschen-ohne-basis): a push
+   * left another device's file at the remote — a deletion refused, a move
+   * whose source this device never knew — which the pull before it skipped,
+   * the deletion or move still waiting. A listing of changes only would not
+   * carry it again, and it would come here only with the next full listing.
+   */
+  takeFullListingWish(): boolean {
+    const wished = this.fullListingWished;
+    this.fullListingWished = false;
+    return wished;
+  }
+
+  /** The full listing the wish asked for did not answer it (a file could not be pulled): the next pull lists in full again. */
+  keepFullListingWish(): void {
+    this.fullListingWished = true;
   }
 
   /** Paths the worker took and could not reconcile (not listed, the cycle ended early): asked for again. */
@@ -698,13 +729,30 @@ export class SyncEngine {
             }
          }
         if (op.operation === "delete" && this.stateRepo) {
-          op.expectedRemote = expectedDeletionOf(await this.stateRepo.getSyncState(op.file_path));
+          op.expectedRemote = expectedDeletionOf(op, await this.stateRepo.getSyncState(op.file_path));
         }
         let knownBeforeMove: string | null = null;
         if (op.operation === "rename" && this.stateRepo) {
           // The row may have moved with the file already (the app moves it at once).
           const before = (await this.stateRepo.getSyncState(op.file_path)) ?? (op.new_path ? await this.stateRepo.getSyncState(op.new_path) : null);
           knownBeforeMove = before?.remote_etag ?? null;
+        }
+        // A move of what this device did not know at the remote when it queued
+        // the move (`remote_known` 0) moves nothing of another device's there
+        // (loeschen-ohne-basis): the target finds the source missing for this
+        // device, and the engine uploads this device's file at the new name
+        // (below). Decided when queued: the rows move on with every later move
+        // before the push. Like a deletion's condition, only with the rows
+        // (`stateRepo`) the upload after it reads.
+        //
+        // Where only an upload of this device whose answer never came stood
+        // there (`REMOTE_KNOWN_IF_OWN_UPLOAD`), the move goes as known only if
+        // the remote holds that upload's bytes; otherwise as unknown: the
+        // upload may never have arrived, and the file there is another
+        // device's (umbenennen-nach-gescheitertem-hochladen, 2026-12-25).
+        if (op.operation === "rename" && this.stateRepo
+          && (op.remote_known === 0 || (op.remote_known === REMOTE_KNOWN_IF_OWN_UPLOAD && !(await this.remoteHoldsOwnUploads(op))))) {
+          op.expectedRemote = { kind: "absent" };
         }
         let result;
         let deletedOnNewMarker = false;
@@ -737,6 +785,7 @@ export class SyncEngine {
             if (this.stateRepo) await this.stateRepo.deleteSyncState(op.file_path);
             await this.queue.markSynced(op.id, op.file_path, op.file_path);
             this.reconcileAgain.add(op.file_path);
+            this.fullListingWished = true;
             consecutiveFailures = 0;
             continue;
           }
@@ -786,6 +835,8 @@ export class SyncEngine {
           // Treating that as success would leave the file under NO remote path;
           // upload the local content at the new path instead.
           console.warn(`[SyncEngine] rename source missing remotely, uploading ${op.new_path} instead`);
+          // Left at the remote as another device's: it comes here (above).
+          if (op.expectedRemote?.kind === "absent") this.fullListingWished = true;
           let directory = false;
           try {
             directory = (await this.vault.getFileInfo?.(op.new_path))?.isDirectory ?? false;
@@ -838,12 +889,51 @@ export class SyncEngine {
             }
             throw err;
           }
-          op = { ...op, operation: "write", file_path: op.new_path, new_path: undefined, content };
+          // The upload expects what the row at the new name knows — this
+          // device's own version, which it may overwrite, or no file, where
+          // another device's is not replaced:
+          // - for a move whose source this device did not know (`absent`).
+          //   Not the move's `absent`: the new name may hold a version this
+          //   device synced (a note deleted and a new one moved onto its name);
+          // - for any move whose row at the new name carries no base: this
+          //   device never saw a version there. A move counts as known when an
+          //   upload of its source went out without an answer (the push
+          //   journal) — that upload may also never have reached the server,
+          //   and the missing source says so. Uploading without a condition
+          //   then replaced another device's note created under the name
+          //   meanwhile (review 2 of loeschen-ohne-basis, H1).
+          // A row with a base keeps the move's expectation, as before.
+          const rowAtNew = this.stateRepo ? await this.stateRepo.getSyncState(op.new_path) : null;
+          const uploadExpects = this.stateRepo && (op.expectedRemote?.kind === "absent" || !rowAtNew?.base_sha256)
+            ? expectedRemoteOf(rowAtNew)
+            : op.expectedRemote;
+          const movedFrom = op.file_path;
+          op = { ...op, operation: "write", file_path: op.new_path, new_path: undefined, content, expectedRemote: uploadExpects };
           pushedSha = await sha256Bytes(content);
           if (this.stateRepo) {
             await this.stateRepo.setPendingPushSha(op.file_path, pushedSha);
           }
-          result = await this.target.push(op);
+          try {
+            result = await this.target.push(op);
+          } catch (err) {
+            if (!isRemoteChanged(err)) throw err;
+            // The new name holds a file this upload did not expect — another
+            // device's (loeschen-ohne-basis, review F2). The move retires, and
+            // the new name goes as an upload of its own, which the next
+            // cycle's reconcile compares with that file first, as any refused
+            // upload (above): merged, or kept as a conflict copy. Not retried
+            // as a move: it would only meet the same file, until it needed a
+            // person, and the name would never be compared meanwhile. The
+            // upload is queued, not only left to that reconcile: it outlives
+            // a restart before it.
+            console.warn(`[SyncEngine] not uploading ${op.file_path} for the move from ${movedFrom}: ${(err as Error).message}; it is compared with the remote copy first`);
+            if (this.stateRepo) await this.stateRepo.clearPendingPushSha(op.file_path);
+            await this.queue.markSynced(op.id, movedFrom, op.file_path);
+            await this.queue.queueWrite(op.file_path);
+            this.reconcileAgain.add(op.file_path);
+            consecutiveFailures = 0;
+            continue;
+          }
         }
         const syncedPath = op.operation === "rename" && op.new_path ? op.new_path : op.file_path;
         console.log(`[SyncEngine] pushed ${op.operation} ${op.file_path}`);
@@ -967,6 +1057,44 @@ export class SyncEngine {
     }
   }
 
+  /** Does the queue still hold deletions of paths below `folder`? */
+  private async ownDeletionsBelow(folder: string): Promise<boolean> {
+    const prefix = folder + "/";
+    return (await this.queue.getPendingDeletePaths()).some((path) => path.startsWith(prefix));
+  }
+
+  /**
+   * Whether the remote holds, at the source of a move, the bytes of every
+   * upload of this device whose answer never came and that the move was
+   * queued on (`own_uploads`): for a file one download, for a folder one per
+   * such file below it. Asked only for a move queued on those uploads alone
+   * (`REMOTE_KNOWN_IF_OWN_UPLOAD`). Nothing recorded, a file missing, other
+   * bytes, or no answer: false, and the move goes as one of a file the remote
+   * never had from this device. Named limit: a folder some of whose uploads
+   * arrived and some not moves as unknown; the copies that arrived stay at
+   * the old name and come here as the remote's files.
+   */
+  private async remoteHoldsOwnUploads(op: SyncOperation): Promise<boolean> {
+    let uploads: Record<string, string>;
+    try {
+      uploads = op.own_uploads ? JSON.parse(op.own_uploads) as Record<string, string> : {};
+    } catch {
+      return false;
+    }
+    const entries = Object.entries(uploads);
+    if (entries.length === 0) return false;
+    try {
+      for (const [below, sha] of entries) {
+        const bytes = await this.target.download(below ? `${op.file_path}/${below}` : op.file_path);
+        if (!bytes || (await sha256Bytes(bytes)) !== sha) return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn(`[SyncEngine] could not compare ${op.file_path} with this device's uploads before moving it: ${(err as Error).message}; it moves as a file the remote never had from here`);
+      return false;
+    }
+  }
+
   /**
    * A deletion the remote refused because its marker moved (A1), asked once
    * more: if the remote still holds the very bytes this device saw last — a
@@ -975,14 +1103,12 @@ export class SyncEngine {
    * other answer leaves the deletion refused (false), and the file comes
    * back here (F44 no. 3).
    */
-  /** Does the queue still hold deletions of paths below `folder`? */
-  private async ownDeletionsBelow(folder: string): Promise<boolean> {
-    const prefix = folder + "/";
-    return (await this.queue.getPendingDeletePaths()).some((path) => path.startsWith(prefix));
-  }
-
   private async deleteWhereOnlyTheMarkerMoved(op: SyncOperation): Promise<boolean> {
-    const base = this.stateRepo ? (await this.stateRepo.getSyncState(op.file_path))?.base_sha256 : null;
+    // The bytes this device saw last: its base, or — for a file whose upload
+    // went out but whose answer never came (the push journal) — those of that
+    // upload: the remote copy is then this device's own.
+    const state = this.stateRepo ? await this.stateRepo.getSyncState(op.file_path) : null;
+    const base = state?.base_sha256 ?? state?.pending_push_sha ?? null;
     if (!base || !this.target.stat) return false;
     const found = await this.target.stat(op.file_path);
     if (!found?.etag) return false;
