@@ -1,5 +1,5 @@
 import type { DeletionConfirmation } from "../vault/IVaultAdapter.js";
-import { IDatabaseAdapter } from "../db/IDatabaseAdapter.js";
+import { IDatabaseAdapter, type SqlStatements } from "../db/IDatabaseAdapter.js";
 import { SyncOperation } from "./ISyncTarget.js";
 import { isTwinSpelling } from "./pathIdentity.js";
 import { readIndexedRow, type IndexedRowStamp } from "../vault/indexedRowStamp.js";
@@ -18,6 +18,30 @@ function overlaps(a: string, b: string): boolean {
 
 function endpoints(op: SyncOperation): string[] {
   return op.new_path ? [op.file_path, op.new_path] : [op.file_path];
+}
+
+/**
+ * Whether this device knew a version of `path` at the remote when it queues a
+ * deletion or a move of it (`SyncOperation.remote_known`, loeschen-ohne-basis):
+ * a base on its sync row, or — a folder has no row of its own — on a row
+ * below it. Asked before the queue moves any row: every later move of the
+ * file takes its row along at once, so by the push the row may stand under
+ * another name. `withUpload`: an upload of this device whose answer never came
+ * (`pending_push_sha`) counts too — for a move, whose remote copy is then
+ * most likely this device's own; a deletion asks the remote's bytes instead
+ * (`SyncEngine.deleteWhereOnlyTheMarkerMoved`). Byte for byte: `substr`, not
+ * LIKE, which folds ASCII letter case.
+ */
+async function knownAtRemote(sql: SqlStatements, path: string, withUpload: boolean): Promise<boolean> {
+  const prefix = `${path}/`;
+  const row = await sql.queryOne<{ known: number }>(
+    `SELECT 1 AS known FROM sync_state
+     WHERE (path = ? COLLATE BINARY OR substr(path, 1, length(?)) = ? COLLATE BINARY)
+       AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL${withUpload ? " OR pending_push_sha IS NOT NULL" : ""})
+     LIMIT 1`,
+    [path, prefix, prefix]
+  );
+  return row !== null;
 }
 
 /**
@@ -137,8 +161,8 @@ export class SyncQueue {
           }
         }
         await tx.execute(
-          `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at) VALUES (?, ?, ?, ?)`,
-          [path, "delete", at, confirmation?.confirmed ? at : null]
+          `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, ?, ?, ?, ?)`,
+          [path, "delete", at, confirmation?.confirmed ? at : null, (await knownAtRemote(tx, path, false)) ? 1 : 0]
         );
         await tx.execute(
           `UPDATE files SET sync_state = 'local_ahead', is_deleted = 1 WHERE path = ?`,
@@ -191,9 +215,10 @@ export class SyncQueue {
       // Structural operations describe remote history: never rewrite their
       // original source or destination. The MOVE must precede writes of the
       // local content now living at its destination.
+      // Asked before step 4 moves the rows (`knownAtRemote`).
       await tx.execute(
-        `INSERT INTO offline_queue (file_path, operation, new_path, queued_at) VALUES (?, ?, ?, ?)`,
-        [oldPath, "rename", newPath, Date.now()]
+        `INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known) VALUES (?, ?, ?, ?, ?)`,
+        [oldPath, "rename", newPath, Date.now(), (await knownAtRemote(tx, oldPath, true)) ? 1 : 0]
       );
 
       const writes = await tx.query<{ id: number; file_path: string }>(
@@ -323,8 +348,9 @@ export class SyncQueue {
       }
       deletions.sort();
       for (const path of deletions) {
+        // Each one this device saw there (`known` above).
         await tx.execute(
-          `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at) VALUES (?, 'delete', ?, ?)`,
+          `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, 'delete', ?, ?, 1)`,
           [path, at, at]
         );
       }
@@ -495,14 +521,15 @@ export class SyncQueue {
   /**
    * Moves a deletion to the end of the queue, as it is: the person's
    * confirmation stays with it (`delete_confirmed_at`), so the guard against
-   * mass deletions still counts it as confirmed (F44).
+   * mass deletions still counts it as confirmed (F44), and so does what this
+   * device knew of the path at the remote (`remote_known`).
    */
   async requeueDeletionBehind(op: SyncOperation): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [op.id]);
       await tx.execute(
-        `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at) VALUES (?, 'delete', ?, ?)`,
-        [op.file_path, Date.now(), op.delete_confirmed_at ?? null]
+        `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, 'delete', ?, ?, ?)`,
+        [op.file_path, Date.now(), op.delete_confirmed_at ?? null, op.remote_known ?? null]
       );
     });
   }
