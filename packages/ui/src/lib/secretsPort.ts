@@ -2148,12 +2148,17 @@ export function createSecretsPort(host: SecretsPortHost): SecretsPort {
           // slot's password anew, above it: here it goes out anew too (`renew`), and the entry is
           // not taken (search seed 711330). Only another password, of this device's own: a password
           // received, or the same one, sent anew climbs over one typed elsewhere meanwhile (search
-          // seeds 710634 and 700294).
+          // seeds 710634 and 700294). And only over an older password: one this device knows under
+          // that old name (its record there carries the entry's mark). A password a device on 0.8.7
+          // typed in the save that repairs is new, and the one carried here does not climb over it
+          // (search seed 502383: a removed password came back with it).
           const carriedHere = meta.entries[legacyCandidate.logicalId];
           if (
             exact && legacyCandidate.secret && carriedHere?.movedAt && entry.updatedAt < carriedHere.movedAt &&
             !carriedHere.tombstone && carriedHere.entryRev === exact.entryRev && carriedHere.deviceId === exact.deviceId && carriedHere.deviceId === (await host.deviceId()) &&
             stableStringify(entry.secret) !== stableStringify(legacyCandidate.secret) &&
+            !!meta.entries[logicalId] && !meta.entries[logicalId]!.tombstone &&
+            meta.entries[logicalId]!.hash === (await pairMark(mark, entry.binding, entry.secret)) &&
             carriedHere.hash === (await pairMark(mark, legacyCandidate.binding, legacyCandidate.secret))
           ) {
             meta.entries[legacyCandidate.logicalId] = { ...carriedHere, renew: true };

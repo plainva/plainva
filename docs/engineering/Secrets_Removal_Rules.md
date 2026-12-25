@@ -407,8 +407,10 @@ that repaired types afterwards", search seeds 603901 and 600816):
   also on the device that typed it; on `main` the repair wrote the slot's
   password anew at that moment. Here the carry notes its moment
   (`movedAt`). An entry under the old spelling written before that moment,
-  with another password, against a password of this device's own still at
-  its carried version, is not taken, and the password goes out anew
+  with another password this device already knows under that old spelling
+  (an older one sent again, not one typed in the save that repairs, search
+  seed 502383), against a password of this device's own still at its carried
+  version, is not taken, and the password goes out anew
   (`renew`): one revision above its version and with the time of the repair,
   as `main` wrote it then, never above a floor of the name, so a password
   typed elsewhere since stays newer (search seeds 711330, 710634, 710531,
