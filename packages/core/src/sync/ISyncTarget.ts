@@ -29,6 +29,14 @@ export type SyncUploader = (req: {
   length?: number;
 }) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
 
+/**
+ * `SyncOperation.remote_known` of a move queued where this device's only claim
+ * to the path at the remote was an upload whose answer never came
+ * (`pending_push_sha`): known only once the remote's bytes prove it
+ * (umbenennen-nach-gescheitertem-hochladen, 2026-12-25).
+ */
+export const REMOTE_KNOWN_IF_OWN_UPLOAD = 2;
+
 export interface SyncOperation {
   id: number;
   file_path: string;
@@ -64,9 +72,19 @@ export interface SyncOperation {
    * (`expectedRemote` `absent`). Decided when queued, because the rows move
    * on with every later move of the file before the push. 1: it did. Null:
    * not recorded (queued by an older version, or by the sync itself): the
-   * operation goes as it did before.
+   * operation goes as it did before. `REMOTE_KNOWN_IF_OWN_UPLOAD` (moves
+   * only): only an upload of this device whose answer never came stood
+   * there; the move goes as known only where the remote holds the bytes of
+   * that upload (`own_uploads`), otherwise as 0.
    */
   remote_known?: number | null;
+  /**
+   * Moves queued as `REMOTE_KNOWN_IF_OWN_UPLOAD`: the uploads that stood at
+   * the source, a JSON object from the path below the source ("" for the
+   * source itself) to the SHA-256 of the bytes that upload sent. Recorded
+   * when queued, like `remote_known`: the rows move on with every later move.
+   */
+  own_uploads?: string | null;
   /**
    * Writes only: the version this upload expects the remote to hold — the one
    * of its merge base, or no file at all (Sammelplan § 3.103). The engine sets
