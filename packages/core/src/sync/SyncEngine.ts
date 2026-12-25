@@ -1077,25 +1077,34 @@ export class SyncEngine {
    * (`UnsyncableFileError`, not this device's text): null, and the move goes
    * as one of a file the remote never had from this device. No answer decides
    * nothing: the error goes up, and the move waits and asks again like any
-   * push that failed (nachzug, F1). Named limit: a folder some of whose
+   * push that failed (nachzug, F1), until its last attempt: that one goes as
+   * unknown rather than wait for a person (nachzug 2, Q2a). Named limit: a folder some of whose
    * uploads arrived and some not moves as unknown; the copies that arrived
    * stay at the old name and come here as the remote's files.
    */
   private async provenOwnUploads(op: SyncOperation): Promise<Map<string, string> | null> {
-    let uploads: Record<string, string>;
+    let uploads: unknown;
     try {
-      uploads = op.own_uploads ? JSON.parse(op.own_uploads) as Record<string, string> : {};
+      uploads = op.own_uploads ? JSON.parse(op.own_uploads) : {};
     } catch {
       return null;
     }
+    // Valid JSON that is no record (`null`, a list, a number) is as broken as invalid JSON.
+    if (typeof uploads !== "object" || uploads === null || Array.isArray(uploads)) return null;
     const proven = new Map<string, string>();
-    for (const [below, sha] of Object.entries(uploads)) {
+    for (const [below, sha] of Object.entries(uploads as Record<string, string>)) {
       const path = below ? `${op.file_path}/${below}` : op.file_path;
       let bytes: Uint8Array | null;
       try {
         bytes = await this.target.download(path);
       } catch (err) {
         if (err instanceof UnsyncableFileError) return null;
+        // The last attempt before the move would wait for a person: it goes
+        // as unknown instead, and holds up no write behind it (nachzug 2, Q2a).
+        if (op.retry_count + 1 >= this.maxRetryCount) {
+          console.warn(`[SyncEngine] could not compare ${op.file_path} with this device's uploads, the last time: ${(err as Error).message}; it moves as a file the remote never had from here`);
+          return null;
+        }
         throw err;
       }
       if (!bytes || (await sha256Bytes(bytes)) !== sha) return null;

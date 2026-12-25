@@ -410,6 +410,27 @@ describe("OneDrive", () => {
       });
     }
 
+    for (const [label, atServer, expected] of [
+      ["its own bytes there: they stay as a copy", mine, { "X.md": mine, "Y.md": mine }],
+      ["another device's note there: it stays", THEIRS_HERE, { "X.md": THEIRS_HERE, "Y.md": mine }],
+    ] as const) {
+      it(`no answer to the comparison in any attempt: the last goes as unknown, nothing waits for a person; ${label} (nachzug 2, Q2a)`, async () => {
+        const { t, db, queue, repo, engine, files } = await setUp(atServer);
+        await repo.setPendingPushSha("X.md", sha(mine));
+        await queue.queueRename("X.md", "Y.md");
+        vi.spyOn(t, "download").mockRejectedValue(new Error("network: no answer"));
+        for (let i = 0; i < 4; i++) {
+          await engine.processQueue();
+          expect(files()).toEqual({ "X.md": atServer });
+          await db.execute("UPDATE offline_queue SET next_retry_at = 0");
+        }
+        await engine.processQueue();
+        expect(files()).toEqual(expected);
+        expect(await db.query("SELECT operation FROM offline_queue")).toEqual([]);
+        await db.close();
+      });
+    }
+
     it("a file the service will not hand out is no proof: the move goes as one the remote never had from here", async () => {
       const { t, db, queue, repo, engine, files } = await setUp(THEIRS_HERE);
       await repo.setPendingPushSha("X.md", sha(mine));
@@ -420,7 +441,8 @@ describe("OneDrive", () => {
       await db.close();
     });
 
-    for (const [label, recorded] of [["nothing recorded", null], ["what is recorded is no JSON", "{not json"], ["an empty record", "{}"]] as const) {
+    for (const [label, recorded] of [["nothing recorded", null], ["what is recorded is no JSON", "{not json"], ["an empty record", "{}"],
+      ["what is recorded is JSON null", "null"], ["what is recorded is a list", "[\"a\"]"], ["a hash that is no text", "{\"\":5}"]] as const) {
       it(`a move to be proven with ${label} goes as unknown: another device's note stays`, async () => {
         const { db, repo, engine, files } = await setUp(THEIRS_HERE);
         await repo.setPendingPushSha("Y.md", sha(mine));

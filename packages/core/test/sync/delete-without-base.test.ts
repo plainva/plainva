@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -905,6 +906,28 @@ describe("a move after an upload whose answer never came (umbenennen-nach-gesche
     expect(full).toBe(1);
   });
 
+  it("a folder of exactly as many uploads without answer as a move records moves once, without copies (nachzug 2, review Q4)", async () => {
+    const srv = server("drive");
+    const d = await device(srv.target());
+    await d.first();
+    await d.app.createDir("Big");
+    for (let i = 0; i < MAX_OWN_UPLOADS; i++) await d.app.writeTextFile(`Big/n${i}.md`, `note ${i}\n`);
+    await d.settle();
+    // Every upload arrived, every answer was lost: the rows carry only the mark.
+    for (let i = 0; i < MAX_OWN_UPLOADS; i++) {
+      const sha = createHash("sha256").update(`note ${i}\n`).digest("hex");
+      await d.db.execute("UPDATE sync_state SET base_sha256 = NULL, base_etag = NULL, base_text = NULL, pending_push_sha = ? WHERE path = ?", [sha, `Big/n${i}.md`]);
+    }
+    await d.app.renameItem("Big", "Bigger");
+    const queued = await d.db.queryOne<{ remote_known: number; own_uploads: string | null }>("SELECT remote_known, own_uploads FROM offline_queue WHERE operation = 'rename'");
+    expect(queued?.remote_known).toBe(2);
+    expect(Object.keys(JSON.parse(queued!.own_uploads!))).toHaveLength(MAX_OWN_UPLOADS);
+    for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+    const count = (o: Record<string, string>, pre: string) => Object.keys(o).filter((k) => k.startsWith(pre)).length;
+    const atServer = srv.files(), here = own(await d.files());
+    expect([count(atServer, "Big/"), count(atServer, "Bigger/"), count(here, "Big/"), count(here, "Bigger/")]).toEqual([0, MAX_OWN_UPLOADS, 0, MAX_OWN_UPLOADS]);
+  }, 120_000);
+
   // The device uploads a new note and gets no answer; before its next cycle it
   // renames the note. The upload marked the row (`pending_push_sha`), which
   // is no proof the remote has it: whether it does, the move learns from the
@@ -973,6 +996,19 @@ describe("a move after an upload whose answer never came (umbenennen-nach-gesche
         expect(await d.db.query("SELECT file_path FROM offline_queue")).toEqual([]);
       });
     }
+    it(`${kind}: a proven old name another device writes after the refused move keeps that device's text (nachzug 2, review Q1f)`, async () => {
+      const { srv, d } = await failedUpload(kind, true);
+      await srv.put("Y.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      await d.app.renameItem("Y.md", "Z.md");
+      await d.cycle().catch(() => undefined);
+      await srv.put("X.md", "third device at X\n");
+      await settled(d);
+      const all = [...Object.values(srv.files()), ...Object.values(own(await d.files()))];
+      expect(all).toContain("third device at X\n");
+      expect(all).toContain(THEIRS);
+      expect(all).toContain("mine X\n");
+    });
     it(`${kind}: the upload arrived, only its answer was lost: the move moves it, without a copy`, async () => {
       const { srv, d } = await failedUpload(kind, true);
       await d.app.renameItem("X.md", "Y.md");
