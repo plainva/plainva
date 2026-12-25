@@ -445,6 +445,15 @@ const generations = new WeakMap<EditorView, number>();
  * and none is lost unseen.
  */
 const waitingCarry = new WeakMap<EditorView, { run: () => void; giveUp: () => void }>();
+/**
+ * How long a carrying over waits for the tree, in all (real time, not the
+ * clock a parse slice reads): past it, what was typed is held in the notice,
+ * never kept unseen (review of the table stack, 25.12., H1).
+ */
+const CARRY_WAIT_MS = 10_000;
+/** The parse work one attempt of a carrying over may take, per state: the first, then each one waiting. */
+const CARRY_TREE_BUDGET_MS = 200;
+const CARRY_WAIT_TREE_BUDGET_MS = 100;
 const currentUpdateTracker = ViewPlugin.define((view) => {
   generations.set(view, (generations.get(view) ?? 0) + 1);
   return {
@@ -454,12 +463,22 @@ const currentUpdateTracker = ViewPlugin.define((view) => {
       // Not inside the update: a carrying over may write.
       if (waiting) queueMicrotask(waiting.run);
     },
+    // The editor is taken down, or given another note (`setState` builds the
+    // plugins anew): a carrying over still waiting holds what was typed.
+    destroy() {
+      replaceWaitingCarry(view);
+    },
   };
 });
 
-/** Runs `attempt` again once the editor moved on (`waitingCarry`); `giveUp` where a later one replaces it. */
+/**
+ * Runs `attempt` again once the editor moved on (`waitingCarry`); `giveUp`
+ * where a later one replaces it. One waits per editor: one waiting already
+ * (two carried over in one round, review of 25.12., F-B1) is replaced.
+ */
 function waitForTheTree(view: EditorView, attempt: () => void, giveUp: () => void) {
   logDiagnostic("editor", "table cell carrying over waits for the tree");
+  replaceWaitingCarry(view);
   let done = false;
   const entry = {
     run: () => {
@@ -549,8 +568,12 @@ export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "writ
  *    the opening, so a cell changed elsewhere is never overwritten.
  *  - Where the cell is not proven (gone, moved, not certain), nothing is
  *    written and the person is told what was typed.
- * When the editor was given another document meanwhile (a note switched with
- * `setState`), nothing happens at all. When the note is no longer being edited
+ * When the editor was given another document in the same tick (a note
+ * switched with `setState`), nothing happens at all. Where the tree has not
+ * reached the table yet, the carrying over waits for it, at most
+ * `CARRY_WAIT_MS`; what ends the waiting otherwise — the editor taken down or
+ * given another note, a later carrying over — holds what was typed in the
+ * notice, never silently (review of 25.12., H1). When the note is no longer being edited
  * (read mode), nothing is opened or written; what was typed is held as where
  * the cell is gone.
  */
@@ -566,28 +589,32 @@ export function carriedCellNow(
   at: CellLines,
   kind: "header" | "body",
   colIndex: number,
+  reading: CarryReading = { before: null, budget: CARRY_TREE_BUDGET_MS },
 ): { table: { from: number; to: number }; model: TableModel; row: number; current: string; tree: SyntaxTree } | "unfinished" | null {
   // Each table's end as the widget reads it, in the text before as well: a
   // row without a pipe is one of its rows (strand tabellenende-wie-markdown).
   // The text before gets a state of its own, with the same parser, only when
-  // a table there is asked about. Each length is found and read in one tree,
-  // read far enough (`tableReadIn`); where it is not yet, nothing is proven.
-  let stateBefore: EditorState | null = null;
+  // a table there is asked about, and keeps it across the attempts of one
+  // carrying over (`reading`): its parse goes on where the last attempt left
+  // it, never from the start again (review of 25.12., H1). Each length is
+  // found and read in one tree, read far enough (`tableReadIn`); where it is
+  // not yet, nothing is proven.
+  const { budget } = reading;
   const unfinished = new Error("the tree has not reached the table");
   const lengthIn = (of: () => EditorState): TableLength => (head) => {
     const s = of();
     if (head + 1 > s.doc.lines) return null;
-    const read = tableReadIn(s, head, head + 1);
+    const read = tableReadIn(s, head, head + 1, budget);
     if (read === "unfinished") throw unfinished;
     return read ? s.doc.lineAt(read.table.to).number - head : null;
   };
   const lengths = {
     before: lengthIn(() => {
-      if (!stateBefore) {
+      if (!reading.before) {
         const lang = state.facet(language);
-        stateBefore = EditorState.create({ doc: before, extensions: lang ? lang.extension : [] });
+        reading.before = EditorState.create({ doc: before, extensions: lang ? lang.extension : [] });
       }
-      return stateBefore;
+      return reading.before;
     }),
     after: lengthIn(() => state),
   };
@@ -601,7 +628,7 @@ export function carriedCellNow(
   if (!lines) return null;
   // The cell is gone only where the tree is read to the line below its row
   // and holds no table there (strand wackler-tabelle-im-container).
-  const read = tableReadIn(state, lines.table, Math.max(lines.row, lines.table + 1));
+  const read = tableReadIn(state, lines.table, Math.max(lines.row, lines.table + 1), budget);
   if (read === "unfinished") return "unfinished";
   const table = read?.table ?? null;
   const tree = read?.tree;
@@ -619,16 +646,16 @@ export function carriedCellNow(
  * that tree holds no table at the head; "unfinished" where the tree is not
  * read that far yet.
  */
-function tableReadIn(state: EditorState, head: number, last: number): { table: { from: number; to: number }; tree: SyntaxTree } | "unfinished" | null {
+function tableReadIn(state: EditorState, head: number, last: number, budget: number): { table: { from: number; to: number }; tree: SyntaxTree } | "unfinished" | null {
   const lineAfter = (line: number) => (line + 2 <= state.doc.lines ? state.doc.line(line + 2).to : state.doc.length);
   const at = state.doc.line(head + 1).from;
-  let tree = treeUpTo(state, lineAfter(last));
+  let tree = treeUpTo(state, lineAfter(last), budget);
   if (!tree) return "unfinished";
   let table = tableStartingAt(state, at, tree);
   while (table) {
     const need = lineAfter(state.doc.lineAt(table.to).number - 1);
     if (tree.length >= need) return { table, tree };
-    tree = treeUpTo(state, need);
+    tree = treeUpTo(state, need, budget);
     if (!tree) return "unfinished";
     table = tableStartingAt(state, at, tree);
   }
@@ -636,13 +663,24 @@ function tableReadIn(state: EditorState, head: number, last: number): { table: {
 }
 
 /**
- * The state's tree parsed at least to `pos`, as far as 200 ms take, or null
- * where it is not read that far yet: then nothing about a table there is
- * proven, neither that it is there nor that it is gone.
+ * The text before an update as one carrying over reads it, kept across its
+ * attempts (`before`, built when first asked), and the parse work an attempt
+ * may take per state.
  */
-export function treeUpTo(state: EditorState, pos: number): SyntaxTree | null {
+export interface CarryReading {
+  before: EditorState | null;
+  budget: number;
+}
+
+/**
+ * The state's tree parsed at least to `pos`, as far as `budget` ms take, or
+ * null where it is not read that far yet: then nothing about a table there is
+ * proven, neither that it is there nor that it is gone. The parse goes on in
+ * the state: a later call on the same state takes up where this one stopped.
+ */
+export function treeUpTo(state: EditorState, pos: number, budget = CARRY_TREE_BUDGET_MS): SyntaxTree | null {
   const upto = Math.min(state.doc.length, pos);
-  const tree = ensureSyntaxTree(state, upto, 200);
+  const tree = ensureSyntaxTree(state, upto, budget);
   return tree && tree.length >= upto ? tree : null;
 }
 
@@ -655,27 +693,49 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   const headLine = before.lineAt(oldFrom).number - 1;
   const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
   replaceWaitingCarry(view);
+  const hold = () => {
+    if (typed) tellCarryOver("gone", carried.text);
+  };
+  // The text before, read across the attempts; when the waiting began.
+  const reading: CarryReading = { before: null, budget: CARRY_TREE_BUDGET_MS };
+  let waitingSince: number | null = null;
   const attempt = () => {
-    // Every update since — one or several — is in the text now.
-    if (generations.get(view) !== generation || !view.dom.isConnected) return;
+    const waited = waitingSince !== null;
+    // Every update since — one or several — is in the text now. Another note
+    // given to the editor in the same tick carries nothing over (as before
+    // the waiting); one that waited holds what was typed, never silently.
+    if (generations.get(view) !== generation || !view.dom.isConnected) {
+      if (waited) hold();
+      return;
+    }
+    // One carried over in the same round before this one, and waiting: this
+    // later one replaces it (review of 25.12., F-B1).
+    if (!waited) replaceWaitingCarry(view);
     const state = view.state;
     // A note that is no longer being edited (read mode came in the same tick,
     // review of 07.12., F6) gets no field and no write: what was typed is held.
     if (!isEditorInteractive(state)) {
-      if (typed) tellCarryOver("gone", carried.text);
+      hold();
       return;
     }
-    const now = carriedCellNow(before, state, at, kind, colIndex);
+    reading.budget = waited ? CARRY_WAIT_TREE_BUDGET_MS : CARRY_TREE_BUDGET_MS;
+    const now = carriedCellNow(before, state, at, kind, colIndex, reading);
     // The tree has not reached the table yet: nothing is proven, the
-    // carrying over waits for it (never "gone" for a table not yet read).
+    // carrying over waits for it (never "gone" for a table not yet read) —
+    // up to a bound, then what was typed is held.
     if (now === "unfinished") {
-      waitForTheTree(view, attempt, () => {
-        if (typed) tellCarryOver("gone", carried.text);
-      });
+      const t = performance.now();
+      waitingSince ??= t;
+      if (t - waitingSince > CARRY_WAIT_MS) {
+        logDiagnostic("editor", "table cell carrying over stopped waiting for the tree");
+        hold();
+        return;
+      }
+      waitForTheTree(view, attempt, hold);
       return;
     }
     if (!now) {
-      if (typed) tellCarryOver("gone", carried.text);
+      hold();
       return;
     }
     const { table, model, row, current, tree } = now;

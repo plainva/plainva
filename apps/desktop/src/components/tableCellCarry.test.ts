@@ -11,7 +11,9 @@ import { createRoot } from "react-dom/client";
 import { buildNoteEmbedCoreExtension, createEditorSession, toast, toastStore, ToastHost, type EditorSessionDeps } from "@plainva/ui";
 import { getDiagnostics, clearDiagnosticsForTests } from "../../../../packages/ui/src/services/diagnosticsLog";
 import { findCellLines, sharedLines } from "../../../../packages/ui/src/components/tableCellCarry";
-import { tellCarryOver } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { carriedCellNow, tellCarryOver, type CarryReading } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { language } from "@codemirror/language";
+import { Text } from "@codemirror/state";
 import { forceFullParse } from "../test-parse";
 import "@plainva/ui/i18n";
 
@@ -1114,4 +1116,168 @@ describe("a second carrying over while one waits for the tree (strand wackler-ta
       s.destroy();
     }
   });
+});
+
+/**
+ * Every way a waiting carrying over ends (review of the table stack, 25.12.,
+ * H1): the typed text stands in its cell or in the notice, never nowhere.
+ * The clock jumps ten seconds at every look, so each parse slice takes one
+ * step and the tree stands far above the table at the redraw.
+ */
+describe("a carrying over waiting for the tree always ends with the text in the cell or held (strand wackler-tabelle-im-container)", () => {
+  const prose = Array.from({ length: 10 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+  const doc = `${prose}\n\n${NOTE}`;
+  const waits = () => getDiagnostics().map((d) => d.message).filter((m) => m === "table cell carrying over waits for the tree").length;
+  const heldTexts = () => toastStore.get().filter((t) => t.action).map((t) => String(t.message));
+  /** A session with "Vollkornbrot" typed in the first body cell, carried over by a whole-text change and waiting. */
+  async function waiting() {
+    const s = session(doc);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    let now = Date.now();
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: "Sync\n" + doc } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(waits(), "the carrying over waits").toBeGreaterThan(0);
+    expect(outcome()).toBeNull();
+    return { s, spy };
+  }
+
+  it("the editor taken down while it waits: the text is held", async () => {
+    const { s, spy } = await waiting();
+    try {
+      s.destroy();
+      await new Promise((r) => setTimeout(r, 120));
+      expect(outcome()).toBe("gone");
+      expect(heldTexts().some((m) => m.includes("Vollkornbrot"))).toBe(true);
+    } finally { spy.mockRestore(); }
+  });
+
+  it("another note given to the editor while it waits: the text is held, nothing written to it", async () => {
+    const { s, spy } = await waiting();
+    try {
+      const other = NOTE.replace("Cells", "Other");
+      s.view.setState(s.view.state.update({ changes: { from: 0, to: s.view.state.doc.length, insert: other } }).state);
+      await new Promise((r) => setTimeout(r, 120));
+      expect(outcome()).toBe("gone");
+      expect(heldTexts().some((m) => m.includes("Vollkornbrot"))).toBe(true);
+      expect(s.view.state.doc.toString()).toBe(other);
+    } finally { spy.mockRestore(); s.destroy(); }
+  });
+
+  it("a tree that never comes: past the bound the text is held", async () => {
+    const { s, spy } = await waiting();
+    const real = performance.now.bind(performance);
+    let ahead = 0;
+    const perf = vi.spyOn(performance, "now").mockImplementation(() => real() + ahead);
+    try {
+      // Past the bound before the next attempt: however far the tree came.
+      ahead = 11_000;
+      for (let i = 0; i < 20 && outcome() === null; i++) await new Promise((r) => setTimeout(r, 60));
+      expect(getDiagnostics().map((d) => d.message)).toContain("table cell carrying over stopped waiting for the tree");
+      expect(outcome()).toBe("gone");
+      expect(heldTexts().some((m) => m.includes("Vollkornbrot"))).toBe(true);
+      expect(s.view.state.doc.toString()).toBe("Sync\n" + doc);
+    } finally { perf.mockRestore(); spy.mockRestore(); s.destroy(); }
+  });
+
+  it("two carried over in one round, both waiting: the earlier is held, the later goes into its cell (F-B1)", async () => {
+    const s = session(doc);
+    let spy: { mockRestore(): void } | null = null;
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkornbrot");
+      s.view.dispatch({ changes: { from: 0, insert: "Sync\n" } });
+      // In the same task, before either carrying over runs: another cell of
+      // the table drawn anew is opened, typed in and carried over.
+      type(openCell(s, 0, 1, 0), "Hafermilch");
+      s.view.dispatch({ changes: { from: 0, insert: "Mehr\n" } });
+      // From here each parse slice takes one step: the text before each
+      // change, read in a state of its own, is far from its table.
+      let now = Date.now();
+      spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(waits(), "both wait").toBeGreaterThan(1);
+      spy.mockRestore();
+      spy = null;
+      for (let i = 0; i < 20 && !["reopened", "written"].includes(outcome() ?? ""); i++) await new Promise((r) => setTimeout(r, 60));
+      await new Promise((r) => setTimeout(r, 150));
+      const f = field(s);
+      if (f) f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await flush();
+      expect(s.view.state.doc.toString()).toBe(("Mehr\nSync\n" + doc).replace("| Milch | 2 |", "| Hafermilch | 2 |"));
+      expect(heldTexts().some((m) => m.includes("Vollkornbrot")), "the earlier text is held").toBe(true);
+      expect(heldTexts().some((m) => m.includes("Hafermilch"))).toBe(false);
+    } finally { spy?.mockRestore(); s.destroy(); }
+  });
+
+  it("with the clock calm again and no update, it ends on its own (the timer)", async () => {
+    const { s, spy } = await waiting();
+    try {
+      spy.mockRestore();
+      for (let i = 0; i < 20 && outcome() === null; i++) await new Promise((r) => setTimeout(r, 60));
+      expect(["reopened", "written"]).toContain(outcome());
+      const f = field(s);
+      if (f) f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await flush();
+      expect(s.view.state.doc.toString()).toBe(("Sync\n" + doc).replace("| Brot | 3 |", "| Vollkornbrot | 3 |"));
+    } finally { spy.mockRestore(); s.destroy(); }
+  });
+
+  it("with the clock jumping on, the waiting attempts read on where the last one stopped and reach the table", async () => {
+    const { s, spy } = await waiting();
+    try {
+      // Each attempt takes one parse step per state: begun anew each time, the
+      // text before would never be read to its table.
+      for (let i = 0; i < 100 && outcome() === null; i++) await new Promise((r) => setTimeout(r, 60));
+      expect(["reopened", "written"]).toContain(outcome());
+      expect(waits(), "it waited").toBeGreaterThan(0);
+      spy.mockRestore();
+      const f = field(s);
+      if (f) f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await flush();
+      expect(s.view.state.doc.toString()).toBe(("Sync\n" + doc).replace("| Brot | 3 |", "| Vollkornbrot | 3 |"));
+      expect(heldTexts()).toEqual([]);
+    } finally { spy.mockRestore(); s.destroy(); }
+  });
+});
+
+describe("a cell is never read from a tree that has not reached the end of its table (strand wackler-tabelle-im-container)", () => {
+  // The first row (a tree read to the line below it would cut the table
+  // short) and the last.
+  for (const rowIndex of [0, 29]) {
+    it(`each attempt on a part of the tree is unfinished, or the whole table with the right cell (row ${rowIndex})`, () => {
+      const rows = Array.from({ length: 30 }, (_, i) => `| Ware ${i} | ${i} |`).join("\n");
+      const table = `| Ware | Preis |\n| --- | --- |\n${rows}`;
+      const prose = Array.from({ length: 6 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+      const beforeDoc = `${prose}\n\n${table}\n\nEnde\n`;
+      const afterDoc = `Sync\n${beforeDoc}`;
+      const head = beforeDoc.split("\n").indexOf("| Ware | Preis |");
+      const own = session(NOTE);
+      const lang = own.view.state.facet(language)!;
+      own.destroy();
+      let now = Date.now();
+      const spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+      try {
+        const state = EditorState.create({ doc: afterDoc, extensions: lang.extension });
+        const reading: CarryReading = { before: null, budget: 100 };
+        const at = { table: head, row: head + 2 + rowIndex };
+        let unfinished = 0;
+        let result: ReturnType<typeof carriedCellNow> = "unfinished";
+        for (let i = 0; i < 2000 && result === "unfinished"; i++) {
+          result = carriedCellNow(Text.of(beforeDoc.split("\n")), state, at, "body", 0, reading);
+          if (result === "unfinished") unfinished++;
+        }
+        expect(unfinished, "the tree came step by step").toBeGreaterThan(2);
+        expect(result).not.toBeNull();
+        expect(result).not.toBe("unfinished");
+        if (result && result !== "unfinished") {
+          expect(result.row).toBe(rowIndex);
+          expect(result.current).toBe(`Ware ${rowIndex}`);
+          expect(result.model.rows.length).toBe(30);
+          expect(state.doc.lineAt(result.table.to).text).toBe("| Ware 29 | 29 |");
+        }
+      } finally { spy.mockRestore(); }
+    });
+  }
 });
