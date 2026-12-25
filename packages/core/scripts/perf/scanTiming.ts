@@ -1,3 +1,5 @@
+import { WINDOW_GROWTH } from "../../src/blockStage.js";
+
 /**
  * Two times of the scan judged against each other (the note and the note
  * eight times as long; the note's budget on and off): each the fastest of its
@@ -72,22 +74,31 @@ export interface StageCount {
 
 /**
  * The most lines the block stage may read for a note of one block — a table in its containers, the only note the
- * table search makes, at most two lines of definitions after it (`stage-count.test.ts` holds it) — from how it reads (`readNoteBlocks`): a window that finds no
- * line to cut at is read again with twice its lines, so the readings before its last one hold fewer lines than that
- * last one wants — a geometric series, under twice the last reading, and with the last reading cut short at the
- * note's end under three times what the window keeps. Not for a note of several blocks: there a window that grows
- * in the middle of the note reads up to just under four times what it moves on by (`< 4p + 16`; four tables of
- * `gen:956860:90` at 600 rows, joined, read 7 556 lines where this allows 7 392; review of tabellen-suche-956860,
- * F1). What a window keeps is the lines it moves on by and what the
- * next window reads again behind a heavy line (`CUT_MARGIN`, the line itself with it). So three times the note's
- * lines and twice `CUT_MARGIN` and one for each window. A window that grows by a number of lines instead of a factor
- * reads the square of its lines and goes over it as soon as it grows more than a few times; so does a stage that
- * reads each window once more. Measured on the hunt's seeds 956860 and 553999 and the fixed shapes, at the budget and
- * eight times it (2026-12-18): one block of 2 089 lines read 2.86 times, the most of one block 2.97; a note read in
- * 501 windows of about a line each 7.76 times its lines, where this allows 14.6.
+ * table search makes, at most two lines of definitions after it (`stage-count.test.ts` holds it) — from how it reads
+ * (`readNoteBlocks`): three times the note's lines and twice `CUT_MARGIN` and one for each window. Measured, not
+ * proven. A window that finds no line to cut at is read again with `WINDOW_GROWTH` (f) times its lines, so the
+ * readings before its last one hold fewer lines than f / (f − 1) times the last but one, which held less than what the
+ * window keeps and the next window reads again behind a heavy line (`CUT_MARGIN`, the line itself with it); the last
+ * holds at most f times that. So the strict bound of a window is f² / (f − 1) times what it keeps (`stageStrictBound`):
+ * 4 at f = 2 (until 2026-12-25), 5.33 at f = 4. The stage reads far less, and the count holds it to three times, so that
+ * a stage that reads each window once more than it does is found (review of tabellen-suche-956860, G3; with the strict
+ * bound it would pass). Measured at f = 2 on the hunt's seeds 956860 and 553999 and the fixed shapes, at the budget and
+ * eight times it (2026-12-18): one block of 2 089 lines read 2.86 times, the most of one block 2.97. At f = 4
+ * (2026-12-25): `gen:553999:92` at four times its rows 2.74, `gen:956860:90` at twice 2.63, `gen:956860:125` 2.39, a
+ * note read in 85 windows of about six lines each 2.14. A note between the two is one to look at (which form, which
+ * windows), not of itself a fault of the stage. Not for a note of several blocks: there a window that grows in the
+ * middle reads up to the strict bound of what it moves on by (four tables of `gen:956860:90` at 600 rows, joined, read
+ * 7 556 lines at f = 2 where three times allowed 7 392; review of tabellen-suche-956860, F1). A window that grows by a
+ * number of lines instead of a factor reads the square of its lines and goes over it as soon as it grows more than a
+ * few times.
  */
 export function stageReadBound(count: StageCount, cutMargin: number): number {
   return 3 * count.noteLines + 2 * (cutMargin + 1) * count.windows;
+}
+
+/** The strict bound of what the stage reads (`stageReadBound`): f² / (f − 1) times what each window keeps, for any note. */
+export function stageStrictBound(count: StageCount, cutMargin: number, growth = WINDOW_GROWTH): number {
+  return ((growth * growth) / (growth - 1)) * (count.noteLines + (cutMargin + 1) * count.windows);
 }
 
 /** Whether a window of the block stage grew in this reading: the stage reads such a note some three times over. */

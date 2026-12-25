@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { CUT_MARGIN } from "../src/blockStage.ts";
+import { CUT_MARGIN, WINDOW_GROWTH } from "../src/blockStage.ts";
 import { noteBlockStageStats } from "../src/inlineParseBudget.ts";
-import { growsLinearly, grown, matchedFactor, STEP_TIMES, stageReadBound, stageStep, stepWithin, type StageCount } from "../scripts/perf/scanTiming.ts";
+import { growsLinearly, grown, matchedFactor, STEP_TIMES, stageReadBound, stageStep, stageStrictBound, stepWithin, type StageCount } from "../scripts/perf/scanTiming.ts";
 
 /** Whether the block stage's reading of `count` is within what its reading allows. */
 const within = (count: StageCount) => count.lines <= stageReadBound(count, CUT_MARGIN);
@@ -21,31 +21,50 @@ function oneBlock(n: number, first: number, grow: (lines: number) => number, rea
 }
 
 describe("the lines the block stage may read for a note (the table search's count)", () => {
-  it("allows what the stage reads, from one block read again with twice its lines to a note read a line a window", () => {
+  // Measured on the hunt's tables at a window growth of four (2026-12-25, `blockstufe-fenster-wachstum`): the three
+  // that read the most of their lines, gen:956860:90 at eight times its rows, and gen:956860:40 at 64 times its rows,
+  // 85 windows of about six lines each. At a growth of two (2026-12-18) gen:956860:125 read 5 980 lines (2.86 times),
+  // gen:956860:90 at eight times 1 658 (2.71), gen:956860:40 at 64 times 4 028 in 501 windows (7.76).
+  const measured: Record<string, StageCount> = {
+    "gen:553999:92 at four times its rows": { lines: 337, noteLines: 123, windows: 2, regrows: 1 },
+    "gen:956860:90 at twice its rows": { lines: 424, noteLines: 161, windows: 2, regrows: 1 },
+    "gen:956860:125": { lines: 5003, noteLines: 2089, windows: 2, regrows: 2 },
+    "gen:956860:90 at eight times its rows": { lines: 1396, noteLines: 611, windows: 2, regrows: 2 },
+    "gen:956860:40 at 64 times its rows": { lines: 1112, noteLines: 519, windows: 85, regrows: 84 },
+  };
+
+  it("allows what the stage reads, from one block read again with four times its lines to a note read a few lines a window", () => {
     expect.hasAssertions();
-    // Measured on the hunt's tables (2026-12-18): gen:956860:90 at eight times its rows; gen:956860:125, one block
-    // of 2 089 lines; gen:956860:40 at 64 times its rows, 501 windows of about a line each.
-    for (const count of [
-      { lines: 1658, noteLines: 611, windows: 2, regrows: 3 },
-      { lines: 5980, noteLines: 2089, windows: 2, regrows: 3 },
-      { lines: 4028, noteLines: 519, windows: 501, regrows: 500 },
-    ]) expect(within(count)).toBe(true);
-    for (const n of [10, 139, 2089, 100_000]) expect(within(oneBlock(n, 64, (lines) => 2 * lines))).toBe(true);
+    expect(WINDOW_GROWTH).toBe(4);
+    for (const [name, count] of Object.entries(measured)) expect(within(count), name).toBe(true);
+    expect(Object.values(measured).map((count) => +(count.lines / count.noteLines).toFixed(2))).toEqual([2.74, 2.63, 2.39, 2.28, 2.14]);
+    for (const n of [10, 139, 2089, 100_000]) expect(within(oneBlock(n, 64, (lines) => WINDOW_GROWTH * lines))).toBe(true);
   });
 
-  it("is three times the note's lines and twice the cut margin and one for each window, no more", () => {
+  it("is three times the note's lines and twice the cut margin and one for each window, under the strict bound", () => {
     expect.hasAssertions();
-    // The constant is the reading's (`stageReadBound`): with four, a stage that reads each window once more than it
-    // does would pass (review of tabellen-suche-956860, G3).
+    // The constant is measured, not proven (`stageReadBound`): the strict bound of a window is f² / (f − 1) times what
+    // it keeps, 16/3 at a growth of four, and with it a stage that reads each window once more than it does would pass
+    // (review of tabellen-suche-956860, G3).
     expect(stageReadBound({ lines: 0, noteLines: 1000, windows: 2, regrows: 0 }, CUT_MARGIN)).toBe(3000 + 2 * (CUT_MARGIN + 1) * 2);
     expect(stageReadBound({ lines: 0, noteLines: 611, windows: 2, regrows: 3 }, 5)).toBe(1857);
+    expect(stageStrictBound({ lines: 0, noteLines: 1000, windows: 2, regrows: 0 }, CUT_MARGIN)).toBeCloseTo((16 / 3) * (1000 + 2 * (CUT_MARGIN + 1)));
+    expect(stageStrictBound({ lines: 0, noteLines: 1000, windows: 2, regrows: 0 }, CUT_MARGIN, 2)).toBe(4 * (1000 + 2 * (CUT_MARGIN + 1)));
   });
 
   it("finds a window that grows by lines instead of a factor, and a stage that reads each window twice, by counting", () => {
     expect.hasAssertions();
     // No time is measured: the count alone, the same on any runner.
     for (const n of [600, 2089, 20_000]) expect(within(oneBlock(n, 64, (lines) => lines + 64))).toBe(false);
-    for (const n of [139, 2089]) expect(within(oneBlock(n, 64, (lines) => 2 * lines, true))).toBe(false);
+    for (const n of [2089, 20_000]) expect(within(oneBlock(n, 64, (lines) => WINDOW_GROWTH * lines, true))).toBe(false);
+    // The stage of today reading each of its windows twice: every measured note of one block in two windows over the
+    // count, and under the strict bound, which would let it pass. (A note read a few lines a window is held by the cut
+    // margin of its windows, not by its lines.)
+    for (const [name, count] of Object.entries(measured).filter(([, count]) => count.windows === 2)) {
+      const twice = { ...count, lines: 2 * count.lines };
+      expect(within(twice), name).toBe(false);
+      expect(twice.lines, name).toBeLessThanOrEqual(stageStrictBound(twice, CUT_MARGIN));
+    }
   });
 });
 
@@ -121,13 +140,27 @@ describe("the tables the daily search found red (2026-12-11, -16 and -18)", () =
 });
 
 describe("the notes the bound is for (review of tabellen-suche-956860, F1)", () => {
-  it("does not hold for a note of several blocks: a window that grows in the middle reads up to four times its way", async () => {
+  it("does not hold for a note of several blocks: a window that grows in the middle reads up to the strict bound of its way", async () => {
     expect.hasAssertions();
+    // A window in the middle of a note that finds its line to cut at just past what its last but one reading held:
+    // it read r, f·r and f²·r lines and moves on by f·r + 1 — over three times its way, under the strict bound.
+    const middle = (r: number, windows: number): StageCount => {
+      const kept = WINDOW_GROWTH * r + 1;
+      return { lines: windows * (r + WINDOW_GROWTH * r + WINDOW_GROWTH * WINDOW_GROWTH * r), noteLines: windows * kept, windows, regrows: 2 * windows };
+    };
+    for (const [r, windows] of [[64, 4], [256, 10], [1000, 3]]) {
+      const count = middle(r, windows);
+      expect(within(count), `${r} lines, ${windows} windows`).toBe(false);
+      expect(count.lines).toBeLessThanOrEqual(stageStrictBound(count, CUT_MARGIN));
+    }
+    // Four tables of gen:956860:90 at 600 rows, joined, read 7 556 lines at a growth of two, over three times its
+    // lines (F1); at four they read 4 156, 1.70 times, and no note of the search's shapes joined two to six times,
+    // at 150 to 1 500 rows, read more than 0.79 of the count (2026-12-25).
     const { shapeTable } = await import("../scripts/perf/table-budget.ts");
     const one = shapeTable("gen:956860:90", 600);
     const four = noteBlockStageStats([one, one, one, one].join("\n"));
     expect(grown(four)).toBe(true);
-    expect(four.lines).toBeGreaterThan(stageReadBound(four, CUT_MARGIN));
+    expect([four.lines, four.noteLines]).toEqual([4156, 2444]);
     expect(within(noteBlockStageStats(one))).toBe(true);
   }, 60_000);
 

@@ -119,10 +119,20 @@ export interface NoteBlocks {
   readTo: number;
 }
 
-/** Of every window, what its reading may hold at first (an estimate in bytes, `lineCost`); each regrowth doubles it. */
+/** Of every window, what its reading may hold at first (an estimate in bytes, `lineCost`); each regrowth multiplies it by `WINDOW_GROWTH`. */
 const WINDOW_COST = 4_000_000;
 /** The lines a window reads at first. */
 const WINDOW_LINES = 1_000;
+/**
+ * What a window that finds no line to cut at grows by: it is read again with four times its lines (twice until
+ * 2026-12-25, `blockstufe-fenster-wachstum`). A note of one block read in windows that grow reads its lines again
+ * fewer times — the most measured 2.74 times where twice read up to 2.97 (`stageReadBound` in the search) — and up
+ * to 73 % faster (a note of 4.3 MB of one quoted table, 5 442 ms against 1 469 ms). What one reading may hold stays
+ * bound by `LINE_MOST_SHARE` whatever the factor: where that bound does not cut a reading short, the last one may be up
+ * to twice as long as before (measured up to 1 MB more of live heap). The notes of the memory gate are cut into
+ * windows that never grow (0 of 580 readings), and read line for line alike.
+ */
+export const WINDOW_GROWTH = 4;
 /**
  * The most a window's reading may hold (the estimate, `lineCost`) at the
  * phone's budget: 32 MB of its 128 MB. The budget scales it with the note's
@@ -1072,11 +1082,11 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     if (!whole && cut < 0) {
       // A window grows while growing may read further: up to the note's end and to what one reading may hold — at
       // either, a window as large as this one reads the same lines again (a note of 422 KB once regrew one window
-      // without end, held by what one reading may hold). So a window grows at most log2 of its most lines a time.
+      // without end, held by what one reading may hold). So a window grows at most log4 of its most lines a time.
       const wantMost = Math.max(lineStarts.length - first, Number.isFinite(most) ? Math.ceil((LINE_MOST_SHARE * most * WINDOW_LINES) / WINDOW_COST) : 0);
       if (cost < LINE_MOST_SHARE * most && !tooLong && want < wantMost) {
         stats.regrows++;
-        want = Math.min(2 * want, wantMost);
+        want = Math.min(WINDOW_GROWTH * want, wantMost);
         continue;
       }
       // No window holds what stands open here: from this window's start the note is one part, its blocks unknown —
