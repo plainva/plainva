@@ -3832,6 +3832,52 @@ mod list_page_tests {
         assert!(!first.ended && second.ended);
     }
 
+    #[test]
+    fn the_end_below_a_page_is_proven_to_the_one_message_and_an_empty_fetch_proves_none() {
+        // Review `mail-abruf-nachzug-2-2`, F-4: one message below a full page is no end, none below it is, on both
+        // ways. A message hidden from the FETCH by sequence number sends the page the old way, nothing else changes.
+        for limit in [50u32, 30] {
+            for old_way in [false, true] {
+                for (below, ended) in [(limit + 1, false), (limit, true)] {
+                    let server = Rc::new(RefCell::new(Server::new(limit + below, 3, 7, ExpungedFetch::No)));
+                    let mut s = session(&server);
+                    let first = list_page(&mut s, "INBOX", 0, limit, None).expect("reads");
+                    if old_way {
+                        let hidden = server.borrow().messages[1].id;
+                        server.borrow_mut().hidden_by_sequence = Some(hidden);
+                    }
+                    let from = server.borrow().log.len();
+                    let page = list_page(&mut s, "INBOX", limit, limit, first.messages.last().map(|m| m.uid)).expect("reads");
+                    let label = format!("{limit}, old way {old_way}, {below} below");
+                    assert_eq!(server.borrow().log[from..].iter().any(|l| l.starts_with("UID SEARCH ALL")), old_way, "{label}");
+                    assert_eq!(page.messages.len(), limit as usize, "{label}");
+                    assert_eq!(page.ended, ended, "{label}");
+                }
+            }
+        }
+        // Probe Q1: every message of the page expunged between `UID SEARCH ALL` and `UID FETCH`: the fetch comes back
+        // empty, and more lies below it.
+        for limit in [50u32, 30] {
+            let server = Rc::new(RefCell::new(Server::new(200, 3, 7, ExpungedFetch::No)));
+            let mut s = session(&server);
+            let first = list_page(&mut s, "INBOX", 0, limit, None).expect("reads");
+            let hidden = server.borrow().messages[200 - limit as usize - 3].id;
+            server.borrow_mut().hidden_by_sequence = Some(hidden);
+            server.borrow_mut().before_command = Some(Box::new(|srv: &mut Server| {
+                let Some(line) = srv.log.last().filter(|l| l.to_ascii_uppercase().starts_with("UID FETCH")) else { return };
+                let set: Vec<u32> = line.split_whitespace().nth(2).unwrap_or("").split(',').filter_map(|u| u.parse().ok()).collect();
+                srv.messages.retain(|m| !set.contains(&m.uid));
+            }));
+            let page = list_page(&mut s, "INBOX", limit, limit, first.messages.last().map(|m| m.uid)).expect("reads");
+            server.borrow_mut().before_command = None;
+            assert!(server.borrow().log.iter().any(|l| l.starts_with("UID SEARCH ALL")), "{limit}: read the old way");
+            assert!(page.messages.is_empty(), "{limit}: the fetch came back empty");
+            assert!(!page.ended, "{limit}: more lies below");
+            let lowest = first.messages.last().map(|m| m.uid).expect("a row");
+            assert!(server.borrow().messages.iter().filter(|m| m.uid < lowest).count() > 0, "{limit}");
+        }
+    }
+
     /// A later page of 300 messages, the page above it read rightly; then `bend` changes how the server answers.
     fn later_page_against_the_old_way(bend: impl Fn(&mut Server, &[Msg])) {
         let server = Rc::new(RefCell::new(Server::new(300, 4, 5, ExpungedFetch::No)));

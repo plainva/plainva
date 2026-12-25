@@ -216,10 +216,11 @@ export interface RawImapEnvelopePage {
    * oldest message by sequence, or the UIDs searched below it were no more
    * than were asked for. A short page alone proves nothing: `UID FETCH` leaves
    * out a message expunged since the search (RFC 3501 §6.4.8), so the page can
-   * be one short with more below (review `mail-abruf-nachzug-2-1`, H2). Absent
-   * from a transport that does not say: then only an empty page is the end.
+   * be one short with more below (review `mail-abruf-nachzug-2-1`, H2) — or
+   * empty, every message of it expunged in between (round 2, Q1). Every
+   * transport says it; nothing else ends a folder (`listEnvelopes`).
    */
-  ended?: boolean;
+  ended: boolean;
 }
 
 export interface RawImapMessage {

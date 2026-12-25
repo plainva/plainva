@@ -238,6 +238,10 @@ describe("Graph: Load more pages below the date of the last row", () => {
     const within = folder.requests.map((u) => new URL(u)).filter((u) => u.searchParams.get("$filter") && u.searchParams.get("$skip"));
     expect(within.length).toBeGreaterThan(0);
     for (const u of within) expect(Number(u.searchParams.get("$top"))).toBe(PAGE);
+    // Skipped are exactly the rows of that second on screen, each a whole page: none comes twice, a page is full
+    // (review `mail-abruf-nachzug-2-2`, mutant M4).
+    for (const u of within) expect(Number(u.searchParams.get("$skip")) % PAGE).toBe(0);
+    expect(within.length).toBe(Math.ceil((1100 - 1000) / PAGE) + 1);
   });
 
   it("a message deleted or moved on another device between two pages moves no row past the seam; the old way loses one", async () => {
@@ -459,8 +463,18 @@ describe("the end of a folder", () => {
     // A full page is never the end unless proven (M19); an empty one always is.
     answer = { n: PAGE, ended: false };
     expect((await listEnvelopes(VAULT, imap, "INBOX", rows.length, PAGE, listBelow(rows))).end).toBeUndefined();
-    answer = { n: 0 };
+    answer = { n: 0, ended: true };
     expect((await listEnvelopes(VAULT, imap, "INBOX", rows.length, PAGE, listBelow(rows))).end).toBe(true);
+    // An empty page the transport did not prove the end of keeps the button, as often as the server answers so,
+    // and each tap asks once (review `mail-abruf-nachzug-2-2`, Q1).
+    answer = { n: 0, ended: false };
+    for (let tap = 1; tap <= 3; tap++) {
+      const before = asked.length;
+      const page = await listEnvelopes(VAULT, imap, "INBOX", rows.length, PAGE, listBelow(rows));
+      expect(asked.length - before).toBe(1);
+      expect(page.end).toBeUndefined();
+      expect(rows.length < totalAfterMore(page, rows.length)).toBe(true);
+    }
   });
 
   it("names the last row by its server id, its date and the rows of that second", () => {
