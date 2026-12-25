@@ -148,11 +148,31 @@ test('copy and paste from the app\'s own menu keep the Markdown too', async ({ p
   await page.locator('.cm-line').first().getByText('Plan').click({ button: 'right' });
   await expect.poll(() => page.evaluate(() => { const r = (document.querySelector('.cm-content') as any).cmTile.root.view.state.selection.main; return [r.from, r.to]; })).toEqual([0, PASSAGE_END]);
   await page.getByRole('menuitem', { name: /^(Copy|Kopieren)$/ }).click();
+  // The copy goes out a moment after the click when the menu's part is still on its way (review 4 of #209: under
+  // load it took up to 600 ms, and the note opened below took its editor away first; the menu then writes the text it
+  // showed, `copyFromView`). This test is about the editor's own copy: it waits until that is on the clipboard.
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('');
   await openNote(page, 'Target');
+  await expect.poll(() => view(page)).toBe('Target\n');
   await caretAt(page, 'end');
   await page.locator('.cm-line').first().click({ button: 'right' });
   await page.getByRole('menuitem', { name: /^(Paste|Einfügen)$/ }).click();
   await expect.poll(() => view(page)).toBe('Target\n' + NOTE.slice(0, PASSAGE_END));
+});
+
+test('a copy from the app\'s own menu, pasted with the keyboard, keeps the Markdown (review 4 of #209)', async ({ page }) => {
+  // In every engine, WebKit too: the menu's copy runs the editor's own copy inside the click, and the keyboard's paste
+  // carries the formats in its event. (The menu's paste reads through the clipboard API, which Playwright grants in
+  // Chromium alone: the test above.)
+  await page.goto('/');
+  await openNote(page, 'Copy');
+  await select(page, 0, PASSAGE_END);
+  await page.locator('.cm-line').first().getByText('Plan').click({ button: 'right' });
+  await expect.poll(() => page.evaluate(() => { const r = (document.querySelector('.cm-content') as any).cmTile.root.view.state.selection.main; return [r.from, r.to]; })).toEqual([0, PASSAGE_END]);
+  await page.getByRole('menuitem', { name: /^(Copy|Kopieren)$/ }).click();
+  await caretAt(page, 'end');
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect.poll(() => view(page)).toBe(NOTE + NOTE.slice(0, PASSAGE_END));
 });
 
 test('a selection made with the mouse from the visible start of a heading shows the heading\'s marks, and the copy is what is selected (review 1, F9; review 2, H3)', async ({ page }) => {
@@ -187,4 +207,76 @@ test('a selection made with the mouse from the visible start of a heading shows 
   await page.keyboard.press('ControlOrMeta+v');
   const pasted = (await view(page)).slice(NOTE.length);
   expect(pasted).toBe(NOTE.slice(heading + 3, deeper));
+});
+
+/**
+ * A cut or copy without a selection takes the caret's whole line (CodeMirror's rule), in a real engine (review 4:
+ * in jsdom a flush of the editor's input observer moved the caret, and the line taken was one higher). The caret is
+ * set by a click into the text the person sees, as they do; the test then checks it stands in that line, so a click
+ * the live preview takes elsewhere fails here and does not pass as a cut of another line.
+ */
+const LINES = [
+  'Lines',
+  '',
+  '- first item',
+  '- middle item',
+  '- last item',
+  '',
+  '| Name | Value |',
+  '| --- | --- |',
+  '| alpha | one |',
+  '| beta | two |',
+  '',
+  '> [!note] Callout title',
+  '> callout body line',
+  '> callout second line',
+  '',
+  'END',
+  '',
+].join('\n');
+
+const caretLine = (page: Page) => page.evaluate(() => {
+  const v = (document.querySelector('.cm-content') as any).cmTile.root.view;
+  const r = v.state.selection.main;
+  return { empty: r.empty as boolean, line: v.state.doc.lineAt(r.head).text as string };
+});
+
+async function openLines(page: Page) {
+  await page.addInitScript((raw) => { (window as any).mockFs['/test-vault/Lines.md'] = raw; }, LINES);
+  await page.goto('/');
+  await openNote(page, 'Lines');
+  await expect.poll(() => view(page)).toBe(LINES);
+}
+
+/** Clicks into the visible text `text` of the note, then waits until the caret stands, empty, in `line`. */
+async function clickInto(page: Page, text: string, line: string) {
+  await page.locator('.cm-content').getByText(text, { exact: false }).first().click();
+  await expect.poll(() => caretLine(page)).toEqual({ empty: true, line });
+}
+
+// Not a row of a table: the live preview draws a table as a grid, and a click into a cell edits that cell in the
+// grid's own field, never the note's line as source (the note's caret stays where it was; measured in Chromium and
+// WebKit, 25.12.). A cut there is a cut in a field, not a line-wise cut of the editor.
+for (const [name, text, line] of [
+  ['a list item in the middle of a list', 'middle item', '- middle item'],
+  ['a line in a callout', 'callout body line', '> callout body line'],
+] as const) {
+  test(`a cut without a selection in ${name} takes exactly that line, and a paste in the same place gives it back (review 4)`, async ({ page }) => {
+    await openLines(page);
+    await clickInto(page, text, line);
+    await page.keyboard.press('ControlOrMeta+x');
+    await expect.poll(() => view(page)).toBe(LINES.replace(`${line}\n`, ''));
+    await page.keyboard.press('ControlOrMeta+v');
+    await expect.poll(() => view(page)).toBe(LINES);
+  });
+}
+
+test('a copy without a selection takes the caret\'s line, and pastes it as a line elsewhere (review 4)', async ({ page }) => {
+  await openLines(page);
+  await clickInto(page, 'last item', '- last item');
+  await page.keyboard.press('ControlOrMeta+c');
+  await expect.poll(() => view(page)).toBe(LINES);
+  await caretAt(page, LINES.indexOf('END') + 1);
+  await page.keyboard.press('ControlOrMeta+v');
+  await expect.poll(() => view(page)).toBe(LINES.replace('END', '- last item\nEND'));
 });

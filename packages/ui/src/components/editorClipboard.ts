@@ -516,11 +516,19 @@ export const dropInputFilter = EditorView.clipboardInputFilter.of((text) => {
  * Copy or cut from the app's own menu over an editor: through the platform's copy command, so the
  * editor's own copy runs (above); where the web view refuses that command, the clipboard API with
  * the same formats. True when the copy reached the clipboard.
+ *
+ * Never true for a copy that wrote nothing (review 4 of issue #209): the menu's copy may run a moment after the
+ * click, and by then the editor may have left the page (another note opened) or the focus may stand elsewhere. Then
+ * `execCommand` copies whatever the page has selected there, often nothing, and still says true. So an editor that
+ * is no longer in the page copies nothing here (false: the menu writes the text it showed, as before #209, and a
+ * cut deletes nothing), the command runs only while this editor holds the focus, and it counts only when its copy
+ * event reached this editor and carried data.
  */
 export async function copyFromView(view: EditorView, cut: boolean): Promise<boolean> {
+  if (!view.dom.isConnected) return false;
   const vault = view.state.facet(editorCopyVault);
   view.focus();
-  if (typeof document.execCommand === "function" && document.execCommand(cut ? "cut" : "copy")) return true;
+  if (typeof document.execCommand === "function" && commandCopied(view, cut)) return true;
   // The source mode copies the Markdown as written (no filter there), the live preview its formats.
   const live = view.contentDOM.getAttribute("data-pv-live-preview") === "true";
   const { markdown, linewise, ranges, lead } = copiedRanges(view.state, live, view);
@@ -530,14 +538,42 @@ export async function copyFromView(view: EditorView, cut: boolean): Promise<bool
   // The source mode copies the Markdown itself and remembers nothing.
   await writeFormats(live ? formats : { plain: markdown, html: null });
   if (live && formats.html !== null) remember(formats.copy);
-  if (cut && !view.state.readOnly) {
+  if (cut && !view.state.readOnly && view.dom.isConnected) {
     // The clipboard API waited: the cut deletes what was copied, and only while the note is as it
     // was then; a selection moved meanwhile is not what was copied (review 2, F10). A note changed
-    // meanwhile keeps its text, the copy is on the clipboard.
+    // meanwhile keeps its text, the copy is on the clipboard; so does a note closed meanwhile.
     readPendingInput(view);
     if (view.state.doc.eq(doc)) view.dispatch({ changes: ranges, scrollIntoView: true, userEvent: "delete.cut" });
   }
   return true;
+}
+
+/**
+ * The platform's copy or cut command, run while this editor holds the focus: true only when its event reached this
+ * editor and something went onto the clipboard — the editor's own copy (prevented, with data), or the platform's copy
+ * of a selection the page holds (the editor left it to the platform, F2). A cut the platform made changed the note.
+ */
+function commandCopied(view: EditorView, cut: boolean): boolean {
+  const doc = view.dom.ownerDocument;
+  if (doc.activeElement !== view.contentDOM) return false;
+  const type = cut ? "cut" : "copy";
+  let wrote = false;
+  const before = view.state.doc;
+  const seen = (event: Event) => {
+    if (!(event.target instanceof Node) || !view.contentDOM.contains(event.target)) return;
+    const data = (event as ClipboardEvent).clipboardData;
+    wrote = event.defaultPrevented ? (data?.types.length ?? 0) > 0 : String(doc.getSelection() ?? "") !== "";
+  };
+  // After the editor's own handlers, which stand on its content: the window hears the event last.
+  const win = doc.defaultView ?? window;
+  win.addEventListener(type, seen);
+  let ran: boolean;
+  try {
+    ran = doc.execCommand(type);
+  } finally {
+    win.removeEventListener(type, seen);
+  }
+  return ran && (wrote || (cut && !view.state.doc.eq(before)));
 }
 
 /**

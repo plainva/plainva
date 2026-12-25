@@ -17,6 +17,16 @@ import type { ClipboardText } from "../components/editorClipboard";
 import { markdownToPlainText } from "./markdownToPlainText";
 import { loadPart } from "./partLoad";
 
+/**
+ * Loads the menu's way into an editor (`codeMirrorSelectAll`) once an editor stands (review 4 of issue #209), so a
+ * pick from the menu runs inside its click and waits for nothing: a copy that waited for this part could find its
+ * editor gone, or lose the person's action a web view asks for. What is written never depends on it being there:
+ * a copy without it waits, and refuses an editor that left the page meanwhile (`copyInCodeMirror`).
+ */
+export function preloadEditorMenu(): Promise<void> {
+  return codeMirror ? Promise.resolve() : loadCodeMirror().then(() => undefined, () => undefined);
+}
+
 export type EditableKind = "input" | "textarea" | "contenteditable";
 
 export interface EditableTarget {

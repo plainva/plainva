@@ -50,7 +50,8 @@ export function ContextMenuHost() {
     // An editor cuts itself (it deletes only once its copy went out).
     if (editableIsEditor(editable)) {
       copyFromEditable(editable, true)
-        .then((done) => (done ? undefined : writeClipboard(selection).then(() => deleteEditableSelection(editable))))
+        // An editor that left the page meanwhile (another note opened) keeps its text: only the copy goes out.
+        .then((done) => (done ? undefined : writeClipboard(selection).then(() => (editable.el.isConnected ? deleteEditableSelection(editable) : undefined))))
         .catch(() => toast.error(t("contextMenu.copyFailed")));
       return;
     }

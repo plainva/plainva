@@ -12,7 +12,7 @@ import type { i18n as I18nInstance } from "i18next";
 import { undo } from "@codemirror/commands";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, createEditorSession, dropIn, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, pasteWithoutText, planPaste, setCopyClockForTests, setCopyHtmlPartForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, createEditorSession, dropIn, findEditable, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, pasteWithoutText, planPaste, setCopyClockForTests, setCopyHtmlPartForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
 import { copyMarkdownToHtml } from "@plainva/ui/copyHtml";
 import { EditorView as CMView } from "@codemirror/view";
 import { forceFullParse } from "../test-parse";
@@ -1317,5 +1317,143 @@ describe("a reader's copy of a heading writes its marks only where the line is t
     };
     expect(over("Para text\nnext\n", 0, 9)).toBe("## Title here\n\nnext\n");
     expect(over("Para text\nnext\n", 0, 4)).toBe("Title here\n text\nnext\n");
+  });
+});
+
+/**
+ * Review 4 of issue #209: the menu's copy may run a moment after the click (its part loads), and by then the editor
+ * may have left the page or the focus may stand elsewhere. In Chromium `execCommand("copy")` then copied the file
+ * tree's empty selection and said true: the menu reported a copy and wrote nothing. No way of copying or cutting
+ * says it is done without something on the clipboard, and a cut never takes text it did not copy.
+ */
+describe("a copy from the menu never says it is done without writing (review 4 of #209)", () => {
+  type Exec = (command: string) => boolean;
+  async function withClipboard<T>(exec: Exec, run: (written: string[], calls: string[]) => Promise<T>): Promise<T> {
+    const realExec = (document as unknown as { execCommand?: unknown }).execCommand;
+    const realClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const written: string[] = [];
+    const calls: string[] = [];
+    (document as unknown as { execCommand: Exec }).execCommand = (command: string) => { calls.push(command); return exec(command); };
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t: string) => { written.push(t); } } });
+    try {
+      return await run(written, calls);
+    } finally {
+      (document as unknown as { execCommand?: unknown }).execCommand = realExec;
+      if (realClipboard) Object.defineProperty(navigator, "clipboard", realClipboard);
+      else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
+  }
+
+  it("an editor that left the page copies and cuts nothing, and runs no command", async () => {
+    await withClipboard(() => true, async (written, calls) => {
+      const view = editor("one two three", "source");
+      view.dispatch({ selection: EditorSelection.single(0, 3) });
+      view.dom.remove();
+      await expect(copyFromView(view, false)).resolves.toBe(false);
+      await expect(copyFromView(view, true)).resolves.toBe(false);
+      expect(view.state.doc.toString()).toBe("one two three");
+      expect(calls).toEqual([]);
+      expect(written).toEqual([]);
+    });
+  });
+
+  it("the menu's way into an editor that left the page gives false, so the menu writes the text it showed", async () => {
+    await withClipboard(() => true, async (written, calls) => {
+      const view = editor("one two three", "source");
+      view.dispatch({ selection: EditorSelection.single(0, 3) });
+      const editable = findEditable(view.contentDOM)!;
+      await copyFromEditable(editable, false);
+      view.dom.remove();
+      calls.length = 0;
+      written.length = 0;
+      await expect(copyFromEditable(editable, true)).resolves.toBe(false);
+      expect(view.state.doc.toString()).toBe("one two three");
+      expect(calls).toEqual([]);
+      expect(written).toEqual([]);
+    });
+  });
+
+  it("a command that says true but whose event never reached the editor does not count: the clipboard API writes", async () => {
+    // As Chromium did with the focus on the file tree: the command ran elsewhere, on nothing.
+    await withClipboard(() => true, async (written) => {
+      const view = editor("one two three", "source");
+      view.focus();
+      view.dispatch({ selection: EditorSelection.single(0, 3) });
+      await expect(copyFromView(view, false)).resolves.toBe(true);
+      expect(written).toEqual(["one"]);
+      expect(view.state.doc.toString()).toBe("one two three");
+      await expect(copyFromView(view, true)).resolves.toBe(true);
+      expect(written).toEqual(["one", "one"]);
+      expect(view.state.doc.toString()).toBe(" two three");
+    });
+  });
+
+  it("a command whose copy event reached the editor and carried its data counts, and the clipboard API is not asked", async () => {
+    let view: EditorView | null = null;
+    const clipboard = new Clipboard();
+    await withClipboard((command) => { fire(view!, command as "copy" | "cut", clipboard); return true; }, async (written) => {
+      view = editor("one two three");
+      view.focus();
+      view.dispatch({ selection: EditorSelection.single(0, 3) });
+      await expect(copyFromView(view, false)).resolves.toBe(true);
+      expect(clipboard.getData("text/plain")).toBe("one");
+      expect(written).toEqual([]);
+    });
+  });
+
+  it("a copy event that went to another element, data and all, does not count for this editor", async () => {
+    const elsewhere = document.body.appendChild(document.createElement("div"));
+    const exec = (command: string) => {
+      const event = new Event(command, { bubbles: true, cancelable: true });
+      const data = new Clipboard();
+      data.setData("text/plain", "other");
+      Object.defineProperty(event, "clipboardData", { value: data });
+      elsewhere.dispatchEvent(event);
+      event.preventDefault();
+      return true;
+    };
+    await withClipboard(exec, async (written) => {
+      const view = editor("one two three", "source");
+      view.dispatch({ selection: EditorSelection.single(0, 3) });
+      await expect(copyFromView(view, false)).resolves.toBe(true);
+      expect(written).toEqual(["one"]);
+    });
+  });
+
+  it("an editor that cannot take the focus runs no command, so a command never reaches another field", async () => {
+    await withClipboard(() => true, async (written, calls) => {
+      const view = editor("one two three", "source");
+      view.dispatch({ selection: EditorSelection.single(0, 3) });
+      const other = document.body.appendChild(Object.assign(document.createElement("input"), { value: "elsewhere" }));
+      other.focus();
+      view.contentDOM.focus = () => {};
+      await expect(copyFromView(view, true)).resolves.toBe(true);
+      expect(calls).toEqual([]);
+      expect(written).toEqual(["one"]);
+      expect(other.value).toBe("elsewhere");
+      expect(view.state.doc.toString()).toBe(" two three");
+    });
+  });
+
+  it("a cut whose editor leaves the page while the clipboard waits deletes nothing", async () => {
+    const realExec = (document as unknown as { execCommand?: unknown }).execCommand;
+    const realClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    let release: () => void = () => {};
+    const waited = new Promise<void>((resolve) => (release = resolve));
+    (document as unknown as { execCommand?: unknown }).execCommand = () => false;
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: () => waited } });
+    try {
+      const view = editor("one two three", "source");
+      view.dispatch({ selection: EditorSelection.single(0, 3) });
+      const cut = copyFromView(view, true);
+      view.dom.remove();
+      release();
+      await expect(cut).resolves.toBe(true);
+      expect(view.state.doc.toString()).toBe("one two three");
+    } finally {
+      (document as unknown as { execCommand?: unknown }).execCommand = realExec;
+      if (realClipboard) Object.defineProperty(navigator, "clipboard", realClipboard);
+      else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
   });
 });
