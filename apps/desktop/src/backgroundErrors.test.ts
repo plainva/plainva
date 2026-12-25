@@ -31,6 +31,16 @@ describe("reportBackground", () => {
     expect(describeBackgroundError(null)).toBe("object");
   });
 
+  it("cuts what a parse failure quoted before it shortens", () => {
+    // The 160 units end inside the excerpt; shortened first, the head would
+    // stand there with the secret's start behind it.
+    const error = new SyntaxError(`${"x".repeat(120)} Unexpected token 'G', "QVWXYZBCFGHKLMPQVW" is not valid JSON`);
+    const said = describeBackgroundError(error);
+    expect(said).toContain("SyntaxError: ");
+    expect(said).not.toContain("QVW");
+    expect(describeBackgroundError(`JSON Parse error: Unexpected identifier "QVWXYZ"\nsecond line`)).toBe("string: JSON Parse error: Unexpected identifier [REDACTED]");
+  });
+
   it("never throws, whatever it is handed", () => {
     const hostile = new Error("x");
     Object.defineProperty(hostile, "message", { get() { throw new Error("getter"); } });

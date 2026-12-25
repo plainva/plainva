@@ -358,6 +358,8 @@ test('a note deleted in another window keeps the text typed here and says the fi
   await typeAtEnd(page, ' behalten');
   await page.evaluate(() => (window as any).__remove('Doc.md'));
   await expect(page.getByTestId('editor-vanished')).toBeVisible({ timeout: 10000 });
+  // Deleted through Plainva, in another window: the card says "deleted" (Fassung B).
+  await expect(page.getByTestId('editor-vanished')).toContainText(/This file was deleted\. Your unsaved changes are kept here\.|Diese Datei wurde gelöscht\. Deine ungespeicherten Änderungen bleiben hier erhalten\./);
   await expect(page.locator('.cm-content').first()).toContainText('behalten');
   await page.waitForTimeout(2500);
   expect(await file(page, 'Doc.md')).toBeUndefined();
@@ -407,4 +409,22 @@ test('renamed on, but another note\'s text waits at the end of the trail: nothin
   await expect(page.locator('.cm-content').first()).toContainText('bleibt');
   // Its journal entry is not settled.
   expect((await rpc(page)).filter((r) => r.kind === 'draft-clear')).toEqual([]);
+});
+
+// Deleted in another window, a new note made there under the name and renamed
+// on: nothing of the text kept here goes into it, and the card stays at the
+// old path (first review of the deletion, F1).
+test('a kept tab of a note deleted in another window carries nothing into a new note of the name renamed there', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' behalten');
+  await page.evaluate(() => (window as any).__remove('Doc.md'));
+  await expect(page.getByTestId('editor-vanished')).toBeVisible({ timeout: 10000 });
+  await page.evaluate(() => { (window as any).mockFs['/test-vault/Doc.md'] = '# Fremd\n\nneue Notiz'; });
+  await page.waitForTimeout(500);
+  await page.evaluate(() => (window as any).__move('Doc.md', 'Neu.md', true));
+  await page.waitForTimeout(3000);
+  expect(await file(page, 'Neu.md')).toBe('# Fremd\n\nneue Notiz');
+  expect((await rpc(page)).filter((r) => r.kind === 'editor-write')).toEqual([]);
+  await expect(page.getByTestId('editor-vanished')).toBeVisible();
+  await expect(page.locator('.cm-content').first()).toContainText('behalten');
 });

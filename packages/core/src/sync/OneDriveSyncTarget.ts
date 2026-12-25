@@ -544,6 +544,9 @@ export class OneDriveSyncTarget implements ISyncTarget {
       // A folder's DELETE takes everything below it: it goes only while
       // OneDrive holds no file in it (F44) — another device may have put a
       // note there since this one last looked, and that note decides on its own.
+      // What this device never knew at the remote (loeschen-ohne-basis): a
+      // file there is another device's, created under this name meanwhile.
+      if (op.expectedRemote?.kind === "absent" && await this.statItem(op.file_path)) throw new RemoteChangedError(op.file_path, "a file this device never saw");
       if (!expected && await this.folderHoldsFiles(op.file_path)) throw new RemoteChangedError(op.file_path, "the folder holds files");
       if (expected) {
         const item = await this.statItem(op.file_path);
@@ -579,6 +582,10 @@ export class OneDriveSyncTarget implements ISyncTarget {
       // So the destination is asked right before — the window of one
       // request, as on Drive — and a 409 `nameAlreadyExists` is a refusal.
       if (!caseOnly && await this.itemExists(op.new_path)) throw new RemoteChangedError(op.new_path, "the destination exists");
+      // A source this device never knew at the remote is another device's
+      // (loeschen-ohne-basis): it stays, and the engine uploads this device's
+      // file at the new name. A folder only where it holds a file.
+      if (op.expectedRemote?.kind === "absent" && (await this.statItem(op.file_path) || await this.folderHoldsFiles(op.file_path))) return { renameSourceMissing: true };
       const body: Record<string, unknown> = { name: newName };
       if (oldParent !== newParent) {
         await this.ensureFolder(newParent);

@@ -1,5 +1,6 @@
 import { selectAll } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
+import { copyFromView, pasteClipboardText, type ClipboardText } from "../components/editorClipboard";
 
 /**
  * "Select all" in a CodeMirror editor through the editor's own command (Sammelplan § 3.141 Nr. 1): the platform's
@@ -15,6 +16,18 @@ export function selectAllInCodeMirror(root: HTMLElement): boolean {
   return true;
 }
 
+/**
+ * Copy or cut from the app's menu in a CodeMirror editor: the editor's own copy, so the clipboard
+ * carries what a copy from the keyboard carries (`editorClipboard.ts`, issue #209). Null where
+ * `field` is not the text of the editor found from `root` (a field in a widget): a cut there never
+ * deletes from the outer note.
+ */
+export async function copyInCodeMirror(root: HTMLElement, field: HTMLElement, cut: boolean): Promise<boolean | null> {
+  const view = EditorView.findFromDOM(root);
+  if (!view || view.contentDOM !== field) return null;
+  return copyFromView(view, cut);
+}
+
 /** What `pasteIntoCodeMirror` did with the text. */
 export type CodeMirrorPaste =
   /** Written at the editor's selection. */
@@ -28,18 +41,19 @@ export type CodeMirrorPaste =
 
 /**
  * Paste from the app's menu into a CodeMirror editor through the editor itself (issue #214): `execCommand("insertText")`
- * answered `false` and wrote nothing in WebKitGTK (Native Smoke runs 50968899622, 50973998011). The same transaction
- * as CodeMirror's own paste of a text - `input.paste`, one step in the history, scrolled into view. Only where
+ * answered `false` and wrote nothing in WebKitGTK (Native Smoke runs 50968899622, 50973998011). With the decision of
+ * a paste from the keyboard (`pasteClipboardText`, issue #209): a copy out of Plainva as its Markdown, anything else
+ * as its text - `input.paste`, one step in the history, scrolled into view. Only where
  * `field` is the text of the editor found from `root` (its `.cm-editor`); read-only and editability are asked at
  * the moment of writing, since a dispatch asks neither.
  */
-export function pasteIntoCodeMirror(root: HTMLElement, field: HTMLElement, text: string): CodeMirrorPaste {
+export function pasteIntoCodeMirror(root: HTMLElement, field: HTMLElement, data: ClipboardText): CodeMirrorPaste {
   if (!root.isConnected || !field.isConnected) return "gone";
   const view = EditorView.findFromDOM(root);
   if (!view || view.contentDOM !== field) return "not-its-view";
   // `editable` is what CodeMirror writes into the field's contenteditable.
   if (view.state.readOnly || !view.state.facet(EditorView.editable)) return "refused";
   view.focus();
-  view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste", scrollIntoView: true });
+  pasteClipboardText(view, data);
   return "inserted";
 }

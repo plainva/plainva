@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Compartment, EditorSelection, EditorState, type Transaction } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
-import { findEditable, insertIntoEditable } from "@plainva/ui";
+import { copyFromEditable, findEditable, insertIntoEditable } from "@plainva/ui";
 
 // Issue #214: Paste from the app's menu wrote nothing into the editor on Linux. The text came (the system's
 // reader gave it), but `execCommand("insertText")` answered false in WebKitGTK (Native Smoke runs 50968899622,
@@ -78,6 +78,23 @@ describe("Paste from the menu into an editor (issue #214)", () => {
     expect(view.state.doc.toString()).toBe("Hello world");
   });
 
+  it("puts one line into each selection where the text has as many lines, as CodeMirror's own paste does (F7)", async () => {
+    const { view } = editor("a-b-c", 1, 1, [EditorState.allowMultipleSelections.of(true)]);
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(3)]) });
+    await insertIntoEditable(findEditable(view.contentDOM)!, "X\nY");
+    expect(view.state.doc.toString()).toBe("aX-bY-c");
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(1), EditorSelection.cursor(4)]) });
+    await insertIntoEditable(findEditable(view.contentDOM)!, "1\n2\n3");
+    expect(view.state.doc.toString()).toBe("a1\n2\n3X-b1\n2\n3Y-c");
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("reads the text through the editor's input filters, as CodeMirror's own paste does", async () => {
+    const { view } = editor("ab", 1, 1, [EditorView.clipboardInputFilter.of((text) => text.toUpperCase())]);
+    await insertIntoEditable(findEditable(view.contentDOM)!, "x");
+    expect(view.state.doc.toString()).toBe("aXb");
+  });
+
   it("writes nothing into an editor that turned read-only before the text came, and says so", async () => {
     const readOnly = new Compartment();
     const { view } = editor("Hello", 0, 0, [readOnly.of(EditorState.readOnly.of(false))]);
@@ -144,6 +161,28 @@ describe("Paste from the menu into an editor (issue #214)", () => {
 
     expect(exec).toHaveBeenCalledWith("insertText", false, "+");
     expect(outer.state.doc.toString()).toBe("outer");
+  });
+
+  it("never cuts from the outer note for a writable element in its widget: the menu takes its own way there", async () => {
+    let cell: HTMLElement | null = null;
+    const { view: outer } = editor("outer text", 0, 5, [
+      holding((dom) => {
+        cell = dom.appendChild(document.createElement("div"));
+        cell.setAttribute("contenteditable", "true");
+      }),
+    ]);
+    exec.mockReturnValue(true);
+
+    expect(await copyFromEditable(findEditable(cell!)!, true)).toBe(false);
+    expect(outer.state.doc.toString()).toBe("outer text");
+    expect(exec).not.toHaveBeenCalled();
+  });
+
+  it("pastes the clipboard's formats with the keyboard's decision: a text without a Plainva copy goes in as its text", async () => {
+    const { view } = editor("ab", 2, 2);
+    await insertIntoEditable(findEditable(view.contentDOM)!, { plain: "**x**", html: "<b>x</b>" });
+    expect(view.state.doc.toString()).toBe("ab**x**");
+    expect(exec).not.toHaveBeenCalled();
   });
 
   it("writes into a table cell's field in the editor as into any field, never into the outer note", async () => {

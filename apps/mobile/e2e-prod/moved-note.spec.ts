@@ -324,6 +324,187 @@ test.describe("a note that is OPEN while it is moved outside Plainva (issue 110)
     }
   });
 
+  test("deleting the open note with unsaved text from its own menu saves it first: the text is in its snapshot, the note gone, the screen back (S2, the same as the desktop; issue #209)", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Not saved yet.");
+      // The menu sits in the reader's bar.
+      await page.getByTestId("note-done").click();
+      await page.getByTestId("note-menu").click();
+      await page.locator(".m-sheet").getByRole("button", { name: "Delete" }).click();
+      await page.getByTestId("confirm-act").click();
+
+      await expect.poll(() => onDisk(page, "4 blog/link-50.md")).toBe(false);
+      await expect(page.getByTestId("note-vanished")).toHaveCount(0);
+      await expect(page.getByTestId("note-menu")).toHaveCount(0);
+      // The snapshot taken before the deletion holds the text typed last.
+      const kept = await page.evaluate(async () => {
+        const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+        const dir = "vault/.plainva/backups/4 blog";
+        const names = (await fs.readdir({ path: dir, directory: "DATA" }).catch(() => ({ files: [] as Array<{ name: string }> }))).files.map((f) => f.name);
+        const texts: string[] = [];
+        // A snapshot before a deletion is written as bytes: the browser store gives it back as a Blob.
+        for (const name of names.filter((n) => n.startsWith("link-50.md."))) {
+          const data: unknown = (await fs.readFile({ path: `${dir}/${name}`, directory: "DATA", encoding: "utf8" })).data;
+          texts.push(data instanceof Blob ? await data.text() : String(data));
+        }
+        return texts;
+      });
+      expect(kept.some((text) => text.includes("Not saved yet.")), JSON.stringify(kept)).toBe(true);
+    } finally {
+      sql.close();
+    }
+  });
+
+  // Issue #209, second review H2 and F11: once the file went with unsaved
+  // text, nothing of this screen goes into another note that comes to lie
+  // under the name — not by typing on, not by "Save here again".
+  for (const how of ["outside Plainva", "by the assistant or the sync"] as const) {
+    test(`a note deleted ${how} never writes its unsaved text into a new note under its name`, async ({ page, context }) => {
+      const sql = await installSqlBridge(context);
+      try {
+        const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
+        await row.click();
+        await typeIntoNote(page, " Still mine.");
+        await removeOutside(page, "4 blog/link-50.md");
+        if (how !== "outside Plainva") {
+          await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-file-removed", { detail: { path: "4 blog/link-50.md", vaultId: "local" } })));
+        }
+        const banner = page.getByTestId("note-vanished");
+        await expect(banner).toBeVisible({ timeout: 20_000 });
+        // Deleted through Plainva says so; outside it, the card says that (Fassung B).
+        await expect(banner).toContainText(how === "outside Plainva"
+          ? "This file was removed outside Plainva. Your unsaved changes are kept here."
+          : "This file was deleted. Your unsaved changes are kept here.");
+        const foreign = "# Someone else\n\nA different note under the same name.\n";
+        await page.evaluate(async (text) => {
+          await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/4 blog/link-50.md", data: text, directory: "DATA", encoding: "utf8" });
+        }, foreign);
+        const editor = page.locator('.cm-content[contenteditable="true"]').first();
+        await editor.click();
+        await page.keyboard.press("ControlOrMeta+End");
+        await page.keyboard.type(" Typed on.");
+        await page.waitForTimeout(2500);
+        expect(await readVaultFile(page, "4 blog/link-50.md")).toBe(foreign);
+
+        // The click finds the place taken: the card says so and offers that
+        // file instead (maintainer 2026-12-21, "card with button").
+        await banner.getByRole("button", { name: "Save here again" }).click();
+        await expect(banner).toContainText("Another file now has this name. Your unsaved changes are kept here.");
+        await expect(banner.getByRole("button", { name: "Open the other file" })).toBeVisible();
+        await expect(banner.getByRole("button", { name: "Save here again" })).toHaveCount(0);
+        await page.waitForTimeout(1000);
+        expect(await readVaultFile(page, "4 blog/link-50.md")).toBe(foreign);
+
+        // The other note goes again: the card goes back, and the reader's word brings this one back.
+        await removeOutside(page, "4 blog/link-50.md");
+        await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-vault-changed")));
+        await expect(banner).not.toContainText("Another file now has this name.");
+        await banner.getByRole("button", { name: "Save here again" }).click();
+        await expect.poll(() => readVaultFile(page, "4 blog/link-50.md")).toContain("Still mine. Typed on.");
+        await expect(banner).toHaveCount(0);
+      } finally {
+        sql.close();
+      }
+    });
+  }
+
+  test("\"Open the other file\" loads the file there now, which offers the kept text in its banner and stays byte for byte as it was", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Still mine.");
+      await removeOutside(page, "4 blog/link-50.md");
+      const banner = page.getByTestId("note-vanished");
+      await expect(banner).toBeVisible({ timeout: 20_000 });
+      const foreign = "# Someone else\n\nA different note under the same name.\n";
+      await page.evaluate(async (text) => {
+        await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/4 blog/link-50.md", data: text, directory: "DATA", encoding: "utf8" });
+      }, foreign);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-vault-changed")));
+      await expect(banner).toContainText("Another file now has this name. Your unsaved changes are kept here.");
+      await banner.getByRole("button", { name: "Open the other file" }).click();
+      await expect(banner).toHaveCount(0);
+      await expect(page.locator(".cm-content").first()).toContainText("A different note under the same name.");
+      await expect(page.locator(".m-draftbanner")).toBeVisible({ timeout: 20_000 });
+      await page.waitForTimeout(2500);
+      expect(await readVaultFile(page, "4 blog/link-50.md")).toBe(foreign);
+      // Nor did the kept text go anywhere beside it (a conflict copy): it waits in the journal alone.
+      const names = await page.evaluate(async () => {
+        const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+        return (await fs.readdir({ path: "vault/4 blog", directory: "DATA" })).files.map((f) => f.name).sort();
+      });
+      expect(names).toEqual(["link-50.md", "other.md"]);
+    } finally {
+      sql.close();
+    }
+  });
+
+  // Typed on just before "Open the other file": a save of that text still
+  // waits in the saver. It is forgotten before the mark is lifted, so it never
+  // lands in the other file (second review of the deletion, P6).
+  test("typing, then at once \"Open the other file\": the save still waiting writes nothing into the other file", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Still mine.");
+      await removeOutside(page, "4 blog/link-50.md");
+      const banner = page.getByTestId("note-vanished");
+      await expect(banner).toBeVisible({ timeout: 20_000 });
+      const foreign = "# Someone else\n\nA different note under the same name.\n";
+      await page.evaluate(async (text) => {
+        await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/4 blog/link-50.md", data: text, directory: "DATA", encoding: "utf8" });
+      }, foreign);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-vault-changed")));
+      await expect(banner).toContainText("Another file now has this name. Your unsaved changes are kept here.");
+      // Still editing: typed on at the end, no tap on "Edit".
+      await page.locator('.cm-content[contenteditable="true"]').first().click();
+      await page.keyboard.press("ControlOrMeta+End");
+      await page.keyboard.type(" And more.");
+      await banner.getByRole("button", { name: "Open the other file" }).click();
+      await expect(banner).toHaveCount(0);
+      await expect(page.locator(".cm-content").first()).toContainText("A different note under the same name.");
+      await page.waitForTimeout(3000);
+      expect(await readVaultFile(page, "4 blog/link-50.md")).toBe(foreign);
+    } finally {
+      sql.close();
+    }
+  });
+
+  // Named limit, held as it is today: the draft journal keeps the text of a
+  // note that went, and at the next start the note under the name offers it
+  // in the banner — the journal cannot tell another note from this one. It is
+  // only offered: nothing is written without the reader's tap.
+  test("at the next start, a new note under a deleted one's name offers its draft in the banner and writes nothing by itself", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Still mine.");
+      await removeOutside(page, "4 blog/link-50.md");
+      await expect(page.getByTestId("note-vanished")).toBeVisible({ timeout: 20_000 });
+      const foreign = "# Someone else\n\nA different note under the same name.\n";
+      await page.evaluate(async (text) => {
+        await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/4 blog/link-50.md", data: text, directory: "DATA", encoding: "utf8" });
+      }, foreign);
+      await page.waitForTimeout(1500);
+      await page.reload();
+      await expect.poll(() => indexed(sql, "4 blog/link-50.md"), { timeout: 20_000 }).toBe(1);
+      // The start opens the note screen it left at the name again.
+      await expect(page.getByRole("heading", { name: "link-50" })).toBeVisible({ timeout: 20_000 });
+      await expect(page.locator(".cm-content").first()).toContainText("A different note under the same name.");
+      await expect(page.locator(".m-draftbanner")).toBeVisible({ timeout: 20_000 });
+      await page.waitForTimeout(2500);
+      expect(await readVaultFile(page, "4 blog/link-50.md")).toBe(foreign);
+    } finally {
+      sql.close();
+    }
+  });
+
   test("keeps the unsaved text of a note deleted outside Plainva until it is saved back", async ({ page, context }) => {
     const sql = await installSqlBridge(context);
     try {
@@ -443,6 +624,41 @@ test.describe("a database or an image moved outside Plainva (issue 110)", () => 
       await expect(page.getByRole("img", { name: "diagram.svg" })).toBeVisible();
       await expect(page.getByText("Could not load the image.")).toHaveCount(0);
       expect(await onDisk(page, "4 blog/diagram.svg")).toBe(false);
+    } finally {
+      sql.close();
+    }
+  });
+});
+
+// The screen's card is up: a new note that came under the name and then moved
+// gets nothing of the kept text, and the card stays (first review of the
+// deletion, F1; the desktop's tests are in delete-net.spec.ts).
+test.describe("a kept screen of a deleted note (first review of the deletion, F1)", () => {
+  test.beforeEach(async ({ page, context }) => {
+    test.setTimeout(90_000);
+    await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+    await context.addInitScript(() => localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" })));
+  });
+
+  test("a kept screen of a deleted note carries nothing into a new note of its name that then moves", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Still mine.");
+      await removeOutside(page, "4 blog/link-50.md");
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-file-removed", { detail: { path: "4 blog/link-50.md", vaultId: "local" } })));
+      await expect(page.getByTestId("note-vanished")).toBeVisible({ timeout: 20_000 });
+      const foreign = "# Someone else\n\nA different note under the same name.\n";
+      await page.evaluate(async (text) => {
+        await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/4 blog/moved.md", data: text, directory: "DATA", encoding: "utf8" });
+      }, foreign);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-file-moved", { detail: { from: "4 blog/link-50.md", to: "4 blog/moved.md", vaultId: "local" } })));
+      await page.waitForTimeout(3000);
+      expect(await readVaultFile(page, "4 blog/moved.md")).toBe(foreign);
+      const names = await page.evaluate(async () => (await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.readdir({ path: "vault/4 blog", directory: "DATA" })).files.map((f) => f.name).sort());
+      expect(names).toEqual(["moved.md", "other.md"]);
+      await expect(page.getByTestId("note-vanished")).toBeVisible();
     } finally {
       sql.close();
     }

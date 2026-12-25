@@ -38,7 +38,7 @@ import { Share } from "@capacitor/share";
 import type { MailAttachment } from "@plainva/ui/mail";
 import { getCanDock, subscribeWindowClass } from "../services/windowClass";
 import { suggestedProperties, CommentOperationStatus, CommentDecisionReview, usePendingCommentOperations, captureCommentEditor, runVisibleCommentOperation, commentActionErrorKey, type CommentEditorSnapshot, useStableHandler, isCommentThreadOpen, COMMENT_JUMP_EVENT, takeCommentJump, type AnchorCellPlace, type AnchorFrameHint, type AnchorHighlight, Banner, Button, commentTaskReply, commentTaskTitle, commentTaskTrailer, createTaskInDatabase, EmptyState, errorText, Fab, formatStampDate, frontmatterBlockOf, getPlatformServices, ICON, IconButton, TextInput, markdownToPlainText, propertyAliasResolver, resolveOpenAction, saveNoteAsTemplateIn, staleSinceOf, toast, toAnchorFrameHint, trustSignalsFromBlock, adoptExternalMove, healMissingNote, movedChoiceBodyKey, movedFolderLabel, planMissingNote, renameBookmarksOnDisk, type KnownFileIdentity, type MissingFileOutcome, type MissingFileSearch, reportBackground, reportingTo, formatDateTime, formatTime } from "@plainva/ui";
-import { addressesAi, useCommentThreadAi } from "@plainva/ui";
+import { addressesAi, useCommentThreadAi, vanishedGoneKey } from "@plainva/ui";
 import { getVaultEntry } from "../services/vaultRegistry";
 import { exportNoteAsMarkdown, mailNoteAsAttachment } from "../services/exportNote";
 import { writeOverview } from "../services/indexOverviews";
@@ -47,7 +47,7 @@ import { mConfirm } from "../services/mobileDialogs";
 import { commentActionController, planCommentDecision, CommentActionNotStartedError, type CommentOperation, type CommentOperationInput, readParkedSuggestion, clearParkedSuggestion, type ParkedSuggestion, frontmatterKeys, isPlainvaManagedIndex, noteBodyOf, readFrontmatterPath, stripPlainvaIndexMarker, wikiTargetForPath, readIndexedIdentity, editorTextOf, vaultFolderIsThere } from "@plainva/core";
 import { buildCommentAnchor, buildPropertyCommentAnchor, insertAnchorMarkers, mintAnchorMarkerId, propertyAnchorKey, resolveCommentAnchor, resolvePropertyAnchor, type WorkspaceCapability, type WorkspaceCommentAnchor, type WorkspaceCommentRecord, type WorkspacePropertyAnchorResolution, removeAnchorMarkers, stripWidgetAnchorMarkers, placeAnchorRange, repairAnchorMarkerPlacement } from "@plainva/core/workspace";
 import { resolveGoverningBaseOf } from "../services/baseOps";
-import { forgetKeptText, getLastPersistedText, keepTextShape, noteSaver, NotTextFileError, rememberPersistedText, reportMoveFailure, vaultOps, vaultTextFiles, type MobileVault } from "../services/vaultService";
+import { forgetKeptText, getLastPersistedText, isGoneUnder, keepTextShape, liftGoneUnder, markGoneUnder, noteSaver, NotTextFileError, rememberPersistedText, reportMoveFailure, vaultOps, vaultTextFiles, type MobileVault } from "../services/vaultService";
 import { shareVaultFile } from "../services/shareFile";
 import { getMobileSettings, updateMobileSettings } from "../services/mobileSettings";
 import { mobileTemplateFolder } from "../services/templateAssignment";
@@ -56,7 +56,8 @@ import { openLink } from "../services/openLink";
 import { configuredNoteType } from "../services/newNote";
 import { mPrompt } from "../services/mobileDialogs";
 import { confirmDeleteFile } from "../lib/deleteFile";
-import { adoptDraft, clearDraft, clearDraftIf, offerDraft, releaseLeftoverDrafts, takeLeftoverDrafts, type NoteDraft } from "../services/draftJournal";
+import { leaveForOtherFile } from "../lib/leaveForOtherFile";
+import { adoptDraft, clearDraft, clearDraftIf, offerDraft, recordDraftNow, releaseLeftoverDrafts, takeLeftoverDrafts, type NoteDraft } from "../services/draftJournal";
 import { AreaBoundary, forgetFreshNote, isFreshNote, keepTextBeside, newestConflictCopy } from "@plainva/ui";
 import { NoteConflictCard } from "../components/NoteConflictCard";
 import { ConflictCompareSheet } from "../components/ConflictCompareSheet";
@@ -74,7 +75,7 @@ import { EditorHost } from "../EditorHost";
 import { AppBar } from "../components/AppBar";
 import { aiEnabled, focusAiNote, openAiSheet, useMobileAiEnabled } from "../services/ai/mobileAiPorts";
 import { useMobileAiSession } from "../services/ai/mobileAiLoader";
-import { FILE_MOVED_EVENT, movedPathOf, type FileMovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, FILE_REMOVED_EVENT, movedPathOf, removedWith, type FileMovedDetail, type FileRemovedDetail } from "../services/fileMoved";
 import { NOTE_HISTORY_EVENT, takeNoteHistoryRequest } from "../services/noteHistoryRequest";
 import { loadPart } from "@plainva/ui/partLoad";
 
@@ -171,7 +172,31 @@ export function NoteScreen({
    * the question sits above it. Nothing is written back to the old place
    * unless the reader says so.
    */
-  const [vanished, setVanished] = useState<{ kind: "checking" } | { kind: "ask"; candidates: string[]; searching: boolean } | { kind: "gone"; searching: boolean } | null>(null);
+  // `deleted`: the vault's chain said the note was removed in the app (issue 209, first review F3).
+  const [vanished, setVanished] = useState<{ kind: "checking" } | { kind: "ask"; candidates: string[]; searching: boolean } | { kind: "gone"; searching: boolean; deleted?: boolean } | null>(null);
+  // Found gone or asked about, the saver writes nothing at the path but into
+  // the note's own file (`markGoneUnder`, issue 209 H2).
+  // `sawGoneRef`: this screen saw it; a later screen that opens the path
+  // anew loads what lies there now and starts from that (`liftGoneUnder` at
+  // the load), the earlier text staying in the draft journal.
+  const sawGoneRef = useRef(false);
+  // Another file lies at the note's old place now (issue 209, maintainer
+  // 2026-12-21: "card with button"): the card says so and offers that file
+  // instead of "Save here again". Looked at when the card shows, whenever the
+  // vault's files change, and on the click.
+  const [occupied, setOccupied] = useState(false);
+  useEffect(() => {
+    if (!vanished || vanished.kind === "checking") { setOccupied(false); return; }
+    let stale = false;
+    const look = () => { void vault.files.exists(path).then((there) => { if (!stale) setOccupied(there); }, () => {}); };
+    look();
+    window.addEventListener("m-vault-changed", look);
+    window.addEventListener("plainva-file-ops", look);
+    return () => { stale = true; window.removeEventListener("m-vault-changed", look); window.removeEventListener("plainva-file-ops", look); };
+  }, [vanished, vault, path]);
+  useEffect(() => {
+    if (vanished && vanished.kind !== "checking") { sawGoneRef.current = true; markGoneUnder(vault, path); }
+  }, [vanished, vault, path]);
   /** Content hash and modification time the index held at the last load or save. */
   const knownIdentityRef = useRef<KnownFileIdentity | null>(null);
   const [marked, setMarked] = useState(false);
@@ -549,6 +574,13 @@ export function NoteScreen({
     void noteSaver.flush(path, vault).catch(() => {}).then(() => vaultOps.readEditor(vault, path))
       .then(async (text) => {
         if (stale) return;
+        // A note that went from another screen with unsaved text, opened anew:
+        // this screen holds what lies there now, and the earlier screen's
+        // refused text goes from the saver (it stays in the draft journal).
+        if (!sawGoneRef.current && isGoneUnder(vault, path)) {
+          noteSaver.discard(path, vault);
+          liftGoneUnder(vault, path);
+        }
         setLoadError(false);
         setNotText(false);
         setDoc(text);
@@ -717,6 +749,9 @@ export function NoteScreen({
     const saved = (event: Event) => {
       const d = (event as CustomEvent<{ vaultId: string; path: string }>).detail;
       if (d.vaultId !== vault.vaultId || d.path !== path || !vault.db) return;
+      // Another note saved under the name of this one, which went with unsaved
+      // text: the question stands (issue 209, second review H2).
+      if (isGoneUnder(vault, path)) return;
       setVanished(null);
       void readIndexedIdentity(vault.db, path).then((identity) => { if (identity) knownIdentityRef.current = identity; }).catch(() => {});
     };
@@ -829,6 +864,10 @@ export function NoteScreen({
     if (carryHeardRef.current) { carryHeardRef.current.push({ from: moved.from, to: moved.to }); return; }
     const to = movedPathOf(path, moved.from, moved.to);
     if (to === null || followingRef.current === path) return;
+    // The screen's card is up: what moves from its path is another note, and
+    // this text never goes after it (first review of the deletion, F1). The
+    // card stays at the old path.
+    if (isGoneUnder(vault, path)) return;
     followingRef.current = path;
     if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
     const text = liveText();
@@ -841,7 +880,65 @@ export function NoteScreen({
     window.addEventListener(FILE_MOVED_EVENT, followSyncMove);
     return () => window.removeEventListener(FILE_MOVED_EVENT, followSyncMove);
   }, [followSyncMove]);
+  /** Whether this screen holds text its file does not have. */
+  const holdsUnsaved = () => {
+    const text = liveText();
+    return noteSaver.hasPending(path, vault) || (text !== null && doc !== null && text !== (getLastPersistedText(vault, path) ?? doc));
+  };
+  // Removed in the app, whoever asked — its own menu, a list, a folder with
+  // it, the assistant, the sync (issue 209, first review F3): with unsaved
+  // text the screen stays, keeps it, and says the note is gone; nothing is
+  // written back but by "Save here again". A clean screen finds its note
+  // missing, as for any deletion.
+  const followRemoval = useStableHandler((event: Event) => {
+    const removed = (event as CustomEvent<FileRemovedDetail>).detail;
+    if (!removed || removed.vaultId !== vault.vaultId || !removedWith(path, removed.path)) return;
+    if (carryHeardRef.current) return;
+    if (holdsUnsaved()) {
+      if (vanishTimerRef.current !== null) { window.clearTimeout(vanishTimerRef.current); vanishTimerRef.current = null; }
+      sawGoneRef.current = true;
+      markGoneUnder(vault, path);
+      setVanished({ kind: "gone", searching: false, deleted: true });
+    } else noticeVanished();
+  });
+  useEffect(() => {
+    window.addEventListener(FILE_REMOVED_EVENT, followRemoval);
+    return () => window.removeEventListener(FILE_REMOVED_EVENT, followRemoval);
+  }, [followRemoval]);
   /** "Save here again": the reader brings the file back where it was. */
+  // "Open the other file": the screen loads anew at its path and shows the
+  // file that lies there now. This screen's text is laid down in the draft
+  // journal first, and the other file offers it in its banner; nothing is
+  // written into that file without the reader's tap. When the journal cannot
+  // hold the text, the screen stays and says the save failed.
+  const openOtherFile = useStableHandler(async () => {
+    const text = liveText();
+    if (text === null) return;
+    await leaveForOtherFile({
+      record: () => recordDraftNow(vault, path, text, Date.now()),
+      failed: (error) => {
+        console.error("the text could not be kept in the draft journal", error);
+        toast.error(t("editor.vanishedDraftFailed"));
+      },
+      leave: () => {
+        // Nothing of this text is owed to the path any more: it lies in the
+        // journal, and the saver forgets it before the mark is lifted, so no
+        // save of it can reach the other file.
+        sawGoneRef.current = false;
+        noteSaver.discard(path, vault);
+        liftGoneUnder(vault, path);
+        setVanished(null);
+        setOccupied(false);
+        // The editor goes with its text, and the load mounts a new one with
+        // the other file: the host takes its text only when it mounts.
+        setDraft(null);
+        setDoc(null);
+        setReloadTick((n) => n + 1);
+        setLoadAgain((n) => n + 1);
+      },
+    });
+  });
+
   const restoreHere = useStableHandler(async () => {
     const text = liveText();
     if (text === null) return;
@@ -851,15 +948,24 @@ export function NoteScreen({
       toast.error(t("editor.saveFailed"));
       return;
     }
+    // Back where it was only where nothing lies there now: never over another
+    // note made or put under the name meanwhile (issue 209, second review H2, F11).
+    // Found taken at the click, the card says so and offers that file.
+    if (await vault.files.exists(path)) {
+      setOccupied(true);
+      return;
+    }
     try {
       // The plain write on purpose: the editor save refuses to recreate a
       // vanished file; this is the reader saying it should. In the shape the
       // file was read in — the text here is the editor's.
       await vaultOps.saveEditorText(vault, path, text);
-    } catch {
+    } catch (error) {
+      console.error("saving the note back where it was failed", error);
       toast.error(t("editor.saveFailed"));
       return;
     }
+    liftGoneUnder(vault, path);
     rememberPersistedText(vault, path, text);
     noteSaver.discard(path, vault);
     clearDraft(vault, path);
@@ -1582,13 +1688,19 @@ export function NoteScreen({
                     {candidate}
                   </Button>
                 ))}
-                <Button size="sm" variant="ghost" data-testid="note-vanished-restore" onClick={() => { void restoreHere(); }}>
-                  {t("editor.vanishedRestore")}
-                </Button>
+                {occupied ? (
+                  <Button size="sm" variant="ghost" data-testid="note-vanished-open-other" onClick={() => { void openOtherFile(); }}>
+                    {t("editor.vanishedOpenOther")}
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="ghost" data-testid="note-vanished-restore" onClick={() => { void restoreHere(); }}>
+                    {t("editor.vanishedRestore")}
+                  </Button>
+                )}
               </>
             }
           >
-            {vanished.kind === "ask" ? t("editor.vanishedAsk") : t("editor.vanishedGone")}
+            {occupied ? t("editor.vanishedOccupied") : vanished.kind === "ask" ? t("editor.vanishedAsk") : t(vanishedGoneKey(vanished.deleted === true, false))}
             {vanished.searching && <> {t("editor.movedFileStillLooking")}</>}
           </Banner>
         </div>
@@ -2016,7 +2128,8 @@ export function NoteScreen({
               onClick: () => {
                 setMenu(false);
                 void confirmDeleteFile(vault, path, title, t).then((ok) => {
-                  if (ok) onBack();
+                  // Unsaved text keeps the screen open, saying the note is gone (`followRemoval`).
+                  if (ok && !holdsUnsaved()) onBack();
                 });
               },
             },

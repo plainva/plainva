@@ -634,6 +634,39 @@ test('unsaved text of an open note goes with it to the new place, never back to 
   expect(await page.evaluate(() => '/test-vault/4 blog/link-50.md' in (window as any).mockFs)).toBe(false);
 });
 
+// Issue #209, "Fassung B", the coordinator's point D: with a sync switched on,
+// the desktop cannot tell a file the sync deleted from one another app
+// removed — the file watcher hears of either only once the sync's cycle has
+// ended. So while a sync is on (not only while a cycle runs), the card says
+// "deleted", never "removed outside Plainva". Here the vault goes through a
+// WebDAV account; the file goes, and only afterwards does the editor hear.
+test('with a sync switched on, a note found gone with unsaved text says it was deleted, not removed outside Plainva', async ({ page }) => {
+  await page.addInitScript((stamp) => {
+    const slot = 'webdav_credentials_' + btoa('/test-vault');
+    const orig = (window as any).__TAURI_INTERNALS__.invoke;
+    (window as any).__TAURI_INTERNALS__.invoke = async (cmd: string, args: any, options: any) => {
+      if (cmd === 'keychain_get' && args?.key === slot) {
+        return JSON.stringify({ url: 'https://dav.example.org/files/anna/', user: 'anna', pass: 'secret' });
+      }
+      const q = String(args?.query || '');
+      if (cmd === 'plugin:sql|select' && q.startsWith('SELECT sha256, mtime_local FROM files WHERE path = ?')) return [{ sha256: 'hash-of-link-50', mtime_local: stamp }];
+      if (cmd === 'plugin:sql|select' && q.startsWith('SELECT path, mtime_local FROM files WHERE sha256 = ?')) return [];
+      return orig(cmd, args, options);
+    };
+  }, STAMP);
+  await openBlogNote(page);
+  const editor = page.locator('.cm-content').first();
+  await editor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' Still mine.');
+  await moveOutside(page, null);
+  await reportGone(page);
+  const banner = page.getByTestId('editor-vanished');
+  await expect(banner).toBeVisible({ timeout: 10000 });
+  await expect(banner).toContainText('This file was deleted. Your unsaved changes are kept here.');
+  await expect(page.getByText('Still mine.')).toBeVisible();
+});
+
 test('unsaved text of a note deleted outside Plainva stays until the reader saves it back (issue 110)', async ({ page }) => {
   await page.addInitScript((stamp) => {
     const orig = (window as any).__TAURI_INTERNALS__.invoke;

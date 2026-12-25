@@ -252,7 +252,19 @@ describe("Plainva native smoke", () => {
     const owner = spawn("xclip", ["-selection", "clipboard", "-quiet"], { stdio: ["pipe", "ignore", "ignore"] });
     try {
       owner.stdin.end(foreign);
-      await browser.pause(500);
+      // xclip owns the clipboard only once it has started: a fixed pause raced it, and a menu that read the
+      // clipboard before then pasted nothing, as it should (run 51559380129, twice). Asked until it holds the text.
+      await waitFor(
+        async () => {
+          try {
+            return execFileSync("xclip", ["-o", "-selection", "clipboard"], { encoding: "utf8", timeout: 2_000 }) === foreign;
+          } catch {
+            return false;
+          }
+        },
+        10_000,
+        () => "xclip never held the other program's text on the clipboard",
+      );
       const editor = $(".cm-content");
       await editor.click();
       // The app opens its own menu over the editor only with spell checking off (its default;
@@ -282,19 +294,82 @@ describe("Plainva native smoke", () => {
       // WebDriver takes no text match on an attribute selector: XPath names the item by role and label.
       const paste = $(`//*[@role="menu"]//*[@role="menuitem"][contains(normalize-space(.), "${en.contextMenu.paste}")]`);
       await paste.waitForExist({ timeout: 10_000 });
+      // Every toast from here on, kept: an error toast stands 8 s, less than the wait below.
+      await browser.execute(() => {
+        const w = window as unknown as { __s2bToasts: string[] };
+        w.__s2bToasts = [];
+        new MutationObserver((records) => {
+          for (const r of records) {
+            for (const node of Array.from(r.addedNodes)) {
+              const toast = node instanceof Element ? (node.matches(".pv-toast") ? node : node.querySelector(".pv-toast")) : null;
+              if (toast) w.__s2bToasts.push(`${toast.getAttribute("role")}: ${toast.textContent ?? ""}`);
+            }
+          }
+        }).observe(document.body, { childList: true, subtree: true });
+      });
       await paste.click();
       await waitFor(
         async () => ((await editor.getText()) ?? "").includes(foreign),
         10_000,
         async () => {
-          const said = await browser.execute((failed: string) => document.body.innerText.includes(failed), en.contextMenu.pasteFailed);
-          return `the menu's paste never reached the editor${said ? `; the app said "${en.contextMenu.pasteFailed}"` : ""}`;
+          const seen = await browser.execute(async () => {
+            const w = window as unknown as { __s2bToasts?: string[]; __TAURI_INTERNALS__?: { invoke(cmd: string): Promise<unknown> } };
+            const read = await Promise.resolve(w.__TAURI_INTERNALS__?.invoke("read_clipboard_text")).then((v) => JSON.stringify(v), (e) => `threw ${String(e)}`);
+            return { toasts: w.__s2bToasts ?? [], read };
+          });
+          return `the menu's paste never reached the editor; read_clipboard_text now gives ${seen.read} (the text: ${JSON.stringify(foreign)}); toasts since the click: ${seen.toasts.length ? seen.toasts.join(" | ") : "none"}`;
         },
       );
       await waitFor(() => fileHolds(note(), foreign), 20_000, () => `the pasted text never reached ${note()}`);
     } finally {
       owner.kill();
     }
+  });
+
+  it("S2c a copy in the live preview names itself on the system's clipboard and pastes back as its Markdown (issue #209)", async () => {
+    // The real clipboard of WKWebView: a copy by a real Cmd+C goes to the macOS
+    // pasteboard, and the HTML there must still carry the copy's id for a paste
+    // to give the Markdown back. WebView2 and WebKitGTK are proven in the
+    // Playwright suites; only the Mac's pasteboard is not.
+    if (!isMac) return;
+    const passage = "## Steps **now**\n\n- [ ] Call [[Anna|her]]";
+    const range = await browser.execute((text: string) => {
+      const v = (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: any } } }).cmTile.root.view; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const from = v.state.doc.length;
+      v.dispatch({ changes: { from, insert: `\n\n${text}\n\nEND` } });
+      v.focus();
+      v.dispatch({ selection: { anchor: from + 2, head: from + 2 + text.length } });
+      return [from, from + 2 + text.length];
+    }, passage);
+    mac.activatePlainva();
+    mac.keystroke("c", ["command"]);
+    // The pasteboard is written as the key is handled: asked again for a while, not once (review 2, F12).
+    let html = "";
+    await waitFor(
+      async () => {
+        html = mac.osa("ObjC.import('AppKit'); ObjC.unwrap($.NSPasteboard.generalPasteboard.stringForType('public.html')) || ''", "JavaScript");
+        return html.includes("data-plainva-copy=");
+      },
+      10_000,
+      () => `the pasteboard's HTML after Cmd+C carries no copy id: ${html.slice(0, 300) || "(no HTML)"}`,
+    );
+    console.log(`S2c: the pasteboard's HTML begins ${JSON.stringify(html.slice(0, 160))}`);
+    await browser.execute(() => {
+      const v = (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: any } } }).cmTile.root.view; // eslint-disable-line @typescript-eslint/no-explicit-any
+      v.focus();
+      v.dispatch({ selection: { anchor: v.state.doc.length } });
+    });
+    mac.keystroke("v", ["command"]);
+    await waitFor(
+      async () => (await browser.execute(() => (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString())).endsWith(`END${passage}`),
+      10_000,
+      () => "Cmd+V did not paste the copy's Markdown back",
+    );
+    // The note as it was, for the steps after this one.
+    await browser.execute((from: number) => {
+      const v = (document.querySelector(".cm-content") as unknown as { cmTile: { root: { view: any } } }).cmTile.root.view; // eslint-disable-line @typescript-eslint/no-explicit-any
+      v.dispatch({ changes: { from, to: v.state.doc.length } });
+    }, range[0]);
   });
 
   it("S3 hands the editor to the platform's spell checker", async () => {
@@ -823,4 +898,93 @@ describe("Plainva native smoke", () => {
     }
     mac.activatePlainva();
   }).timeout(PROBE_TIMEOUT_MS);
+
+  // F10 measurement (plan of 2026-12-21, off in every normal run; Linux and
+  // macOS, Windows cannot open a second window in its smoke build, see S5):
+  // text typed into an auxiliary window, the central page reloaded at once,
+  // then the window closed by its close request. A probe, never a verdict: it
+  // writes down what happens -- whether the reloaded page opens the window a
+  // second time, whether the close goes through, whether the typed text
+  // reaches the file -- and fails only when the process ends.
+  (process.env.PLAINVA_SMOKE_DRIVER_CLOSE_PROBE === "close-reload" && process.platform !== "win32" ? it : it.skip)(
+    "S10 probe: an auxiliary window with typed text, the central page reloaded, the window closed (F10 measurement)",
+    async () => {
+      const probe: Record<string, unknown> = { platform: process.platform };
+      const labels = async () => ((await invoke("plugin:window|get_all_windows")) as string[]).filter((label) => label !== "main" && label !== CAPTURE_WINDOW);
+      const reloadMarker = `after-reload-${Date.now()}`;
+      try {
+        await browser.switchToWindow(mainHandle);
+        await closeDialog();
+        for (const left of await labels()) {
+          await invoke("plugin:window|close", { label: left });
+          await waitFor(async () => !(await labels()).includes(left), 15_000, async () => `S10: ${left} from before stays (windows: ${await appWindows()})`);
+        }
+        const entry = $('//*[@data-testid="file-tree"]//*[normalize-space(text())="smoke-note"]');
+        await entry.waitForExist({ timeout: 10_000 });
+        await entry.click();
+        const before = await labels();
+        const handlesBefore = await browser.getWindowHandles();
+        await $('[data-testid="editor-menu-btn"]').click();
+        const item = $('[data-testid="editor-menu-new-window"]');
+        await item.waitForExist({ timeout: 10_000 });
+        await item.click();
+        let opened = "";
+        await waitFor(
+          async () => {
+            opened = (await labels()).find((label) => !before.includes(label)) ?? "";
+            return opened !== "";
+          },
+          20_000,
+          async () => `S10: no window opened (windows: ${await appWindows()})`,
+        );
+        probe.window = opened;
+        // The driver's handle: the label on macOS, a handle of its own on
+        // WebKitGTK, so found as S5 finds it -- the one that is new.
+        let handle = "";
+        await waitFor(
+          async () => {
+            handle = (await browser.getWindowHandles()).find((h) => !handlesBefore.includes(h) && h !== CAPTURE_WINDOW) ?? "";
+            return handle !== "";
+          },
+          20_000,
+          async () => `S10: the driver never saw ${opened}`,
+        );
+        await browser.switchToWindow(handle);
+        await $(".cm-content").waitForExist({ timeout: 20_000 });
+        await typeIntoEditor(` ${reloadMarker}`);
+        // At once: what was typed is in the window, and the reload meets it there.
+        await browser.switchToWindow(mainHandle);
+        const reloadAt = Date.now();
+        await browser.execute(() => window.location.reload());
+        await $('[data-testid="ribbon-tasks"]').waitForExist({ timeout: 60_000 });
+        probe.reloadedAfterMs = Date.now() - reloadAt;
+        await dismissDialogs();
+        // The reloaded page restores the vault's windows: does it open this one again?
+        await new Promise((resolve) => setTimeout(resolve, 3_000));
+        probe.windowsAfterReload = await labels();
+        probe.driverHandlesAfterReload = (await browser.getWindowHandles()).length;
+        const closeAt = Date.now();
+        await invoke("plugin:window|close", { label: opened });
+        let goneAfterMs: number | false = false;
+        try {
+          await browser.waitUntil(async () => !(await labels()).includes(opened), { timeout: 15_000, interval: 250 });
+          goneAfterMs = Date.now() - closeAt;
+        } catch {
+          goneAfterMs = false;
+        }
+        probe.closedGoneAfterMs = goneAfterMs;
+        probe.windowsAfterClose = await labels();
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+        probe.fileHoldsTyped = fileHolds(note(), reloadMarker);
+        probe.process = alive();
+        // Leave nothing behind for a probe after this one.
+        for (const left of await labels()) await invoke("plugin:window|close", { label: left }).catch(() => {});
+      } catch (e) {
+        probe.error = e instanceof Error ? e.message : String(e);
+        probe.process = alive();
+      }
+      console.log(`[S10 close-reload] ${JSON.stringify(probe)}`);
+      if (probe.process === "none") throw new Error(`S10: the app's process ended (${JSON.stringify(probe)})`);
+    },
+  ).timeout(PROBE_TIMEOUT_MS);
 });

@@ -18,6 +18,7 @@ import {
   noteWindowContents,
   noteWindowAlwaysOnTop,
   noteWindowCloseHold,
+  noteAdoptedWindow,
   openComposeWindow,
   openOrFocusContent,
   noteWindowVault,
@@ -744,6 +745,13 @@ export async function installOwnerAppBus(): Promise<() => void> {
       // a changed draft before it lets one go. A window reports for ITSELF:
       // the sender is the address, not an argument it could get wrong.
       noteWindowCloseHold(from, held);
+    }),
+  );
+
+  offs.push(
+    await bus.handle("window-adopt", async ({ vaultPath }, from) => {
+      // A window an earlier central page opened (F10): it speaks for itself.
+      noteAdoptedWindow(from, vaultPath);
     }),
   );
 

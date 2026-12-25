@@ -651,6 +651,22 @@ describe("window identity across restarts (finding 2026-08-23)", () => {
     expect(created.map((c) => c.label)).toEqual([first.label, next.label]);
   });
 
+  it("hands out no restored window's name after the central page reloads (review of 2026-12-21, F-N3)", async () => {
+    await openAuxWindow({ role: "aux", vaultPath: VAULT, content: "Kept.md", label: "aux-12" });
+    // A new run: the registry and the session's count are gone, the saved window is not.
+    resetWindowRegistryForTest();
+    globalThis.sessionStorage.clear();
+    created.length = 0;
+    await restoreAuxWindows(VAULT);
+    expect(created.map((c) => c.label)).toEqual(["aux-12"]);
+    // The central page reloads: the restored window lives on, the new page does not know it.
+    vi.resetModules();
+    const reloaded = await import("./windowManager");
+    const fresh: string[] = [];
+    for (let i = 0; i < 12; i += 1) fresh.push((await reloaded.openAuxWindow({ role: "aux", vaultPath: VAULT, content: `Fresh${i}.md` })).label);
+    expect(fresh).not.toContain("aux-12");
+  });
+
   it("leaves the stored tabs alone when a window is restored", async () => {
     const layout = JSON.stringify({ panes: [{ tabs: ["Kept.md", "AlsoKept.md"] }] });
     window.localStorage.setItem(`plainva-layout-${VAULT}-aux-7`, layout);

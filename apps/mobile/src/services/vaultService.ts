@@ -1,4 +1,4 @@
-import { closeWaitNoteName, parkClosingSyncPlace, type SyncStateBinding, waitForClosingVault, waitWithDeadline, type CloseWaitStep, templateNotesOf, followTemplateNotes, clearPinboardCache, followDailyNaming, logDiagnostic, reportBackground, reportingTo, logIndexDiagnostics, vaultFolderKind, markFreshNote, planAutoRefresh, RESUME_REFRESH_LIMITS, runVaultRefresh, type AutoRefreshMarks } from "@plainva/ui";
+import { closeWaitNoteName, parkClosingSyncPlace, type SyncStateBinding, waitForClosingVault, waitWithDeadline, type CloseWaitStep, templateNotesOf, followTemplateNotes, clearPinboardCache, followDailyNaming, logDiagnostic, logDiagnosticCounted, reportBackground, reportingTo, logIndexDiagnostics, vaultFolderKind, markFreshNote, planAutoRefresh, RESUME_REFRESH_LIMITS, runVaultRefresh, type AutoRefreshMarks } from "@plainva/ui";
 import {
   type BackupVaultAdapter,
   ConflictError,
@@ -29,7 +29,7 @@ import {
   type PersonalWorkspaceRuntime,
 } from "@plainva/core/workspace";
 import { isHiddenPath, isInternalPath, linkTargetName, wikiLinkParts, resolveLinkTarget, updateVaultText, type TextChange, type TextFileUpdate, type TextUpdateFiles, buildLinkTargetIndex, markdownLinkTarget, resolveMarkdownLinkIndexed, type MarkdownLinkAnswer } from "@plainva/core";
-import { buildVaultChain, MANUAL_REFRESH_TRIGGER, type BackupVaultAdapterOptions, type VaultStorageReader, type VaultVersionsControl, copyFileContent, NotTextFileError } from "@plainva/core";
+import { buildVaultChain, MANUAL_REFRESH_TRIGGER, type BackupVaultAdapterOptions, type VaultStorageReader, type VaultVersionsControl, copyFileContent, NotTextFileError, VaultFileNotFoundError } from "@plainva/core";
 import { adoptOwnRemovals, createVaultCallOff, isCalledOffError, sweepPlainOwed, sweepWorkspaceOwed, createLocalQueueing, queuesForTheRemote, readFullTextDamage, vaultFolderIsThere, watchFullTextDamage } from "@plainva/core";
 import { mActions } from "./mobileDialogs";
 import { ensureVaultsFolder, sandboxNewVaultPorts, writeWithRetry } from "./newVaultWrite";
@@ -1414,10 +1414,12 @@ async function boot(entry: VaultEntry, signal?: AbortSignal): Promise<MobileVaul
   const containerExisted = await adapter.exists("");
   await adapter.initialize();
   // The encrypted workspace's keys and runtime load with the vault, not with the start (performance plan L5).
-  const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime } = await loadPart(() => import("./mobileWorkspaceSecurity"));
+  const { getMobileWorkspaceStatus, loadMobileWorkspaceRuntime, scrubMobileWorkspaceStatus } = await loadPart(() => import("./mobileWorkspaceSecurity"));
   // Read as it is: nothing at an open lifts an encryption or ends a workspace (review B2, round 8) — a decommission
   // that stopped midway is the Security area's to offer again (`mobileDecommissionUnfinished`).
   const workspaceStatus = await getMobileWorkspaceStatus(entry.id);
+  // A status an older version kept with a parse failure's words is cut where it lies (review B1); shown cut already.
+  if (workspaceStatus) void scrubMobileWorkspaceStatus(entry.id).catch(reportingTo("workspace:status-cut"));
   const workspaceRuntime = workspaceStatus ? await loadMobileWorkspaceRuntime(entry.id) : null;
 
   // Registry creation intent AND a previously absent container are required.
@@ -1995,7 +1997,22 @@ export const vaultOps = {
       .sort();
     // Half an index counts half the notes (issue 143): while the first one is
     // built, the shallow count below says what lies in the folder itself.
-    const deep = v.queryService && !isIndexBuilding(v.vaultId) ? await v.queryService.countNotesPerSubfolder(folder) : null;
+    //
+    // The counts are a caption, the folders are the listing: an index query
+    // that fails falls back to the shallow count instead of failing the list,
+    // so a passing database error never takes the folder picker or the notes
+    // screen with it (review of 2026-12-21, F3; the desktop's vault pickers
+    // list the file system alone, `listVaultFolders`).
+    const fromIndex = async <T,>(count: Promise<T>): Promise<T | null> => {
+      try {
+        return await count;
+      } catch (error) {
+        // Counted: a listing that keeps failing (every folder opened) is one line with its count (review of 2026-12-24, F-6).
+        logDiagnosticCounted("folder", `counts per subfolder from the index failed, counted from the folder instead: ${errorText(error)}`);
+        return null;
+      }
+    };
+    const deep = v.queryService && !isIndexBuilding(v.vaultId) ? await fromIndex(v.queryService.countNotesPerSubfolder(folder)) : null;
     const shallowCount = async (path: string): Promise<number> => {
       try {
         return (await v.files.listDir(path)).filter((e) => !e.isDirectory && /\.md$/i.test(e.name)).length;
@@ -2006,7 +2023,7 @@ export const vaultOps = {
     // Attachments beside the notes (finding X10, review 2026-11-10): a folder
     // of pictures said "0 notes" and nothing else, as if it were empty. Same
     // predicate as the listing's own `attachments` below.
-    const deepFiles = deep && v.queryService ? await v.queryService.countAttachmentsPerSubfolder(folder) : null;
+    const deepFiles = deep && v.queryService ? await fromIndex(v.queryService.countAttachmentsPerSubfolder(folder)) : null;
     const shallowFiles = async (path: string): Promise<number> => {
       try {
         return (await v.files.listDir(path)).filter((e) => !e.isDirectory && !e.name.startsWith(".") && !/\.(md|base)$/i.test(e.name)).length;
@@ -2743,7 +2760,27 @@ export function getLastPersistedText(vault: MobileVault, path: string): string |
   return lastPersistedText.get(JSON.stringify([vault.vaultId, path])) ?? null;
 }
 
+/**
+ * Notes whose screen saw the file gone while it held unsaved text (issue
+ * 209, second review H2, F11): from then on nothing is saved at the path by
+ * itself — a file there may be another note made or put under the name, and
+ * a new note is often empty or fresh from a template, so no text proves it
+ * is this one. Only "Save here again" writes, where nothing lies, and lifts
+ * it. The desktop keeps the same in its editor's save lifetime (`goneUnder`).
+ */
+const goneUnder = new Set<string>();
+export function markGoneUnder(vault: MobileVault, path: string): void {
+  goneUnder.add(JSON.stringify([vault.vaultId, path]));
+}
+export function liftGoneUnder(vault: MobileVault, path: string): void {
+  goneUnder.delete(JSON.stringify([vault.vaultId, path]));
+}
+export function isGoneUnder(vault: MobileVault, path: string): boolean {
+  return goneUnder.has(JSON.stringify([vault.vaultId, path]));
+}
+
 export function clearPersistedTextCache(): void {
+  goneUnder.clear();
   lastPersistedText.clear();
   editorBaseText.clear();
   editorTextShape.clear();
@@ -2769,6 +2806,9 @@ export const noteSaver: SaveCoordinator<MobileVault> = (() => {
     contextKey: (vault) => vault.vaultId,
     write: async (vault, path, text, revision) => {
       const key = JSON.stringify([vault.vaultId, path]);
+      // The file went while the screen held unsaved text: nothing goes into
+      // another note under its name (`goneUnder`, issue 209 H2).
+      if (goneUnder.has(key)) throw new VaultFileNotFoundError(path);
       // One save, the desktop's own (`writeEditorSave` in @plainva/ui, stability
       // plan R6): no write of an unchanged text (finding 2026-10-08), the text in
       // the shape its file was read in and the disk's answer read back into the

@@ -785,6 +785,38 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-09-19",
   },
   {
+    id: "vanished-card-who-deleted",
+    title: "The card of a note gone with unsaved text says who deleted it",
+    area: "editor",
+    kind: "gap",
+    desktop: "partial",
+    mobile: "partial",
+    mobileReason:
+      "The note screen says it as the desktop's editor does, and the sync deletes through " +
+      "the chain there, so its card is right. The database and image screens " +
+      "(MissingFileState.tsx) still say \"removed outside Plainva\" for any file gone while " +
+      "they hold a change, because the chain's word does not reach them; the same follow-up " +
+      "strand as on the desktop (loeschen-mit-ungespeichertem-text-nachzug).",
+    desktopReason:
+      "Both shells say \"This file was deleted\" where the chain told the editor of the " +
+      "deletion and \"removed outside Plainva\" where nothing of Plainva can have done it " +
+      "(vanishedGoneKey in movedNote.ts; issue #209, maintainer 2026-12-21). On the phone " +
+      "the sync deletes through the chain, so a file found gone without that word was " +
+      "removed outside. On the desktop the sync deletes outside the chain and the file " +
+      "watcher cannot tell it from another app: while a sync runs, a file removed by another " +
+      "app is said to be deleted too (\"a sync switched on\" is the worker the vault holds, not " +
+      "a cycle under way: the watcher hears of a sync's deletion only after the cycle ended). " +
+      "A second window holds a stand-in worker whatever the vault does (clientSyncWorker.ts), " +
+      "so there the card always says deleted. And three surfaces still say \"removed outside " +
+      "Plainva\" for any file gone while they hold a change, because the word of the chain " +
+      "does not reach them - a deletion through it closes their tab: the image tab " +
+      "(ImageViewer.tsx), the database tab (MissingFileView.tsx) and the phone's database and " +
+      "image screens (MissingFileState.tsx). Closing it means the desktop sync telling what it " +
+      "deleted and those surfaces hearing it; follow-up strand " +
+      "loeschen-mit-ungespeichertem-text-nachzug in the implementation plan.",
+    verified: "2026-12-25",
+  },
+  {
     id: "blockers-follow-their-event",
     title: "Blockers follow their event, and a moved or changed blocker asks",
     area: "pim",
@@ -873,6 +905,30 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "form is to build - recorded 2026-11-20 for the maintainer's open-items plan.",
     mobile: "yes",
     verified: "2026-11-20",
+  },
+  {
+    id: "mail-header-limits",
+    title: "A mail with an unusually large header is read in full",
+    area: "pim",
+    kind: "gap",
+    desktop: "partial",
+    desktopReason:
+      "The desktop reads a message with mail-parser 1.0.6, whose header limits " +
+      "(a header block over 1 MiB, more than 65 536 fields or 262 144 values in " +
+      "a message) bound the memory a message costs: the fields past a limit are " +
+      "skipped: the date stays empty, a file whose part lost its head is " +
+      "missing, and a text whose Content-Transfer-Encoding comes before the " +
+      "limit and its Content-Type after it is shown wrong (sender, recipients " +
+      "and subject are read again from the header lines as sent). The reader " +
+      "says the message was not read in full " +
+      "(MailMessage.headLimit, mail.headLimit; the assistant is told the same). " +
+      "The phone's reader (parseMessage in net/mime.ts) has no such limits and " +
+      "reads the whole head: measured 2026-12-24, 4.5 MB of empty fields in " +
+      "1.7 s. The aim is one explicit limit both shells read alike; counting " +
+      "mail-parser's values the same way in TypeScript is a strand of its own " +
+      "(review sec-0-9-11-1, F1; open-items plan since 2026-12-24).",
+    mobile: "yes",
+    verified: "2026-12-24",
   },
   {
     id: "mail-reply-field-name",

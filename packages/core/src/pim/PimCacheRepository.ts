@@ -113,7 +113,24 @@ export interface PimTaskFields {
    * provider task is deleted only while it still is that. An older build
    * ignores the field.
    */
-  confirmedDeletion?: { on: number; note: string; listed: { etag?: string; title: string; due: string | null; completed: boolean } };
+  confirmedDeletion?: {
+    on: number;
+    note: string;
+    listed: { etag?: string; title: string; due: string | null; completed: boolean };
+    /** How long it has waited in running sessions, and when that was last counted (`keptDeletionWaited`). */
+    waited?: number;
+    seen?: number;
+  };
+  /**
+   * Only in a stored base: the task as the provider answered this device's
+   * last write - its etag and fields (review F9 of
+   * `aufgaben-loeschung-ueber-neustart`). A write that changed a field the
+   * note cannot hold, or that the provider moved on inside the save, leaves
+   * the row without an etag; a confirmed deletion still knows the state this
+   * device put there. Kept only while the row has no etag; replaced by the
+   * next write, dropped by the next agreement without one.
+   */
+  pushedAs?: { etag?: string; title: string; due: string | null; completed: boolean };
 }
 
 /** Reconcile bookkeeping of one remote task <-> vault note pair. A row with

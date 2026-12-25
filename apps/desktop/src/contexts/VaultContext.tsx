@@ -88,7 +88,7 @@ import { workspaceActivationStore } from "../services/workspaceActivationStore";
 import type { PreparedPersonalWorkspace } from "../services/workspaceSecurity/workspaceLifecycle";
 import { workspaceProviderName } from "../services/workspaceSecurity/workspaceProvider";
 const workspaceLifecycle = () => loadPart(() => import("../services/workspaceSecurity/workspaceLifecycle"));
-import { WORKSPACE_MINIMUM_CLIENT_VERSION, changeWorkspaceFallbackPassphrase, clearPublicationRuntimes, clearWorkspaceRuntime, persistPublicationRuntime, readPublicationRuntime, describeWorkspaceKeyStorage, getWorkspaceSecurityStatus, readWorkspaceRuntime, beginWorkspaceLock, lockWorkspaceRuntime, persistWorkspaceRuntime, saveWorkspaceSecurityStatus, unlockWorkspaceRuntime, updateWorkspaceRuntime, type WorkspaceKeyStorage, type WorkspaceSecurityPublicStatus } from "../services/workspaceSecurity/workspaceKeychain";
+import { WORKSPACE_MINIMUM_CLIENT_VERSION, changeWorkspaceFallbackPassphrase, clearPublicationRuntimes, clearWorkspaceRuntime, persistPublicationRuntime, readPublicationRuntime, describeWorkspaceKeyStorage, getWorkspaceSecurityStatus, scrubWorkspaceSecurityStatus, readWorkspaceRuntime, beginWorkspaceLock, lockWorkspaceRuntime, persistWorkspaceRuntime, saveWorkspaceSecurityStatus, unlockWorkspaceRuntime, updateWorkspaceRuntime, type WorkspaceKeyStorage, type WorkspaceSecurityPublicStatus } from "../services/workspaceSecurity/workspaceKeychain";
 import { WORKSPACE_KEY_BUNDLE_MISSING } from "../services/workspaceSecurity/workspaceClosed";
 import { beginWorkspaceJoin as beginWorkspaceJoinFlow, cancelWorkspaceJoin, completeWorkspaceJoin, detectRemoteWorkspace, hasPendingWorkspaceJoin, type PendingJoin, type WorkspaceInvite } from "../services/workspaceSecurity/workspacePairing";
 import { startBackupScheduler } from "../services/backupScheduler";
@@ -100,6 +100,7 @@ import { CALENDAR_TAB_PATH } from "../components/graph/virtualPaths";
 import { openClientVault, type ClientVaultServices } from "../services/clientVault";
 import { readDailyDayOfPath } from "../services/dailyNaming";
 import { getWindowBus } from "../services/windowBus";
+import { onOwnerReady } from "../services/ownerReady";
 import { applyMirroredSyncStatus, askSyncStatus, broadcastIndexChanged, installOwnerBus, installSyncStatusMirror, type OwnerCommentDeps, type OwnerWorkspaceHistoryDeps } from "../services/ownerBus";
 import { createClientSyncWorker } from "../services/clientSyncWorker";
 import { createRemoteIndexer, type IndexerApi } from "../services/remoteIndexer";
@@ -952,6 +953,8 @@ export const VaultProvider: React.FC<{
       const sync = await syncModules();
       const syncQueue = new sync.SyncQueue(dbAdapter);
       const workspaceSecurityStatus = await perfMeasure("vault open: workspace status", () => getWorkspaceSecurityStatus(path));
+      // A status an older version kept with a parse failure's words is cut where it lies (review B1); shown cut already.
+      if (workspaceSecurityStatus) void scrubWorkspaceSecurityStatus(path).catch(reportingTo("workspace:status-cut"));
       // "Locked" and "no key bundle here" are different answers and need different offers
       // (finding 2026-08-25, B6). They used to arrive as the same null.
       const workspaceAccess = workspaceSecurityStatus ? await readWorkspaceRuntime(path) : null;
@@ -1324,8 +1327,8 @@ export const VaultProvider: React.FC<{
               // the etag and the CalDAV href, and it retries next cycle.
               pendingDeletions: pendingTaskDeletions(),
               deletionsInFlight: taskDeletionsInFlight(),
-              onDeletionResolved: (intent, outcome) =>
-                resolveTaskDeletion(intent as TaskDeletionOrder, outcome),
+              onDeletionResolved: (intent, outcome, detail) =>
+                resolveTaskDeletion(intent as TaskDeletionOrder, outcome, detail),
             });
             // Task notes are being renamed in bulk (E12): come back once that is done.
             if (res.paused) afterTaskSyncResume(() => void runTaskSyncNow());
@@ -2311,12 +2314,17 @@ export const VaultProvider: React.FC<{
         });
     };
     tell(clientVault);
+    // A central page that reloaded starts with no holders: told again (F10).
+    const offReady = onOwnerReady(() => tell(clientVault));
     // Released on the way out, never in the cleanup: this effect re-runs on
     // every switch, and a release there would tear the old runtime down before
     // the new hold arrives — for a switch back to the same vault, twice over.
     const drop = () => tell(null);
     window.addEventListener("beforeunload", drop);
-    return () => window.removeEventListener("beforeunload", drop);
+    return () => {
+      offReady();
+      window.removeEventListener("beforeunload", drop);
+    };
   }, [isClient, windowLabel, clientVault]);
 
   const loadClientVault = async (path: string) => {

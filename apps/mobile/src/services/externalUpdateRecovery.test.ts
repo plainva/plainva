@@ -66,6 +66,7 @@ function createHandler() {
     noteSaver: saver, path: "Note.md", vault, session, sessionRef,
     vaultOps: { readEditor: async (v: MobileVault, path: string) => v.files.readTextFile((await v.files.getConflictSession!(path))?.workingCopyPath ?? path) },
     getLastPersistedText: () => "base",
+    isGoneUnder: () => false,
     rememberPersistedText: vi.fn(),
     // These files have no shape to put back; editorTextSpace.test.ts runs the real one.
     editorDiskText: (_vault: MobileVault, _path: string, text: string) => text,

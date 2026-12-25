@@ -5,7 +5,7 @@ import remarkGfm from "remark-gfm";
 import remarkObsidianPreserve from "./remark-obsidian-preserve.ts";
 import { remarkWikiLinks } from "./wikiLinkSyntax.ts";
 import { unified, type Processor } from "unified";
-import { boundMarkdownForParse, COMMONMARK_READING, NOTE_READING, restoreBoundedTree, type BoundedRange, type MarkdownReading, type ReadAsTextParts, type ReadPiece } from "./inlineParseBudget.ts";
+import { boundMarkdownForParse, COMMONMARK_READING, NOTE_READING, READER_READING, restoreBoundedTree, type BoundedRange, type MarkdownReading, type ReadAsTextParts, type ReadPiece } from "./inlineParseBudget.ts";
 import { definitionReach, definitionsOutside, definitionsWithin, type DefinitionReach } from "./definitionReach.ts";
 
 export type ParseMarkdownAstOptions = {
@@ -47,6 +47,13 @@ const commonMarkParser = unified().use(remarkParse);
  * wiki links — the text it is handed has Markdown links for them.
  */
 const readerTextParser = unified().use(remarkParse).use(remarkGfm);
+
+/**
+ * A copied stretch of a note (the HTML of a copy, `markdownToHtml` in the UI): GFM and wiki links
+ * as in a note, but no properties block — a stretch that starts with `---` is a rule there, not
+ * the note's start.
+ */
+const copiedTextParser = unified().use(remarkParse).use(remarkGfm).use(remarkWikiLinks);
 
 /** The same, reading every backtick as the sign it is. */
 const readerTextParserWithoutCodeSpans = unified()
@@ -381,6 +388,16 @@ export function parseCommonMarkTree(text: string): MarkdownTreeNode {
 export function parseReaderTextTree(text: string, options: { codeSpans?: boolean } = {}): MarkdownTreeNode {
   const parser = options.codeSpans === false ? readerTextParserWithoutCodeSpans : readerTextParser;
   return parsedInText((source) => parser.parse(source), text) as unknown as MarkdownTreeNode;
+}
+
+/**
+ * The tree of a copied stretch of a note, as the reading view builds its blocks: GFM (lists of any
+ * depth, tables, task boxes, footnotes) and wiki links, no properties block. Weighed like the
+ * reading view, so a stretch over its budget is read as text there too. Every position is a place
+ * in `text`.
+ */
+export function parseCopiedTextTree(text: string): MarkdownTreeNode {
+  return parsedInText((source) => copiedTextParser.parse(source), text, READER_READING) as unknown as MarkdownTreeNode;
 }
 
 /** How a piece of a block read as text is read (`forEachReadPiece`): no properties block (it is not the note's start), no note's budget (it is within a piece's share). */

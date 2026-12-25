@@ -25,7 +25,7 @@ import { requestTaskDeletion } from "./pim/taskDeletion";
 import { getTemplateFolder } from "./newItemFlow";
 import { removeRelationLinksToNote } from "@plainva/ui";
 import { deleteEachWithNet, deleteWithNet } from "@plainva/ui";
-import { requestSaveFlush } from "./saveFlush";
+import { requestSaveFlush, saveBeforeDeleting } from "./saveFlush";
 import type { IndexerApi } from "./remoteIndexer";
 
 /**
@@ -239,6 +239,9 @@ export async function executeDeletionPlan(opts: {
   const counted = new Set<string>();
   const outcomes = await deleteEachWithNet(paths, async (p, ask) => {
     try {
+      // Saved first where it is open with unsaved text (issue #209,
+      // maintainer: "save first"); a failed save keeps it among the failed.
+      await saveBeforeDeleting(p, opts.vaultPath ?? undefined);
       return await deleteWithNet(adapter, p, true, undefined, ask);
     } finally {
       if (!counted.has(p)) {

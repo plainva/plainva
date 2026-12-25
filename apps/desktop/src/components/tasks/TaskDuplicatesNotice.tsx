@@ -3,6 +3,7 @@ import { Banner, Button, Modal, TaskDuplicatesList, deleteWithNet, errorText, no
 import { useVault } from "../../contexts/VaultContext";
 import { applyIndexChanges } from "../../services/fileActions";
 import { notifyFileOps } from "../../services/indexMdAutoUpdate";
+import { saveBeforeDeleting } from "../../services/saveFlush";
 
 /**
  * "Tasks that exist more than once" in the tasks view (finding 2026-09-20). The
@@ -37,7 +38,10 @@ export function TaskDuplicatesNotice({
     listBoundTaskNotes: () => (pimRuntime ? pimRuntime.cache.listBoundTaskNotes() : Promise.resolve([])),
     readTextFile: (path) => vaultAdapter!.readTextFile(path),
     // The person's own button: through the net rule of a deletion, with its question (D1).
-    deleteNote: (path, ask) => deleteWithNet(vaultAdapter!, path, false, undefined, ask),
+    deleteNote: async (path, ask) => {
+      await saveBeforeDeleting(path, vaultPath ?? undefined);
+      return deleteWithNet(vaultAdapter!, path, false, undefined, ask);
+    },
     onRemoved: async (removed) => {
       if (indexer) await applyIndexChanges(indexer, { removed }).catch(() => undefined);
       notifyFileOps(removed.map((path) => ({ type: "delete" as const, path })));

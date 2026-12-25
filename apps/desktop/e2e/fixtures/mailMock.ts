@@ -320,11 +320,12 @@ export async function installMailMock(page: Page): Promise<void> {
           if (paged && String(args.mailbox) === 'INBOX') {
             ((window as any).__pageAsks ||= []).push({ offset: args.offset, limit: args.limit, beforeUid: args.beforeUid ?? null });
             const below = args.beforeUid ? paged.filter((e: any) => e.uid < args.beforeUid) : paged.slice(args.offset ?? 0);
-            return { total: paged.length, unseen: 0, messages: below.slice(0, args.limit ?? 50) };
+            // `ended` as the Rust command says it: no more lay below than were asked for.
+            return { total: paged.length, unseen: 0, messages: below.slice(0, args.limit ?? 50), ended: below.length <= (args.limit ?? 50) };
           }
           const inbox = (window as any).__envelopes ?? envelopes;
           const box = (window as any).__threadFixture ? [threadReply, ...inbox] : inbox;
-          return { total: box.length, unseen: box.filter((e: any) => !e.seen).length, messages: box };
+          return { total: box.length, unseen: box.filter((e: any) => !e.seen).length, messages: box, ended: true };
         }
         if (cmd === 'mail_fetch_message') {
           ((window as any).__loadOrder ||= []).push('network-body');
