@@ -63,12 +63,13 @@
 //! - A claim (`window_closed_by_page`) that fails three times is reported and
 //!   given up: the backend keeps that window's close, as before the handler
 //!   was in place.
-//! - After the central page reloaded, the new page does not take over the
-//!   auxiliary windows the old one opened: their close is the backend's, and
-//!   the guard's question is not asked for them (review of 2026-12-20, F10;
-//!   the class is open, a plan is to come).
-//! - A window restored under a saved label is not checked against windows
-//!   that live on under that label (only fresh labels skip them).
+//! - After the central page reloaded, the new page takes over the auxiliary
+//!   windows the old one opened (`adoptLiveAuxWindows` in `windowManager.ts`,
+//!   review of 2026-12-20, F10). Left open is the gap until it has: a close
+//!   in it is the backend's, and the guard's question is not asked.
+//! - `restoreAuxWindows` skips the labels of windows that were taken over.
+//!   Left open is a label whose window is retiring: it is neither taken over
+//!   nor checked when a window is restored under it.
 //! - At the app's exit, MCP and ACP programs end together, but a program that
 //!   does not go waits out its grace period on the main thread (up to 4 s).
 

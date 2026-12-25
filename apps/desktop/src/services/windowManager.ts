@@ -565,9 +565,10 @@ let adoption: Promise<AuxWindowRecord[]> | null = null;
  *
  * A named gap: between the reload and this call (the page loading its first
  * modules) a close of such a window is not this page's. On macOS the backend
- * hides and destroys it itself (`window_retire.rs`), elsewhere it closes as
- * the OS closes it; what its editors typed stays in the draft journal up to
- * their last snapshot.
+ * hides and destroys it itself (`window_retire.rs`). On Linux and Windows the
+ * close is swallowed: the window stays open until this call has run, and a
+ * close after it asks as any other. What its editors typed stays in the draft
+ * journal up to their last snapshot.
  */
 export function adoptLiveAuxWindows(): Promise<AuxWindowRecord[]> {
   adoption ??= (async () => {
