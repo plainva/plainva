@@ -459,6 +459,7 @@ export * from "./components/documentHeader";
 export * from "./components/editorCompletion";
 export * from "./components/editorSession";
 export * from "./components/editorClipboard";
+export { COPY_KEPT_MS, COPY_STORED_MAX_CHARS, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, setCopyClockForTests, type PlainvaCopy } from "./lib/editorCopyStore";
 export * from "./components/lineJump";
 export * from "./components/editorTouchCommands";
 export * from "./components/editorTriggers";

@@ -36,41 +36,11 @@ import { markdownToPlainText } from "../lib/markdownToPlainText";
 import { loadPart } from "../lib/partLoad";
 import { COPY_ATTRIBUTE, copyIdInHtml } from "../lib/editorCopyMark";
 import { pasteTextIntoView } from "../lib/pasteText";
+import { copyNow, forgetDrag, recall, remember, type PlainvaCopy } from "../lib/editorCopyStore";
 
-/** A copy out of a Plainva editor, as it is remembered. */
-export interface PlainvaCopy {
-  id: string;
-  /** The Markdown as it stands in the note. */
-  markdown: string;
-  /** The plain text the clipboard was given with it. */
-  plain: string;
-  /** Copied without a selection: whole lines, pasted above the caret's line (CodeMirror's rule). */
-  linewise: boolean;
-  /** The vault it was copied in (its path on the desktop, its id on the phone): "Forget this vault" clears it. */
-  vault: string;
-  /** When it was copied (ms): a copy is known for a day, then a paste gets its text. */
-  at: number;
-  /**
-   * How many characters at its start are a heading's marks the person did not see and the copy
-   * took (`copyStart`): written only where they make a heading (`headingPlace`), else left out.
-   */
-  lead?: number;
-}
 
 export { COPY_ATTRIBUTE } from "../lib/editorCopyMark";
 
-/**
- * How the copy lies outside the vault, by the draft journal's rules (`draftJournal.ts`): the key
- * starts with its vault's prefix, which ends after the vault's encoded path, so "Forget this vault"
- * clears exactly that vault's copy (`forgetEditorCopies`) and no other vault's key starts with it.
- * Like the draft journal, an encrypted workspace's text lies there as written.
- */
-const STORE_PREFIX = "plainva-editor-copy:";
-export const editorCopyVaultPrefix = (vault: string) => `${STORE_PREFIX}${encodeURIComponent(vault)}:`;
-/** A copy is known for a day (or until the next copy replaces it). */
-export const COPY_KEPT_MS = 24 * 60 * 60 * 1000;
-/** A larger copy is known only in the window that made it: the storage holds no megabytes of a note. */
-export const COPY_STORED_MAX_CHARS = 256 * 1024;
 
 /**
  * The HTML that builds blocks as the reading view does (`copyMarkdownToHtml`, a full parse) is
@@ -90,13 +60,6 @@ export const COPY_RICH_HTML_MAX_PREFIX = 64;
 /** The vault an editor's copies are filed under (the session sets it, `createEditorSession`). */
 export const editorCopyVault = Facet.define<string, string>({ combine: (values) => values[0] ?? "" });
 
-/**
- * Two places: the copy on the clipboard, and the passage being dragged. A drag does not displace
- * the clipboard's copy (review 1, F1): a paste after a drag still gets the copy's Markdown.
- */
-type Slot = "copy" | "drag";
-const remembered: Record<Slot, PlainvaCopy | null> = { copy: null, drag: null };
-let clock: () => number = () => Date.now();
 
 function newCopyId(): string {
   const crypto = globalThis.crypto as Crypto | undefined;
@@ -107,88 +70,6 @@ function newCopyId(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-/** The key of a stored copy: the vault's prefix, then the id (a drag's: `drag:` and the id). */
-const storeKey = (copy: Pick<PlainvaCopy, "vault" | "id">, slot: Slot) => `${editorCopyVaultPrefix(copy.vault)}${slot === "drag" ? "drag:" : ""}${copy.id}`;
-/** A key's place: after the vault's prefix (which holds no ":"), a drag's key goes on with `drag:`. */
-const slotOfKey = (key: string): Slot => (key.slice(STORE_PREFIX.length).split(":")[1] === "drag" ? "drag" : "copy");
-
-/** The keys of stored copies, of every vault (of one place, if given). */
-function storedKeys(slot?: Slot): string[] {
-  const keys: string[] = [];
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (key?.startsWith(STORE_PREFIX) && (!slot || slotOfKey(key) === slot)) keys.push(key);
-    }
-  } catch {
-    /* no storage: nothing stored */
-  }
-  return keys;
-}
-
-function removeKeys(keys: string[]): void {
-  for (const key of keys) {
-    try {
-      localStorage.removeItem(key);
-    } catch {
-      /* no storage */
-    }
-  }
-}
-
-function remember(copy: PlainvaCopy, slot: Slot = "copy"): void {
-  remembered[slot] = copy;
-  // One copy at a time in each place, whatever its vault: the one before goes first, so it never stays behind this one.
-  removeKeys(storedKeys(slot));
-  if (copy.markdown.length + copy.plain.length > COPY_STORED_MAX_CHARS) return;
-  try {
-    localStorage.setItem(storeKey(copy, slot), JSON.stringify(copy));
-  } catch {
-    /* the storage is full or missing: this window still knows it */
-  }
-}
-
-const fresh = (copy: PlainvaCopy) => clock() - copy.at >= 0 && clock() - copy.at < COPY_KEPT_MS;
-
-function recall(id: string): PlainvaCopy | null {
-  for (const slot of ["copy", "drag"] as const) {
-    const copy = remembered[slot];
-    if (copy && !fresh(copy)) remembered[slot] = null;
-    else if (copy?.id === id) return copy;
-  }
-  let found: PlainvaCopy | null = null;
-  const stale: string[] = [];
-  for (const key of storedKeys()) {
-    try {
-      const copy = JSON.parse(localStorage.getItem(key) ?? "null") as Partial<PlainvaCopy> | null;
-      const whole = copy && typeof copy.id === "string" && typeof copy.markdown === "string" && typeof copy.plain === "string" && typeof copy.vault === "string" && typeof copy.at === "number";
-      if (!whole || !fresh(copy as PlainvaCopy)) {
-        stale.push(key);
-        continue;
-      }
-      if (key === storeKey(copy as PlainvaCopy, slotOfKey(key)) && copy.id === id) found = { ...(copy as PlainvaCopy), linewise: copy.linewise === true, lead: leadOf(copy) };
-    } catch {
-      stale.push(key);
-    }
-  }
-  removeKeys(stale);
-  return found;
-}
-
-/** The marks a stored copy took, where they are a count within its Markdown; else none. */
-function leadOf(copy: Partial<PlainvaCopy>): number {
-  const lead = copy.lead;
-  return typeof lead === "number" && Number.isInteger(lead) && lead > 0 && lead < (copy.markdown?.length ?? 0) ? lead : 0;
-}
-
-/**
- * "Forget this vault": the copy made in it is forgotten, in the storage and in this window. The
- * desktop's sweep also finds the key by its prefix (`collectPerVaultLocalStorageKeys`).
- */
-export function forgetEditorCopies(vault: string): void {
-  for (const slot of ["copy", "drag"] as const) if (remembered[slot]?.vault === vault) remembered[slot] = null;
-  removeKeys(storedKeys().filter((key) => key.startsWith(editorCopyVaultPrefix(vault))));
-}
 
 /** Line endings as the editor holds them; a clipboard on Windows gives `\r\n` back. */
 function sameLines(text: string): string {
@@ -280,7 +161,7 @@ function copyHtmlOf(markdown: string): string {
  * never fails on its HTML.
  */
 export function copyFormats(markdown: string, vault: string, linewise = false, plain = markdownToPlainText(markdown), lead = 0): { plain: string; html: string | null; copy: PlainvaCopy } {
-  const copy: PlainvaCopy = { id: newCopyId(), markdown, plain, linewise, vault, at: clock(), ...(lead > 0 ? { lead } : {}) };
+  const copy: PlainvaCopy = { id: newCopyId(), markdown, plain, linewise, vault, at: copyNow(), ...(lead > 0 ? { lead } : {}) };
   let html: string | null;
   try {
     html = `<div ${COPY_ATTRIBUTE}="${copy.id}">${copyHtmlOf(markdown)}</div>`;
@@ -519,8 +400,7 @@ export function dragOut(event: DragEvent, view: EditorView): boolean {
 
 /** The end of a drag, dropped or not: its passage is no longer remembered (review 2, F11). A drop reads it before this. */
 export function dragEnded(): boolean {
-  remembered.drag = null;
-  removeKeys(storedKeys("drag"));
+  forgetDrag();
   return false;
 }
 
@@ -693,16 +573,6 @@ export async function writeNoteCopy(markdown: string, vault: string, lead = 0): 
   if (formats.html !== null) remember(formats.copy);
 }
 
-/** Tests: this window forgets the copy it holds in memory, as a second window or a restarted app does not know it. */
-export function forgetCopyInThisWindowForTests(): void {
-  remembered.copy = null;
-  remembered.drag = null;
-}
-
-/** Tests: the clock the age of a copy is read with (`null`: the real one). */
-export function setCopyClockForTests(now: (() => number) | null): void {
-  clock = now ?? (() => Date.now());
-}
 
 /**
  * Tests: how the rich HTML's part loads (`null`: the app's own load) and whether it is there. `"loaded"` waits for
