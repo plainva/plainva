@@ -50,6 +50,7 @@ describe("the head of an IMAP message on the desktop", () => {
 
   it("reads the subject and the sender of a listed message from the lines as sent", async () => {
     const page: RawImapEnvelopePage = {
+      ended: true,
       total: 2,
       unseen: 0,
       messages: [
@@ -120,6 +121,7 @@ describe("the head of an IMAP message on the desktop", () => {
 
   it("keeps the transport's own reading where the lines do not read or name no such field", async () => {
     const page: RawImapEnvelopePage = {
+      ended: true,
       total: 2,
       unseen: 0,
       messages: [
