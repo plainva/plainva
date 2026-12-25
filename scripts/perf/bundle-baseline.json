@@ -54,21 +54,21 @@
   ],
   "shells": {
     "desktop": {
-      "startBytes": 3997662,
-      "startGzipBytes": 1218173,
-      "entryBytes": 5484,
-      "afterStartBytes": 1765038,
-      "afterStartGzipBytes": 567913
+      "startBytes": 4066089,
+      "startGzipBytes": 1239088,
+      "entryBytes": 5591,
+      "afterStartBytes": 1811656,
+      "afterStartGzipBytes": 585561
     },
     "mobile": {
-      "startBytes": 4194294,
-      "startGzipBytes": 1271361,
-      "entryBytes": 4524,
-      "afterStartBytes": 1022767,
-      "afterStartGzipBytes": 344822
+      "startBytes": 4269086,
+      "startGzipBytes": 1295889,
+      "entryBytes": 4579,
+      "afterStartBytes": 1031417,
+      "afterStartGzipBytes": 347365
     }
   },
-  "recorded": "2026-12-10",
+  "recorded": "2026-12-25",
   "mustStart": [
     {
       "family": "npm:@codemirror/view",

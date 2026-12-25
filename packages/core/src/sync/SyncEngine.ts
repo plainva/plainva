@@ -1,5 +1,5 @@
 import { SyncQueue, REMOTE_REFUSAL } from "./SyncQueue.js";
-import { ISyncTarget, RemoteChangedError, SyncContentRef, type ExpectedRemote, type SyncOperation } from "./ISyncTarget.js";
+import { ISyncTarget, REMOTE_KNOWN_IF_OWN_UPLOAD, RemoteChangedError, SyncContentRef, type ExpectedRemote, type SyncOperation } from "./ISyncTarget.js";
 import type { SyncStateRepository } from "../vault/SyncStateRepository.js";
 import { IVaultAdapter, type VaultFileInfo } from "../vault/IVaultAdapter.js";
 import { findCollidingPath, foldPathForCollision, foldPathNormalization, isTwinSpelling, toPathIdentity, type NameCollision } from "./pathIdentity.js";
@@ -744,7 +744,16 @@ export class SyncEngine {
         // (below). Decided when queued: the rows move on with every later move
         // before the push. Like a deletion's condition, only with the rows
         // (`stateRepo`) the upload after it reads.
-        if (op.operation === "rename" && op.remote_known === 0 && this.stateRepo) op.expectedRemote = { kind: "absent" };
+        //
+        // Where only an upload of this device whose answer never came stood
+        // there (`REMOTE_KNOWN_IF_OWN_UPLOAD`), the move goes as known only if
+        // the remote holds that upload's bytes; otherwise as unknown: the
+        // upload may never have arrived, and the file there is another
+        // device's (umbenennen-nach-gescheitertem-hochladen, 2026-12-25).
+        if (op.operation === "rename" && this.stateRepo
+          && (op.remote_known === 0 || (op.remote_known === REMOTE_KNOWN_IF_OWN_UPLOAD && !(await this.remoteHoldsOwnUploads(op))))) {
+          op.expectedRemote = { kind: "absent" };
+        }
         let result;
         let deletedOnNewMarker = false;
         try {
@@ -1052,6 +1061,38 @@ export class SyncEngine {
   private async ownDeletionsBelow(folder: string): Promise<boolean> {
     const prefix = folder + "/";
     return (await this.queue.getPendingDeletePaths()).some((path) => path.startsWith(prefix));
+  }
+
+  /**
+   * Whether the remote holds, at the source of a move, the bytes of every
+   * upload of this device whose answer never came and that the move was
+   * queued on (`own_uploads`): for a file one download, for a folder one per
+   * such file below it. Asked only for a move queued on those uploads alone
+   * (`REMOTE_KNOWN_IF_OWN_UPLOAD`). Nothing recorded, a file missing, other
+   * bytes, or no answer: false, and the move goes as one of a file the remote
+   * never had from this device. Named limit: a folder some of whose uploads
+   * arrived and some not moves as unknown; the copies that arrived stay at
+   * the old name and come here as the remote's files.
+   */
+  private async remoteHoldsOwnUploads(op: SyncOperation): Promise<boolean> {
+    let uploads: Record<string, string>;
+    try {
+      uploads = op.own_uploads ? JSON.parse(op.own_uploads) as Record<string, string> : {};
+    } catch {
+      return false;
+    }
+    const entries = Object.entries(uploads);
+    if (entries.length === 0) return false;
+    try {
+      for (const [below, sha] of entries) {
+        const bytes = await this.target.download(below ? `${op.file_path}/${below}` : op.file_path);
+        if (!bytes || (await sha256Bytes(bytes)) !== sha) return false;
+      }
+      return true;
+    } catch (err) {
+      console.warn(`[SyncEngine] could not compare ${op.file_path} with this device's uploads before moving it: ${(err as Error).message}; it moves as a file the remote never had from here`);
+      return false;
+    }
   }
 
   /**
