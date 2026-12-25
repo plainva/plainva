@@ -443,6 +443,38 @@ test.describe("a note that is OPEN while it is moved outside Plainva (issue 110)
     }
   });
 
+  // Typed on just before "Open the other file": a save of that text still
+  // waits in the saver. It is forgotten before the mark is lifted, so it never
+  // lands in the other file (second review of the deletion, P6).
+  test("typing, then at once \"Open the other file\": the save still waiting writes nothing into the other file", async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    try {
+      const row = await openBlogFolder(page, sql, [["4 blog/link-50.md", NOTE], ["4 blog/other.md", "# Other\n"]]);
+      await row.click();
+      await typeIntoNote(page, " Still mine.");
+      await removeOutside(page, "4 blog/link-50.md");
+      const banner = page.getByTestId("note-vanished");
+      await expect(banner).toBeVisible({ timeout: 20_000 });
+      const foreign = "# Someone else\n\nA different note under the same name.\n";
+      await page.evaluate(async (text) => {
+        await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/4 blog/link-50.md", data: text, directory: "DATA", encoding: "utf8" });
+      }, foreign);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent("m-vault-changed")));
+      await expect(banner).toContainText("Another file now has this name. Your unsaved changes are kept here.");
+      // Still editing: typed on at the end, no tap on "Edit".
+      await page.locator('.cm-content[contenteditable="true"]').first().click();
+      await page.keyboard.press("ControlOrMeta+End");
+      await page.keyboard.type(" And more.");
+      await banner.getByRole("button", { name: "Open the other file" }).click();
+      await expect(banner).toHaveCount(0);
+      await expect(page.locator(".cm-content").first()).toContainText("A different note under the same name.");
+      await page.waitForTimeout(3000);
+      expect(await readVaultFile(page, "4 blog/link-50.md")).toBe(foreign);
+    } finally {
+      sql.close();
+    }
+  });
+
   // Named limit, held as it is today: the draft journal keeps the text of a
   // note that went, and at the next start the note under the name offers it
   // in the banner — the journal cannot tell another note from this one. It is

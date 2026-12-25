@@ -814,7 +814,7 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "image screens (MissingFileState.tsx). Closing it means the desktop sync telling what it " +
       "deleted and those surfaces hearing it; follow-up strand " +
       "loeschen-mit-ungespeichertem-text-nachzug in the implementation plan.",
-    verified: "2026-12-21",
+    verified: "2026-12-25",
   },
   {
     id: "blockers-follow-their-event",
