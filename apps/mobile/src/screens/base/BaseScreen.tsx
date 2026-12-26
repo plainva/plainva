@@ -1672,7 +1672,7 @@ export function BaseScreen({
     const tableCols = ["file.name", ...orderedColumns];
     const hasExplicitWidths = tableCols.some((c) => typeof colWidths[c] === "number" && Number.isFinite(colWidths[c]));
     const totalWidth = hasExplicitWidths
-      ? (rowSel.active ? 36 : 0) +
+      ? 36 +
         tableCols.reduce((sum, c) => sum + (typeof colWidths[c] === "number" ? clampBaseColWidth(colWidths[c]) : BASE_COL_WIDTH_DEFAULT), 0)
       : undefined;
     const saveColumnWidth = (col: string, width: number | null) => {
@@ -1709,6 +1709,7 @@ export function BaseScreen({
       if (pick === "resize") void promptColumnWidth(col);
       else if (pick === "reset") saveColumnWidth(col, null);
     };
+    const allSelected = selRows.length > 0 && selRows.every((r) => rowSel.selection.has(r.path));
     return (
     <div className="m-basetable-wrap">
       <table
@@ -1717,7 +1718,7 @@ export function BaseScreen({
       >
         {hasExplicitWidths && (
           <colgroup>
-            {rowSel.active && <col className="m-basetable-selcol" />}
+            <col className="m-basetable-selcol" />
             {tableCols.map((c) => (
               <col
                 key={c}
@@ -1728,7 +1729,22 @@ export function BaseScreen({
         )}
         <thead>
           <tr>
-            {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
+            <th
+              className="m-selcell"
+              role="button"
+              tabIndex={0}
+              aria-label={t("database.selectAllRows", { defaultValue: "Alle Zeilen auswählen" })}
+              onClick={() => rowSel.toggleAll(selRows)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  rowSel.toggleAll(selRows);
+                }
+              }}
+              data-testid="base-select-all"
+            >
+              <ChoiceMark multiple on={allSelected} />
+            </th>
             <th onClick={() => { void openColumnMenu("file.name"); }}>{t("mobile.baseName")}</th>
             {orderedColumns.map((c) => (
               <th key={c} onClick={() => { void openColumnMenu(c); }}>{columnLabel(c)}</th>
@@ -1740,11 +1756,9 @@ export function BaseScreen({
             const r = n.row;
             return (
             <tr data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
-              {rowSel.active && (
-                <td className="m-selcell" onClick={() => rowSel.toggle(rowPath(r))}>
-                  <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />
-                </td>
-              )}
+              <td className="m-selcell" onClick={() => rowSel.toggle(rowPath(r))}>
+                <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />
+              </td>
               <td onClick={() => openOrSelect(rowPath(r))} style={n.depth > 0 ? { paddingLeft: `calc(var(--pad-cell) + ${n.depth} * var(--space-4))` } : undefined}>
                 {n.hasChildren && (
                   <IconButton
@@ -1770,7 +1784,7 @@ export function BaseScreen({
             );
           })}
         </tbody>
-        <ColumnSummaryRow rows={rows!} columns={["file.name", ...orderedColumns]} summaries={view?.summaries} selection={rowSel.active} />
+        <ColumnSummaryRow rows={rows!} columns={["file.name", ...orderedColumns]} summaries={view?.summaries} selection />
       </table>
     </div>
     );
