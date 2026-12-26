@@ -888,7 +888,8 @@ export function BaseScreen({
    * other word is the cell's and opens its editor, as before.
    */
   const cellContent = (r: Row, col: string): ReactNode => {
-    const raw = inlineLinkText(col, r[col]);
+    const val = r[col];
+    const raw = inlineLinkText(col, val);
     if (raw) {
       return (
         <InlineTextLinks
@@ -898,7 +899,79 @@ export function BaseScreen({
         />
       );
     }
-    return displayCell(col, r[col]);
+    if (val != null && val !== "") {
+      const input = columnInput(col, val);
+      const fromPath = rowPath(r);
+      const renderWikiChip = (item: string, idx: number) => {
+        const parsed = parseWikiLinkValue(item);
+        const target = parsed?.target ?? item.replace(/^\[\[/, "").replace(/\]\]$/, "");
+        const display = parsed?.display ?? target;
+        const broken = linkLookup != null && !wikiTargetPath(target, linkLookup, fromPath);
+        return (
+          <span
+            key={idx}
+            role={rowSel.active ? undefined : "button"}
+            tabIndex={rowSel.active ? undefined : 0}
+            className={broken ? "pv-chip pv-chip-broken" : chipClass(display)}
+            onClick={rowSel.active ? undefined : (e) => {
+              e.stopPropagation();
+              void openLink({ text: target, kind: "wiki", sourcePath: fromPath }, { vault, onOpenNote });
+            }}
+            onKeyDown={rowSel.active ? undefined : (e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                e.stopPropagation();
+                void openLink({ text: target, kind: "wiki", sourcePath: fromPath }, { vault, onOpenNote });
+              }
+            }}
+          >
+            <span className="pv-chip-text">{display}</span>
+          </span>
+        );
+      };
+      if (input === "relation" || input === "link" || isReverse(col)) {
+        const arr = (Array.isArray(val) ? val : [val]).map((x) => String(x).trim()).filter(Boolean);
+        if (arr.length > 0) return <span className="pv-chips">{arr.map(renderWikiChip)}</span>;
+      }
+      if (input === "select" || input === "status" || input === "multiselect") {
+        const arr = splitMultiValue(val);
+        const options: any[] = Array.isArray(config?.columns?.[col]?.options) ? config.columns[col].options : [];
+        if (arr.length > 0) {
+          return (
+            <span className="pv-chips">
+              {arr.map((item, idx) => {
+                const meta = options.find((o) => String(o?.value) === item);
+                const label = meta?.label ? String(meta.label) : item;
+                return (
+                  <span key={idx} className={chipClass(label, meta?.color)}>
+                    <span className="pv-chip-text">{label}</span>
+                  </span>
+                );
+              })}
+            </span>
+          );
+        }
+      }
+      if (Array.isArray(val) && input !== "text") {
+        const items = val.map((x) => String(x)).filter((s) => s.trim() !== "");
+        const isTags = input === "tags" || /(^|\.)tags$/.test(col);
+        if (items.length > 0) {
+          return (
+            <span className="pv-chips">
+              {items.map((item, idx) => {
+                if (parseWikiLinkValue(item)) return renderWikiChip(item, idx);
+                return (
+                  <span key={idx} className={isTags ? chipClass(item) : "pv-chip pv-chip-0"}>
+                    <span className="pv-chip-text">{item}</span>
+                  </span>
+                );
+              })}
+            </span>
+          );
+        }
+      }
+    }
+    return displayCell(col, val);
   };
 
   const openCellEditor = (r: Row, col: string) => {
