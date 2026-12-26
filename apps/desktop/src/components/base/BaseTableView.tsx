@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Settings2, Sparkles, Trash2, GripVertical, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import type { BaseCells } from "./useBaseCells";
 
-import { buildSubItemsTree, ICON, IconButton, type SubItemNode } from "@plainva/ui";
+import { BASE_COL_WIDTH_DEFAULT, buildSubItemsTree, clampBaseColWidth, ICON, IconButton, type SubItemNode } from "@plainva/ui";
 import { ColumnSummaryRow } from "@plainva/ui";
 
 // Table view of the BaseViewer (structural split, plan C3), including the
@@ -127,30 +127,60 @@ export function BaseTableView({
   const cancelColDrag = () => { colDragRef.current = null; setColDragId(null); setColOverId(null); };
 
   // --- Column width resize (point 2); widths persist per view under views[i].widths. ---
-  const colResizeRef = useRef<{ col: string; startX: number; startW: number } | null>(null);
+  const colEls = useRef<Record<string, HTMLTableColElement>>({});
+  const tableEl = useRef<HTMLTableElement | null>(null);
+  const colResizeRef = useRef<{ col: string; startX: number; startW: number; startTotal: number } | null>(null);
+  const SELECTION_COL_WIDTH = 36;
+  const hasExplicitWidths = visibleColumns.some((c) => typeof colWidths[c] === "number" && Number.isFinite(colWidths[c]));
+  const totalWidth = hasExplicitWidths
+    ? (selection ? SELECTION_COL_WIDTH : 0) +
+      visibleColumns.reduce((sum, c) => sum + (typeof colWidths[c] === "number" ? clampBaseColWidth(colWidths[c]) : BASE_COL_WIDTH_DEFAULT), 0)
+    : undefined;
+
   const beginColResize = (col: string, e: React.PointerEvent) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch { /* unsupported */ }
     const el = thEls.current[col];
-    const startW = el ? el.getBoundingClientRect().width : 120;
-    colResizeRef.current = { col, startX: e.clientX, startW };
+    const startW = el ? el.getBoundingClientRect().width : (colWidths[col] ?? BASE_COL_WIDTH_DEFAULT);
+    // Lock current rendered widths of all sibling columns during the drag so
+    // only the resized column changes width under the pointer.
+    let startTotal = selection ? SELECTION_COL_WIDTH : 0;
+    for (const c of visibleColumns) {
+      const th = thEls.current[c];
+      const w = th ? th.getBoundingClientRect().width : (colWidths[c] ?? BASE_COL_WIDTH_DEFAULT);
+      const colEl = colEls.current[c];
+      if (colEl) colEl.style.width = `${Math.round(w)}px`;
+      startTotal += w;
+    }
+    if (tableEl.current) tableEl.current.style.width = `${Math.round(startTotal)}px`;
+    colResizeRef.current = { col, startX: e.clientX, startW, startTotal };
   };
   const onColResizeMove = (e: React.PointerEvent) => {
     const d = colResizeRef.current;
     if (!d) return;
-    const el = thEls.current[d.col];
-    if (el) el.style.width = `${Math.max(60, Math.round(d.startW + (e.clientX - d.startX)))}px`;
+    const nextW = clampBaseColWidth(d.startW + (e.clientX - d.startX));
+    const colEl = colEls.current[d.col];
+    if (colEl) colEl.style.width = `${nextW}px`;
+    if (tableEl.current) tableEl.current.style.width = `${Math.round(d.startTotal + (nextW - d.startW))}px`;
   };
   const endColResize = (e: React.PointerEvent) => {
     const d = colResizeRef.current;
     colResizeRef.current = null;
     try { (e.currentTarget as Element).releasePointerCapture(e.pointerId); } catch { /* unsupported */ }
     if (!d) return;
-    const finalW = Math.max(60, Math.round(d.startW + (e.clientX - d.startX)));
+    const finalW = clampBaseColWidth(d.startW + (e.clientX - d.startX));
     onPersistColumnWidth(d.col, finalW);
   };
-  const cancelColResize = () => { colResizeRef.current = null; };
+  const cancelColResize = () => {
+    const d = colResizeRef.current;
+    colResizeRef.current = null;
+    if (!d) return;
+    const colEl = colEls.current[d.col];
+    if (colEl) colEl.style.width = `${Math.round(d.startW)}px`;
+    if (tableEl.current) tableEl.current.style.width = `${Math.round(d.startTotal)}px`;
+  };
 
   if (visibleColumns.length === 0) {
     return <div style={{ padding: '1rem', color: 'var(--text-muted)' }}>{t("database.noColumns", "No columns selected.")}</div>;
@@ -163,7 +193,28 @@ export function BaseTableView({
     // per-cell max width). The former 100px bottom padding was a workaround for
     // the absolute-positioned date popover, which is fixed-positioned now.
     <div className="custom-scrollbar" style={{ overflowX: 'auto' }}>
-      <table className={selection && selection.selected.size > 0 ? "is-selecting" : undefined} style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--text-md)' }}>
+      <table
+        ref={tableEl}
+        className={selection && selection.selected.size > 0 ? "is-selecting" : undefined}
+        style={{
+          tableLayout: 'fixed',
+          width: totalWidth ? `${totalWidth}px` : '100%',
+          minWidth: '100%',
+          borderCollapse: 'collapse',
+          textAlign: 'left',
+          fontSize: 'var(--text-md)',
+        }}
+      >
+        <colgroup>
+          {selection && <col style={{ width: SELECTION_COL_WIDTH }} />}
+          {visibleColumns.map((col: string) => (
+            <col
+              key={col}
+              ref={(el) => { if (el) colEls.current[col] = el; }}
+              style={hasExplicitWidths ? { width: typeof colWidths[col] === "number" ? clampBaseColWidth(colWidths[col]) : BASE_COL_WIDTH_DEFAULT } : undefined}
+            />
+          ))}
+        </colgroup>
         <thead>
           <tr>
             {selection && (
@@ -190,7 +241,7 @@ export function BaseTableView({
                 key={col}
                 ref={(el) => { if (el) thEls.current[col] = el; }}
                 className={colOverId === col && colDragId && colDragId !== col ? "base-col-drop" : undefined}
-                style={{ borderBottom: '2px solid var(--border-color)', padding: 'var(--pad-cell)', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: "var(--z-popover)" as unknown as number, opacity: colDragId === col ? 0.5 : 1, width: colWidths[col] }}
+                style={{ borderBottom: '2px solid var(--border-color)', padding: 'var(--pad-cell)', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: "var(--z-popover)" as unknown as number, opacity: colDragId === col ? 0.5 : 1, overflow: 'hidden' }}
               >
                 <div
                   onClick={() => onToggleHeaderSort(col)}
@@ -291,7 +342,7 @@ export function BaseTableView({
                 return (
                   <td
                     key={col}
-                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', maxWidth: 420 }}
+                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', overflow: isEditing ? 'visible' : 'hidden', overflowWrap: 'anywhere' }}
                   >
                     {nested ? (
                       <div style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: depth * 18 }}>

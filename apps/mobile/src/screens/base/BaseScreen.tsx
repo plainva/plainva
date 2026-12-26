@@ -1,5 +1,5 @@
 import { usePimTick } from "../../hooks/usePimTick";
-import { activeIn, patchView, withColumn, type ViewPatch } from "@plainva/ui";
+import { activeIn, BASE_COL_WIDTH_DEFAULT, clampBaseColWidth, patchView, setViewWidth, withColumn, type ViewPatch } from "@plainva/ui";
 import { BaseConfigChangeRefusedError, composeLineage, lineageBetween, readContentBinary, reportingTo, type ViewLineage, type ViewsChange, formatDate } from "@plainva/ui";
 import { AreaBoundary, baseDateProperty, clampRating, clampRatingMax, DEFAULT_RATING_GLYPH, FILE_DAY, isReadOnlyDateColumn, pinboardCache } from "@plainva/ui";
 import { useCallback, useEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from "react";
@@ -91,7 +91,7 @@ import { holdGestureEnd, holdMoved } from "../../lib/holdGesture";
 import { RowActionSheet } from "../../components/RowActionSheet";
 import { confirmDeleteFile, confirmDeleteFiles } from "../../lib/deleteFile";
 import { deleteSelectedFiles } from "../../lib/deleteSelection";
-import { mConfirm, mPrompt, mSelect, mTargets } from "../../services/mobileDialogs";
+import { mActions, mConfirm, mPrompt, mSelect, mTargets } from "../../services/mobileDialogs";
 import { getWindowClass, subscribeWindowClass } from "../../services/windowClass";
 import { calendarPickerOptions, createEntryEvent, parseDueValue, writableCalendarsOf } from "@plainva/ui";
 import {
@@ -1594,15 +1594,71 @@ export function BaseScreen({
           resolveRef: linkLookup ? (fromPath, target) => wikiTargetPath(target, linkLookup, fromPath) : undefined,
         })
       : rows!.map((row) => ({ row, depth: 0, hasChildren: false, childCount: 0, isExpanded: false }));
+    const colWidths: Record<string, number> =
+      view?.widths && typeof view.widths === "object" ? (view.widths as Record<string, number>) : {};
+    const tableCols = ["file.name", ...orderedColumns];
+    const hasExplicitWidths = tableCols.some((c) => typeof colWidths[c] === "number" && Number.isFinite(colWidths[c]));
+    const totalWidth = hasExplicitWidths
+      ? (rowSel.active ? 36 : 0) +
+        tableCols.reduce((sum, c) => sum + (typeof colWidths[c] === "number" ? clampBaseColWidth(colWidths[c]) : BASE_COL_WIDTH_DEFAULT), 0)
+      : undefined;
+    const saveColumnWidth = (col: string, width: number | null) => {
+      if (!config || !loaded) return;
+      const next = setViewWidth(config, viewIndex, col, width).config;
+      setLoaded({ config: next, stem: loaded.stem });
+      void persistConfig(next, config);
+    };
+    const promptColumnWidth = async (col: string) => {
+      const label = col === "file.name" ? t("database.colFileName") : columnLabel(col);
+      const current = typeof colWidths[col] === "number" ? String(colWidths[col]) : "";
+      const answer = await mPrompt({
+        title: `${t("database.resizeColumn")} — ${label}`,
+        initial: current,
+        placeholder: t("database.columnWidthPrompt"),
+      });
+      if (answer.cancelled) return;
+      const trimmed = answer.value.trim();
+      if (!trimmed) {
+        saveColumnWidth(col, null);
+        return;
+      }
+      const parsed = Number(trimmed);
+      if (!Number.isFinite(parsed)) return;
+      saveColumnWidth(col, parsed);
+    };
+    const openColumnMenu = async (col: string) => {
+      const label = col === "file.name" ? t("database.colFileName") : columnLabel(col);
+      const options = [
+        { value: "resize", label: t("database.resizeColumn") },
+        ...(typeof colWidths[col] === "number" ? [{ value: "reset", label: t("database.columnWidthReset") }] : []),
+      ];
+      const pick = await mActions({ title: label, options });
+      if (pick === "resize") void promptColumnWidth(col);
+      else if (pick === "reset") saveColumnWidth(col, null);
+    };
     return (
     <div className="m-basetable-wrap">
-      <table className="m-basetable">
+      <table
+        className={hasExplicitWidths ? "m-basetable m-basetable--fixed" : "m-basetable"}
+        style={totalWidth ? { width: `${totalWidth}px` } : undefined}
+      >
+        {hasExplicitWidths && (
+          <colgroup>
+            {rowSel.active && <col className="m-basetable-selcol" />}
+            {tableCols.map((c) => (
+              <col
+                key={c}
+                style={{ width: typeof colWidths[c] === "number" ? clampBaseColWidth(colWidths[c]) : BASE_COL_WIDTH_DEFAULT }}
+              />
+            ))}
+          </colgroup>
+        )}
         <thead>
           <tr>
             {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
-            <th>{t("mobile.baseName")}</th>
+            <th onClick={() => { void openColumnMenu("file.name"); }}>{t("mobile.baseName")}</th>
             {orderedColumns.map((c) => (
-              <th key={c}>{columnLabel(c)}</th>
+              <th key={c} onClick={() => { void openColumnMenu(c); }}>{columnLabel(c)}</th>
             ))}
           </tr>
         </thead>

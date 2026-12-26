@@ -2014,6 +2014,13 @@ textarea {
   width: 100%;
   font-size: var(--text-ui);
 }
+.m-basetable--fixed {
+  table-layout: fixed;
+  min-width: 100%;
+}
+.m-basetable-selcol {
+  width: var(--touch-sm);
+}
 .m-basetable th,
 .m-basetable td {
   text-align: left;
@@ -2023,6 +2030,10 @@ textarea {
   max-width: 40vw;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.m-basetable--fixed th,
+.m-basetable--fixed td {
+  max-width: none;
 }
 .m-basetable th {
   color: var(--text-muted);
