@@ -1594,12 +1594,28 @@ export function BaseScreen({
           resolveRef: linkLookup ? (fromPath, target) => wikiTargetPath(target, linkLookup, fromPath) : undefined,
         })
       : rows!.map((row) => ({ row, depth: 0, hasChildren: false, childCount: 0, isExpanded: false }));
+    const allSelected = selRows.length > 0 && selRows.every((r) => rowSel.selection.has(r.path));
     return (
     <div className="m-basetable-wrap">
       <table className="m-basetable">
         <thead>
           <tr>
-            {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
+            <th
+              className="m-selcell"
+              role="button"
+              tabIndex={0}
+              aria-label={t("database.selectAllRows", { defaultValue: "Alle Zeilen auswählen" })}
+              onClick={() => rowSel.toggleAll(selRows)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  rowSel.toggleAll(selRows);
+                }
+              }}
+              data-testid="base-select-all"
+            >
+              <ChoiceMark multiple on={allSelected} />
+            </th>
             <th>{t("mobile.baseName")}</th>
             {orderedColumns.map((c) => (
               <th key={c}>{columnLabel(c)}</th>
@@ -1611,11 +1627,9 @@ export function BaseScreen({
             const r = n.row;
             return (
             <tr data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
-              {rowSel.active && (
-                <td className="m-selcell" onClick={() => rowSel.toggle(rowPath(r))}>
-                  <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />
-                </td>
-              )}
+              <td className="m-selcell" onClick={() => rowSel.toggle(rowPath(r))}>
+                <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />
+              </td>
               <td onClick={() => openOrSelect(rowPath(r))} style={n.depth > 0 ? { paddingLeft: `calc(var(--pad-cell) + ${n.depth} * var(--space-4))` } : undefined}>
                 {n.hasChildren && (
                   <IconButton
@@ -1641,7 +1655,7 @@ export function BaseScreen({
             );
           })}
         </tbody>
-        <ColumnSummaryRow rows={rows!} columns={["file.name", ...orderedColumns]} summaries={view?.summaries} selection={rowSel.active} />
+        <ColumnSummaryRow rows={rows!} columns={["file.name", ...orderedColumns]} summaries={view?.summaries} selection />
       </table>
     </div>
     );
