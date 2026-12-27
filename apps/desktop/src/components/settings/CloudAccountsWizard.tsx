@@ -48,6 +48,8 @@ import {
 } from "@plainva/ui";
 import {
   runConnectSequence,
+  bindWebDavFolder,
+  webDavFolderLister,
   bindConnectResult,
   listSyncFoldersFromSlots,
   getSyncRootFolder,
@@ -119,6 +121,8 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
    * the picker leaves the button as the way back; the question is not repeated.
    */
   const folderAskedRef = useRef(false);
+  /** The signed-in files address and credential while a folder below a Nextcloud files root is picked (issue #231); memory only. */
+  const pendingFilesRef = useRef<{ filesUrl: string; user: string; pass: string } | null>(null);
   /** Read when the calendar step needs it: a runtime captured before a reload is a stopped one. */
   const runtimeRef = useRef(runtime);
   useEffect(() => { runtimeRef.current = runtime; }, [runtime]);
@@ -153,7 +157,9 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
   const available = family ? FAMILY_SERVICES[family] : [];
   const selected = SERVICE_ORDER.filter((s) => svc[s] && available.includes(s));
   const allDone = selected.length > 0 && selected.every((s) => status[s]?.state === "ok");
-  const needsFolder = !!result.filesProvider && result.filesProvider !== "webdav";
+  /** Signed in at a Nextcloud files root: bound once a folder below it is picked (issue #231). */
+  const awaitingFolder = !!result.filesAwaitFolder && !result.filesProvider;
+  const needsFolder = (!!result.filesProvider && result.filesProvider !== "webdav") || awaitingFolder;
   useEffect(() => {
     if (!allDone || !needsFolder || rootFolder || folderAskedRef.current) return;
     folderAskedRef.current = true;
@@ -309,6 +315,7 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
         setStatus((prev) => ({ ...prev, [service]: st.state === "error" && st.cause !== undefined ? failedStatus(st.cause) : st })),
       );
       Object.assign(merged, res);
+      if (res.filesAwaitFolder) pendingFilesRef.current = req.webdav ?? null;
     } catch (err) {
       // A request the run could not start: every service it held says why.
       setStatus((prev) => ({ ...prev, ...Object.fromEntries(todo.map((s) => [s, failedStatus(err)])) }));
@@ -569,6 +576,30 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
         )}
       </div>
 
+      {showFolderPicker && awaitingFolder && pendingFilesRef.current && (
+        <SyncFolderPickerModal
+          listFolders={(p) => webDavFolderLister(pendingFilesRef.current!).listFolders(p)}
+          sourceKey={`${vaultPath}\nwebdav\n${pendingFilesRef.current.filesUrl}`}
+          createFolder={(p) => webDavFolderLister(pendingFilesRef.current!).createFolder(p)}
+          rootLabel={providerName}
+          onSelect={(picked) => {
+            setShowFolderPicker(false);
+            const pending = pendingFilesRef.current;
+            if (!pending) return;
+            void (async () => {
+              const url = await bindWebDavFolder(vaultPath, pending, picked);
+              const merged: ConnectResult = { ...result, filesProvider: "webdav", filesAwaitFolder: undefined };
+              const { records: next, accountId } = await bindConnectResult(vaultPath, runtime, buildRequest(selected), merged, boundIdRef.current);
+              boundIdRef.current = accountId;
+              pendingFilesRef.current = null;
+              setResult(merged);
+              setBound(next);
+              setRootFolder(url);
+            })().catch((error: unknown) => toast.error(serviceConnectionMessage(error, t)));
+          }}
+          onCancel={() => setShowFolderPicker(false)}
+        />
+      )}
       {showFolderPicker && result.filesProvider && (
         <SyncFolderPickerModal
           listFolders={(p) => listSyncFoldersFromSlots(vaultPath, result.filesProvider!, p)}

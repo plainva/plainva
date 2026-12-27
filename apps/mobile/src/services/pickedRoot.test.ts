@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { typedFolder, withPickedRoot } from "./pickedRoot";
+import { nextcloudEndpoints, nextcloudFilesFolder } from "@plainva/ui";
+import { rootIsPickable, typedFolder, withPickedRoot } from "./pickedRoot";
 import type { MobileSyncProvider } from "./syncSlot";
 
 const s3 = (prefix?: string): MobileSyncProvider =>
@@ -38,5 +39,50 @@ describe("the folder the connect form's sheet picked", () => {
     const form = readFileSync(join(__dirname, "..", "AddVaultScreen.tsx"), "utf8");
     expect(form).toMatch(/const typed = typedFolder\(p\);\s*if \(typed !== null\) connectAt\(p, typed\);\s*else setPickFor\(p\);/);
     expect(form.match(/setPickFor\(p\)/g), "no other way to the sheet from the form").toHaveLength(1);
+  });
+
+  it("a Nextcloud address with a folder connects there; the drive's root is never bound (issue #231)", () => {
+    const dav = (url: string) => ({ provider: "webdav", creds: { url, user: "u", pass: "p" } }) as MobileSyncProvider;
+    const vault = dav("https://cloud.example.com/remote.php/dav/files/u/Plainva/Work%20Notes/");
+    expect(typedFolder(vault), "a typed folder is where the vault goes, as typed").toBe("");
+    expect((withPickedRoot(vault, typedFolder(vault)!) as { creds: { url: string } }).creds.url).toBe("https://cloud.example.com/remote.php/dav/files/u/Plainva/Work%20Notes/");
+    expect(rootIsPickable(vault)).toBe(true);
+    for (const root of ["https://cloud.example.com/remote.php/dav/files/u/", "https://cloud.example.com/remote.php/webdav", "https://cloud.example.com/nc/remote.php/dav/files/u"]) {
+      expect(typedFolder(dav(root)), root).toBeNull();
+      expect(rootIsPickable(dav(root)), root).toBe(false);
+    }
+    expect(rootIsPickable(dav("https://dav.example/files/")), "a server of its own: the address is the folder").toBe(true);
+  });
+});
+
+describe("the Nextcloud form's files address (issue #231)", () => {
+  it("keeps a typed folder and the user id in it", () => {
+    expect(nextcloudEndpoints("https://cloud.example.com/remote.php/dav/files/u-id/Plainva/vault", "anna@example.com")).toEqual({
+      files: "https://cloud.example.com/remote.php/dav/files/u-id/Plainva/vault/",
+      caldav: "https://cloud.example.com/remote.php/dav",
+      folder: "Plainva/vault",
+    });
+    expect(nextcloudEndpoints("cloud.example.com/nc/remote.php/webdav/Plainva/?x=1#y", "u")).toEqual({
+      files: "https://cloud.example.com/nc/remote.php/webdav/Plainva/",
+      caldav: "https://cloud.example.com/nc/remote.php/dav",
+      folder: "Plainva",
+    });
+  });
+
+  it("derives the files root from a server address or the DAV endpoint", () => {
+    for (const server of ["https://cloud.example.com", "https://cloud.example.com/", "https://cloud.example.com/remote.php/dav", "https://cloud.example.com/remote.php/dav/files/"]) {
+      expect(nextcloudEndpoints(server, " u s "), server).toEqual({ files: "https://cloud.example.com/remote.php/dav/files/u%20s/", caldav: "https://cloud.example.com/remote.php/dav", folder: "" });
+    }
+    expect(nextcloudEndpoints("  ", "u")).toBeNull();
+  });
+
+  it("names the folder below a files root, decoded", () => {
+    expect(nextcloudFilesFolder("https://h/remote.php/dav/files/u/")).toBe("");
+    expect(nextcloudFilesFolder("https://h/Remote.PHP/WebDAV")).toBe("");
+    expect(nextcloudFilesFolder("https://h/remote.php/dav/files/u/My%20Notes/%C3%A4")).toBe("My Notes/ä");
+    expect(nextcloudFilesFolder("https://h/remote.php/dav/files/")).toBeNull();
+    expect(nextcloudFilesFolder("https://h/remote.php/dav/calendars/u/")).toBeNull();
+    expect(nextcloudFilesFolder("https://dav.example/files/")).toBeNull();
+    expect(nextcloudFilesFolder("not a url")).toBeNull();
   });
 });

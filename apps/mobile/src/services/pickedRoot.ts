@@ -1,4 +1,4 @@
-import { trimEndChars } from "@plainva/core";
+import { nextcloudFilesFolder, webDavFolderUrl } from "@plainva/ui";
 import type { MobileSyncProvider } from "./syncSlot";
 
 /**
@@ -9,7 +9,19 @@ import type { MobileSyncProvider } from "./syncSlot";
  */
 export function typedFolder(p: MobileSyncProvider): string | null {
   if (p.provider === "s3") return p.creds.prefix?.trim() || null;
+  // A Nextcloud files address that names a folder below the drive's root is
+  // where the vault goes (issue 231): connected there as typed, as the
+  // desktop's wizard does. The root itself, or a server of its own, asks.
+  if (p.provider === "webdav") return nextcloudFilesFolder(p.creds.url) ? "" : null;
   return null;
+}
+
+/**
+ * Whether the sheet may bind the address itself (its root): not for a
+ * Nextcloud files root, which is the whole drive (issue 231).
+ */
+export function rootIsPickable(p: MobileSyncProvider): boolean {
+  return p.provider !== "webdav" || nextcloudFilesFolder(p.creds.url) !== "";
 }
 
 /**
@@ -26,7 +38,7 @@ export function withPickedRoot(p: MobileSyncProvider, folder: string): MobileSyn
       provider: "webdav",
       creds: {
         ...p.creds,
-        url: folder ? trimEndChars(p.creds.url, "/") + "/" + folder.split("/").map(encodeURIComponent).join("/") : p.creds.url,
+        url: webDavFolderUrl(p.creds.url, folder),
       },
     };
   }

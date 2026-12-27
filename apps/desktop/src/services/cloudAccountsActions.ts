@@ -17,6 +17,8 @@ import {
   assertConnectionIdentity,
   ServiceConnectionError,
   oweSignInDeletion,
+  webDavAddressNeedsFolder,
+  webDavFolderUrl,
   removeAccountCard,
   signOutAccountHere,
   droppingOwnConfirmedAccess,
@@ -134,6 +136,12 @@ export interface ConnectResult {
   /** Set when a union consent minted the account id up front (Microsoft). */
   accountId?: string;
   filesProvider?: SyncProviderId;
+  /**
+   * The files service signed in, but its address is a Nextcloud or ownCloud
+   * files root - the whole drive (issue #231). Nothing is bound until a
+   * folder is picked (`bindWebDavFolder`).
+   */
+  filesAwaitFolder?: true;
   pimAccountId?: string;
   mailAccountId?: string;
   identity?: string;
@@ -306,7 +314,11 @@ export async function runConnectSequence(
   for (const service of selected) {
     onStatus(service, { state: "pending" });
     try {
-      if (service === "files") {
+      if (service === "files" && filesNeedFolder(req)) {
+        // Signed in, bound nowhere: the drive's root is never a vault folder by itself (issue #231).
+        await webDavFolderLister(req.webdav!).listFolders("");
+        result.filesAwaitFolder = true;
+      } else if (service === "files") {
         result.filesProvider = await connectFiles(vaultPath, req);
       } else if (service === "calendar") {
         if (!runtime) throw new Error("calendar needs the open vault's runtime");
@@ -326,6 +338,32 @@ export async function runConnectSequence(
     }
   }
   return result;
+}
+
+/** Whether the request's files address is a Nextcloud or ownCloud files root, which needs a folder picked before it binds (issue #231). */
+export function filesNeedFolder(req: ConnectRequest): boolean {
+  return req.family !== "dropbox" && req.family !== "s3" && !!req.webdav && webDavAddressNeedsFolder(req.webdav.filesUrl);
+}
+
+/** The folders below a files address that is not bound yet (the picker of `filesAwaitFolder`). */
+export function webDavFolderLister(webdav: { filesUrl: string; user: string; pass: string }) {
+  return buildWebDavTarget({ url: webdav.filesUrl, user: webdav.user, pass: webdav.pass });
+}
+
+/**
+ * Binds the vault to the folder picked below a files root (issue #231): the
+ * folder's address is tried, then it replaces every other file slot, as a
+ * connect does. A root ("") is refused: that is the whole drive.
+ */
+export async function bindWebDavFolder(vaultPath: string, webdav: { filesUrl: string; user: string; pass: string }, folder: string): Promise<string> {
+  if (!folder) throw new Error("A Nextcloud files root binds only with a folder picked below it");
+  const url = webDavFolderUrl(webdav.filesUrl, folder);
+  await assertEndpointConfirmedIn(vaultPath, confirmationEndpoint(url));
+  await buildWebDavTarget({ url, user: webdav.user, pass: webdav.pass }).listFolders("");
+  await clearOtherSyncSlots(vaultPath, "webdav");
+  await credentialManager.saveWebDavCredentials(vaultPath, { url, user: webdav.user, pass: webdav.pass });
+  announceCredentials(true);
+  return url;
 }
 
 /**

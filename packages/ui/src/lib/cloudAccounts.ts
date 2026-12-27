@@ -190,12 +190,52 @@ export function looksLikeNextcloud(url: string): boolean {
 }
 
 /**
- * Derives the two Nextcloud endpoints from ONE base URL + user (the wizard's
- * one-form promise): files = WebDAV file root, caldav = the DAV discovery
- * endpoint. A pasted URL that already contains /remote.php is trimmed back to
- * the instance base first. Returns null for an unparseable URL.
+ * The folder below a Nextcloud or ownCloud files root that a WebDAV address
+ * names (issue #231): "" for the files root itself
+ * (`…/remote.php/dav/files/<user>/`, `…/remote.php/webdav/`), the folder's
+ * path (decoded, "/"-separated) for an address below it, and null for an
+ * address that is no such files address - a server of its own, where the
+ * address is the folder, or one that cannot be read.
  */
-export function nextcloudEndpoints(baseUrl: string, user: string): { files: string; caldav: string } | null {
+export function nextcloudFilesFolder(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  const segments = parsed.pathname.split("/").filter((segment) => segment.length > 0);
+  const at = segments.findIndex((segment) => segment.toLowerCase() === "remote.php");
+  if (at < 0) return null;
+  const next = segments[at + 1]?.toLowerCase();
+  let below: string[];
+  if (next === "webdav") below = segments.slice(at + 2);
+  else if (next === "dav" && segments[at + 2]?.toLowerCase() === "files" && segments[at + 3]) below = segments.slice(at + 4);
+  else return null;
+  return below
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })
+    .join("/");
+}
+
+/**
+ * Derives the two Nextcloud endpoints from ONE base URL + user (the wizard's
+ * one-form promise): files = the WebDAV files address, caldav = the DAV
+ * discovery endpoint. Returns null for an unparseable URL.
+ *
+ * A pasted files address (`…/remote.php/dav/files/<user>/…` or
+ * `…/remote.php/webdav/…`) is the files address as typed, its folder and the
+ * user id in it included (issue #231: the folder was cut away, and the vault
+ * was bound to the whole drive); `folder` says which folder it names, "" for
+ * the files root. Any other address is trimmed back to the instance base and
+ * gets the user's files root, `folder` "".
+ */
+export function nextcloudEndpoints(baseUrl: string, user: string): { files: string; caldav: string; folder: string } | null {
   const trimmed = baseUrl.trim();
   if (!trimmed) return null;
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -207,13 +247,33 @@ export function nextcloudEndpoints(baseUrl: string, user: string): { files: stri
   }
   const basePath = trimEndChars(parsed.pathname.replace(/\/remote\.php\/.*$/i, ""), "/");
   const base = `${parsed.origin}${basePath}`;
-  return {
-    files: `${base}/remote.php/dav/files/${encodeURIComponent(user.trim())}/`,
-    caldav: `${base}/remote.php/dav`,
-  };
+  const caldav = `${base}/remote.php/dav`;
+  const folder = nextcloudFilesFolder(withScheme);
+  if (folder !== null) {
+    const path = parsed.pathname.endsWith("/") ? parsed.pathname : `${parsed.pathname}/`;
+    return { files: `${parsed.origin}${path}`, caldav, folder };
+  }
+  return { files: `${base}/remote.php/dav/files/${encodeURIComponent(user.trim())}/`, caldav, folder: "" };
 }
 
+/**
+ * Whether binding a vault to this WebDAV files address needs a folder picked
+ * first (issue #231): a Nextcloud or ownCloud files root is the whole drive,
+ * never a vault folder by itself.
+ */
+export function webDavAddressNeedsFolder(url: string): boolean {
+  return nextcloudFilesFolder(url) === "";
+}
 
+/**
+ * The WebDAV address of a folder picked below `url` (the picker's
+ * "/"-separated path, each segment encoded); "" keeps `url`. One rule for
+ * the desktop's connect wizard and online vault setup and the phone's
+ * connect form.
+ */
+export function webDavFolderUrl(url: string, folder: string): string {
+  return folder ? `${trimEndChars(url, "/")}/${folder.split("/").map(encodeURIComponent).join("/")}` : url;
+}
 
 /** Normalized identity used for the conservative auto-merge (exact match only). */
 export function identityKey(label: string | undefined): string | null {
