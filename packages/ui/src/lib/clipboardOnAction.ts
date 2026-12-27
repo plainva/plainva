@@ -23,8 +23,14 @@ export interface ClipboardOnActionWays {
   clipboard?: { readText?: () => Promise<string>; read?: () => Promise<ClipboardItems> };
   /** The system's reader where the web view refuses by design; given by the desktop under Linux only. */
   linuxReader?: () => Promise<string>;
+  /** The system's reader of text and HTML, for a paste into an editor (`readClipboardFormatsOnAction`); Linux only, as `linuxReader`. */
+  linuxFormatsReader?: () => Promise<ClipboardText>;
   /** False only when the page knows it holds no action of the person; `navigator.userActivation` when not given. */
   personActed?: () => boolean;
+}
+
+function personActedNow(ways: ClipboardOnActionWays): boolean {
+  return ways.personActed ? ways.personActed() : typeof navigator === "undefined" ? false : navigator.userActivation?.isActive ?? true;
 }
 
 export async function readClipboardOnAction(ways: ClipboardOnActionWays = {}): Promise<string> {
@@ -42,8 +48,7 @@ export async function readClipboardOnAction(ways: ClipboardOnActionWays = {}): P
       refused = error;
     }
   }
-  const personActed = ways.personActed ?? (() => (typeof navigator === "undefined" ? false : navigator.userActivation?.isActive ?? true));
-  if (!personActed()) throw refused;
+  if (!personActedNow(ways)) throw refused;
   try {
     return await ways.linuxReader();
   } catch {
@@ -55,12 +60,12 @@ export async function readClipboardOnAction(ways: ClipboardOnActionWays = {}): P
 /**
  * The clipboard's text and HTML on a person's action, for a paste from the menu into an editor (issue #209): the
  * HTML names a copy out of Plainva, which then pastes as its Markdown. Through the web view's read of formats;
- * where that is refused, the text alone through `readClipboardOnAction` (the same ways and refusals), and a copy out
- * of Plainva pastes as its text there (WebKitGTK refuses every script read, so under Linux the menu pastes text;
- * Ctrl+V carries the HTML in its event and gives the Markdown back).
+ * where that is refused, under Linux the system's reader of both (`linuxFormatsReader`, WebKitGTK refuses every
+ * script read), elsewhere the text alone through `readClipboardOnAction` (the same ways and refusals).
  */
 export async function readClipboardFormatsOnAction(ways: ClipboardOnActionWays = {}): Promise<ClipboardText> {
   const clipboard = "clipboard" in ways ? ways.clipboard : typeof navigator === "undefined" ? undefined : navigator.clipboard;
+  let refused: unknown = new Error("clipboard read unavailable");
   if (clipboard?.read) {
     try {
       const items = await clipboard.read();
@@ -71,8 +76,19 @@ export async function readClipboardFormatsOnAction(ways: ClipboardOnActionWays =
         if (!html && item.types.includes("text/html")) html = await (await item.getType("text/html")).text();
       }
       return { plain, html };
-    } catch {
+    } catch (error) {
       // A web view that reads only text, or none: below.
+      refused = error;
+    }
+  }
+  if (ways.linuxFormatsReader) {
+    // Under Linux the system reads both, on the same terms as the text alone (review 3 of issue #209): only with a
+    // person's action, and a failure is the web view's refusal, never a word of the clipboard.
+    if (!personActedNow(ways)) throw refused;
+    try {
+      return await ways.linuxFormatsReader();
+    } catch {
+      throw refused;
     }
   }
   return { plain: await readClipboardOnAction(ways), html: "" };

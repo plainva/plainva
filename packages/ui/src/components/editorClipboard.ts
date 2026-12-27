@@ -79,6 +79,7 @@ function sameLines(text: string): string {
 /** Whether a passage gets the HTML built as the reading view builds it (see `COPY_RICH_HTML_MAX_CHARS`); one pass, no parse. */
 export function copyGetsRichHtml(markdown: string): boolean {
   if (markdown.length > COPY_RICH_HTML_MAX_CHARS) return false;
+  if (inlineDepth(markdown) > COPY_RICH_HTML_MAX_INLINE_DEPTH) return false;
   let i = 0;
   while (i < markdown.length) {
     // The line's prefix: blanks, quote marks and list markers, each character read once.
@@ -95,6 +96,48 @@ export function copyGetsRichHtml(markdown: string): boolean {
     i = end + 1;
   }
   return true;
+}
+
+/**
+ * How deep inline marks may stand open in a passage that gets the HTML built as the reading view builds it: emphasis,
+ * strike, highlight and link brackets opened inside each other (`*a _b ~~c`). Their parse costs with the depth, not
+ * the size (review 3 of #209, H5 rest: `*a ` repeated to 8 KB took 665 ms, `**` 353 ms, `~~` 414 ms, where the HTML the
+ * editor gave before took under 8 ms). Ordinary prose stays far below: a mark is closed before the next opens.
+ */
+export const COPY_RICH_HTML_MAX_INLINE_DEPTH = 32;
+
+const isMarkChar = (c: number) => c === 42 || c === 95 || c === 126 || c === 61; // * _ ~ =
+const isSpaceAt = (text: string, i: number) => i < 0 || i >= text.length || /\s/.test(text[i]);
+
+/**
+ * The deepest the inline marks of `text` stand open, read once from left to right: a run of `*`, `_`, `~` or `=` after
+ * a blank and before a letter opens, one after a letter and before a blank closes, `[` opens and `]` closes; a line's
+ * end closes what its line opened only where a paragraph ends (a blank line). An over-estimate is harmless (the HTML
+ * the editor gave before, with the same id); it is never read for what is written.
+ */
+function inlineDepth(text: string): number {
+  let depth = 0;
+  let deepest = 0;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    if (c === 10 && (i + 1 >= text.length || text.charCodeAt(i + 1) === 10)) {
+      depth = 0;
+      continue;
+    }
+    if (c === 91) depth++;
+    else if (c === 93) depth = Math.max(0, depth - 1);
+    else if (isMarkChar(c)) {
+      let j = i;
+      while (j + 1 < text.length && isMarkChar(text.charCodeAt(j + 1))) j++;
+      const before = isSpaceAt(text, i - 1);
+      const after = isSpaceAt(text, j + 1);
+      if (before && !after) depth++;
+      else if (!before && after) depth = Math.max(0, depth - 1);
+      i = j;
+    }
+    if (depth > deepest) deepest = depth;
+  }
+  return deepest;
 }
 
 function isBlankOrEnd(text: string, i: number): boolean {
@@ -263,6 +306,16 @@ export function copyStart(state: EditorState, from: number, to: number, view?: E
   return from;
 }
 
+/**
+ * Where a copy of the view's main selection starts, as the editor's own copy decides it (`copyStart` with the view, so
+ * marks that are drawn are never taken): for a bar or a menu that copies outside a `copy` event (the phone's selection
+ * bar; review 3 of issue #209, F5/B1: without the view it took marks the line draws).
+ */
+export function selectionCopyStart(view: EditorView): number {
+  const { from, to } = view.state.selection.main;
+  return from < to ? copyStart(view.state, from, to, view) : from;
+}
+
 /** Whether the line of `pos` draws nothing in front of it, as a line of text (`.cm-line`) of the view. */
 function drawsNothingBefore(view: EditorView, pos: number): boolean {
   try {
@@ -328,7 +381,7 @@ function inLiteralBlock(state: EditorState, pos: number): boolean {
  * written over `pos..to` (review 3, F2): only behind blanks, quote marks and list markers
  * (`HEADING_PLACE`), with nothing after `pos` on the line (else the line's text becomes the
  * heading, or a table's row falls out of its table), never in code, a fence, HTML, a comment or
- * front matter, and marks that carry a quote only where no quote mark stands before (else the
+ * front matter nor on a line an HTML block above would take in (`continuesHtmlBlock`), and marks that carry a quote only where no quote mark stands before (else the
  * quote doubles).
  */
 function headingPlace(state: EditorState, { from: pos, to }: { from: number; to: number }, marks: string): boolean {
@@ -337,7 +390,22 @@ function headingPlace(state: EditorState, { from: pos, to }: { from: number; to:
   // What is written replaces `pos..to`: the rest of the line is what stands after it.
   if (!HEADING_PLACE.test(before) || state.sliceDoc(to, state.doc.lineAt(to).to).trim() !== "") return false;
   if (marks.includes(">") && before.includes(">")) return false;
-  return !inLiteralBlock(state, pos);
+  return !inLiteralBlock(state, pos) && !continuesHtmlBlock(state, line.number);
+}
+
+/**
+ * Whether a line written on this line's place would belong to an HTML block that ends on the line before
+ * it (review 4, F-C): an HTML block such as `<div>` runs until a blank line, so text written on the blank
+ * line after its start joins it, and `## ` there stands as text inside the HTML.
+ */
+function continuesHtmlBlock(state: EditorState, lineNumber: number): boolean {
+  if (lineNumber <= 1) return false;
+  const above = state.doc.line(lineNumber - 1);
+  if (above.text.trim() === "") return false;
+  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(above.to, -1); node; node = node.parent) {
+    if (node.name === "HTMLBlock") return true;
+  }
+  return false;
 }
 
 /**

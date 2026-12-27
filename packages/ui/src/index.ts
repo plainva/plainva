@@ -213,6 +213,7 @@ export * from "./lib/foreignLegacyComments";
 export * from "./lib/externalUpdateDecision";
 export * from "./lib/fuzzyScore";
 export * from "./lib/smartPaste";
+export * from "./lib/pageGuards";
 export * from "./components/SelectionToolbar";
 export * from "./lib/inlineMarkdown";
 export * from "./lib/lineDiff";

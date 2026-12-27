@@ -33,6 +33,6 @@ describe("the menu's part loads with the editor (review 4 of #209)", () => {
 
   it("the desktop's editor loads it as soon as it stands", () => {
     const host = readFileSync(join(__dirname, "components", "Editor.tsx"), "utf8");
-    expect(host).toMatch(/void preloadEditorMenu\(\);\s*const session = createEditorSession\(/);
+    expect(host).toMatch(/void preloadEditorMenu\(\)[^;]*;\s*const session = createEditorSession\(/);
   });
 });

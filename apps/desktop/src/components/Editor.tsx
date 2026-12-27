@@ -3076,8 +3076,10 @@ export const Editor: React.FC<{
     if (isLoading || isReadMode || notText || !activePath || loadedPathRef.current !== activePath) return;
     const parent = editorContainerRef.current;
     if (!parent) return;
-    // The menu's copy, cut and paste run inside their click once the editor stands (review 4 of issue #209).
-    void preloadEditorMenu();
+    // The menu's copy, cut and paste run inside their click once the editor stands (review 4 of issue #209); until the
+    // part is there the menu copies the text it shows. The page says when it is there, for the E2E that expects the
+    // editor's own copy from the menu (`data-pv-editor-menu`).
+    void preloadEditorMenu().then(() => document.documentElement.setAttribute("data-pv-editor-menu", "ready"));
     const session = createEditorSession({
       parent,
       doc: contentRef.current,

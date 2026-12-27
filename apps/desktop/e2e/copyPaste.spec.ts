@@ -138,6 +138,9 @@ test('dragging a passage within the note moves its Markdown', async ({ page }) =
   await expect.poll(() => view(page)).toBe((NOTE.slice(0, from) + NOTE.slice(to)).replace('END', passage + 'END'));
 });
 
+/** The menu's part (`codeMirrorSelectAll`) is there: from now on the menu's copy is the editor's own (`Editor.tsx`). */
+const menuPartLoaded = (page: import('@playwright/test').Page) => expect(page.locator('html[data-pv-editor-menu="ready"]')).toHaveCount(1);
+
 test('copy and paste from the app\'s own menu keep the Markdown too', async ({ page, context, browserName }) => {
   test.skip(browserName !== 'chromium', 'the menu reads the clipboard through the clipboard API, which Playwright grants only in Chromium');
   await context.grantPermissions(['clipboard-read', 'clipboard-write']);
@@ -147,10 +150,10 @@ test('copy and paste from the app\'s own menu keep the Markdown too', async ({ p
   // A right click on selected text keeps the selection: the menu copies what is selected.
   await page.locator('.cm-line').first().getByText('Plan').click({ button: 'right' });
   await expect.poll(() => page.evaluate(() => { const r = (document.querySelector('.cm-content') as any).cmTile.root.view.state.selection.main; return [r.from, r.to]; })).toEqual([0, PASSAGE_END]);
+  // Until the menu's part is there, the menu copies the text it shows inside the click (review 4 of #209, F-G: WebKit
+  // copies nothing after an awaited import). This test is about the editor's own copy: it waits for the part.
+  await menuPartLoaded(page);
   await page.getByRole('menuitem', { name: /^(Copy|Kopieren)$/ }).click();
-  // The copy goes out a moment after the click when the menu's part is still on its way (review 4 of #209: under
-  // load it took up to 600 ms, and the note opened below took its editor away first; the menu then writes the text it
-  // showed, `copyFromView`). This test is about the editor's own copy: it waits until that is on the clipboard.
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('');
   await openNote(page, 'Target');
   await expect.poll(() => view(page)).toBe('Target\n');
@@ -169,6 +172,7 @@ test('a copy from the app\'s own menu, pasted with the keyboard, keeps the Markd
   await select(page, 0, PASSAGE_END);
   await page.locator('.cm-line').first().getByText('Plan').click({ button: 'right' });
   await expect.poll(() => page.evaluate(() => { const r = (document.querySelector('.cm-content') as any).cmTile.root.view.state.selection.main; return [r.from, r.to]; })).toEqual([0, PASSAGE_END]);
+  await menuPartLoaded(page);
   await page.getByRole('menuitem', { name: /^(Copy|Kopieren)$/ }).click();
   await caretAt(page, 'end');
   await page.keyboard.press('ControlOrMeta+v');

@@ -6,10 +6,12 @@ import type { i18n as I18nInstance } from "i18next";
 import { Compartment, EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { history, undo } from "@codemirror/commands";
-import { createEditorSession, htmlOnlyPaste, installFieldHtmlOnlyPaste, pasteWithoutText, pasteWithoutTextIntoField, toast, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { createEditorSession, htmlOnlyPaste, installFieldHtmlOnlyPaste, installPageGuards, pasteWithoutText, pasteWithoutTextIntoField, toast, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
 import uiI18n from "@plainva/ui/i18n";
 import { createComposeSession } from "@plainva/ui/mail";
 import { pastedHtmlText } from "../../../packages/ui/src/lib/pastedHtmlText";
+import { copyIdInHtml } from "../../../packages/ui/src/lib/editorCopyMark";
+import { forgetCopyInThisWindowForTests, remember } from "../../../packages/ui/src/lib/editorCopyStore";
 import { act, createElement, useState } from "react";
 import { createRoot } from "react-dom/client";
 
@@ -104,6 +106,53 @@ describe("a paste with HTML and no text pastes the HTML's text (issue #214)", ()
     expect(htmlOnlyPaste(data({ "text/html": "<b>x</b>" }, [new File(["x"], "x.png", { type: "image/png" })]))).toBeNull();
     expect(htmlOnlyPaste(data({ "text/html": "  \n" }))).toBeNull();
     expect(htmlOnlyPaste(data({}))).toBeNull();
+  });
+});
+
+describe("HTML that names a Plainva copy (review 4 of #209, F-A and F-B)", () => {
+  const ID = "0f6c2a1e-7b3d-4c55-9a10-2e4f6b7c8d90";
+  const data = (html: string, plain = "") => ({ files: [], getData: (t: string) => (t === "text/html" ? html : t === "text/plain" ? plain : "") });
+  // A remembered copy is stored too (by the vault, `editorCopyStore.ts`): each test starts without one.
+  afterEach(() => {
+    forgetCopyInThisWindowForTests();
+    localStorage.clear();
+  });
+
+  it("is read at an element's attribute alone, never in the words of a text", () => {
+    expect(copyIdInHtml(`<div data-plainva-copy="${ID}"><p>x</p></div>`)).toBe(ID);
+    expect(copyIdInHtml(`<div data-plainva-copy='${ID}'>x</div>`)).toBe(ID);
+    expect(copyIdInHtml(`<div class="a" data-plainva-copy=${ID}>x</div>`)).toBe(ID);
+    expect(copyIdInHtml(`<html><body><!--StartFragment--><meta charset="utf-8"><div data-plainva-copy="${ID}" style="x">x</div></body></html>`)).toBe(ID);
+    expect(copyIdInHtml(`<p>it says data-plainva-copy=abcdefgh9 in the text</p>`)).toBeNull();
+    expect(copyIdInHtml(`<p>data-plainva-copy="${ID}"</p>`)).toBeNull();
+    expect(copyIdInHtml(`<div title="data-plainva-copy=${ID}">x</div>`)).toBeNull();
+    expect(copyIdInHtml(`<div data-plainva-copy="${ID}x!">x</div>`)).toBeNull();
+    expect(copyIdInHtml(`<div xdata-plainva-copy="${ID}">x</div>`)).toBeNull();
+  });
+
+  it("HTML that tells of the attribute in its text is foreign HTML and pastes its text", () => {
+    const html = "<p>it says data-plainva-copy=abcdefgh9 in the text</p>";
+    expect(htmlOnlyPaste(data(html))).toBe(html);
+  });
+
+  it("a copy this window does not know, or one whose text the clipboard lost, pastes the HTML's text as other HTML does", () => {
+    const html = `<div data-plainva-copy="${ID}"><p>Hello world</p></div>`;
+    expect(htmlOnlyPaste(data(html))).toBe(html);
+    remember({ id: ID, markdown: "Hello **world**", plain: "Hello world", linewise: false, vault: "/v", at: Date.now() });
+    expect(htmlOnlyPaste(data(html))).toBe(html);
+  });
+
+  it("a copy this window knows whose text was empty stays the editor's, as H6 asks", () => {
+    const html = `<div data-plainva-copy="${ID}"><p></p></div>`;
+    remember({ id: ID, markdown: "===", plain: "", linewise: true, vault: "/v", at: Date.now() });
+    expect(htmlOnlyPaste(data(html))).toBeNull();
+  });
+
+  it(`${MODES[0].name}: a copy whose text was lost pastes its readable text, where it pasted nothing`, async () => {
+    const s = session(MODES[0]);
+    const event = paste(s, { "text/html": `<div data-plainva-copy="${ID}"><p>Hello world</p></div>` });
+    expect(event.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(s.view.state.doc.toString()).toBe("abHello world"));
   });
 });
 
@@ -434,9 +483,42 @@ describe("a paste with HTML and no text outside the note editor", () => {
     } finally {
       stop();
     }
-    for (const file of ["../../mobile/src/main.tsx", "./services/webviewHardening.ts"]) {
-      expect(readFileSync(resolve(__dirname, file), "utf8"), file).toMatch(/installFieldHtmlOnlyPaste\(\)/);
+  });
+
+  it("both shells install it with their page's guards: the desktop's start puts it on the page, the phone's calls the same (F1)", async () => {
+    const htmlPaste = (input: HTMLInputElement) => {
+      const event = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "clipboardData", { value: dataOf({ "text/html": "<b>x</b>" }) });
+      input.dispatchEvent(event);
+    };
+    const composingEnter = (input: HTMLInputElement) => {
+      let seen = false;
+      input.addEventListener("keydown", () => (seen = true), { once: true });
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+      return seen;
+    };
+    // The shared install, and the desktop's start, by what they do on the page.
+    const { initWebviewHardening, resetWebviewHardeningForTests } = await import("./services/webviewHardening");
+    for (const [name, install] of [
+      ["installPageGuards", () => installPageGuards()],
+      ["initWebviewHardening", () => (initWebviewHardening(), resetWebviewHardeningForTests)],
+    ] as const) {
+      const stop = install();
+      try {
+        const input = field(document.createElement("input"));
+        expect(composingEnter(input), name).toBe(false);
+        htmlPaste(input);
+        await vi.waitFor(() => expect(input.value, name).toBe("axb"));
+      } finally {
+        stop();
+      }
+      const after = field(document.createElement("input"));
+      expect(composingEnter(after), `${name}: uninstalled`).toBe(true);
     }
+    // The phone's start runs once at the page's load; it calls the same install, unconditionally, at its top level.
+    const main = readFileSync(resolve(__dirname, "../../mobile/src/main.tsx"), "utf8");
+    expect(main).toMatch(/\n {2}installPageGuards\(\);\n/);
+    expect(main).not.toMatch(/installCompositionEnterGuard\(|installSystemMenuFocusGuard\(|installFieldHtmlOnlyPaste\(/);
   });
 
   it("the mail composer pastes the text as its text paste goes, with no link around a selection", async () => {
