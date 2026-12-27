@@ -1,3 +1,5 @@
+import type { ClipboardText } from "../components/editorClipboard";
+
 /**
  * Reading the clipboard's text on a person's action: "Paste" in the desktop's own menu and the
  * `{{clipboard}}` token of a template, in both shells (issue #214). One way for every such place.
@@ -18,7 +20,7 @@
  */
 export interface ClipboardOnActionWays {
   /** The web view's clipboard API; `navigator.clipboard` when not given. */
-  clipboard?: { readText?: () => Promise<string> };
+  clipboard?: { readText?: () => Promise<string>; read?: () => Promise<ClipboardItems> };
   /** The system's reader where the web view refuses by design; given by the desktop under Linux only. */
   linuxReader?: () => Promise<string>;
   /** False only when the page knows it holds no action of the person; `navigator.userActivation` when not given. */
@@ -48,4 +50,30 @@ export async function readClipboardOnAction(ways: ClipboardOnActionWays = {}): P
     // The system's answer stays where it is (no text there, no answer in time): the person is told what the web view said.
     throw refused;
   }
+}
+
+/**
+ * The clipboard's text and HTML on a person's action, for a paste from the menu into an editor (issue #209): the
+ * HTML names a copy out of Plainva, which then pastes as its Markdown. Through the web view's read of formats;
+ * where that is refused, the text alone through `readClipboardOnAction` (the same ways and refusals), and a copy out
+ * of Plainva pastes as its text there (WebKitGTK refuses every script read, so under Linux the menu pastes text;
+ * Ctrl+V carries the HTML in its event and gives the Markdown back).
+ */
+export async function readClipboardFormatsOnAction(ways: ClipboardOnActionWays = {}): Promise<ClipboardText> {
+  const clipboard = "clipboard" in ways ? ways.clipboard : typeof navigator === "undefined" ? undefined : navigator.clipboard;
+  if (clipboard?.read) {
+    try {
+      const items = await clipboard.read();
+      let plain = "";
+      let html = "";
+      for (const item of items) {
+        if (!plain && item.types.includes("text/plain")) plain = await (await item.getType("text/plain")).text();
+        if (!html && item.types.includes("text/html")) html = await (await item.getType("text/html")).text();
+      }
+      return { plain, html };
+    } catch {
+      // A web view that reads only text, or none: below.
+    }
+  }
+  return { plain: await readClipboardOnAction(ways), html: "" };
 }

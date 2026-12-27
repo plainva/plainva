@@ -1,6 +1,6 @@
 # FAQ & Troubleshooting
 
-Last reviewed: 2026-12-01
+Last reviewed: 2026-12-24
 
 Answers to the most common questions — from Obsidian compatibility to conflict files and backups.
 
@@ -118,7 +118,7 @@ Remove or repair the entry the notice names, then use **Read the vault again** (
 
 ### I moved a file outside Plainva
 
-Plainva follows it. The file tree shows the file at its new place, even when you moved it in Finder, Explorer or another program. If the note is open — or you open it at its old place, say from a bookmark — Plainva looks for it: when exactly one file elsewhere has the same content and the same modification time, the tab follows it, a short message names the new folder, and bookmarks, places on the pinboard and the note's comments move along. Unsaved changes go with it to the new place. When that is not clear-cut, for example because the same content exists in several places, **Moved?** asks and you pick the right file. When Plainva finds none, the tab stays at **This file no longer exists**, and Plainva removes the outdated index entry by itself. If you had unsaved changes, they are kept, and **Save here again** puts the file back at its old place — Plainva never writes there on its own. While the search still goes through the whole vault, **Still looking elsewhere in the vault…** says so.
+Plainva follows it. The file tree shows the file at its new place, even when you moved it in Finder, Explorer or another program. If the note is open — or you open it at its old place, say from a bookmark — Plainva looks for it: when exactly one file elsewhere has the same content and the same modification time, the tab follows it, a short message names the new folder, and bookmarks, places on the pinboard and the note's comments move along. Unsaved changes go with it to the new place. When that is not clear-cut, for example because the same content exists in several places, **Moved?** asks and you pick the right file. When Plainva finds none, the tab stays at **This file no longer exists**, and Plainva removes the outdated index entry by itself. If you had unsaved changes, they are kept, and **Save here again** puts the file back at its old place, as long as no other file lies there by now. Plainva never writes there on its own. If another file has taken the name by now, the card says **Another file now has this name**, and **Open the other file** opens it; Plainva keeps your changes as a draft first. If the file was deleted in Plainva itself, in another window for example, it says **This file was deleted**. While the search still goes through the whole vault, **Still looking elsewhere in the vault…** says so.
 
 The same goes for an open tab with a database (`.base`) or an image, and on the phone for the database and image screens: they follow the moved file, ask **Moved?**, or show **This file no longer exists**. A change to a database whose file was missing at that moment goes along to the new place; if Plainva cannot find the file, the change is kept until you choose **Save here again**. Unfinished edits of an image move along into the tab at the new place and are written only when you choose **Save**. PDFs and other files that Plainva hands to the system app have no tab.
 

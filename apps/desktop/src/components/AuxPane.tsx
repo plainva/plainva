@@ -29,6 +29,12 @@ interface Props {
   onOpenPath: (path: string, then?: () => void, onKeep?: () => void) => void;
   /** Open in the OTHER pane of this window (graph "open in split"). */
   onOpenInSplit?: (path: string) => void;
+  /**
+   * Retargets this window's tabs after a rename or move asked for here (the
+   * editor's menu, a database row): without it the tab stayed on the old path
+   * and the editor took its own rename for a move outside Plainva (issue #209).
+   */
+  onRenamed?: (from: string, to: string) => void;
   onToggleBookmark?: (path: string) => void;
   isBookmarked?: boolean;
   /** Split this window's editor area; absent when the window is already split. */
@@ -44,7 +50,7 @@ interface Props {
  * cascade delete, no peek. Extracted from `AuxApp` so the shell stays about
  * panes, tabs and the bus, and the content mapping lives in one place.
  */
-export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSplit, onToggleBookmark, isBookmarked, onSplit, activeSplitDirection }: Props) {
+export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSplit, onRenamed, onToggleBookmark, isBookmarked, onSplit, activeSplitDirection }: Props) {
   const { t } = useTranslation();
   const fallback = <EmptyState>{t("common.loading")}</EmptyState>;
   // What Today asks of the calendar and the tasks view, parked once this window shows them (c5 review, round 3, rule 4).
@@ -91,7 +97,7 @@ export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSp
         // native egress answers no other window. Said, not silently drawn as a note.
         <EmptyState>{t("ai.empty.mainWindowOnly")}</EmptyState>
       ) : isBaseConfigPath(path) ? (
-        <BaseViewer key={path} activePath={path} onOpenPath={(p) => onOpenPath(p)} onCloseTab={onCloseTab} />
+        <BaseViewer key={path} activePath={path} onOpenPath={(p) => onOpenPath(p)} onCloseTab={onCloseTab} onRenamed={onRenamed} />
       ) : (
         <Editor
           key={path}
@@ -99,6 +105,7 @@ export function AuxPane({ path, onCloseTab, isActivePane, onOpenPath, onOpenInSp
           isBookmarked={isBookmarked}
           onToggleBookmark={onToggleBookmark ? () => onToggleBookmark(path) : undefined}
           onOpenPath={(p) => onOpenPath(p)}
+          onRenamed={onRenamed}
           onSplit={onSplit}
           activeSplitDirection={activeSplitDirection}
           isActivePane={isActivePane}

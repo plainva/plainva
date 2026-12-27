@@ -133,3 +133,44 @@ test("a cell in a quote that cannot have the focus back: what was typed is writt
   await expect.poll(() => editorText(page)).toBe(outside.replace("> | Brot | 3 |", "> | Vollkornbrot | 3 |"));
   await expect(field).toHaveCount(0);
 });
+
+// A table in a list item with a line right below it (strand
+// tabellenende-wie-markdown, F7), as on the desktop: a text line is one more
+// row of the table, as to Markdown; a line Markdown reads as an HTML block
+// (`<br>`) ends the table before it. A row added or a column deleted writes
+// the table as Markdown reads it, the item's indentation kept.
+const FOLLOW = (below: string) => ["# Folge", "", "- Einkauf", "", "  | Laden | Weg |", "  | --- | --- |", "  | Markt | 5 |", below, "", "The end.", ""].join("\n");
+
+for (const [below, rows, added, deleted] of [
+  ["  Notiz dazu", [["Markt", "5"], ["Notiz dazu", ""]], "  | Markt | 5 |\n  |  |  |\n  Notiz dazu\n", "  | Laden |\n  | --- |\n  | Markt |\n  |  |\n  | Notiz dazu |\n\nThe end."],
+  ["  <br>", [["Markt", "5"]], "  | Markt | 5 |\n  |  |  |\n  <br>\n", "  | Laden |\n  | --- |\n  | Markt |\n  |  |\n  <br>\n"],
+] as const) {
+  test(`a table in a list item with ${JSON.stringify(below.trim())} right below: drawn as Markdown reads it, written so`, async ({ page }) => {
+    await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
+    await page.addInitScript(() => {
+      globalThis.localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
+    });
+    await page.goto("/");
+    await waitForVaultDirectory(page);
+    await page.evaluate(async (note) => {
+      const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+      await fs.writeFile({ path: "vault/Folge.md", data: note, directory: "DATA" as never, encoding: "utf8" as never, recursive: true });
+    }, FOLLOW(below));
+    await page.reload();
+    await expect(page.locator("#root > *").first()).toBeVisible({ timeout: 20_000 });
+    await page.getByRole("button", { name: /^Folge / }).first().click();
+    const table = page.locator(".cm-md-table");
+    await expect(table).toHaveCount(1, { timeout: 20_000 });
+    const body = await table.locator("tbody tr").evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll("td")].map((td) => td.textContent?.trim())));
+    expect(body).toEqual(rows);
+    await page.getByTestId("note-edit").click();
+    const markt = table.locator("tbody td", { hasText: "Markt" });
+    await expect(markt).toBeVisible();
+    await markt.dispatchEvent("contextmenu", { button: 2 });
+    await page.getByRole("button", { name: "Insert row below", exact: true }).click();
+    await expect.poll(() => readVaultFile(page, "Folge.md"), { timeout: 10_000 }).toContain(added);
+    await table.locator("tbody td", { hasText: /^5$/ }).dispatchEvent("contextmenu", { button: 2 });
+    await page.getByRole("button", { name: "Delete column", exact: true }).click();
+    await expect.poll(() => readVaultFile(page, "Folge.md"), { timeout: 10_000 }).toContain(deleted);
+  });
+}

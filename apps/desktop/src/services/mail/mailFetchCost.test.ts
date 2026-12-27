@@ -93,7 +93,7 @@ describe("the cost of reading a mail list", () => {
     const desc = all.slice().sort((a, b) => b - a);
     const from = beforeUid ? desc.filter((u) => u < beforeUid) : desc.slice(offset);
     const messages = await conn.fetchEnvelopes(from.slice(0, limit));
-    return { total: all.length, unseen, messages: messages.sort((a, b) => b.uid - a.uid) };
+    return { total: all.length, unseen, messages: messages.sort((a, b) => b.uid - a.uid), ended: from.length <= limit };
   }
 
   it.each(SIZES)("old way against new, %i messages: first page, the same again, the next page", async (size) => {

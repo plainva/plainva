@@ -931,7 +931,7 @@ function scanIsLinear(name: string): string | null {
   return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (the fastest of ${judged.runs} runs each)`;
 }
 
-function hunt(args: string[]): boolean {
+export function hunt(args: string[], env: NodeJS.ProcessEnv = process.env): NoteSearchOutcome {
   const at = (flag: string, fallback: number) => (args.includes(flag) ? Number(args[args.indexOf(flag) + 1]) : fallback);
   const count = at("--hunt", 40);
   const minutes = at("--minutes", 20);
@@ -970,8 +970,10 @@ function hunt(args: string[]): boolean {
       summary(`hunt ${shell}, seed ${seed}: \`${name}\` (${noteOf(name, 0).length} chars): ${why}`);
     }
   }
-  console.log(`hunt     ${tried} notes in ${Math.round((performance.now() - started) / 1000)} s: ${failed.length ? `${failed.length} FAILED (${failed.join(", ")})` : "every note passes"}`);
-  return failed.length === 0;
+  const verdict = noteSearchVerdict({ search: "hunt", shell, asked: count, reached: tried, failed, seconds: Math.round((performance.now() - started) / 1000), minutes });
+  console.log(verdict.line);
+  reportNoteSearch(verdict, env);
+  return verdict.outcome;
 }
 
 /**
@@ -981,7 +983,7 @@ function hunt(args: string[]): boolean {
  * its own under the shell's heap. A note that runs out of memory there is one the budget weighs lighter than its
  * parse is; the weight of what the budget reads formatted must be an upper bound of what its parse holds.
  */
-function edge(args: string[]): boolean {
+export function edge(args: string[], env: NodeJS.ProcessEnv = process.env): NoteSearchOutcome {
   const at = (flag: string, fallback: number) => (args.includes(flag) ? Number(args[args.indexOf(flag) + 1]) : fallback);
   const count = at("--edge", 40);
   const minutes = at("--minutes", 20);
@@ -992,7 +994,9 @@ function edge(args: string[]): boolean {
   const failed: string[] = [];
   let tried = 0;
   console.log(`edge     ${shell}: ${count} edge notes, seed ${seed}, at most ${minutes} min; note budget ${NOTE_BUDGET * budgetFactor}, ${heapMb} MB, ${parses.join(" ")}`);
+  let reached = 0;
   for (let k = 0; k < count && performance.now() - started < minutes * 60_000; k++) {
+    reached++;
     const name = `edge:${seed}:${k}`;
     const n = readAsItIs(name);
     const chars = noteOf(name, n).length;
@@ -1007,8 +1011,52 @@ function edge(args: string[]): boolean {
       summary(`edge ${shell}, seed ${seed}: \`${name}\` at ${n} units (${chars} chars): ${run.why}`);
     }
   }
-  console.log(`edge     ${tried} notes in ${Math.round((performance.now() - started) / 1000)} s: ${failed.length ? `${failed.length} FAILED (${failed.join(", ")})` : "every note passes"}`);
-  return failed.length === 0;
+  const verdict = noteSearchVerdict({ search: "edge", shell, asked: count, reached, tried, failed, seconds: Math.round((performance.now() - started) / 1000), minutes });
+  console.log(verdict.line);
+  reportNoteSearch(verdict, env);
+  return verdict.outcome;
+}
+
+/** What a note search found: every note asked for read and passed, a note that failed, or no verdict. */
+export type NoteSearchOutcome = "pass" | "fail" | "no-verdict";
+
+/**
+ * The verdict of a note search (`--hunt`, `--edge`). A note that failed is a finding, however many were read. Without
+ * one, the search passes only if it came to every note it was asked for: a note the minutes ran out before was never
+ * read, and a note not read is never a pass — a missing number is never green (as for the table search,
+ * `huntVerdict` in table-budget.ts; review of tabellen-suche-nachzug, 2026-12-24: the edge search said "every note
+ * passes" after 15 of 40 notes). The edge search skips a note that is no edge (the budget never reads a block of it
+ * as text below 10 MB): it came to that note, and there was nothing to read. The line names how many were read of how
+ * many, and says that the time did not suffice — no finding at a note, and the run is not green either.
+ */
+export function noteSearchVerdict(run: { search: "hunt" | "edge"; shell: string; asked: number; reached: number; tried?: number; failed: string[]; seconds: number; minutes: number }): { outcome: NoteSearchOutcome; line: string; title: string } {
+  const what = run.search === "edge" ? "edge notes" : "notes";
+  const skipped = run.tried !== undefined && run.tried < run.reached ? `, ${run.reached - run.tried} no edge` : "";
+  const read = `${run.search.padEnd(8)} ${run.reached} of ${run.asked} ${what} read in ${run.seconds} s${skipped}`;
+  const name = `Note budget ${run.search === "edge" ? "edge search" : "search"} (${run.shell})`;
+  if (run.failed.length > 0) {
+    return { outcome: "fail", title: `${name}: a note failed`, line: `${read}: ${run.failed.length} FAILED (${run.failed.join(", ")})` };
+  }
+  if (run.reached < run.asked) {
+    return {
+      outcome: "no-verdict",
+      title: `${name}: no verdict, the time ran out`,
+      line: `${read}: NO VERDICT — ${run.minutes} min did not suffice to read every note (${run.asked - run.reached} never read); no note failed, and this is no finding at a note, but the run is not green`,
+    };
+  }
+  return { outcome: "pass", title: `${name}: every note passes`, line: `${read}: every note passes` };
+}
+
+/**
+ * The verdict where the overview of a run shows it: a line in the job's summary (`GITHUB_STEP_SUMMARY`) and, for a run
+ * that is not green, an annotation whose title says which of the two it is (both end the job red).
+ */
+export function reportNoteSearch(verdict: { outcome: NoteSearchOutcome; line: string; title: string }, env: NodeJS.ProcessEnv = process.env): void {
+  const said = verdict.line.replace(/^\S+\s+/, "");
+  if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `**${verdict.title}**\n\n${said}\n\n`);
+  const data = (text: string) => text.replace(/%/g, "%25").replace(/\r/g, "%0D").replace(/\n/g, "%0A");
+  const property = (text: string) => data(text).replace(/:/g, "%3A").replace(/,/g, "%2C");
+  if (env.GITHUB_ACTIONS && verdict.outcome !== "pass") console.log(`::error title=${property(verdict.title)}::${data(said)}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -1019,8 +1067,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (args[0] === "--child") await child(args[1], Number(args[2]), Number(args[3]), args[4], args[5] === "bounded");
   else if (args.includes("--calibrate")) await calibrate(args);
   else if (args.includes("--features")) features(args);
-  else if (args.includes("--edge")) process.exitCode = edge(args) ? 0 : 1;
-  else if (args.includes("--hunt")) {
-    if (!hunt(args)) process.exitCode = 1;
+  else if (args.includes("--edge") || args.includes("--hunt")) {
+    // A note that failed fails the run (1); a search the minutes cut short has no verdict (2), never a pass.
+    const outcome = args.includes("--edge") ? edge(args) : hunt(args);
+    if (outcome !== "pass") process.exitCode = outcome === "fail" ? 1 : 2;
   } else if (!check(args)) process.exitCode = 1;
 }

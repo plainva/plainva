@@ -8,6 +8,7 @@ import { MailComposeHost } from "./components/mail/MailComposeHost";
 import { useVault } from "./contexts/VaultContext";
 import { useApp } from "./contexts/AppContext";
 import { getWindowBus, type OwnerSurface } from "./services/windowBus";
+import { answerOwnerReady, onOwnerReady } from "./services/ownerReady";
 import { routeOpenThroughOwner } from "./services/openRouting";
 import { installRevealPathListener } from "./services/revealRouting";
 import { useVaultLabels } from "./services/vaultNames";
@@ -102,9 +103,12 @@ export function FullApp() {
    * would otherwise be a burst of them (same reason as in `AuxApp`).
    */
   const reportTimer = useRef<number | null>(null);
+  /** The last report, said again to a central page that reloaded (F10). */
+  const lastReport = useRef<{ contents: readonly string[]; active: string | null } | null>(null);
   const reportOpenContents = useCallback(
     (contents: readonly string[], active: string | null) => {
       if (!label) return;
+      lastReport.current = { contents, active };
       if (reportTimer.current !== null) window.clearTimeout(reportTimer.current);
       reportTimer.current = window.setTimeout(() => {
         void (async () => {
@@ -122,6 +126,15 @@ export function FullApp() {
   useEffect(() => () => {
     if (reportTimer.current !== null) window.clearTimeout(reportTimer.current);
   }, []);
+  useEffect(() => answerOwnerReady(), []);
+  useEffect(
+    () =>
+      onOwnerReady(() => {
+        const last = lastReport.current;
+        if (last) reportOpenContents(last.contents, last.active);
+      }),
+    [reportOpenContents],
+  );
 
   const capabilities = useMemo<ShellCapabilities>(() => ({
     // The dialog an AI notice asked for travels along (C12): it was set in

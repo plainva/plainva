@@ -51,14 +51,18 @@ function expand(ics: string) {
   return { rows, cuts, work };
 }
 
-/** What main showed: the first 500 returns from DTSTART, stepped by ical.js alone. */
-function asMainShowed(ics: string): Array<[string, number]> {
+/**
+ * What stepping from DTSTART by ical.js alone shows in the window: with
+ * `limit` 500 what main showed before caldav-alte-serien, without one the
+ * whole series.
+ */
+function asMainShowed(ics: string, limit = 500): Array<[string, number]> {
   const comp = new ICAL.Component(ICAL.parse(ics));
   const master = comp.getAllSubcomponents("vevent").find((v) => !v.getFirstPropertyValue("recurrence-id"))!;
   const event = new ICAL.Event(master);
   const expansion = new ICAL.RecurExpansion({ component: master, dtstart: event.startDate });
   const out: Array<[string, number]> = [];
-  for (let next = expansion.next(), n = 0; next && n < 500; next = expansion.next(), n++) {
+  for (let next = expansion.next(), n = 0; next && n < limit; next = expansion.next(), n++) {
     if (next.toJSDate().getTime() >= RANGE_END) break;
     const d = event.getOccurrenceDetails(next);
     if (d.endDate.toJSDate().getTime() > RANGE_START) out.push([d.recurrenceId.toString(), d.startDate.toJSDate().getTime()]);
@@ -169,8 +173,9 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     expect(berlin.work).toEqual({ tested: 29 + ZONE_WORK_SEEN, returned: 30, zone: ZONE_WORK_SEEN, zoneExpansions: 1 });
   });
 
-  // Every series that main shows is shown the same where main needed less
-  // than the limit (the ordinary ones by far).
+  // Every series that main showed is shown with at least those rows: whole
+  // where it fits the budget (the ordinary ones by far), and an hourly one
+  // to the end of the window does not (named limit; it says so).
   const ordinary: Array<[string, string]> = [
     ["daily, begun this year", one("20260101T090000Z", "FREQ=DAILY")],
     ["three days a week", one("20260101T090000Z", "FREQ=WEEKLY;BYDAY=MO,WE,FR")],
@@ -182,10 +187,17 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     ["hourly with an RDATE", one("20261201T090000Z", "FREQ=HOURLY;COUNT=200", ["RDATE:20261215T103000Z"])],
   ];
   for (const [what, ics] of ordinary) {
-    it(`${what}: as main showed it, uncut`, () => {
+    it(`${what}: at least as main showed it, ${what === "hourly, begun last month" ? "cut at the budget" : "whole"}`, () => {
       const { rows, cuts } = expand(ics);
+      const shown = rows.map((r) => [r.uid.slice(r.uid.indexOf("#") + 1), r.start.ts]);
+      for (const row of asMainShowed(ics)) expect(shown).toContainEqual(row);
+      if (what === "hourly, begun last month") {
+        expect(cuts).toEqual([{ limit: "work", freq: "HOURLY" }]);
+        expect(shown).toEqual(asMainShowed(ics, Infinity).slice(0, shown.length));
+        return;
+      }
       expect(cuts).toEqual([]);
-      expect(rows.map((r) => [r.uid.slice(r.uid.indexOf("#") + 1), r.start.ts])).toEqual(asMainShowed(ics));
+      expect(shown).toEqual(asMainShowed(ics, Infinity));
     });
   }
 
@@ -396,7 +408,7 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     const GETTERS = new Set(["endDate", "duration"]);
     // Functions whose every call runs counted (checked below), and the uses
     // that need no counter, each with its reason.
-    const COUNTED_FUNCTIONS = new Set(["expandInto", "mapVevent"]);
+    const COUNTED_FUNCTIONS = new Set(["expandInto", "mapVevent", "jumpedStart"]);
     const NAMED: Record<string, string> = {
       "isStill: icalTimeFromKey(key).toJSDate": "Plainva's own occurrence key, a floating time: no zone is worked out",
       "meteredTs: t.toJSDate": "where ical.js offers no way to count, only a time without a zone of its own (UTC, floating)",
@@ -417,7 +429,7 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
       return { fn, metered };
     };
     const uses: string[] = [];
-    const callers: Record<string, Array<{ fn: string; metered: boolean; text: string }>> = { mapVevent: [], expandInto: [] };
+    const callers: Record<string, Array<{ fn: string; metered: boolean; text: string }>> = { mapVevent: [], expandInto: [], jumpedStart: [] };
     const visit = (node: ts.Node) => {
       let use: string | undefined;
       if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && CALLED.has(node.expression.name.text)) use = node.expression.getText(source);
@@ -434,11 +446,12 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     for (const use of uses) expect({ use, named: use in NAMED }).toEqual({ use, named: true });
     expect(new Set(uses)).toEqual(new Set(Object.keys(NAMED)));
     // The counted functions run only where the counter sits: `mapVevent`
-    // from `expandInto`, `expandInto` inside `withMeteredIcal` - or, where
+    // and `jumpedStart` from `expandInto`, `expandInto` inside `withMeteredIcal` - or, where
     // ical.js offers no way to count, once more for a single event alone
     // (its last argument `false`; `Dependency_Updates.md`).
     expect(callers.mapVevent!.map((c) => c.fn)).toEqual(expect.arrayContaining(["expandInto"]));
     expect(new Set(callers.mapVevent!.map((c) => c.fn))).toEqual(new Set(["expandInto"]));
+    expect(callers.jumpedStart!.map((c) => c.fn)).toEqual(["expandInto"]);
     for (const call of callers.expandInto!) expect({ call: call.text.slice(0, 40), counted: call.metered || /,\s*false\s*\)$/.test(call.text) }).toEqual({ call: call.text.slice(0, 40), counted: true });
     expect(callers.expandInto!.filter((c) => c.metered)).toHaveLength(1);
   });
@@ -453,7 +466,9 @@ describe("the expansion of one object is bounded by the work ical.js does", () =
     expect(run.status).toBe(0);
     const { ratio, same } = JSON.parse(run.stdout) as { ratio: number; same: boolean };
     expect(same).toBe(true);
-    expect(ratio).toBeLessThan(1.25);
+    // Said on every run, so a ratio that wavers near the line can be read.
+    console.info(`caldav counting cost: ratio ${ratio.toFixed(3)} (limit 1.25)`);
+    expect(ratio, `counting cost ratio ${ratio.toFixed(3)}`).toBeLessThan(1.25);
   }, 120_000);
 
   it("a task whose LAST-MODIFIED carries a zone that never ends is read without its time, and the list comes", () => {

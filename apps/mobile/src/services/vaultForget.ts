@@ -1,5 +1,5 @@
 import { forgetProfileNotice } from "./profileNoticeStore";
-import { barLayoutKey, getPlatformServices, taskViewStateKey, forgetTaskViewState, reportBackground } from "@plainva/ui";
+import { barLayoutKey, forgetEditorCopies, getPlatformServices, taskViewStateKey, forgetTaskViewState, reportBackground } from "@plainva/ui";
 import { mailAccountsKey, mailSecretKey } from "@plainva/ui/mail";
 
 import { accountSecretKey } from "./accountBroker";
@@ -111,6 +111,8 @@ export async function forgetVaultSecrets(secretKeys: string[]): Promise<void> {
  */
 export function forgetVaultMemories(vaultId: string): void {
   forgetTaskViewState(vaultId);
+  // A passage copied in the vault, kept so a paste in Plainva gets its Markdown back (issue 209).
+  forgetEditorCopies(vaultId);
   // The profile-notice memory moved into the settings store (2026-09-04); the
   // localStorage key below is cleared for installations that still carry it.
   void forgetProfileNotice(vaultId);

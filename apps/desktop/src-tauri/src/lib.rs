@@ -11,6 +11,7 @@ mod ai_web;
 mod mcp;
 mod mcp_client;
 mod app_identity;
+mod at_once;
 mod atomic_write;
 mod checked_fs;
 mod backup;
@@ -703,10 +704,7 @@ pub fn run() {
                 // Both at once: each waits for its programs to go (F13).
                 let mcp = app.state::<mcp_client::McpClientState>();
                 let acp = app.state::<acp::AcpState>();
-                std::thread::scope(|scope| {
-                    scope.spawn(|| mcp_client::shutdown(&mcp));
-                    acp::shutdown(&acp);
-                });
+                at_once::beside(|| mcp_client::shutdown(&mcp), || acp::shutdown(&acp));
             }
             if let tauri::RunEvent::ExitRequested { code, api, .. } = &event {
                 window_state::flush(app);

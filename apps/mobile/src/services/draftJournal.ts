@@ -135,6 +135,15 @@ export function writeDraft(v: MobileVault, path: string, text: string, revision 
 }
 
 /**
+ * The note's text laid down in the journal now, awaited: the screen leaves it
+ * for another file under the name (issue 209, "card with button"). Throws
+ * when the journal cannot hold it; then the screen stays.
+ */
+export function recordDraftNow(v: MobileVault, path: string, text: string, revision = 0): Promise<void> {
+  return journal().record(v, path, text, revision, RUN_SESSION);
+}
+
+/**
  * The note's buffered snapshot, written now: its editor goes — another note,
  * the screen closing. The interval only paces continuous typing (maintainer
  * 17.11.); a way out never waits for it.

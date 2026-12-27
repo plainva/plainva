@@ -46,7 +46,7 @@ import { coveredTopMargins } from "./lineJump";
 import { minimalDocChange } from "../lib/textDiff";
 import { countWords } from "../lib/wordCount";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
-import { markdownToHtml } from "../lib/markdownToHtml";
+import { copyOut, dragEnded, dragOut, dropIn, dropInputFilter, editorCopyVault, pasteIn, prepareCopyHtmlOnSelection } from "./editorClipboard";
 import { spellcheckAttr, spellcheckFor, subscribeSpellcheck, type WritingPurpose } from "../lib/spellcheck";
 import { spellcheckExemptions } from "./spellcheckExemptions";
 import type { EditorTriggerDeps } from "./editorTriggers";
@@ -74,23 +74,6 @@ const formattingKeymap: KeyBinding[] = [
 
 /** Mod+Shift+<digit> → heading level, keyed by layout-independent event.code. */
 const HEADING_BY_CODE: Record<string, number> = { Digit0: 0, Digit1: 1, Digit2: 2, Digit3: 3 };
-
-/**
- * Copy handler for live preview (#1): write BOTH text/plain (markers stripped)
- * and text/html (formatting preserved) for a single non-empty selection, so
- * pasting into a rich-text target keeps the formatting while plain-text targets
- * get the filtered text. Empty/multi selections return false and fall through
- * to CodeMirror's own (plain-text) copy path.
- */
-function writeRichClipboard(event: ClipboardEvent, view: EditorView): boolean {
-  const ranges = view.state.selection.ranges;
-  if (ranges.length !== 1 || ranges[0].empty || !event.clipboardData) return false;
-  const md = view.state.sliceDoc(ranges[0].from, ranges[0].to);
-  event.clipboardData.setData("text/plain", markdownToPlainText(md));
-  event.clipboardData.setData("text/html", markdownToHtml(md));
-  event.preventDefault();
-  return true;
-}
 
 /**
  * Editor session (Gesamtplan Editor-Stabilitaet 2026-07-05, P1/E1).
@@ -225,6 +208,12 @@ export interface EditorSessionConfig {
   doc: string;
   mode: EditorSessionMode;
   vaultPath: string;
+  /**
+   * The vault a copy from this editor is filed under, for "Forget this vault" (issue #209,
+   * `editorClipboard.ts`); the vault path when not given. The phone, which passes no vault
+   * path, names its vault by id.
+   */
+  copyVault?: string;
   i18n: I18nInstance;
   /** Fixed per session; a language switch rebuilds the session (host effect). */
   headerTexts: DocumentHeaderTexts;
@@ -434,25 +423,24 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
       isLive ? tagPillPlugin((tag) => deps.current.onOpenTag?.(tag)) : [],
       // Copy-as-plain-text (WP1): in live preview the markers are hidden on
       // screen, so copying the raw doc slice pastes Markdown noise. Strip it on
-      // the way to the clipboard (covers Ctrl+C, Cut and drag). Source mode
-      // keeps this filter absent, so it copies raw by design. `data-pv-live-
+      // the way to the clipboard (CodeMirror's own copy path and a drag's text).
+      // Source mode keeps this filter absent, so it copies raw by design. `data-pv-live-
       // preview` lets the right-click Copy (services/contextMenuStore ->
       // lib/editableField) mirror this without editor-view access.
       isLive
         ? [
             EditorView.clipboardOutputFilter.of((text) => markdownToPlainText(text)),
             EditorView.contentAttributes.of({ "data-pv-live-preview": "true" }),
-            // Rich copy (#1): also put text/html on the clipboard so pasting
-            // into Word/Docs keeps formatting; the filter above still handles
-            // plain-text targets and the empty/multi-selection fall-through.
+            // Rich copy (#1) that comes back as written (issue #209): text/plain
+            // without marks and text/html for other programs, and the HTML names
+            // the copy, so a paste or drop into a Plainva editor inserts the
+            // Markdown (editorClipboard.ts). Cut, the caret's lines and several
+            // selections take the same path.
             EditorView.domEventHandlers({
-              copy: (event, view) => writeRichClipboard(event, view),
-              cut: (event, view) => {
-                if (!writeRichClipboard(event, view)) return false;
-                const r = view.state.selection.ranges[0];
-                view.dispatch({ changes: { from: r.from, to: r.to, insert: "" }, userEvent: "delete.cut" });
-                return true;
-              },
+              copy: (event, view) => copyOut(event, view),
+              cut: (event, view) => copyOut(event, view),
+              dragstart: (event, view) => dragOut(event, view),
+              dragend: () => dragEnded(),
             }),
           ]
         : [],
@@ -614,12 +602,17 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // then. Touch only: a desktop editor that is briefly not editable keeps
     // CodeMirror's focus (review of 02.12., F4/F5).
     cfg.touchInput ? [drawnSelectionFocus, drawnSelectionWatch((selection) => deps.current.onDrawnSelection?.(selection))] : [],
+    dropInputFilter,
+    prepareCopyHtmlOnSelection,
+    // The vault a copy from this editor is filed under (editorClipboard.ts): the phone names its vault by id.
+    editorCopyVault.of(cfg.copyVault ?? cfg.vaultPath),
     // Smart paste (#10): clipboard image -> embed; URL over selection -> link.
     // OS file drops (P3.2): images embed, other files copy in + link. Text
     // drags carry no files and fall through to CodeMirror's own handling.
     EditorView.domEventHandlers({
-      paste: (event, view) => deps.current.handlePaste(event, view),
-      drop: (event, view) => deps.current.handleDrop(event, view),
+      // A copy out of a Plainva editor pastes and drops as the Markdown it was (issue #209), in both modes.
+      paste: (event, view) => deps.current.handlePaste(event, view) || pasteIn(event, view),
+      drop: (event, view) => deps.current.handleDrop(event, view) || dropIn(event, view),
       keydown: (event, view) => {
         // Heading level via layout-independent event.code: Mod+Shift+1..3 set,
         // Mod+Shift+0 clears. Letters are handled by formattingKeymap above.

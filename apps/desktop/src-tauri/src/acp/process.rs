@@ -137,11 +137,7 @@ pub(crate) fn stop_all(state: &AcpState) {
     // Each ends on its own thread, all at once: ending one waits up to its
     // grace period for it to go, and the app's exit waits for them together,
     // not one after the other (review of 2026-12-20, F13).
-    std::thread::scope(|scope| {
-        for running in all {
-            scope.spawn(move || end(running));
-        }
-    });
+    crate::at_once::each(all, end);
 }
 
 #[tauri::command]
