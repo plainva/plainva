@@ -123,10 +123,11 @@ fn html_text(bytes: &[u8]) -> String {
         return String::new();
     }
     let utf16 = |rest: &[u8], little: bool| -> String {
-        if rest.len() % 2 != 0 {
+        let (pairs, odd) = rest.as_chunks::<2>();
+        if !odd.is_empty() {
             return String::new();
         }
-        let units = rest.chunks_exact(2).map(|p| if little { u16::from_le_bytes([p[0], p[1]]) } else { u16::from_be_bytes([p[0], p[1]]) });
+        let units = pairs.iter().map(|&p| if little { u16::from_le_bytes(p) } else { u16::from_be_bytes(p) });
         char::decode_utf16(units).collect::<Result<String, _>>().unwrap_or_default()
     };
     match bytes {
