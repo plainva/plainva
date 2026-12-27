@@ -171,6 +171,35 @@ export function wakeLeftNoteSaves(): void {
   }
 }
 
+/**
+ * Before a deletion made in this window: every left save at or below `root`
+ * is tried once now and awaited — the text it owes is saved before the note
+ * goes (issue #209, maintainer: "save first"). A try that fails throws, and
+ * the save stays planned as before.
+ */
+export async function saveLeftNotesNow(vaultPath: string, root: string): Promise<void> {
+  const prefix = vaultPath + "\u0000";
+  for (const [key, entry] of [...entries]) {
+    if (!key.startsWith(prefix)) continue;
+    const path = key.slice(prefix.length);
+    if (path !== root && !path.startsWith(`${root}/`)) continue;
+    if (!current(entry)) continue;
+    while (entry.running) await new Promise((resolve) => setTimeout(resolve, 20));
+    if (!current(entry)) continue;
+    entry.running = true;
+    try {
+      if (await askStillDue(entry)) await entry.save.retry();
+      end(key, entry);
+    } catch (error) {
+      if (!current(entry)) end(key, entry);
+      else plan(key, entry, error);
+      throw error;
+    } finally {
+      entry.running = false;
+    }
+  }
+}
+
 /** Whether a left save of this note waits to be tried again. */
 export function hasLeftNoteSave(vaultPath: string, path: string): boolean {
   return entries.has(keyOf(vaultPath, path));

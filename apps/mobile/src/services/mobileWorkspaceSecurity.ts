@@ -173,12 +173,53 @@ export async function getMobileWorkspaceStatus(vaultId: string): Promise<MobileW
   // A status kept by a version that kept a parse failure's words is shown cut
   // (finding 2026-12-19, second line). Reading never writes (review K1): a
   // write-back after the read would put the read state over a newer one saved
-  // meanwhile. The stored value is cut by its next save.
+  // meanwhile. The stored value is cut once per session at the vault's open
+  // (`scrubMobileWorkspaceStatus`), in turn with every write.
   return keptStrings(status);
 }
 
+/**
+ * Every write of a vault's status, one after the other: a cut of the stored
+ * value reads and writes in its own turn, so it never puts what it read over
+ * a status saved meanwhile.
+ */
+const statusTurns = new Map<string, Promise<unknown>>();
+function inStatusTurn<T>(vaultId: string, run: () => Promise<T>): Promise<T> {
+  const key = statusKey(vaultId);
+  const next = (statusTurns.get(key) ?? Promise.resolve()).then(run, run);
+  statusTurns.set(key, next.catch(() => undefined));
+  return next;
+}
+
+const statusCutThisSession = new Set<string>();
+
+/**
+ * Cuts a status kept by a version that kept a parse failure's words where it
+ * lies (review B1: until its next save it stayed whole in Preferences). Once
+ * per vault and session, at its open, in turn with every write; a value the
+ * cut leaves as it is is not written. Returns whether it wrote.
+ */
+export async function scrubMobileWorkspaceStatus(vaultId: string): Promise<boolean> {
+  if (statusCutThisSession.has(vaultId)) return false;
+  statusCutThisSession.add(vaultId);
+  return inStatusTurn(vaultId, async () => {
+    const value = await Preferences.get({ key: statusKey(vaultId) });
+    if (!value.value) return false;
+    let stored: MobileWorkspaceStatus;
+    try {
+      stored = JSON.parse(value.value) as MobileWorkspaceStatus;
+    } catch {
+      return false;
+    }
+    const cut = keptStrings(stored);
+    if (cut === stored) return false;
+    await Preferences.set({ key: statusKey(vaultId), value: JSON.stringify(cut) });
+    return true;
+  });
+}
+
 async function saveStatus(vaultId: string, status: MobileWorkspaceStatus): Promise<void> {
-  await Preferences.set({ key: statusKey(vaultId), value: JSON.stringify(keptStrings(status)) });
+  await inStatusTurn(vaultId, () => Preferences.set({ key: statusKey(vaultId), value: JSON.stringify(keptStrings(status)) }));
   // A workspace set up, joined or recovered here: a decommission that stopped midway before is over (`leavingKey`).
   await Preferences.remove({ key: leavingKey(vaultId) });
   // The screens listen for this; guarded so the service also works where no DOM
@@ -1218,7 +1259,7 @@ export async function decommissionMobileWorkspace(input: {
   const intent = input.intent ?? "decommission";
   await Preferences.set({ key: leavingKey(vaultId), value: begun?.departed ? `${intent}${DEPARTED}` : intent });
   input.passedGate?.();
-  await Preferences.remove({ key: statusKey(vaultId) });
+  await inStatusTurn(vaultId, () => Preferences.remove({ key: statusKey(vaultId) }));
   cache.delete(vaultId); locked.delete(vaultId);
   // Read the publication ids while the table still exists: the keystore cannot
   // be listed, so after `clearWorkspaceState` their slots would be unreachable

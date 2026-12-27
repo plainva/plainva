@@ -52,6 +52,7 @@ const LISTED: Record<string, Array<{ site: string; why: string }>> = {
   ],
   "apps/mobile/src/services/mobileWorkspaceSecurity.ts": [
     { site: "const status = value.value ? JSON.parse(value.value) as MobileWorkspaceStatus : null;", why: "the workspace status in Preferences: id, fingerprint, device name, no secret" },
+    { site: "stored = JSON.parse(value.value) as MobileWorkspaceStatus;", why: "the same status, cut where it lies at the open (review B1): in a catch that returns false" },
   ],
   "apps/mobile/src/services/accountVaultTransfer.ts": [
     { site: "const body = await response.json() as { account_id?: string; email?: string };", why: "a provider's account reply after sign-in: id and address, no stored secret" },
@@ -150,6 +151,23 @@ function code(text: string): string {
       i = j + 1;
       continue;
     }
+    // A regular expression literal: its quotes open no string (review F-E1:
+    // `/'/` hid the rest of its line). A `/` starts one where an operand is
+    // expected, after punctuation or a keyword, never after a value.
+    if (c === "/" && text[i + 1] !== "/" && text[i + 1] !== "*" && startsRegex(text, i)) {
+      let j = i + 1;
+      let inClass = false;
+      while (j < text.length && text[j] !== "\n") {
+        if (text[j] === "\\") j++;
+        else if (text[j] === "[") inClass = true;
+        else if (text[j] === "]") inClass = false;
+        else if (text[j] === "/" && !inClass) break;
+        j++;
+      }
+      out += text.slice(i, j + 1);
+      i = j + 1;
+      continue;
+    }
     if (c === "/" && text[i + 1] === "*") {
       const end = text.indexOf("*/", i + 2);
       const stop = end < 0 ? text.length : end + 2;
@@ -171,8 +189,18 @@ function code(text: string): string {
   return out;
 }
 
-/** `JSON`, also reached through `globalThis`. */
-const J = String.raw`(?:\bglobalThis\s*(?:\?\.|\.)\s*JSON\b|\bglobalThis\s*\[\s*["'${"`"}]JSON["'${"`"}]\s*\]|\bJSON\b)`;
+/** Whether a `/` at `at` opens a regular expression literal rather than dividing. */
+function startsRegex(text: string, at: number): boolean {
+  let k = at - 1;
+  while (k >= 0 && /\s/.test(text[k]!)) k--;
+  if (k < 0) return true;
+  if (/[(,=:[!&|?{};+\-*%<>~^]/.test(text[k]!)) return true;
+  const word = /[A-Za-z_$][\w$]*$/.exec(text.slice(Math.max(0, k - 11), k + 1))?.[0];
+  return word !== undefined && ["return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "yield", "await"].includes(word);
+}
+
+/** `JSON` (and `JSON5`, which quotes the same), also reached through `globalThis`. */
+const J = String.raw`(?:\bglobalThis\s*(?:\?\.|\.)\s*JSON5?\b|\bglobalThis\s*\[\s*["'${"`"}]JSON5?["'${"`"}]\s*\]|\bJSON5?\b)`;
 const SITE = new RegExp(
   [
     String.raw`${J}\s*(?:\?\.|\.)\s*parse\b`, // JSON.parse, JSON?.parse, globalThis.JSON.parse
@@ -181,6 +209,8 @@ const SITE = new RegExp(
     String.raw`=\s*${J}(?!\s*(?:\?\.|\.|\[))`, // const J = JSON
     String.raw`(?:\?\.|\.)\s*json\s*(?:\?\.\s*)?\(\s*\)`, // res.json(), res.json (), res.json?.()
     String.raw`\[\s*["'${"`"}]json["'${"`"}]\s*\]\s*(?:\?\.\s*)?\(`, // res["json"]()
+    String.raw`(?:\?\.|\.)\s*json\s*(?:\?\.|\.)\s*(?:call|apply|bind)\b`, // res.json.call(res), Response.prototype.json.bind(r)
+    String.raw`\{[^}]*\bjson\b[^}]*\}\s*=\s*(?!>)`, // const { json } = response
   ].join("|"),
   "g",
 );
@@ -256,12 +286,22 @@ describe("a stored secret's text is parsed without quoting it", () => {
       "items.map(JSON.parse)", "const { parse } = JSON;", "await res.json()", "JSON . parse(raw)",
       "const J = JSON;", "globalThis.JSON.parse(raw)", "globalThis['JSON'].parse(raw)", "JSON[name](raw)",
       "await res.json ()", "await res['json']()", "await res.json?.()", "const j = globalThis.JSON;",
+      // Review F-E1.
+      "const { json } = response; await json();", "await response.json.call(response)", "response.json.bind(response)()",
+      "Response.prototype.json.call(r)", "JSON5.parse(raw)", "const x = /'/.test(a); JSON.parse(raw);",
+      'const x = /"/; JSON.parse(raw);', "if (/[/'\"]/.test(a)) JSON.parse(raw);",
     ];
     for (const spelling of spellings) expect(parseSites(spelling), spelling).toHaveLength(1);
     expect(parseSites("// JSON.parse(raw)\n/* JSON.parse(raw) */ const url = \"https://x.test/\";")).toEqual([]);
     // A `//` inside a string hides nothing after it.
     expect(parseSites('const a = "x // y"; JSON.parse(raw);')).toHaveLength(1);
     expect(parseSites("const a = `x // y`; JSON.parse(raw);")).toHaveLength(1);
+    // A quote inside a regular expression opens no string: a comment after it stays a comment.
+    expect(parseSites("const x = /'/; // JSON.parse(raw)")).toEqual([]);
+    expect(parseSites("const x = /\"/.test(a); /* JSON.parse(raw) */ const y = 1;")).toEqual([]);
+    // A division is no regular expression: what follows it stays code.
+    expect(parseSites("const r = a / b; const s = 'x'; JSON.parse(raw); const t = c / d;")).toHaveLength(1);
+    expect(parseSites("const r = (a) / 2 / 'x'.length; JSON.parse(raw);")).toHaveLength(1);
     expect(parseSites('const a = "/* y"; JSON.parse(raw); const b = "*/";')).toHaveLength(1);
   });
 

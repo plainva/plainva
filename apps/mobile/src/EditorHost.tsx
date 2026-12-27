@@ -42,7 +42,7 @@ import {
   Link as LinkIcon,
 } from "lucide-react";
 import { copyPhoneLineLink } from "./services/noteLinkRoute";
-import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, pasteWithoutText, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, performBlockMove, planTableInsertion, redo, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent, ReadAsTextNotice, type ReadAsTextState, tableInRange } from "@plainva/ui";
+import { answerEditorPathProbe, noteEmbedPreview, resolveNoteEmbed, registerCommentEditor, observeCompletedCommentRounds, runVisibleCommentOperation, commentActionErrorKey, applySelectionFormat, ANCHOR_JUMP_EVENT, consumePendingAnchorJump, requestAnchorJump, resolveAnchor, type AnchorFrameHint, type AnchorHighlight, baseEmbedText, createInlineBase, folderOf, resolveOpenAction, pasteWithoutText, planPaste, importAttachment, errorText, useStableHandler, applyBlockAction, type BlockAction, type BlockTarget, buildMarkdownTable, buildNoteEmbedCoreExtension, buildWikiTargetSet, embedTargetKindOf, isEditorInteractive, mountFileEmbedCard, Button, Chip, consumePendingSearchJump, consumePendingTemplateCaret, templateInsertInEditor, createEditorSession, cycleHeading, deleteColumn, deleteRow, DockedToolbar, type EditorSession, type EditorSessionDeps, resolveSearchJump, getPlatformServices, ICON, IconButton, insertColumn, jumpToLineTop, selectAndCenter, insertRow, insertWikiLink, markdownToPlainText, openFindPanel, openSlashMenu, performBlockMove, planTableInsertion, redo, setColumnAlign, setWikiResolver, type TemplateItem, TextInput, toggleInlineMark, toggleLinePrefix, undo, shiftListIndent, ReadAsTextNotice, type ReadAsTextState, tableInRange, writeNoteCopy, copyStart } from "@plainva/ui";
 import { Camera, MediaTypeSelection } from "@capacitor/camera";
 import { selectNoteFragment, commentActionController, CommentActionNotStartedError, noteBodyOf, writeParkedSuggestion, clearParkedSuggestion } from "@plainva/core";
 import { buildCommentAnchor, createWorkspaceObjectId, mintAnchorMarkerId, MAX_ANCHOR_QUOTE_BYTES } from "@plainva/core/workspace";
@@ -56,6 +56,7 @@ import { TemplatePickSheet } from "./components/TemplatePickSheet";
 import {
   editorDiskText,
   getLastPersistedText,
+  isGoneUnder,
   noteSaver,
   rememberPersistedText,
   rememberCommentWrite,
@@ -696,6 +697,8 @@ export function EditorHost({
       // The ＋ Icon/＋ Farbstreifen buttons live in the note ⋮ menu on mobile.
       headerAddActions: false,
       vaultPath: "",
+      // A copy from this note is filed under its vault: "Forget this vault" clears it (issue 209).
+      copyVault: vault.vaultId,
       i18n,
       headerTexts: {
         addIcon: t("docHeader.addIcon"),
@@ -814,6 +817,10 @@ export function EditorHost({
     const handleExternalUpdate = () => noteSaver.withWriteLock(path, vault, async () => {
       const s = session;
       if (sessionRef.current !== s) return;
+      // The file went while this editor held unsaved text (issue 209): what
+      // lies under the name now is another file, never a version of this
+      // note — no conflict copy of this text beside it, no realigning to it.
+      if (isGoneUnder(vault, path)) return;
       let disk: string;
       try {
         disk = await vaultOps.readEditor(vault, path);
@@ -1070,7 +1077,9 @@ export function EditorHost({
             case "align-center": next = setColumnAlign(model, colIndex, "center"); break;
             case "align-right": next = setColumnAlign(model, colIndex, "right"); break;
           }
-          view.dispatch({ changes: { from, to: safeTo, insert: table.write(next) }, userEvent: "input" });
+          // Nothing is written where the range is no longer a table that can be written in place.
+          const text = table.write(next);
+          if (text !== null) view.dispatch({ changes: { from, to: safeTo, insert: text }, userEvent: "input" });
         }
       }
     }
@@ -1592,15 +1601,22 @@ export function EditorHost({
               // selected. A bar raised for drawn content never falls back to
               // a source selection it does not show (review of 02.12., F1).
               const drawn = readDrawnSelection(view.contentDOM);
-              const { from, to } = view.state.selection.main;
+              const { from: selFrom, to } = view.state.selection.main;
+              const asNote = resolveOpenAction(path) !== "text";
+              // As the editor's own copy: a passage selected from a heading's first letter takes its marks where they are not drawn (copyStart: the reader, not while editing).
+              const live = view.contentDOM.getAttribute("data-pv-live-preview") === "true";
+              const from = asNote && live && selFrom < to ? copyStart(view.state, selFrom, to, view) : selFrom;
               const selected = view.state.sliceDoc(from, to);
               const text = readerCopyText({
                 drawn,
                 barOverSource: sourceSelection,
-                sourceText: from === to ? null : resolveOpenAction(path) === "text" ? selected : markdownToPlainText(selected),
+                sourceText: from === to ? null : asNote ? markdownToPlainText(selected) : selected,
               });
               if (text === null) { if (!drawn) setDrawnSelection(null); return; }
-              void navigator.clipboard.writeText(text)
+              // A passage of a note copies as the editor's own copy does (issue 209): readable
+              // text and HTML, and a paste in Plainva gets the Markdown back. Drawn content copies what it shows.
+              const written = !drawn && asNote ? writeNoteCopy(selected, vault.vaultId, selFrom - from) : navigator.clipboard.writeText(text);
+              void written
                 .then(() => toast.info(t("editor.copied")))
                 .catch(() => toast.error(t("contextMenu.copyFailed")));
             }}

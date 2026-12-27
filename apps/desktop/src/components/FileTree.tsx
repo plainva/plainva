@@ -30,6 +30,7 @@ import { getTemplateFolder } from "../services/newItemFlow";
 import { generateIndexForFolder, newOverviewPlacements, pinLinksBeforeOverviews, withPinnedLinks } from "../services/indexMd";
 import { opensExternally } from "@plainva/ui";
 import { deleteEachWithNet, deleteWithNet } from "@plainva/ui";
+import { saveBeforeDeleting } from "../services/saveFlush";
 import { notifyFileOps } from "../services/indexMdAutoUpdate";
 import { flushUnsavedBeforeMove } from "../services/moveFlush";
 import { serializeBaseConfig } from "@plainva/ui";
@@ -940,6 +941,9 @@ export const FileTree: React.FC<{
     try {
       // Through the net rule of a deletion: where neither the trash nor a
       // snapshot can keep what goes, the person is asked first (D1).
+      // An open note holding unsaved text is saved first (issue #209,
+      // maintainer: "save first"); a failed save keeps the item, said below.
+      await saveBeforeDeleting(path, vaultPath ?? undefined);
       if (!(await deleteWithNet(vaultAdapter, path, true))) return;
     } catch (err: any) {
       // Names the item and says it is STILL THERE — the trash-unavailable
@@ -1020,7 +1024,10 @@ export const FileTree: React.FC<{
     const deletedOps: { type: "delete"; path: string; isFolder: boolean }[] = [];
     // Kept where the person said "Cancel" to "Delete without a backup?" (D1),
     // asked once for the whole selection (A12).
-    const outcomes = await deleteEachWithNet(roots, (p, ask) => deleteWithNet(vaultAdapter, p, true, undefined, ask));
+    const outcomes = await deleteEachWithNet(roots, async (p, ask) => {
+      await saveBeforeDeleting(p, vaultPath ?? undefined);
+      return deleteWithNet(vaultAdapter, p, true, undefined, ask);
+    });
     for (const outcome of outcomes) {
       const p = outcome.item;
       if ("error" in outcome) {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DatabaseSync } from "node:sqlite";
-import { KEPT_ERROR_COLUMNS, keptErrorText, keptStrings, scrubKeptParseExcerpts, withoutParseExcerpt } from "../src/parseErrorText.js";
+import { KEPT_ERROR_COLUMNS, WORKSPACE_META_VERBATIM, keptErrorText, keptStrings, scrubKeptParseExcerpts, withoutParseExcerpt } from "../src/parseErrorText.js";
 import { initializeSchema } from "../src/db/Schema.js";
 import type { BatchStatement, IDatabaseAdapter } from "../src/db/IDatabaseAdapter.js";
 import { MemoryWorkspaceStateStore, SqlWorkspaceStateStore, type WorkspaceQuarantineRecord, type WorkspaceRuntimeMeta } from "../src/workspace/state.js";
@@ -302,7 +302,7 @@ describe("the cut is idempotent (review K1)", () => {
   const pick = <T,>(items: readonly T[]): T => items[Math.floor(rnd() * items.length)]!;
   // With the markers themselves: one inside another left a piece one pass did not take.
   const PARTS = ["Q", "z", "9", "\n", '"', "'", "\\", "]", "[", "}", "{", ":", ",", " ", "🔑", "é", "...", "[REDACTED]",
-    "Unexpected token '", " is not valid JSON", "Invalid escape character ", 'Unexpected identifier "', "Unrecognized token '", '" is not a valid unicode escape', " in JSON at position"];
+    "Unexpected token '", " is not valid JSON", "Invalid escape character ", 'Unexpected identifier "', "Unrecognized token '", '" is not a valid unicode escape', " in JSON at position", 'Parse error: "\\u', '"...', '..."'];
   const piece = (max: number) => { let s = ""; const n = Math.floor(rnd() * max); for (let i = 0; i < n; i++) s += pick(PARTS); return s; };
   function v8(input: string): string | null {
     try { JSON.parse(input); return null; } catch (error) { return (error as Error).message; }
@@ -391,7 +391,10 @@ describe("V8's head counts only in its own form", () => {
 
 describe("the cut's work grows with the text, not with its square", () => {
   // The texts of a fixed seed, cut as at eb3713db2: the searches in reach of
-  // their markers changed no result.
+  // their markers changed no result. Moved on with nachzug-3: 731 of the 3 000
+  // texts now cut differently, 722 shorter (a tail inside an excerpt is no end,
+  // a head in another's run reaches its own); a canary fuzz over 2.7 million
+  // prefixes of real V8 messages found no text the new cut leaks and the old not.
   it("cuts as before", async () => {
     const { createHash } = await import("node:crypto");
     let seed = 20261221;
@@ -408,7 +411,7 @@ describe("the cut's work grows with the text, not with its square", () => {
       hash.update(`${cut}\u0000`);
     }
     expect(changed).toBe(2102);
-    expect(hash.digest("hex")).toBe("d352ba0ba82c51f79a353d7cd2d212ac9d6c2b3b05d4bbaaf7ba5c35e5d76c6b");
+    expect(hash.digest("hex")).toBe("ac774a37f1a6d6770efa886f3d40ada07ea84afa5cb302abff453cfa924c62ad");
   });
 
   // Counted, not timed: every unit a string search walks and every item an
@@ -427,7 +430,12 @@ describe("the cut's work grows with the text, not with its square", () => {
     ];
     const proto = String.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
     const arrays = Array.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
-    const saved = { indexOf: proto.indexOf!, lastIndexOf: proto.lastIndexOf!, some: arrays.some! };
+    const regex = RegExp.prototype as unknown as Record<string, (...args: unknown[]) => unknown>;
+    // Review F4: `includes`, `startsWith`, `slice` and regular expressions walk the text too.
+    const saved = {
+      indexOf: proto.indexOf!, lastIndexOf: proto.lastIndexOf!, includes: proto.includes!, startsWith: proto.startsWith!, slice: proto.slice!,
+      some: arrays.some!, test: regex.test!, exec: regex.exec!,
+    };
     for (const [text, bound] of texts) {
       let walked = 0;
       proto.indexOf = function (this: string, search: unknown, from?: unknown) {
@@ -440,15 +448,127 @@ describe("the cut's work grows with the text, not with its square", () => {
         walked += Math.min(this.length, from === undefined ? this.length : Number(from) + 1) - Math.max(0, at);
         return at;
       };
+      proto.includes = function (this: string, search: unknown, from?: unknown) {
+        const at = saved.indexOf.call(this, search, from) as number;
+        walked += (at < 0 ? this.length : at + String(search).length) - Math.max(0, Number(from) || 0);
+        return at >= 0;
+      };
+      proto.startsWith = function (this: string, ...args: unknown[]) { walked += String(args[0]).length; return saved.startsWith.apply(this, args); };
+      proto.slice = function (this: string, ...args: unknown[]) {
+        const out = saved.slice.apply(this, args) as string;
+        walked += out.length;
+        return out;
+      };
       arrays.some = function (this: unknown[], ...args: unknown[]) { walked += this.length; return saved.some.apply(this, args); };
+      // A regular expression may walk all of its input: counted as that much.
+      regex.test = function (this: RegExp, input: unknown) { walked += String(input).length; return saved.test.call(this, input); };
+      regex.exec = function (this: RegExp, input: unknown) { walked += String(input).length; return saved.exec.call(this, input); };
       try {
         withoutParseExcerpt(text);
       } finally {
-        proto.indexOf = saved.indexOf;
-        proto.lastIndexOf = saved.lastIndexOf;
+        Object.assign(proto, { indexOf: saved.indexOf, lastIndexOf: saved.lastIndexOf, includes: saved.includes, startsWith: saved.startsWith, slice: saved.slice });
         arrays.some = saved.some;
+        Object.assign(regex, { test: saved.test, exec: saved.exec });
       }
       expect(walked, text.slice(0, 40)).toBeLessThan(bound * text.length);
     }
+  });
+});
+
+describe("follow-ups of the second review (geheimnis-im-parse-fehler-nachzug-3)", () => {
+  const KANARIE = "QVWXZBCFGHKLMPQVWXZB";
+  const leaks = (text: string) => /[BCFGHKLMPQVWXYZ]{3}/.test(text.replace(/\[REDACTED\]/g, ""));
+
+  it("WebKit's unicode escape shortened before its tail (F-A2)", () => {
+    const whole = `JSON Parse error: "\\u${KANARIE.slice(0, 4)}" is not a valid unicode escape`;
+    for (let n = 22; n <= whole.length; n++) {
+      const cut = withoutParseExcerpt(whole.slice(0, n));
+      expect(leaks(cut), whole.slice(0, n)).toBe(false);
+      expect(withoutParseExcerpt(cut)).toBe(cut);
+    }
+    expect(withoutParseExcerpt(`JSON Parse error: "\\u${KANARIE.slice(0, 4)}" is not a val`)).toBe("JSON Parse error: [REDACTED] is not a val");
+    expect(withoutParseExcerpt(whole)).toBe("JSON Parse error: [REDACTED] is not a valid unicode escape");
+  });
+
+  it("the words of the tail inside the excerpt of a shortened message are no end (F5)", () => {
+    // The excerpt is raw input and may start with the tail's words; the message was shortened before its own tail.
+    for (const lead of ["", "x", "ab"]) {
+      const text = `Unexpected token 'a', "${lead} is not valid JSON${KANARIE.slice(0, 2 + (2 - lead.length))}`;
+      expect(withoutParseExcerpt(text), text).toBe("Unexpected token [REDACTED]");
+    }
+    // Whole, the message's own tail still ends the cut.
+    expect(withoutParseExcerpt(`Unexpected token 'a', " is not valid JSONQV" is not valid JSON and after`)).toBe("Unexpected token [REDACTED] is not valid JSON and after");
+    expect(withoutParseExcerpt(`Unexpected token 'a', ..."x is not valid JSONQ"... is not valid JSON`)).toBe("Unexpected token [REDACTED] is not valid JSON");
+  });
+
+  it("a head inside the run of another reaches as far as its own run", () => {
+    const text = `Unexpected token 'a', "${"x".repeat(20)}Unexpected token 'b', "${KANARIE}`;
+    expect(leaks(withoutParseExcerpt(text))).toBe(false);
+  });
+
+  it("an excerpt with dots on both sides and no head in reach (B2)", () => {
+    const text = `prefix ..."${KANARIE}"... is not valid JSON`;
+    expect(withoutParseExcerpt(text)).toBe("prefix ...[REDACTED] is not valid JSON");
+    expect(withoutParseExcerpt(`"${KANARIE}"... is not valid JSON`)).toBe("[REDACTED] is not valid JSON");
+  });
+
+  it("a server's tag in the workspace state stays as it came (F-C1)", async () => {
+    const etag = `"Unexpected token 'x', "${KANARIE}" is not valid JSON"`;
+    const meta = { remoteHeadEtag: etag, lastError: `Unexpected token 'x', "${KANARIE}" is not valid JSON` };
+    const kept = keptStrings(meta, WORKSPACE_META_VERBATIM);
+    expect(kept.remoteHeadEtag).toBe(etag);
+    expect(leaks(kept.lastError)).toBe(false);
+    // Without the set, every string is cut as before.
+    expect(keptStrings(meta).remoteHeadEtag).not.toBe(etag);
+    const store = new MemoryWorkspaceStateStore();
+    await store.saveMeta({ remoteHeadEtag: etag, lastError: meta.lastError } as unknown as WorkspaceRuntimeMeta);
+    expect((await store.loadMeta())?.remoteHeadEtag).toBe(etag);
+    // The cleanup on open keeps it too.
+    const raw = new DatabaseSync(":memory:");
+    const db = new NodeSqliteAdapter(raw, true);
+    await initializeSchema(db);
+    raw.prepare("INSERT INTO workspace_meta (id, state_json) VALUES (1, ?)").run(JSON.stringify(meta));
+    await scrubKeptParseExcerpts(db, ["workspace_meta"]);
+    const state = JSON.parse(String((raw.prepare("SELECT state_json FROM workspace_meta").get() as { state_json: string }).state_json));
+    expect(state.remoteHeadEtag).toBe(etag);
+    expect(leaks(state.lastError)).toBe(false);
+  });
+
+  // Review N5 (mutant M12): every SQL writer of the workspace meta keeps the
+  // server's tag as it came, and cuts the rest.
+  it.each([true, false])("every SQL writer of the workspace meta keeps a marked tag as it came (batching %s)", async (batching) => {
+    const etag = `"Unexpected token 'x', "${KANARIE}" is not valid JSON"`;
+    const marked = { remoteHeadEtag: etag, lastError: `Unexpected token 'x', "${KANARIE}" is not valid JSON` } as unknown as WorkspaceRuntimeMeta;
+    const { raw, db } = await openIndex(batching);
+    const store = new SqlWorkspaceStateStore(db);
+    const written = () => {
+      const state = JSON.parse(String((raw.prepare("SELECT state_json FROM workspace_meta").get() as { state_json: string }).state_json));
+      expect(state.remoteHeadEtag).toBe(etag);
+      expect(leaks(state.lastError)).toBe(false);
+    };
+    /** Clears the meta, so the next check sees only what the next writer wrote. */
+    const kept = () => {
+      raw.prepare("UPDATE workspace_meta SET state_json = '{}' WHERE id = 1").run();
+      return written;
+    };
+    const mutation = (n: number) => ({
+      object: { objectId: `${n}0`.repeat(16).slice(0, 32), path: `N${n}.md`, currentRevisionId: "11".repeat(16), payloadHash: "12".repeat(32), plaintextSha256: "13".repeat(32), contentKind: "text", deleted: false, authorMemberId: "", createdAt: "2026-12-24T00:00:00Z", modifiedAt: "2026-12-24T00:00:00Z" },
+      revision: null, operationHash: `${n}4`.repeat(32).slice(0, 64), operationDocument: "{}", deviceId: "d", sequence: n,
+    }) as never;
+    await store.saveMeta(marked);
+    written();
+    const id = await store.enqueue("write", "N1.md");
+    let check = kept();
+    await store.reservePrepared(id, { absorbedQueueIds: [] } as never, marked);
+    check();
+    check = kept();
+    await store.commitQueued(id, mutation(1), marked);
+    check();
+    check = kept();
+    await store.recordIncoming(mutation(2), true, marked);
+    check();
+    check = kept();
+    await store.recordObservedOperation("55".repeat(32), "{}", "d", 3, marked);
+    check();
   });
 });

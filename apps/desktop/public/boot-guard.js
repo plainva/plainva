@@ -75,6 +75,7 @@
     "Unrecognized token '",
     "Invalid escape character ",
     '" is not a valid unicode escape',
+    'Parse error: "\\u',
   ];
 
   /* The word the core cuts an excerpt to (REDACTED in parseErrorText.ts;
@@ -111,12 +112,25 @@
   }
 
   /* Only the frames of a stack: V8's "    at ..." lines, JSC's "fn@url:1:2".
-     V8 repeats the message in the stack's first line; that line goes too. */
-  function framesOnly(stack) {
+     V8 repeats the message in the stack's first line; that line goes too, and
+     so does any line of the message: a raw excerpt may hold a line break and
+     a line that looks like a frame (review F-G1). A line longer than any
+     frame is no frame either, and is not looked at (F-G4: the old pattern
+     backtracked over such a line in quadratic time). */
+  var FRAME_MAX = 2000;
+  function framesOnly(stack, message) {
     var lines = String(stack).split("\n");
+    // The message's lines as keys, so a stack is read in one pass however
+    // many lines either has (review N2: a list searched per line was
+    // quadratic). The prefix keeps a line like "__proto__" an own key.
+    var said = Object.create(null);
+    var told = String(message).split("\n");
+    for (var j = 0; j < told.length; j++) said["\u0000" + told[j]] = true;
     var kept = [];
     for (var i = 0; i < lines.length; i++) {
-      if (/^\s+at\s\S/.test(lines[i]) || /^[^\s\x22\x27]*@?[^\s\x22\x27]+:\d+:\d+$/.test(lines[i])) kept.push(lines[i]);
+      var line = lines[i];
+      if (line.length > FRAME_MAX || said["\u0000" + line] === true) continue;
+      if (/^\s+at\s\S/.test(line) || /^[^\s\x22\x27]+:\d+:\d+$/.test(line)) kept.push(line);
     }
     return kept.join("\n");
   }
@@ -126,7 +140,7 @@
       var name = String(value.name);
       if (quotesInput(name + "\n" + String(value.message) + "\n" + String(value.stack))) {
         if (quotesInput(name)) name = REDACTED;
-        var frames = value.stack ? framesOnly(value.stack) : "";
+        var frames = value.stack ? framesOnly(value.stack, value.message) : "";
         return frames && !quotesInput(frames) ? name + "\n" + frames : name;
       }
     }

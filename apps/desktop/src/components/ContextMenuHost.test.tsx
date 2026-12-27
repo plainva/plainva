@@ -216,6 +216,28 @@ describe("ContextMenuHost", () => {
     await vi.waitFor(() => expect(input.value).toBe("abef"));
   });
 
+  it("a cut over an editor that left the page before the copy ran copies the text it showed and deletes nothing (review 4 of #209)", async () => {
+    const editorRoot = document.body.appendChild(Object.assign(document.createElement("div"), { className: "cm-editor" }));
+    const content = editorRoot.appendChild(Object.assign(document.createElement("div"), { className: "cm-content" }));
+    content.setAttribute("contenteditable", "true");
+    content.textContent = "abXYef";
+    const editable = findEditable(content);
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    const execCommand = vi.fn(() => true);
+    (document as unknown as { execCommand: unknown }).execCommand = execCommand;
+    render(<ContextMenuHost />);
+    act(() => openContextMenu({ x: 1, y: 1, selection: "XY", editable }));
+    // Another note opened: the editor is gone before its copy runs.
+    editorRoot.remove();
+    act(() => items()[0].click());
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith("XY"));
+    await act(async () => { await Promise.resolve(); });
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(content.textContent).toBe("abXYef");
+    delete (document as unknown as { execCommand?: unknown }).execCommand;
+  });
+
   /**
    * "Explain image" at a picture in a note (plan KI-Harness P4-5): offered
    * while the AI is on — a registered explainer — and only for a picture of
