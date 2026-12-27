@@ -1,4 +1,4 @@
-import type { ClipboardText } from "../components/editorClipboard";
+import type { ClipboardText } from "./editorCopyStore";
 
 /**
  * Reading the clipboard's text on a person's action: "Paste" in the desktop's own menu and the

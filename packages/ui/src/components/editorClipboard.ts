@@ -34,9 +34,9 @@ import { readAsTextTouches } from "./readAsText";
 import { markdownToHtml } from "../lib/markdownToHtml";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
 import { loadPart } from "../lib/partLoad";
-import { COPY_ATTRIBUTE, copyIdInHtml } from "../lib/editorCopyMark";
+import { COPY_ATTRIBUTE } from "../lib/editorCopyMark";
 import { pasteTextIntoView } from "../lib/pasteText";
-import { copyNow, forgetDrag, recall, remember, type PlainvaCopy } from "../lib/editorCopyStore";
+import { copyNow, copyOnClipboard, forgetDrag, remember, type ClipboardText, type PlainvaCopy } from "../lib/editorCopyStore";
 
 
 export { COPY_ATTRIBUTE } from "../lib/editorCopyMark";
@@ -247,24 +247,6 @@ function selectionInEditor(view: EditorView): boolean {
 /** Remember a copy whose formats went onto the clipboard. */
 export function rememberCopy(copy: PlainvaCopy): void {
   remember(copy);
-}
-
-/** The clipboard's formats, as a paste, a drop or the clipboard API hands them over. */
-export interface ClipboardText {
-  plain: string;
-  html: string;
-}
-
-/**
- * The copy the clipboard carries, or null. Only a copy this device remembers, whose id the HTML
- * names and whose plain text is the clipboard's plain text: then the clipboard was not changed
- * since, and the Markdown is what the person copied.
- */
-export function copyOnClipboard(data: ClipboardText): PlainvaCopy | null {
-  const id = data.html ? copyIdInHtml(data.html) : null;
-  const copy = id ? recall(id) : null;
-  if (!copy) return null;
-  return sameLines(data.plain) === sameLines(copy.plain) ? copy : null;
 }
 
 function textOf(data: DataTransfer): ClipboardText {

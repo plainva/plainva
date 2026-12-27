@@ -13,7 +13,7 @@
 // The editor's own "Select all" and paste load with the first editor a menu stands over (performance plan L5).
 let codeMirror: typeof import("./codeMirrorSelectAll") | null = null;
 const loadCodeMirror = () => loadPart(() => import("./codeMirrorSelectAll")).then((module) => (codeMirror = module));
-import type { ClipboardText } from "../components/editorClipboard";
+import type { ClipboardText } from "./editorCopyStore";
 import { markdownToPlainText } from "./markdownToPlainText";
 import { loadPart } from "./partLoad";
 import { announceWrittenValue, cutToRoom } from "./fieldPaste";
