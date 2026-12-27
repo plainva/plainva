@@ -1,6 +1,6 @@
 # 日历与外部任务
 
-更新日期：2026-12-24
+更新日期：2026-12-27
 
 Plainva可以连接你已有的日历和任务账户——**CalDAV**（Nextcloud、Fastmail、mailbox.org等）、**Google**（日历+Tasks）和**Microsoft**（Outlook日历+To Do）——并在两个方向上与它们协同工作。你的笔记始终是中心：日程可以变成会议笔记，外部任务列表则会作为普通笔记映射进你的[默认任务数据库](Tasks.md)。
 

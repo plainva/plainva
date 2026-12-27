@@ -117,6 +117,7 @@ import { AUTO_REFRESH_LIMITS, buildRefreshToast, planAutoRefresh, runVaultRefres
 import type { PimRuntime } from "../services/pim/pimRuntime";
 import { recordConfirmedTaskDeletions, runTaskSync } from "../services/pim/taskSync";
 import {
+  endTaskDeletionSession,
   initTaskDeletion,
   pendingTaskDeletions,
   taskDeletionsInFlight,
@@ -2674,6 +2675,9 @@ export const VaultProvider: React.FC<{
     worker?.stop();
     state.indexQueue?.stop();
     state.pimRuntime?.stop();
+    // A kept task deletion of this vault counts no more while it is closed
+    // (review B2 of `aufgaben-loeschung-nachzug-2`); the next vault handed over begins anew.
+    endTaskDeletionSession();
     syncTargetRef.current = null;
     syncProviderRef.current = null;
     workspacePlaneVaultRef.current = null;

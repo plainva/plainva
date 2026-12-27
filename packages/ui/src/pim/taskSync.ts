@@ -28,7 +28,7 @@ import {
 import { parseBaseConfig } from "../base/baseFormat";
 import { resolveNewItemTarget } from "../base/baseRelations";
 import { anchorMatchesTask, buildTaskAnchor, taskAnchorIdentity } from "./providerTask";
-import { KEPT_DELETION_GRACE_MS, keepCountingKeptDeletion, keptDeletionWaited, whileNoKeptDeletionCounts } from "./taskDeletionSession";
+import { KEPT_DELETION_GRACE_MS, keepCountingKeptDeletion, keptDeletionSession, keptDeletionWaited, whileNoKeptDeletionCounts } from "./taskDeletionSession";
 import { isFileNotFound } from "../lib/movedNote";
 import { buildNewItemContent } from "../lib/newItemContent";
 import { withVaultContext, type TemplateVault } from "../lib/templateContext";
@@ -293,10 +293,11 @@ export async function runTaskSync(opts: TaskSyncOptions): Promise<TaskSyncResult
   if (taskSyncPaused()) {
     return { createdNotes: [], changedNotes: [], adoptedNotes: [], duplicateAnchors: 0, deferredCreates: 0, pushed: 0, conflicts: 0, deletedRemote: 0, deletedNotes: [], errors: [], notApplied: 0, paused: true };
   }
-  return trackTaskSync(whileNoKeptDeletionCounts(() => reconcileAll(opts)));
+  return trackTaskSync(whileNoKeptDeletionCounts((session) => reconcileAll(opts, session)));
 }
 
-async function reconcileAll(opts: TaskSyncOptions): Promise<TaskSyncResult> {
+/** `session`: the task-deletion session this reconcile began in (`keptDeletionSession`). */
+async function reconcileAll(opts: TaskSyncOptions, session: number): Promise<TaskSyncResult> {
   const result: TaskSyncResult = {
     createdNotes: [],
     changedNotes: [],
@@ -365,7 +366,7 @@ async function reconcileAll(opts: TaskSyncOptions): Promise<TaskSyncResult> {
       const notApplied: NotAppliedReason[] = [];
       let finished = false;
       try {
-        await reconcileList(opts, db, account, list.id, getTarget, result, (task) => creates.push({ account, listId: list.id, listName: list.name, task }), notApplied);
+        await reconcileList(opts, db, account, list.id, getTarget, result, (task) => creates.push({ account, listId: list.id, listName: list.name, task }), notApplied, session);
         finished = true;
       } catch (e) {
         result.errors.push(`${account.label}/${list.name}: ${e instanceof Error ? e.message : String(e)}`);
@@ -588,7 +589,9 @@ async function judgeConfirmedDeletion(
   notePath: string | undefined,
   /** The order is one of this session's, not only a mark left by an earlier one. */
   inSession: boolean,
-  getTarget: () => Promise<IPimTarget | null>
+  getTarget: () => Promise<IPimTarget | null>,
+  /** The task-deletion session the reconcile began in: one that outlived it counts and lets go nothing of a kept mark (review B2). */
+  session: number
 ): Promise<
   | { verdict: "go"; etag: string | undefined; target: IPimTarget }
   | { verdict: "back"; path: string }
@@ -604,6 +607,7 @@ async function judgeConfirmedDeletion(
   // running sessions (review F2), counted over sessions at the mark (F1 of
   // the next review: from each start anew, short sessions never let it go).
   if (!inSession && kept) {
+    if (session !== keptDeletionSession()) return { verdict: "wait" };
     const waited = keptDeletionWaited(kept, now);
     if (waited === null) return { verdict: "wait" };
     // The last look only moves forward: set back, it would count again what was counted.
@@ -675,7 +679,9 @@ async function reconcileList(
   /** Queues a task for import; the notes are created after all lists, in a fixed order. */
   queueCreate: (task: PimTask) => void,
   /** Collects why a provider change did not reach its note (see `notApplied`). */
-  notApplied: NotAppliedReason[] = []
+  notApplied: NotAppliedReason[],
+  /** The task-deletion session the reconcile began in. */
+  session: number
 ): Promise<void> {
   const { adapter, cache } = opts;
   const remoteTasks = await cache.listTasks(account.id, listId);
@@ -716,15 +722,16 @@ async function reconcileList(
     const sessionOrder = (opts.pendingDeletions ?? []).find((o) => anchorMatchesTask(o, taskId(rt.uid)));
     const order: (TaskDeletionIntent & { notePath?: string }) | undefined =
       sessionOrder ?? (kept ? { ...taskId(rt.uid), notePath: kept.note } : undefined);
-    const judged = order ? await judgeConfirmedDeletion(opts, account, listId, rt, st, kept, order.notePath, !!sessionOrder, getTarget) : null;
+    const judged = order ? await judgeConfirmedDeletion(opts, account, listId, rt, st, kept, order.notePath, !!sessionOrder, getTarget, session) : null;
     if (judged?.verdict === "wait") {
       // How long it has waited is kept at the mark, for the next session (review F1).
       if (judged.waited && st?.baseFields?.confirmedDeletion) {
-        st = { ...st, baseFields: { ...st.baseFields, confirmedDeletion: { ...st.baseFields.confirmedDeletion, ...judged.waited } } };
+        const mark = { ...st.baseFields.confirmedDeletion, ...judged.waited };
+        st = { ...st, baseFields: { ...st.baseFields, confirmedDeletion: mark } };
         stateByUid.set(rt.uid, st);
         await cache.upsertTaskState(st);
         // And between reconciles, so a session counts what runs after its last one (review Q1).
-        keepCountingKeptDeletion({ cache, accountId: account.id, listId, uid: rt.uid });
+        keepCountingKeptDeletion({ cache, accountId: account.id, listId, uid: rt.uid, on: mark.on, session });
       }
       continue;
     }

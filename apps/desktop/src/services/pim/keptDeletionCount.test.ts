@@ -8,7 +8,7 @@ vi.mock("@tauri-apps/api/core", async () => ({
 
 const { TauriDatabaseAdapter } = await import("../../adapters/TauriDatabaseAdapter");
 const { initializeSchema, PimCacheRepository } = await import("@plainva/core");
-const { KEPT_DELETION_TICK_MS, __resetTaskDeletionsForTest, __setTaskDeletionSessionStartForTest, keepCountingKeptDeletion, whileNoKeptDeletionCounts } =
+const { KEPT_DELETION_TICK_MS, __resetTaskDeletionsForTest, __setTaskDeletionSessionStartForTest, keepCountingKeptDeletion, keptDeletionSession, whileNoKeptDeletionCounts } =
   await import("@plainva/ui");
 
 /** The shipped desktop adapter; stood in for is the native side only (`desktopSqlite.ts`), with real transactions. */
@@ -98,7 +98,7 @@ describe.each(ADAPTERS)("the count of a kept deletion and a reconcile at one row
   it("a count while a reconcile runs is skipped, and the reconcile turns no count back", async () => {
     const adapter = await openAdapter();
     const { cache, row } = await scene(adapter);
-    keepCountingKeptDeletion({ cache, accountId: "a1", listId: "l1", uid: "u2" });
+    keepCountingKeptDeletion({ cache, accountId: "a1", listId: "l1", uid: "u2", on: NOW - 3600_000, session: keptDeletionSession() });
     await vi.advanceTimersByTimeAsync(KEPT_DELETION_TICK_MS);
     // The count crosses the bridge; a reconcile asked for now starts after it.
     await whileNoKeptDeletionCounts(async () => {});
@@ -140,7 +140,7 @@ describe.each(ADAPTERS)("the count of a kept deletion and a reconcile at one row
     });
     const { row } = await scene(adapter);
     const counting = new PimCacheRepository(slow);
-    keepCountingKeptDeletion({ cache: counting, accountId: "a1", listId: "l1", uid: "u2" });
+    keepCountingKeptDeletion({ cache: counting, accountId: "a1", listId: "l1", uid: "u2", on: NOW - 3600_000, session: keptDeletionSession() });
     await vi.advanceTimersByTimeAsync(KEPT_DELETION_TICK_MS);
     let ran = false;
     const reconcile = whileNoKeptDeletionCounts(async () => { ran = true; });

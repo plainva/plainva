@@ -17,6 +17,7 @@ import {
   UNDO_SEND_MS,
   __resetTaskDeletionsForTest,
   collectTaskAnchors,
+  endTaskDeletionSession,
   KEPT_DELETION_GRACE_MS,
   KEPT_DELETION_TICK_MS,
   __setTaskDeletionSessionStartForTest,
@@ -1357,5 +1358,155 @@ describe("third round of the follow-ups (aufgaben-loeschung-nachzug-2)", () => {
     const { target, deleted } = provider();
     await w.sync(target);
     expect(deleted).toEqual([expect.objectContaining({ uid: "u2", etag: '"e1"' })]);
+  });
+
+  // Review B1 (probe P1): an older mark still in its grace, the note restored
+  // and deleted again. The count of the old mark wrote the session's time onto
+  // the new one, and the next process let it go at its first reconcile.
+  it("B1: deleted again while the old mark counts: the new mark waits its own grace", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await w.sync(null); // waits, and counts on
+    await vi.advanceTimersByTimeAsync(10 * 60_000);
+    w.files.set(DELETED, w.deletedNote); // restored from the history
+    await w.confirm(); // and deleted again: a fresh mark, an order of this session
+    const fresh = (await w.row())!.baseFields!.confirmedDeletion!;
+    await vi.advanceTimersByTimeAsync(6 * 60_000);
+    expect((await w.row())!.baseFields!.confirmedDeletion).toEqual(fresh);
+    await w.sync(null); // offline: the order waits
+    w.restart("V1", { settled: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    // Its own grace in this process, and it goes.
+    await vi.advanceTimersByTimeAsync(KEPT_DELETION_GRACE_MS);
+    await w.sync(target);
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2" })]);
+  });
+
+  // Review B2 (probe P2): the vault closed, no other opened. Its mark counted
+  // on with the old cache, and the same vault opened again let it go at once.
+  it("B2: a closed vault's kept deletion counts nothing until it is opened again", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await w.sync(null);
+    const at = (await w.row())!.baseFields!.confirmedDeletion!.waited;
+    endTaskDeletionSession(); // the vault is closed
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect((await w.row())!.baseFields!.confirmedDeletion!.waited).toBe(at);
+    // A reconcile still on its way when the vault closed lets nothing go.
+    const { target, deleted } = provider();
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    w.start("V1"); // opened again in the same process
+    await w.sync(target);
+    expect(deleted).toEqual([]);
+    await vi.advanceTimersByTimeAsync(KEPT_DELETION_GRACE_MS);
+    await w.sync(target);
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2" })]);
+  });
+
+  it("B2: a reconcile that outlives its vault's session counts nothing for the next", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const at = (await w.row())!.baseFields!.confirmedDeletion!;
+    const { target, deleted } = provider();
+    // The vault closes and another one opens while the reconcile reads its lists.
+    const reading = w.cache.getTaskStates.bind(w.cache);
+    let switched = false;
+    vi.spyOn(w.cache, "getTaskStates").mockImplementation(async (...a) => {
+      if (!switched) {
+        switched = true;
+        endTaskDeletionSession();
+        w.start("V2");
+        __setTaskDeletionSessionStartForTest(Date.now() - KEPT_DELETION_GRACE_MS);
+      }
+      return reading(...a);
+    });
+    await w.sync(target);
+    expect(switched).toBe(true);
+    expect(deleted).toEqual([]);
+    await vi.advanceTimersByTimeAsync(5 * KEPT_DELETION_TICK_MS);
+    expect((await w.row())!.baseFields!.confirmedDeletion).toEqual(at);
+  });
+
+  it("B2: a vault closed right after the reconcile wrote the wait: nothing counts on", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    const writing = w.cache.upsertTaskState.bind(w.cache);
+    let closed = false;
+    vi.spyOn(w.cache, "upsertTaskState").mockImplementation(async (row) => {
+      await writing(row);
+      if (!closed && (row.baseFields as { confirmedDeletion?: { waited?: number } } | null)?.confirmedDeletion?.waited !== undefined) {
+        closed = true;
+        endTaskDeletionSession();
+        w.start("V2");
+      }
+    });
+    await w.sync(null);
+    expect(closed).toBe(true);
+    const at = (await w.row())!.baseFields!.confirmedDeletion!;
+    await vi.advanceTimersByTimeAsync(5 * KEPT_DELETION_TICK_MS);
+    expect((await w.row())!.baseFields!.confirmedDeletion).toEqual(at);
+  });
+
+  it("B2: a count on its way when the vault closes writes nothing", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await w.sync(null);
+    const at = (await w.row())!.baseFields!.confirmedDeletion!;
+    const reading = w.cache.getTaskStates.bind(w.cache);
+    let closed = false;
+    vi.spyOn(w.cache, "getTaskStates").mockImplementation(async (...a) => {
+      const rows = await reading(...a);
+      if (!closed) {
+        closed = true;
+        endTaskDeletionSession();
+        w.start("V2");
+      }
+      return rows;
+    });
+    await vi.advanceTimersByTimeAsync(KEPT_DELETION_TICK_MS);
+    expect(closed).toBe(true);
+    await vi.advanceTimersByTimeAsync(5 * KEPT_DELETION_TICK_MS);
+    expect((await w.row())!.baseFields!.confirmedDeletion).toEqual(at);
+  });
+
+  it("a count whose cache fails ends, and the next reconcile counts on", async () => {
+    const w = await world();
+    await w.confirm();
+    await w.sync(null);
+    w.restart("V1", { settled: false });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await w.sync(null);
+    const reading = w.cache.getTaskStates.bind(w.cache);
+    let failing = true;
+    const reads = vi.spyOn(w.cache, "getTaskStates").mockImplementation(async (...a) => {
+      if (failing) throw new Error("database is locked");
+      return reading(...a);
+    });
+    await vi.advanceTimersByTimeAsync(6 * KEPT_DELETION_TICK_MS);
+    expect(reads).toHaveBeenCalledTimes(1);
+    failing = false;
+    await w.sync(null);
+    const after = (await w.row())!.baseFields!.confirmedDeletion!.waited!;
+    await vi.advanceTimersByTimeAsync(KEPT_DELETION_TICK_MS);
+    expect((await w.row())!.baseFields!.confirmedDeletion!.waited).toBe(after + KEPT_DELETION_TICK_MS);
   });
 });
