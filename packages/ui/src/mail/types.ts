@@ -57,6 +57,29 @@ export interface MailEnvelopePage {
   /** Unread (\Unseen) count for the mailbox — the folder badge/status use this. */
   unseen: number;
   messages: MailEnvelope[];
+  /**
+   * Set on a page asked for below the list shown ("Load more", `MailListBelow`)
+   * when the server had fewer messages there than were asked for: nothing lies
+   * below these rows now, whatever `total` says (arrivals since count in it).
+   */
+  end?: boolean;
+}
+
+/**
+ * Where "Load more" goes on from: the last row the list shows (plan
+ * `mail-abruf-nachzug-2`). IMAP pages below its UID; Graph below its date
+ * (`graphListEnvelopes`), so a message deleted or moved on another device
+ * between two pages moves no row past the seam.
+ */
+export interface MailListBelow {
+  /** The server's id of the last row shown: an IMAP UID, a Graph message id. */
+  lastId: string;
+  /** Its date in ms (Graph's `receivedDateTime`; 0 where it has none). */
+  dateTs: number;
+  /** How many rows of the list fall in the second of that date, the last one among them. */
+  sameDate: number;
+  /** How many rows the list shows. */
+  shown: number;
 }
 
 export interface MailAttachmentInfo {
@@ -130,6 +153,15 @@ export interface MailMessage {
    * Nothing shows it: the reply field does, as addresses alone (`replyFieldText`).
    */
   replyToList?: MailAddress[];
+  /**
+   * The message was not read in full: the desktop's parser stopped at one of its header limits (a header block over
+   * 1 MiB, more than 65 536 fields or 262 144 values) and skipped the fields past it. The date may show empty, a file
+   * whose part lost its head is missing and a text whose Content-Type was skipped may be shown wrong (sender,
+   * recipients and subject are read again from `headLines`); the reader says so (`mail.headLimit`, `MailHeadLimitNotice`); the assistant reads such a message
+   * with the same notice. Absent otherwise. The phone reads the whole head and never sets it (parity catalog
+   * `mail-header-limits`).
+   */
+  headLimit?: true;
 }
 
 // ---- IMAP wire shapes (numeric uid), mapped to the string-id surface in
@@ -179,6 +211,16 @@ export interface RawImapEnvelopePage {
   total: number;
   unseen: number;
   messages: RawImapEnvelope[];
+  /**
+   * Proven: no message lies below the ones returned — the page reached the
+   * oldest message by sequence, or the UIDs searched below it were no more
+   * than were asked for. A short page alone proves nothing: `UID FETCH` leaves
+   * out a message expunged since the search (RFC 3501 §6.4.8), so the page can
+   * be one short with more below (review `mail-abruf-nachzug-2-1`, H2) — or
+   * empty, every message of it expunged in between (round 2, Q1). Every
+   * transport says it; nothing else ends a folder (`listEnvelopes`).
+   */
+  ended: boolean;
 }
 
 export interface RawImapMessage {
@@ -203,4 +245,6 @@ export interface RawImapMessage {
   replyToList?: MailAddress[];
   /** The SUBJECT, FROM, TO and REPLY-TO header lines as sent, base64 — see `RawImapEnvelope.headLines`. */
   headLines?: string;
+  /** See `MailMessage.headLimit`; only the desktop's transport sets it. */
+  headLimit?: true;
 }

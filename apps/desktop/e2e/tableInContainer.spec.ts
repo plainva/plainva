@@ -132,3 +132,38 @@ test('a cell in a quote that cannot have the focus back: what was typed is writt
   await expect.poll(() => editorText(page)).toBe(outside.replace('> | Brot | 3 |', '> | Vollkornbrot | 3 |'));
   await expect(field).toHaveCount(0);
 });
+
+// A table in a list item with a line right below it (strand
+// tabellenende-wie-markdown, F7): a text line is one more row of the table, as
+// to Markdown; a line Markdown reads as an HTML block (`<br>`) ends the table
+// before it. The table is drawn, and a row added or a column deleted writes it
+// as Markdown reads it, the item's indentation kept.
+const FOLLOW = (below: string) => ['# Folge', '', '- Einkauf', '', '  | Laden | Weg |', '  | --- | --- |', '  | Markt | 5 |', below, '', 'The end.', ''].join('\n');
+
+for (const [below, rows, added, deleted] of [
+  ['  Notiz dazu', [['Markt', '5'], ['Notiz dazu', '']], '  | Markt | 5 |\n  |  |  |\n  Notiz dazu\n', '  | Laden |\n  | --- |\n  | Markt |\n  |  |\n  | Notiz dazu |\n\nThe end.'],
+  ['  <br>', [['Markt', '5']], '  | Markt | 5 |\n  |  |  |\n  <br>\n', '  | Laden |\n  | --- |\n  | Markt |\n  |  |\n  <br>\n'],
+] as const) {
+  test(`a table in a list item with ${JSON.stringify(below.trim())} right below: drawn as Markdown reads it, written so`, async ({ page }) => {
+    await page.addInitScript((note) => {
+      (window as unknown as { mockFs: Record<string, unknown> }).mockFs['/test-vault/Folge.md'] = note;
+    }, FOLLOW(below));
+    await page.goto('/');
+    const entry = page.getByTestId('file-tree').getByText('Folge', { exact: true });
+    await expect(entry).toBeVisible({ timeout: 20000 });
+    await entry.click();
+    await page.locator('.cm-content').getByText('The end.').click();
+    const table = page.locator('.cm-content .cm-md-table');
+    await expect(table).toHaveCount(1);
+    const body = await table.locator('tbody tr').evaluateAll((trs) => trs.map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent?.trim())));
+    expect(body).toEqual(rows);
+    const file = () => page.evaluate(() => (window as unknown as { mockFs: Record<string, string> }).mockFs['/test-vault/Folge.md']);
+    await table.locator('tbody td', { hasText: 'Markt' }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /^(Zeile unterhalb einfügen|Insert row below)$/ }).click();
+    await expect.poll(file, { timeout: 10000 }).toContain(added);
+    await page.locator('.cm-content').getByText('The end.').click();
+    await page.locator('.cm-content .cm-md-table tbody td', { hasText: /^5$/ }).click({ button: 'right' });
+    await page.getByRole('menuitem', { name: /^(Spalte löschen|Delete column)$/ }).click();
+    await expect.poll(file, { timeout: 10000 }).toContain(deleted);
+  });
+}

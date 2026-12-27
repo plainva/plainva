@@ -148,6 +148,12 @@ pub struct MailEnvelopePage {
     /// and status bar show this, not the total.
     pub unseen: u32,
     pub messages: Vec<MailEnvelope>,
+    /// Proven: no message lies below the ones returned (the page reached
+    /// sequence 1, or the UIDs searched below it were no more than asked for).
+    /// A short page alone proves nothing: `UID FETCH` leaves out a message
+    /// expunged since the search. The TypeScript transport says the same
+    /// (`RawImapEnvelopePage.ended`, review `mail-abruf-nachzug-2-1`, H2).
+    pub ended: bool,
 }
 
 #[derive(Serialize, Clone)]
@@ -195,6 +201,17 @@ pub struct MailMessage {
     /// The SUBJECT, FROM, TO and REPLY-TO header lines as sent, base64, as on an
     /// envelope (`shown_head_lines`).
     pub head_lines: String,
+    /// The message was not read in full: mail-parser stopped at one of its header limits (1.0.6: a header block over
+    /// 1 MiB, more than 65 536 fields or 262 144 values in the message) and skipped the fields past it, in some part
+    /// or in the lines `head_fields` reads (`PartFlags::HEADER_LIMIT`). Then fields past the limit show empty, never
+    /// with a value put in their place, files whose part lost its head are missing, and a text whose
+    /// Content-Transfer-Encoding came before the limit and its Content-Type after it is decoded wrong; sender,
+    /// recipients and subject the surface reads again from `head_lines`. The reader says so. Only the header limits
+    /// count, not the limit on parts (`LIMIT_REACHED`, review mail-kopf-grenzen-1, F8). The limits stay on: they
+    /// bound the memory a message costs. The phone reads the whole head and never sets this
+    /// (parity catalog `mail-header-limits`; review sec-0-9-11-1, F1).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub head_limit: bool,
 }
 
 /// A rustls stream over a plain TCP socket (the same OpenSSL-free stack the
@@ -769,6 +786,13 @@ struct HeadFields {
     references: Option<String>,
     list_unsubscribe: Option<String>,
     list_unsubscribe_post: Option<String>,
+    /// mail-parser skipped fields of these lines at a header limit (`MailMessage::head_limit`).
+    head_limit: bool,
+}
+
+/// Whether mail-parser stopped at one of its header limits anywhere in `message` (`MailMessage::head_limit`).
+fn hit_a_header_limit(message: &mail_parser::Message<'_>) -> bool {
+    message.parts().any(|part| part.flags().contains(mail_parser::PartFlags::HEADER_LIMIT))
 }
 
 /// The fields `head_fields` reads, lower case.
@@ -795,6 +819,7 @@ fn head_fields(header_bytes: &[u8]) -> HeadFields {
         references: message_id_list(&head, mail_parser::HeaderName::References),
         list_unsubscribe: raw_header(&head, "List-Unsubscribe"),
         list_unsubscribe_post: raw_header(&head, "List-Unsubscribe-Post"),
+        head_limit: hit_a_header_limit(&head),
     }
 }
 
@@ -894,7 +919,7 @@ fn list_page<T: std::io::Read + std::io::Write>(
     if let Some((lo, hi)) = range {
         if !sequence_moved(session) {
             if lo > hi {
-                return Ok(MailEnvelopePage { total, unseen, messages: Vec::new() });
+                return Ok(MailEnvelopePage { total, unseen, messages: Vec::new(), ended: true });
             }
             if let Ok(fetches) = session.fetch(format!("{lo}:{hi}"), envelope_fetch_items()) {
                 let mut read: Vec<(u32, u32)> = fetches.iter().filter_map(|f| f.uid.map(|uid| (f.message, uid))).collect();
@@ -905,7 +930,8 @@ fn list_page<T: std::io::Read + std::io::Write>(
                 if whole_stretch(&read, fetches.len(), lo, hi) && all_below && !sequence_moved(session) {
                     let mut messages: Vec<MailEnvelope> = fetches.iter().filter_map(|f| fetch_to_envelope(f, mb.uid_validity)).collect();
                     messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
-                    return Ok(MailEnvelopePage { total, unseen, messages });
+                    // The range reached sequence 1: nothing lies below it.
+                    return Ok(MailEnvelopePage { total, unseen, messages, ended: lo == 1 });
                 }
             }
         }
@@ -936,9 +962,11 @@ fn page_the_old_way<T: std::io::Read + std::io::Write>(
     } else if offset > 0 {
         uids = uids.into_iter().skip(offset as usize).collect();
     }
+    // Ended by what the search found below, never by how many the fetch returns.
+    let ended = uids.len() <= limit.max(1) as usize;
     uids.truncate(limit.max(1) as usize);
     if uids.is_empty() {
-        return Ok(MailEnvelopePage { total, unseen, messages: Vec::new() });
+        return Ok(MailEnvelopePage { total, unseen, messages: Vec::new(), ended: true });
     }
     let set = uids.iter().map(u32::to_string).collect::<Vec<_>>().join(",");
     let fetches = session
@@ -951,7 +979,7 @@ fn page_the_old_way<T: std::io::Read + std::io::Write>(
         }
     }
     messages.sort_by_key(|m| std::cmp::Reverse(m.uid));
-    Ok(MailEnvelopePage { total, unseen, messages })
+    Ok(MailEnvelopePage { total, unseen, messages, ended })
 }
 
 /// The `want` messages below the `offset` newest, as a sequence range; empty is `lo > hi`.
@@ -1252,6 +1280,7 @@ fn message_from_raw(raw: &[u8], uid: u32, uid_validity: Option<u32>) -> Result<M
         list_unsubscribe: head.list_unsubscribe,
         list_unsubscribe_post: head.list_unsubscribe_post,
         head_lines: base64::engine::general_purpose::STANDARD.encode(shown_head_lines(raw)),
+        head_limit: head.head_limit || hit_a_header_limit(&parsed),
     })
 }
 
@@ -2667,6 +2696,106 @@ mod tests {
         assert_eq!(fetched_bytes(&files[0]), b"From: anna@example.org\r\nSubject: Erste\r\n\r\nText der ersten.".to_vec());
     }
 
+    /// Past one of mail-parser's header limits (1.0.6) the message says it was not read in full (`head_limit`): one
+    /// test for each limit, and one just under it that reads all and says nothing. Fields past a limit show empty,
+    /// never with a value put in their place; files whose part lost its head are missing (review sec-0-9-11-1, F1).
+    #[test]
+    fn a_message_past_a_header_limit_says_it_was_not_read_in_full() {
+        let files = "--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=x.pdf\r\nContent-Transfer-Encoding: base64\r\n\r\nUERG\r\n--b--\r\n";
+        let multipart = |head: &str| format!("From: f@example.org\r\nSubject: s\r\n{head}Content-Type: multipart/mixed; boundary=b\r\n\r\n{files}");
+        let read = |raw: &str| message_from_raw(raw.as_bytes(), 1, None).expect("parses");
+        let json = |message: &MailMessage| serde_json::to_value(message).unwrap().get("headLimit").cloned();
+        let to_of = |bytes: usize| {
+            let mut to = String::from("To: ");
+            while to.len() < bytes { to.push_str("a@example.org, "); }
+            to + "z@example.org\r\n"
+        };
+        let chosen = |to: String| format!("Subject: s\r\nFrom: f@example.org\r\n{to}Date: Thu, 24 Dec 2026 10:00:00 +0000\r\nMessage-ID: <m@x>\r\nReferences: <r1@x> <r2@x>\r\nList-Unsubscribe: <mailto:u@x>\r\n\r\nbody\r\n");
+
+        // 1 MiB a header block: a To of 1.2 MB takes itself and the fields after it; they show empty.
+        let over = read(&chosen(to_of(1_200_000)));
+        assert!(over.head_limit);
+        assert_eq!(json(&over), Some(serde_json::Value::Bool(true)));
+        assert_eq!((over.subject.as_str(), over.from.as_str(), over.to.as_str()), ("s", "f@example.org", ""));
+        assert_eq!((over.date_ts, over.provider_message_id.as_deref(), over.list_unsubscribe.as_deref()), (0, None, None));
+        // Where a reply goes still comes from the rule's own lines, which hold From and Reply-To past the limit; a
+        // reply goes, without the thread ids mail-parser skipped.
+        let with_reply_to = read(&chosen(to_of(1_200_000)).replacen("Subject: s\r\n", "Subject: s\r\nReply-To: list@example.org\r\n", 1));
+        assert!(with_reply_to.head_limit);
+        let lines = String::from_utf8(base64::engine::general_purpose::STANDARD.decode(&with_reply_to.head_lines).unwrap()).unwrap();
+        assert!(lines.contains("From: f@example.org\r\n") && lines.contains("Reply-To: list@example.org\r\n"), "{}", &lines[..80]);
+        let under = read(&chosen(to_of(1_000_000)));
+        assert!(!under.head_limit);
+        assert_eq!(json(&under), None);
+        assert!(under.to.starts_with("a@example.org"));
+        assert_ne!(under.date_ts, 0);
+        assert_eq!(under.provider_message_id.as_deref(), Some("m@x"));
+        // ... and its Content-Type past 1 MiB of other fields: the file is missing.
+        let padding = |bytes: usize| format!("X-Pad: {}\r\n", "a".repeat(50)).repeat(bytes / 58);
+        let lost = read(&multipart(&padding(1_100_000)));
+        assert!(lost.head_limit);
+        assert!(lost.attachments.is_empty());
+        let kept = read(&multipart(&padding(1_000_000)));
+        assert!(!kept.head_limit);
+        assert_eq!(kept.attachments.len(), 1);
+
+        // 65 536 fields in the message.
+        let many = read(&multipart(&"X: 1\r\n".repeat(70_000)));
+        assert!(many.head_limit);
+        assert!(many.attachments.is_empty());
+        let fewer = read(&multipart(&"X: 1\r\n".repeat(65_000)));
+        assert!(!fewer.head_limit);
+        assert_eq!(fewer.attachments.len(), 1);
+
+        // 262 144 values in the message (here addresses).
+        let values = |n: usize| format!("To: {}b\r\n", "a,".repeat(n));
+        let flood = read(&multipart(&values(270_000)));
+        assert!(flood.head_limit);
+        assert!(flood.attachments.is_empty());
+        let short = read(&multipart(&values(250_000)));
+        assert!(!short.head_limit);
+        assert_eq!(short.attachments.len(), 1);
+
+        // An ordinary message says nothing.
+        let ordinary = read(&multipart("To: Ada <ada@example.org>\r\n"));
+        assert!(!ordinary.head_limit);
+        assert_eq!(json(&ordinary), None);
+    }
+
+    /// Only the header limits set `head_limit` (review mail-kopf-grenzen-1, F1): not another problem mail-parser
+    /// marks (an open boundary, a head without its blank line), and not the limit on parts alone (`LIMIT_REACHED`,
+    /// 10 000 parts; F8). A header limit in an enclosed message counts as in any other part.
+    #[test]
+    fn only_a_header_limit_says_a_message_was_not_read_in_full() {
+        let flagged = |raw: &str, flag: mail_parser::PartFlags| parse_message(raw.as_bytes()).expect("parses").parts().any(|part| part.flags().contains(flag));
+        let problems = |raw: &str| parse_message(raw.as_bytes()).expect("parses").parts().any(|part| part.has_problems());
+        let read = |raw: &str| message_from_raw(raw.as_bytes(), 1, None).expect("parses");
+
+        // No closing boundary, and a part head without its blank line: other problems, no notice.
+        let open = "From: f@example.org\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n";
+        let headless = "From: f@example.org\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n--b--\r\n";
+        for raw in [open, headless] {
+            assert!(problems(raw), "{raw}");
+            assert!(!flagged(raw, mail_parser::PartFlags::HEADER_LIMIT));
+            assert!(!read(raw).head_limit, "{raw}");
+        }
+
+        // An enclosed message whose own head is past 1 MiB: the outer head is whole, the notice still comes.
+        let pad = format!("X-Pad: {}\r\n", "a".repeat(50)).repeat(1_100_000 / 58);
+        let nested = format!("From: f@example.org\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\nhello\r\n--b\r\nContent-Type: message/rfc822\r\n\r\nFrom: inner@example.org\r\n{pad}Subject: inner\r\n\r\ninner body\r\n--b--\r\n");
+        let enclosed = read(&nested);
+        assert!(enclosed.head_limit);
+        assert_eq!((enclosed.subject.as_str(), enclosed.from.as_str()), ("s", "f@example.org"));
+        let small = nested.replace(&pad, "X-Pad: a\r\n");
+        assert!(!read(&small).head_limit);
+
+        // 10 050 parts: mail-parser stops at 10 000 and marks LIMIT_REACHED, which is no header limit.
+        let parts = "--b\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename=x.bin\r\n\r\nx\r\n".repeat(10_050);
+        let many = format!("From: f@example.org\r\nSubject: s\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n{parts}--b--\r\n");
+        assert!(flagged(&many, mail_parser::PartFlags::LIMIT_REACHED));
+        assert!(!read(&many).head_limit);
+    }
+
     /// A message has HTML only where it has an HTML part (open-items plan
     /// 3.76): a plain-text mail reaches the reader's text view, where its
     /// addresses are links and its blanks stay. mail-parser made markup out of
@@ -3471,8 +3600,8 @@ mod list_page_tests {
         page_the_old_way(session, &mb, offset, limit, unseen, before_uid).expect("reads")
     }
 
-    fn shape(page: &MailEnvelopePage) -> (u32, u32, Vec<(u32, bool, String)>) {
-        (page.total, page.unseen, page.messages.iter().map(|m| (m.uid, m.seen, m.subject.clone())).collect())
+    fn shape(page: &MailEnvelopePage) -> (u32, u32, bool, Vec<(u32, bool, String)>) {
+        (page.total, page.unseen, page.ended, page.messages.iter().map(|m| (m.uid, m.seen, m.subject.clone())).collect())
     }
 
     /// xorshift: every history can be replayed from its seed.
@@ -3656,6 +3785,96 @@ mod list_page_tests {
                     assert!(hidden_shown && server.borrow().log[from..].iter().any(|l| l.starts_with("UID SEARCH ALL")), "{count}, {hidden}, {offset}");
                 }
             }
+        }
+    }
+
+    #[test]
+    fn a_short_page_of_the_old_way_is_no_end_while_messages_lie_below_it() {
+        // Review `mail-abruf-nachzug-2-1`, H2: a message expunged between `UID SEARCH ALL` and `UID FETCH` is left
+        // out of the fetch (RFC 3501 §6.4.8), the page is one short, and more lies below. Only what the search found
+        // below says whether the page ended. The page sizes of both shells: 50 on the desktop, 30 on the phone.
+        for limit in [50u32, 30] {
+            let server = Rc::new(RefCell::new(Server::new(200, 3, 7, ExpungedFetch::No)));
+            let mut s = session(&server);
+            let first = list_page(&mut s, "INBOX", 0, limit, None).expect("reads");
+            assert!(!first.ended, "{limit}");
+            let before = first.messages.last().map(|m| m.uid);
+            let messages = server.borrow().messages.clone();
+            // The fetch by sequence number leaves one out: the page goes the old way.
+            server.borrow_mut().hidden_by_sequence = Some(messages[200 - limit as usize - 3].id);
+            let doomed = messages[200 - limit as usize - 5].id;
+            server.borrow_mut().before_command = Some(Box::new(move |srv: &mut Server| {
+                if srv.log.last().is_some_and(|l| l.to_ascii_uppercase().starts_with("UID FETCH")) {
+                    srv.messages.retain(|m| m.id != doomed);
+                }
+            }));
+            let page = list_page(&mut s, "INBOX", limit, limit, before).expect("reads");
+            server.borrow_mut().before_command = None;
+            assert!(server.borrow().log.iter().any(|l| l.starts_with("UID SEARCH ALL")), "{limit}: read the old way");
+            assert_eq!(page.messages.len(), limit as usize - 1, "{limit}: one short");
+            assert!(!page.ended, "{limit}: more lies below");
+            let lowest = page.messages.last().map(|m| m.uid).expect("a row");
+            assert!(server.borrow().messages.iter().any(|m| m.uid < lowest), "{limit}");
+        }
+        // The last page: the search finds no more below than asked for, and the page ends, short or not.
+        let server = Rc::new(RefCell::new(Server::new(40, 3, 7, ExpungedFetch::No)));
+        let first = list_page(&mut session(&server), "INBOX", 0, 30, None).expect("reads");
+        let hidden = server.borrow().messages[2].id;
+        server.borrow_mut().hidden_by_sequence = Some(hidden);
+        let last = list_page(&mut session(&server), "INBOX", 30, 30, first.messages.last().map(|m| m.uid)).expect("reads");
+        assert_eq!(last.messages.len(), 10);
+        assert!(last.ended);
+        // A full page by sequence number reaching sequence 1 ends; one above it does not.
+        let server = Rc::new(RefCell::new(Server::new(60, 3, 7, ExpungedFetch::No)));
+        let first = list_page(&mut session(&server), "INBOX", 0, 30, None).expect("reads");
+        let second = list_page(&mut session(&server), "INBOX", 30, 30, first.messages.last().map(|m| m.uid)).expect("reads");
+        assert_eq!(second.messages.len(), 30);
+        assert!(!first.ended && second.ended);
+    }
+
+    #[test]
+    fn the_end_below_a_page_is_proven_to_the_one_message_and_an_empty_fetch_proves_none() {
+        // Review `mail-abruf-nachzug-2-2`, F-4: one message below a full page is no end, none below it is, on both
+        // ways. A message hidden from the FETCH by sequence number sends the page the old way, nothing else changes.
+        for limit in [50u32, 30] {
+            for old_way in [false, true] {
+                for (below, ended) in [(limit + 1, false), (limit, true)] {
+                    let server = Rc::new(RefCell::new(Server::new(limit + below, 3, 7, ExpungedFetch::No)));
+                    let mut s = session(&server);
+                    let first = list_page(&mut s, "INBOX", 0, limit, None).expect("reads");
+                    if old_way {
+                        let hidden = server.borrow().messages[1].id;
+                        server.borrow_mut().hidden_by_sequence = Some(hidden);
+                    }
+                    let from = server.borrow().log.len();
+                    let page = list_page(&mut s, "INBOX", limit, limit, first.messages.last().map(|m| m.uid)).expect("reads");
+                    let label = format!("{limit}, old way {old_way}, {below} below");
+                    assert_eq!(server.borrow().log[from..].iter().any(|l| l.starts_with("UID SEARCH ALL")), old_way, "{label}");
+                    assert_eq!(page.messages.len(), limit as usize, "{label}");
+                    assert_eq!(page.ended, ended, "{label}");
+                }
+            }
+        }
+        // Probe Q1: every message of the page expunged between `UID SEARCH ALL` and `UID FETCH`: the fetch comes back
+        // empty, and more lies below it.
+        for limit in [50u32, 30] {
+            let server = Rc::new(RefCell::new(Server::new(200, 3, 7, ExpungedFetch::No)));
+            let mut s = session(&server);
+            let first = list_page(&mut s, "INBOX", 0, limit, None).expect("reads");
+            let hidden = server.borrow().messages[200 - limit as usize - 3].id;
+            server.borrow_mut().hidden_by_sequence = Some(hidden);
+            server.borrow_mut().before_command = Some(Box::new(|srv: &mut Server| {
+                let Some(line) = srv.log.last().filter(|l| l.to_ascii_uppercase().starts_with("UID FETCH")) else { return };
+                let set: Vec<u32> = line.split_whitespace().nth(2).unwrap_or("").split(',').filter_map(|u| u.parse().ok()).collect();
+                srv.messages.retain(|m| !set.contains(&m.uid));
+            }));
+            let page = list_page(&mut s, "INBOX", limit, limit, first.messages.last().map(|m| m.uid)).expect("reads");
+            server.borrow_mut().before_command = None;
+            assert!(server.borrow().log.iter().any(|l| l.starts_with("UID SEARCH ALL")), "{limit}: read the old way");
+            assert!(page.messages.is_empty(), "{limit}: the fetch came back empty");
+            assert!(!page.ended, "{limit}: more lies below");
+            let lowest = first.messages.last().map(|m| m.uid).expect("a row");
+            assert!(server.borrow().messages.iter().filter(|m| m.uid < lowest).count() > 0, "{limit}");
         }
     }
 

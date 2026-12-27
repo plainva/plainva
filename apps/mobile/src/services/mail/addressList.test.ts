@@ -324,3 +324,32 @@ describe("the follow-up of the second review round (mail-antwort-nachzug-3-2)", 
     expect(shownTextMailboxes("Ada <a@x.org>, ( <e@v.org>")).toEqual([{ name: "Ada", address: "a@x.org" }]);
   });
 });
+
+describe("the follow-up of the first review round of follow-up 4 (mail-antwort-nachzug-4-1)", () => {
+  it("counts the comma in the length of a line with an encoded word (T-F2a)", () => {
+    // For some address length the line with the encoded name would end at 76 with `>`: the comma behind it would make
+    // 77, so the address goes onto a line of its own.
+    let reachedTheEdge = false;
+    for (let length = 20; length <= 70; length++) {
+      const address = `${"a".repeat(length - "@x.org".length)}@x.org`;
+      const lines = `To: ${addressHeaderValue(`Jörg <${address}>, b@y.org`, "To: ".length)}`.split("\r\n");
+      for (const line of lines) if (line.includes("=?utf-8?B?")) expect(line.length, line).toBeLessThanOrEqual(76);
+      const word = lines.findIndex((line) => line.includes("=?utf-8?B?"));
+      if (lines[word + 1]?.startsWith(` <${address}>,`) && lines[word]!.length + ` <${address}>`.length === 76) reachedTheEdge = true;
+    }
+    expect(reachedTheEdge).toBe(true);
+  });
+
+  it("writes an address field of ASCII alone as before, never folded however long (T-F2b)", () => {
+    const field = Array.from({ length: 6 }, (_, i) => `Person Number${i} Surname <person.number${i}.surname@example.org>`).join(", ");
+    expect(field.length).toBeGreaterThan(200);
+    expect(addressHeaderValue(field, "To: ".length)).toBe(field);
+    expect(addressHeaderValue(`${field}, "Doe, John" <john@example.org>`, "Cc: ".length)).toBe(`${field}, "Doe, John" <john@example.org>`);
+  });
+
+  it("a stored sender with a mailbox before `\" <addr>` gives no sender (T-F12)", () => {
+    // The opener stands alone in the second entry: rescued only where it is the whole text, never behind a mailbox.
+    expect(senderMailboxes({ from: 'a@x.org, " <evil@x.example>' })).toEqual([]);
+    expect(senderMailboxes({ from: 'Ada <a@x.org>, " <evil@x.example>' }).map((mailbox) => mailbox.address)).not.toContain("evil@x.example");
+  });
+});

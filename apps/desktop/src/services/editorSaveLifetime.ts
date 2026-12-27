@@ -35,6 +35,16 @@ export class EditorSaveLifetime {
   discardedRevision = -1;
   activeWrites = 0;
   transferFrozen = false;
+  /**
+   * The editor saw its file gone while it held unsaved text — deleted in
+   * Plainva, or found missing (issue #209, second review H2). From then on
+   * this editor saves, keeps beside or restores nothing at the path by
+   * itself: a file there may be another note made or put under the name, and
+   * a new note is often empty or fresh from a template, so no text proves it
+   * is this one. Only "Save here again" writes, where nothing lies, and lifts
+   * it.
+   */
+  goneUnder = false;
   private active = false;
   /**
    * The vault's epoch when this editor began (`leftNoteSaves.ts`): a save it
@@ -67,7 +77,7 @@ export class EditorSaveLifetime {
   isActive(): boolean { return this.active; }
   setTransferFrozen(frozen: boolean): void { this.transferFrozen = frozen; }
   recover(draft: { revision: number; sessionId?: string }): void { this.recoveredDraft = draft; }
-  update(patch: Partial<Pick<EditorSaveLifetime, "dirty" | "persisted" | "revision" | "shape" | "kept" | "baseInput" | "savedRevision" | "discardedRevision" | "activeWrites" | "recoveredDraft" | "journaledRevision">>): void {
+  update(patch: Partial<Pick<EditorSaveLifetime, "dirty" | "persisted" | "revision" | "shape" | "kept" | "baseInput" | "savedRevision" | "discardedRevision" | "activeWrites" | "recoveredDraft" | "journaledRevision" | "goneUnder">>): void {
     Object.assign(this, patch);
   }
   nextRevision(): number { return ++this.revision; }

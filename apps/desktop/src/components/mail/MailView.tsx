@@ -24,7 +24,7 @@ import {
   undoSnoozes,
   type SnoozeEntry,
   type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
-import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
+import { applyMailBulk, MailBulkReport, MailHeadLimitNotice, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { actionRef, mailRef, otherEpoch, pickOf, pickRows, rowAt, MAIL_MAILBOX_CHANGED, type MailRef, type RowPick, type RowPicks } from "@plainva/ui/mail";
 import { flatMailRows, mailListKeyAction, stepMailRow, stepMailRowInto, threadNavId, threadedMailRows, type MailNavStep } from "@plainva/ui/mail";
 import { getSettingsStore } from "../../services/settingsStore";
@@ -46,7 +46,7 @@ import { attachMailLinks, LinkTargetText, MailPlainText, mailtoDraft, messageJun
 import { addEmlToMailNote, captureMailAsNote, loadMailAccountAliases, mailCaptureNotice, mailDayKey, writeReplyNote } from "@plainva/ui/mail";
 import { fetchAttachment, formatAttachmentSize, forwardSource, saveMailAttachment, type ForwardSource, type MailAttachmentInfo } from "@plainva/ui/mail";
 import { AUTO_READ_DELAY_MS, applyManualSeen, retainOnlyOpen, shouldScheduleAutoRead } from "@plainva/ui/mail";
-import { buildReplyBody, replyAddress, replyAllRecipients, replyTarget, senderMailboxes, shownSenderMailbox, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, readInboxesTogether, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace } from "@plainva/ui/mail";
+import { buildReplyBody, replyAddress, replyAllRecipients, replyTarget, senderMailboxes, shownSenderMailbox, buildForwardBody, classifyFolderRole, applyJunk, planJunkAction, pickJunkFolder, listMailRules, runRules, mailFolderLabel, sortMailFolders, pickInboxFolder, pickSentFolder, pickTrashFolder, isTrashMailbox, isJunkFolder, threadRows, groupByOrigin, mergeInboxes, readInboxesTogether, parseUnifiedId, rowAddress, unifiedId, addressRows, uidOf, inPlace, listBelow, totalAfterMore } from "@plainva/ui/mail";
 import { appConfirm } from "../../services/appDialogs";
 import {
   clampMailColumns,
@@ -940,13 +940,14 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
       // list starts (plan `mail-abruf`, 2026-12-18; the phone never waited).
       if (!foldersAnswered) return;
       try {
-        const last = offset > 0 ? envelopesRef.current[envelopesRef.current.length - 1]?.id : undefined;
-        const beforeId = last === undefined ? undefined : uidOf(last);
-        const page = await listEnvelopes(vaultPath, account, mailbox, offset, rows, beforeId);
+        // "Load more" goes on below the last row shown (`listBelow`): IMAP by
+        // its UID, Graph by its date, whatever was deleted or arrived since.
+        const below = offset > 0 ? listBelow(envelopesRef.current) : undefined;
+        const page = await listEnvelopes(vaultPath, account, mailbox, offset, rows, below);
         if (!current()) return; // a newer account/mailbox took over
-        setTotal(page.total);
-        setUnseen(page.unseen);
         const listed = addressRows(page.messages, place);
+        setTotal(offset === 0 ? page.total : totalAfterMore(page, envelopesRef.current.length + unseenRows(envelopesRef.current, listed).length));
+        setUnseen(page.unseen);
         if (rereading) listAnchor.current = takeListAnchor(listRef.current, "data-nav-id");
         setEnvelopes((prev) => (offset === 0 ? listed : [...prev, ...unseenRows(prev, listed)]));
         if (offset === 0) dropOtherEpoch(place, page.messages);
@@ -2925,6 +2926,11 @@ export function MailView({ onOpenPath, isActivePane = true }: MailViewProps) {
                 <Trash2 size={ICON.ui} />
               </IconButton>
             </div>
+
+            {/* The parser stopped at a header limit: fields past it show empty and a file may be missing, so the
+                reader says the message was not read in full (review sec-0-9-11-1, F1; parity catalog
+                `mail-header-limits`). */}
+            <MailHeadLimitNotice message={message} />
 
             {/* A received file is saved into the vault, as the phone does it
                 (finding 2026-10-09: until then the desktop listed attachments

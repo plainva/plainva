@@ -33,7 +33,7 @@ export const E2E_BUNDLE_MODE = "e2e";
 export const E2E_BUNDLE_OUT_DIR = "dist-e2e";
 
 /** App modules a test imports by path to drive the app (relative to apps/desktop). */
-export const TEST_HOOK_MODULES = ["src/services/syncStatusStore.ts", "src/services/dirtyStore.ts", "src/services/personalDesign.ts"];
+export const TEST_HOOK_MODULES = ["src/services/syncStatusStore.ts", "src/services/dirtyStore.ts", "src/services/personalDesign.ts", "src/services/leftNoteSaves.ts", "src/services/pendingWrites.ts"];
 
 /** Specs built on probe pages: a bare page that imports one fixture module from the dev server. */
 export const PROBE_SPECS = [

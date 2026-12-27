@@ -590,7 +590,7 @@ Tauri stand-in — a lower bound).
 | Re-reading after a save, p95 | ≤ 15 ms | 7.7–18.2 ms, median 5.5–7.0 ms (48.7 / 42.2 ms before L1) | core gate |
 | Full-text search, 50 hits (median of 6 queries) | ≤ 50 ms | 64–77 ms | core gate |
 | List every task | ≤ 100 ms (after L8) | 550–649 ms (32 046 tasks); 60 ms after L8 (2026-11-25, another machine: 484 ms before) | core gate |
-| Start bytes per shell | the state reached (the gate's baseline, growth up to 2 %; maintainer, 2026-11-30) | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB; after B1b (2026-11-30): desktop 3.89 MB (1.18 MB gzip, 7 files), phone 4.09 MB (1.24 MB gzip, 5 files); shortly after the start 1.75 / 1.00 MB | bundle gate |
+| Start bytes per shell | the state reached (the gate's baseline, growth up to 2 %; maintainer, 2026-11-30) | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB; after B1b (2026-11-30): desktop 3.89 MB (1.18 MB gzip, 7 files), phone 4.09 MB (1.24 MB gzip, 5 files); shortly after the start 1.75 / 1.00 MB; baseline of 2026-12-10 (after B3): desktop 4.00 MB, phone 4.19 MB; shortly after the start 1.77 / 1.02 MB; baseline recorded anew on main of 2026-12-25 (`3f3ad914b`, maintainer: main stood 209 bytes under the desktop limit, and every landing with new code in the start failed the gate): desktop 4.07 MB (1.24 MB gzip), phone 4.27 MB (1.30 MB gzip); shortly after the start 1.81 / 1.03 MB | bundle gate |
 | Phone entry file | ≤ 400 KB | 1 096 KB (desktop entry 93 KB); after L5: 4 KB (desktop 6 KB) — the start chunk holds the rest | bundle gate |
 | Typing latency p95, ~20 000 lines with tables | ≤ 16 ms | p95 966.2 ms, p50 57.3 ms, max 1275.6 ms over 59 keys (1963 lines, 8 tables) | browser report |
 | Search in the sidebar, typing to first hit (browser) | — | `project` 479 ms, `review meeting` 88 ms, `Müller` 102 ms, `garden` 38 ms | browser report |
@@ -987,7 +987,22 @@ why), so that a window that grows by lines instead of a factor, or a stage that 
 twice, is found on any runner without a clock (`stage-count.test.ts`). The most the hunt's seeds read
 (2026-12-18): one block of 2 089 lines read 2.86 times; a note behind lines of some 8 KB each, read in
 windows of about a line each, 7.8 times its lines, linear as well (`gen:956860:40`: 535 KB in 0.70 s,
-4.3 MB in 5.7 s), where the bound allows 14.6.
+4.3 MB in 5.7 s), where the bound allows 14.6. The bound holds for a note of one block, which is all
+the hunt makes (`stage-count.test.ts` reads the notes of four seeds: one block of more than two lines,
+and in 27 of 800 two lines of definitions after it, which the window that ends the note reads): in a note of several blocks a
+window that grows in the middle reads up to just under four times what it moves on by (four tables of
+`gen:956860:90` joined: 7 556 lines read where the bound allows 7 392). Where no factor under 64 reads
+both sides alike, or the step is not between the sizes the counts put it at, the hunt reports the table
+instead of measuring (until 2026-12-21 it timed the scan at 64 and 512 times the table, and passed a
+missing step). And at the step the scan is timed as well: one row more than a note read in one window
+may take at most eight times as long and 50 ms (`stepWithin`), so that a
+stage that grows dearer a line without reading more lines is found too. Over the 1 000 tables of five
+seeds (k 0 to 199 of 956860, 553999, 1, 202278 and 771435) 17 have such a step; the ratio was 1.38 to
+5.84 and the most a step took was 41 % of the bound (the fastest of eight runs, on one machine,
+2026-12-21). The hunt prints each step it timed — rows, both times, the ratio and the share of the
+bound — and lists them in the job's summary (`stepLine`, `reportSteps`): a report beside the
+verdict, never judged by it; a ratio of 6 or more, or more than 60 % of the bound, is marked for a
+proposal, and the bound stays until one is decided.
 
 **What the budget costs against `origin/main`** (the fourth review, `review-tables-5/cap.mts`;
 the maintainer decided on 2026-11-15 to keep the margin of about 30 %). The table gives the most
@@ -2274,8 +2289,9 @@ to loaded on demand that has an answer of its own until the load:
 | The AI's session in the start (`desktopAiLoader`, `mobileAiLoader`) | `null`: what a window without the AI sees | every surface of the AI that opens asks for the session itself (the desktop's tab, the phone's AI screens); a routine, a confirmation, a write of the AI exist only in a session |
 | The switch at the phone's settings row (`SettingsScreen`) | an empty summary | a drawing |
 | A parked suggestion's block count on the phone (`NoteScreen`) | 0 in the banner | a drawing; resuming waits for the reconcile |
-| The text of a paste that carries HTML and no text, both shells (`pasteWithoutText` in `smartPaste.ts`, the parser `pastedHtmlText.ts`; issue #214) | nothing inserted | the insert waits for the parser and is then always the same text; without it (failed load) nothing is inserted, as before the fix, and the next such paste loads anew — `htmlOnlyPaste.test.ts` |
+| The text of a paste that carries HTML and no text, both shells: the note editor, the mail composer, an `<input>` of type text, search, url or tel, or a `<textarea>` (`pasteWithoutText`, `pasteWithoutTextIntoField` in `smartPaste.ts`, the parser `pastedHtmlText.ts`; issue #214) | nothing inserted | the insert waits for the parser and is then always the same text; without it (failed load) nothing is inserted, the paste says so (`contextMenu.pasteFailed`), and the next such paste loads anew; an address field (`type="email"`) still takes nothing, it has no selection API — `htmlOnlyPaste.test.ts` |
 | Paste from the app's menu into a CodeMirror editor, desktop (`insertIntoEditable` in `editableField.ts`, the part `codeMirrorSelectAll.ts`; issue #214) | the platform's `insertText`, which wrote nothing in WebKitGTK | the insert waits for the part and then always goes through the editor; a failed load writes nothing, takes no other way and is said (`contextMenu.pasteFailed`) — `menuPasteIntoEditor.test.ts`, `menuPasteLoadFails.test.ts` |
+| The rich HTML of a copy out of the live preview, both shells (`copyHtml.ts` with the reading view's remark steps, loaded by `prepareCopyHtml` in `editorClipboard.ts` once a selection is made; issue #209) | the HTML the editor gave before (`markdownToHtml`), with the copy's id | only other programs read the HTML; the copy's id, its Markdown, what a paste or a cut writes into a note and the plain text are the same with the part or without it, and a load that fails leaves the copy on the HTML of before (tests: `copyPasteRoundtrip.test.ts`, "the rich HTML's part is not in the start") |
 
 The rest waits: the sync's and the workspace's modules, the mail transport, the PIM service, the intent directory's
 policy and the note's mail actions are awaited before their first use.

@@ -1,6 +1,6 @@
 import { openContextMenu } from "./contextMenuStore";
 import { lineLinkAt } from "./editorLineLinks";
-import { findEditable, installCompositionEnterGuard, installSystemMenuFocusGuard, selectedText, wantsSystemTextMenu } from "@plainva/ui";
+import { findEditable, installCompositionEnterGuard, installFieldHtmlOnlyPaste, installSystemMenuFocusGuard, selectedText, wantsSystemTextMenu } from "@plainva/ui";
 
 /**
  * Webview hardening (2026-07-07): make the shipped app feel like a native
@@ -94,6 +94,7 @@ function onContextMenu(e: MouseEvent): void {
 
 let uninstallCompositionGuard: (() => void) | null = null;
 let uninstallSystemMenuGuard: (() => void) | null = null;
+let uninstallFieldPaste: (() => void) | null = null;
 
 export function initWebviewHardening(): void {
   if (installed) return;
@@ -111,6 +112,9 @@ export function initWebviewHardening(): void {
   // issue 118, Linux): the field keeps it (lib/systemMenuFocus.ts). The phone
   // installs the same guard at start.
   uninstallSystemMenuGuard = installSystemMenuFocusGuard();
+  // A paste with HTML and no text into an input or a text area inserts its text (issue 214, lib/smartPaste.ts);
+  // the phone installs the same at start.
+  uninstallFieldPaste = installFieldHtmlOnlyPaste();
 }
 
 /** Test hook. */
@@ -120,6 +124,8 @@ export function resetWebviewHardeningForTests(): void {
   uninstallCompositionGuard = null;
   uninstallSystemMenuGuard?.();
   uninstallSystemMenuGuard = null;
+  uninstallFieldPaste?.();
+  uninstallFieldPaste = null;
   window.removeEventListener("keydown", onKeyDown, true);
   document.removeEventListener("contextmenu", onContextMenu);
 }

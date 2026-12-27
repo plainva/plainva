@@ -15,6 +15,8 @@ import { AreaBoundary,
   calendarKey,
   InfoTip,
   travelsWithVault,
+  defaultCloudFolderName,
+  shownCloudFolder,
   taskListState,
   DriveDestinationDialog,
   familyLabel,
@@ -178,6 +180,8 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
   const { t } = useTranslation();
   const status = useSyncExternalStore(subscribeSyncStatus, getSyncStatus);
   const [folder, setFolder] = useState("");
+  /** Whose folder `folder` is: an empty one of Drive, OneDrive or Dropbox is shown as the default folder. */
+  const [storedProvider, setStoredProvider] = useState<string | null>(null);
   const [paused, setPaused] = useState(false);
   const [interval, setIntervalSeconds] = useState(() => getMobileSettings().syncIntervalSeconds);
   // The pick remembers the vault it was opened for: its handler binds only
@@ -189,6 +193,7 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
   const reload = useCallback(async () => {
     const stored = await getStoredProvider(vaultId).catch(() => null);
     setFolder(stored ? await readSyncRootFolder(vaultId, stored.provider, stored).catch(() => "") : "");
+    setStoredProvider(stored?.provider ?? null);
     const entry = await getVaultEntry(vaultId);
     setPaused(!!entry?.pausedHere);
   }, [vaultId]);
@@ -200,11 +205,18 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
   // handler of it holds that vault. This effect only clears the pick, so it
   // does not come back when the vault returns; the pick handler itself binds
   // only to the vault the sheet was opened for.
+  // And when the page moves to another vault's account, the pick of the
+  // first is cleared too: it is not drawn there (`forVault` below), and it
+  // must not come back by itself when the page returns (review of 2026-12-24,
+  // F-5).
   useEffect(() => {
-    if (active) return;
-    setFolderPick(null);
-    setDrivePicker(null);
-  }, [active]);
+    if (!active) {
+      setFolderPick(null);
+      setDrivePicker(null);
+      return;
+    }
+    setFolderPick((pick) => (pick && pick.forVault !== vaultId ? null : pick));
+  }, [active, vaultId]);
 
   const togglePause = (next: boolean) => {
     setBusy(true);
@@ -250,7 +262,7 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
             data-testid="account-files-folder"
             icon={<Cloud size={ICON.ui} />}
             title={t("cloudAccounts.cloudFolder")}
-            subtitle={folder || undefined}
+            subtitle={(storedProvider ? shownCloudFolder(storedProvider, folder) : folder) || undefined}
             wrap
             disabled={busy || !active}
             end={<ChevronRight className="m-chevron" size={ICON.ui} />}
@@ -288,10 +300,13 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
           try { await changeRemoteFolder(vault, selected.path, selected.id); } catch (error) { if (isStepNoticeError(error)) return; throw error; }
           await reload();
         }} />}
-      {folderPick && active && (
+      {folderPick && active && folderPick.forVault === vaultId && (
         <AreaBoundary key={`${vaultId}\n${folderPick.stored.provider}`} area="sheet:cloudFolderPicker" size="dialog" exit={{ label: t("common.close"), onExit: () => setFolderPick(null) }}>
         <CloudFolderPickerSheet
           title={t("mobile.changeCloudFolder")}
+          // Only an S3 bucket root, as on the desktop's AccountServicePage.
+          allowRoot={folderPick.stored.provider === "s3"}
+          rootDefault={defaultCloudFolderName(folderPick.stored.provider)}
           // The vault's stored slot, read the way its sync reads it: through
           // the one Microsoft sign-in where the slot keeps no token of its own
           // (review of 2026-12-20, B1; the desktop's AccountServicePage lists

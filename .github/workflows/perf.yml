@@ -435,13 +435,19 @@ jobs:
       # reading view as well — under the shell's heap, in time, and with a scan
       # linear in the note (scripts/perf/note-budget.ts, `--hunt`). A note that
       # does not pass names its seed and number.
+      #
+      # A search the minutes cut short has no verdict and is red (`noteSearchVerdict`): it asks for as many notes as it
+      # reads in its minutes. Measured on the six daily runs on main from 2026-12-19 to 2026-12-24, in 20 minutes:
+      # the hunt read 9 to 15 notes on the phone and 4 to 7 on the desktop; the edge search read all 60 on the phone
+      # (in at most 391 s) and 19 to 46 on the desktop. Asked for now in 30 minutes: the fewest of those six, scaled to
+      # 30 minutes, with about a quarter to spare. Raise them with a new measurement of what a search reads.
       - name: Notes over the budget under a capped heap
-        run: pnpm --filter @plainva/core perf:notes -- --hunt 40 --minutes 20 --shell ${{ matrix.shell }}
+        run: pnpm --filter @plainva/core perf:notes -- --hunt ${{ matrix.shell == 'phone' && 10 || 4 }} --minutes 30 --shell ${{ matrix.shell }}
 
       # What the budget reads formatted parses under the heap: notes of every building block, just under the budget.
       - name: Notes at the edge of the budget under a capped heap
         if: always()
-        run: pnpm --filter @plainva/core perf:notes -- --edge 60 --minutes 20 --shell ${{ matrix.shell }}
+        run: pnpm --filter @plainva/core perf:notes -- --edge ${{ matrix.shell == 'phone' && 60 || 20 }} --minutes 30 --shell ${{ matrix.shell }}
 
   notes-check:
     name: Note budget check (${{ matrix.shell }}, ${{ matrix.group }}/${{ matrix.groups }}, Node ${{ inputs.check_node || matrix.node }})

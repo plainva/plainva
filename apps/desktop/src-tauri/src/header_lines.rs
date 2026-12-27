@@ -466,6 +466,40 @@ mod tests {
         }
     }
 
+    /// Over mail-parser's header limits (1.0.6: a header block over 1 MiB, more than 65 536 fields in a message) the
+    /// rule and mail-parser part: the rule reads every field, mail-parser skips the fields past the limit and marks
+    /// the part (`HEADER_LIMIT`). The end of the header stays the same. Each field the rule holds certain and
+    /// mail-parser skips is named here with what the surface does with it (review sec-0-9-11-1, F2).
+    #[test]
+    fn past_mail_parsers_limits_the_rule_reads_what_mail_parser_skips() {
+        let padding = format!("X-Pad: {}\r\n", "a".repeat(50)).repeat(1_100_000 / 58);
+        let over_a_mib = format!("From: a@x.org\r\nSubject: s\r\n{padding}To: b@y.org\r\nReply-To: r@y.org\r\n\r\nbody-marker\r\n");
+        let many = "X: 1\r\n".repeat(70_000);
+        let many_fields = format!("From: a@x.org\r\nSubject: s\r\n{many}To: b@y.org\r\nReply-To: r@y.org\r\n\r\nbody-marker\r\n");
+        for (label, raw) in [("over 1 MiB", over_a_mib), ("over 65 536 fields", many_fields)] {
+            let raw = raw.as_bytes();
+            let reading = read_header_block(raw);
+            let message = mail_parser::MessageParser::default().parse(raw).expect(label);
+            assert_eq!(message.root_part().offset_body() as usize, reading.body_start, "end of {label}");
+            assert!(message.root_part().flags().contains(mail_parser::PartFlags::HEADER_LIMIT), "{label} is marked");
+            let theirs = |name: &str| message.headers().iter().any(|h| h.name().as_str().eq_ignore_ascii_case(name));
+            for name in ["from", "subject", "to", "reply-to"] {
+                assert!(reading.fields.contains_key(name) && !reading.uncertain.contains(name), "{label}: the rule reads {name}");
+            }
+            // Before the limit: both read From and Subject.
+            assert!(theirs("from") && theirs("subject"), "{label}");
+            // Past it, mail-parser skips To and Reply-To. Verdict: the surface reads neither from this parse. From,
+            // To and Reply-To of the reader and of a reply come from the rule (`shown_head_lines`, `chosen_head`,
+            // whose few lines stay far under every limit), so they still show; this parse gives only the body and
+            // the files, and a part it marks is said to be not read in full.
+            assert!(!theirs("to") && !theirs("reply-to"), "{label}: mail-parser skips To and Reply-To");
+            let chosen = chosen_head(&reading, &["from", "subject", "to", "reply-to"]);
+            let head = mail_parser::MessageParser::default().parse(&chosen).expect(label);
+            assert!(!head.root_part().flags().contains(mail_parser::PartFlags::HEADER_LIMIT), "{label}: the chosen lines are under the limits");
+            assert_eq!(head.to().and_then(|a| a.first()).and_then(|a| a.address()), Some("b@y.org"), "{label}");
+        }
+    }
+
     /// Linear, as the TypeScript side: a head of 1 MB of fields, one of 1 MB of carriage returns, one of 1 MB of fold
     /// lines and a line of 1 MB of blanks are read, and their named lines chosen, in well under a second each.
     #[test]

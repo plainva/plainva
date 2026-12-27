@@ -141,9 +141,11 @@ describe("a write keeps what belongs to the container before every line, byte fo
 });
 
 describe("a table in a container whose end the editor cannot prove is not drawn (review of 18.12., round 2)", () => {
+  it("quote, an HTML block below: micromark decides where the table ends (tabellenende-wie-markdown), the table is drawn as Markdown reads it", () => {
+    const doc = "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> <div> | a\n";
+    expect(editorTables(doc).map((t) => rowsOf(t.model))).toEqual(markdownTables(doc));
+  });
   const NOT_DRAWN: [string, string][] = [
-    // G2: which HTML blocks end a table the editor and micromark do not read from one list.
-    ["quote, an HTML block below", "> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n> <div> | a\n"],
     // G3: a tab after the `>` may put the table into a list item of the quote.
     ["quote, a tab after the >", ">\t| a | b |\n>\t| --- | --- |\n>\t| 1 | 2 |\n"],
   ];
@@ -153,14 +155,13 @@ describe("a table in a container whose end the editor cannot prove is not drawn 
       expect(editorTables(doc)).toEqual([]);
     });
   }
-  it("quote, a line without a pipe below (G1): no table, or Markdown's with that line as its row", () => {
+  it("quote, a line without a pipe below (G1): Markdown's table, with that line as its row (tabellenende-wie-markdown)", () => {
     for (const below of ["> foo\n", "> foo\n\nEnde\n", "> foo\n> | 3 | 4 |\n"]) {
       const doc = `> | a | b |\n> | --- | --- |\n> | 1 | 2 |\n${below}`;
       const ed = editorTables(doc).map((t) => rowsOf(t.model));
       // Markdown leaves a short row short; the model fills it to the table's width.
       const pad = (t: string[][]) => t.map((r) => [...r, ...Array(Math.max(0, t[0].length - r.length)).fill("")]);
-      if (ed.length) expect(ed).toEqual(markdownTables(doc).map(pad));
-      else expect(markdownTables(doc)).toHaveLength(1);
+      expect(ed).toEqual(markdownTables(doc).map(pad));
     }
   });
 });

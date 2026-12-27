@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { AreaBoundary } from "@plainva/ui";
+import { AreaBoundary, defaultCloudFolderName } from "@plainva/ui";
 import { CloudFolderPickerSheet } from "./CloudFolderPickerSheet";
 import {
   cancelConnect,
   createPendingConnectFolder,
   finishConnect,
+  getPendingConnect,
   getPendingConnectRun,
   listPendingConnectFolders,
 } from "../services/oauthService";
@@ -40,6 +41,9 @@ export function PendingConnectFolderPick() {
       <CloudFolderPickerSheet
         title={t("mobile.syncFolder")}
         listFolders={listPendingConnectFolders}
+        // An OAuth connection is Drive, OneDrive or Dropbox: its root binds
+        // the default folder, named on the button (review of 2026-12-24, F-1).
+        rootDefault={defaultCloudFolderName(getPendingConnect()?.provider ?? "")}
         createFolder={createPendingConnectFolder}
         onPick={(folder) => {
           setRun(null);
