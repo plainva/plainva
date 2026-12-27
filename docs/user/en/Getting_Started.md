@@ -1,6 +1,6 @@
 # Getting Started
 
-Last updated: 2026-12-08
+Last updated: 2026-12-18
 
 This page takes you from installation to your first real work: opening or creating a vault, learning the interface, and understanding the three editor modes.
 
@@ -209,7 +209,7 @@ The right panel cannot go below **200 px** — no section is usable under that. 
 
 ## Returning a tab
 
-In a separate or second full window, right-click a tab and choose **Return to main window**. Plainva carries its current text, selection, view, scroll position, history and pin state over. The source tab closes only after receipt is confirmed. If the main window cannot confirm, the tab and its draft stay available. The main window does not switch vaults for a returned tab while a message with unsaved input is open in it: it comes forward and says so, and the tab stays where it is. Bookmark changes appear in every window.
+In a separate or second full window, right-click a tab and choose **Return to main window**. Plainva carries its current text, selection, view, scroll position, history and pin state over. The source tab closes only after receipt is confirmed. If the main window cannot confirm, the tab and its draft stay available. If the note is renamed or moved meanwhile, in this window or another, the tab arrives under its new name; if the return fails, the dialog says why. The main window does not switch vaults for a returned tab while a message with unsaved input is open in it: it comes forward and says so, and the tab stays where it is. Renaming, moving or deleting in one window reaches every window: open tabs show the new name, together with text that was not saved yet; a deleted note's tab closes unless it holds unsaved text. Bookmark changes appear in every window.
 
 ## Folder bookmarks
 

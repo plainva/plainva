@@ -9,6 +9,7 @@ import { applyComposeCommand, detectSlash, type ComposeCommandId } from "./compo
 import { spellcheckAttr, spellcheckFor, subscribeSpellcheck } from "../lib/spellcheck";
 import { spellcheckExemptions } from "../components/spellcheckExemptions";
 import { opensWithProperties } from "../components/editorFrontmatter";
+import { pasteWithoutText } from "../lib/smartPaste";
 
 /**
  * The compose editor's engine, shared by both shells (G3b).
@@ -82,6 +83,8 @@ export function createComposeSession(opts: ComposeSessionOptions): ComposeSessio
     // composeLinks.ts.
     composeLinkPlugin(),
     EditorView.lineWrapping,
+    // A paste with HTML and no text (issue 214): its text, as a text paste goes here (no link around a selection).
+    EditorView.domEventHandlers({ paste: (event, view) => pasteWithoutText(event, view, undefined, { plan: false }) }),
     history(),
     keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
     cmPlaceholder(opts.placeholder ?? ""),

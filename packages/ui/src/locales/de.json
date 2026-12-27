@@ -3787,6 +3787,10 @@
     "movedFileStillLooking": "Suche noch an anderer Stelle im Vault …",
     "vanishedAsk": "Die Datei liegt nicht mehr an diesem Ort. Deine ungespeicherten Änderungen bleiben erhalten — wähle, wo sie jetzt liegt, und sie wandern mit.",
     "vanishedGone": "Diese Datei wurde außerhalb von Plainva entfernt. Deine ungespeicherten Änderungen bleiben hier erhalten.",
+    "vanishedDeleted": "Diese Datei wurde gelöscht. Deine ungespeicherten Änderungen bleiben hier erhalten.",
+    "vanishedOccupied": "Unter diesem Namen liegt jetzt eine andere Datei. Deine ungespeicherten Änderungen bleiben hier erhalten.",
+    "vanishedOpenOther": "Andere Datei öffnen",
+    "vanishedDraftFailed": "Deine Änderungen konnten nicht als Entwurf abgelegt werden. Die Notiz bleibt geöffnet.",
     "vanishedRestore": "Hier erneut speichern",
     "notTextTitle": "Diese Datei ist kein Text",
     "notTextBody": "Ihre Endung sagt Text, ihr Inhalt nicht. Plainva zeigt sie nicht an, weil ein Speichern sie beschädigen würde.",
@@ -7974,7 +7978,15 @@
     "transferBlockedByDraft": "Der Tab wurde nicht übernommen: Dieses Fenster müsste dafür den Vault wechseln, und hier ist eine Nachricht mit ungespeicherten Eingaben offen.",
     "transferUnknown": "Das Hauptfenster hat noch nicht bestätigt. Dein Entwurf bleibt hier erhalten; prüfe den Status erneut.",
     "transferPending": "Der Tab wird übergeben. Er bleibt hier geöffnet, bis das Hauptfenster die Übernahme bestätigt.",
-    "transferCheck": "Status erneut prüfen"
+    "transferCheck": "Status erneut prüfen",
+    "transferReason": {
+      "gone": "Die Datei „{{name}}“ liegt nicht mehr dort, wo dieser Tab sie zeigt: Sie wurde verschoben oder gelöscht.",
+      "notOpenedInTime": "Das Hauptfenster hat den Tab nicht rechtzeitig geöffnet.",
+      "otherChanges": "Im Hauptfenster hat diese Notiz andere ungespeicherte Änderungen.",
+      "mainUnavailable": "Das Hauptfenster ist nicht bereit.",
+      "source": "Dieses Fenster konnte den Tab nicht übergeben.",
+      "other": "Grund: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Öffnen",

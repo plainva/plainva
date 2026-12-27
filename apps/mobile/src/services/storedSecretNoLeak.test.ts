@@ -139,6 +139,48 @@ describe("a damaged sign-in on the phone carries no text of its secret", () => {
     set.mockRestore();
   });
 
+  // Review B1: the read leaves the stored value whole; the open cuts it where it lies, once, in turn with saves.
+  it("the stored status is cut where it lies, once per session, never over a newer one (B1)", async () => {
+    const said = (() => { try { JSON.parse(`Geheim\nPasswort`); } catch (e) { return (e as Error).message; } return ""; })();
+    const leaks = (text: string) => carriesSecret(text) || text.includes("Passwort") || text.includes("'G'");
+    const { scrubMobileWorkspaceStatus, lockMobileWorkspace } = await import("./mobileWorkspaceSecurity");
+    const { Preferences } = await import("@capacitor/preferences");
+    capPrefs.clear();
+    const key = "workspace_status_mobile_v-b1";
+    capPrefs.set(key, JSON.stringify({ version: 1, phase: "error", lastError: `start: ${said}` }));
+    expect(leaks(capPrefs.get(key)!)).toBe(true);
+    expect(await scrubMobileWorkspaceStatus("v-b1")).toBe(true);
+    expect(leaks(capPrefs.get(key)!)).toBe(false);
+    expect(JSON.parse(capPrefs.get(key)!).phase).toBe("error");
+    // Once per session: a second open writes nothing.
+    const again = JSON.stringify({ version: 1, phase: "error", lastError: `start: ${said}` });
+    capPrefs.set(key, again);
+    expect(await scrubMobileWorkspaceStatus("v-b1")).toBe(false);
+    expect(capPrefs.get(key)).toBe(again);
+    // A clean status is not written.
+    const cleanKey = "workspace_status_mobile_v-b1-clean";
+    const clean = JSON.stringify({ version: 1, phase: "active", lastError: null });
+    capPrefs.set(cleanKey, clean);
+    expect(await scrubMobileWorkspaceStatus("v-b1-clean")).toBe(false);
+    expect(capPrefs.get(cleanKey)).toBe(clean);
+    // A save while the cut is reading lands after the cut, never under it.
+    const raceKey = "workspace_status_mobile_v-b1-race";
+    capPrefs.set(raceKey, JSON.stringify({ version: 1, phase: "error", lastError: `start: ${said}` }));
+    const get = Preferences.get;
+    const slow = vi.spyOn(Preferences, "get").mockImplementationOnce(async (options) => {
+      const value = await get(options);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return value;
+    });
+    const cutting = scrubMobileWorkspaceStatus("v-b1-race");
+    await new Promise((resolve) => setTimeout(resolve, 1));
+    await lockMobileWorkspace("v-b1-race");
+    await cutting;
+    slow.mockRestore();
+    expect(JSON.parse(capPrefs.get(raceKey)!).phase).toBe("locked");
+    expect(leaks(capPrefs.get(raceKey)!)).toBe(false);
+  });
+
   it("the status line says a failure without what a parse failure quoted, like the desktop's (F-B1)", async () => {
     const { syncLineText } = await import("@plainva/ui");
     const said = (() => { try { JSON.parse(`Geheim\nPasswort`); } catch (e) { return (e as Error).message; } return ""; })();

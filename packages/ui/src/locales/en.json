@@ -3628,6 +3628,10 @@
     "movedFileStillLooking": "Still looking elsewhere in the vault…",
     "vanishedAsk": "The file is no longer at this place. Your unsaved changes are kept — pick where it is now, and they go with it.",
     "vanishedGone": "This file was removed outside Plainva. Your unsaved changes are kept here.",
+    "vanishedDeleted": "This file was deleted. Your unsaved changes are kept here.",
+    "vanishedOccupied": "Another file now has this name. Your unsaved changes are kept here.",
+    "vanishedOpenOther": "Open the other file",
+    "vanishedDraftFailed": "Your changes could not be kept as a draft. The note stays open.",
     "vanishedRestore": "Save here again",
     "notTextTitle": "This file is not text",
     "notTextBody": "Its extension says text, its content does not. Plainva will not display it, because saving it would damage the file.",
@@ -7974,7 +7978,15 @@
     "transferBlockedByDraft": "The tab was not transferred: this window would have to switch vaults, and a message with unsaved input is open here.",
     "transferUnknown": "The main window has not confirmed yet. Your draft stays here; check the status again.",
     "transferPending": "Transferring the tab. It stays open here until the main window confirms receipt.",
-    "transferCheck": "Check status again"
+    "transferCheck": "Check status again",
+    "transferReason": {
+      "gone": "The file “{{name}}” is no longer where this tab shows it: it was moved or deleted.",
+      "notOpenedInTime": "The main window did not open the tab in time.",
+      "otherChanges": "In the main window, this note has other unsaved changes.",
+      "mainUnavailable": "The main window is not ready.",
+      "source": "This window could not hand the tab over.",
+      "other": "Reason: {{error}}"
+    }
   },
   "commentNotify": {
     "actionOpen": "Open",
