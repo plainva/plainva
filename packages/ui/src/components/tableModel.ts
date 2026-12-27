@@ -1,4 +1,4 @@
-import { startsHtmlBlock } from "./anchorBlockParser";
+import { budgetReadingFailed, parseCommonMarkTree } from "@plainva/core";
 
 // Pure helpers for GFM markdown tables. Kept free of DOM/React so the table
 // logic stays unit-testable. (Parser/serializer for the live table widget will
@@ -61,19 +61,77 @@ export type TableContainer = { readonly kind: "quote" } | { readonly kind: "inde
 
 /** A quote marker, as many as are nested. */
 const QUOTE_MARK = /^ {0,3}>[ \t]?/;
-/** A list item marker on the first line, with the spaces up to its content (1 to 4, or a tab). */
-const LIST_MARK = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))( {1,4}(?! )|\t)/;
+/** A list item marker on the first line, with the blanks after it (its content starts after one to four columns of them). */
+const LIST_MARK = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+)/;
 /** A footnote definition's label on the first line. Its content goes on at an indentation of four. */
 const FOOTNOTE_MARK = /^ {0,3}\[\^[^\]\s]+\]:[ \t]*/;
 /**
  * A row that starts another block ends the table, as Markdown (micromark with
  * GFM) ends it: a list item, a quote, a heading, a fence, a footnote
- * definition, a thematic break, an HTML block (`startsHtmlBlock`). Review of
- * 18.12., tabelle-im-container, H2: a footnote definition below a table
- * became one of its rows and was gone after the next write.
+ * definition, a thematic break, an HTML block (`startsHtmlBlockAsMarkdown`).
+ * Review of 18.12., tabelle-im-container, H2: a footnote definition below a
+ * table became one of its rows and was gone after the next write.
  */
 const BLOCK_START = /^(?:[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|>|#{1,6}(?:[ \t]|$)|```|~~~|\[\^[^\]\s]+\]:|(?:\*[ \t]*){3,}$|(?:-[ \t]*){3,}$|(?:_[ \t]*){3,}$)/;
-const endsTable = (text: string) => BLOCK_START.test(text) || startsHtmlBlock(text);
+
+/** How many lines `startsHtmlBlockAsMarkdown` remembers. */
+export const HTML_LINE_CACHE_SIZE = 256;
+const htmlLines = new Map<string, boolean>();
+
+/**
+ * Whether a line (its text, without what stands before it in its containers)
+ * starts an HTML block that ends a table, as Markdown reads it: micromark
+ * decides, not a list of tags of our own (strand tabelle-im-container, round
+ * 2, G2: the editor's list and micromark's differ, `<search>`, `<source>`,
+ * `<!x`). The line is read on its own: where micromark makes an HTML block of
+ * it, of any kind, the table ends there. A table ends at more than a
+ * paragraph does: a tag alone on its line (`<br>`, `</del>`, kind 7) does not
+ * interrupt a paragraph, but ends a table (strand tabellenende-wie-markdown,
+ * found by the test that holds this against the end micromark gives the
+ * table itself, `tableInContainerReview.test.ts`).
+ *
+ * The parse is synchronous: what is drawn and what is written hang on it, and
+ * micromark is in the start files of both shells (`markdownParseSites.test.ts`,
+ * the synchronous reading sites). Lines are remembered by their text.
+ *
+ * Only what can decide is read: a tag alone (kind 7) leaves nothing but
+ * blanks after it, so only a line ending with `>` can be one; any other line
+ * that starts with a tag name can start only kinds 1 and 6, and those hang on
+ * the name and the one or two characters after it. Such a line is read as that short opening,
+ * so a table whose every row starts with `<br>` asks micromark once, not once
+ * per row (strand tabellenende-wie-markdown: 36 ms for 500 such rows, beyond
+ * what the cache holds).
+ *
+ * Null where the reading of the line met an inner error (`budgetReadingFailed`):
+ * where the table ends is then not known, and no table is drawn or written
+ * over it (`writesFromBudgetReadings.test.ts`, verdict `refuses`).
+ */
+export function startsHtmlBlockAsMarkdown(text: string): boolean | null {
+  if (!text.startsWith("<")) return false;
+  const tag = text.match(TAG_OPENING);
+  // Kinds 2 to 5 start with `<!` or `<?`; kinds 1, 6 and 7 with a tag name.
+  if (!tag) return /^<[!?]/.test(text) ? readsAsHtmlBlock(text) : false;
+  // A tag alone (kind 7) is followed only by blanks: such a line ends with `>`.
+  if (/>[ \t]*$/.test(text)) return readsAsHtmlBlock(text);
+  const [, slash, name, first, second] = tag;
+  const next = first === "" || first === "\t" ? " " : first;
+  return readsAsHtmlBlock(`<${slash}${name.toLowerCase()}${next}${next === "/" ? second : ""} x`);
+}
+
+/** A tag's opening: `<` or `</`, its name, and the two characters after it. */
+const TAG_OPENING = /^<(\/?)([A-Za-z][A-Za-z0-9-]*)(.?)(.?)/;
+
+/** Whether micromark, reading `text` alone, makes an HTML block of it. */
+function readsAsHtmlBlock(text: string): boolean | null {
+  const known = htmlLines.get(text);
+  if (known !== undefined) return known;
+  const tree = parseCommonMarkTree(text) as { children?: { type: string }[] };
+  if (budgetReadingFailed(text)) return null;
+  const html = tree.children?.[0]?.type === "html";
+  if (htmlLines.size >= HTML_LINE_CACHE_SIZE) htmlLines.delete(htmlLines.keys().next().value!);
+  htmlLines.set(text, html);
+  return html;
+}
 
 /** Columns of leading whitespace (a tab runs to the next multiple of four). */
 function columns(ws: string, from = 0): number {
@@ -110,20 +168,30 @@ function columns(ws: string, from = 0): number {
  * it (undefined) the line below is not asked about.
  *  - The line that ends the table (in `src`, or `after`) is none, a blank
  *    line, a lazy line, a line indented four or more, or one that starts a
- *    block that `BLOCK_START` names. Any other line below is one more row to
- *    Markdown (GFM counts a line without `|`), which lezer does not count: no
- *    table (G1).
- *  - No row and no line ending it starts with `<`: which HTML blocks end a
- *    table follows a list of tags the editor's parsers and micromark do not
- *    share (`<search>`, `<source>`; G2). No table.
+ *    block (`BLOCK_START`, or an HTML block as micromark reads it). Any other
+ *    line below is one more row to Markdown (GFM counts a line without `|`,
+ *    and so does lezer): `src` is too short for the table, no table (G1).
  *  - A first row indented beyond its container by a tab after a `>` may
  *    belong to a list item in the quote that lezer does not see there (G3).
  *    No table.
- *  - In a footnote opened on another's label line, a line indented four or
- *    more beyond it goes on in Markdown's table: no table where one follows
- *    (G4; all rows indented eight are a named limit, no table either).
+ *  - In a footnote opened on another's label line, Markdown ends the table
+ *    at a line indented one to three beyond its content and goes on with
+ *    text at four to seven: the first ends the table, the second gives no
+ *    table (G4, F4, measured; all rows indented eight are a named limit, no
+ *    table either).
+ *  - The table starts where Markdown starts it: `before` holds the lines
+ *    above its head, nearest first, up to the first blank line of the note
+ *    (`linesAbove`; undefined: not asked). A table above may run down to the
+ *    head (lezer starts a second table below a line it reads as something
+ *    else, such as the `===` of a Setext heading, that Markdown reads as one
+ *    more row): the lines above are read upwards as the end of a table is
+ *    read downwards, and where a delimiter row with a head as wide as it
+ *    stands among them before anything ends such a table, the head is a row
+ *    of that table to Markdown and there is no table here (review of
+ *    tabellenende-wie-markdown, round 1, H1; free tables alike, B1). More
+ *    than `ABOVE_LIMIT` such lines: not proven, no table.
  */
-export function tableSourceLines(src: string, outer?: readonly TableContainer[], after?: string | null): TableSourceLine[] | null {
+export function tableSourceLines(src: string, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[]): TableSourceLine[] | null {
   const lines = src.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
   if (lines.length < 2) return null;
   // Known containers (`outer`, from the editor's tree): every line is read
@@ -179,7 +247,13 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
     const list = rest.match(LIST_MARK);
     if (list) {
       const markerEnd = col + columns(list[1].replace(/[^ \t]/g, " "), col);
-      const content = markerEnd + columns(list[2], markerEnd);
+      // One to four columns of blanks after the marker are all taken, counted
+      // as Markdown counts them (` \t` after `-` is three columns, strand
+      // tabellenende-wie-markdown). Five or more: the text is indented code
+      // in the item, no table.
+      const blanks = columns(list[2], markerEnd);
+      if (blanks > 4) return null;
+      const content = markerEnd + blanks;
       containers.push({ kind: "indent", columns: content - inside });
       col = inside = content;
       prefix += list[0]; rest = rest.slice(list[0].length); continue;
@@ -199,6 +273,9 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
     break;
   }
   const leadOf = (line: string) => line.match(/^[ \t]*/)![0];
+  // The start (see above). Containers that open on the head line are not the
+  // lines' above: a table above ends where such a container starts.
+  if (before && exact && containers.length === outer!.length && !startsBelowATableAbove(before, (line) => take(line, containers.length), leadOf, (at, lead) => Math.max(0, at.col + columns(lead, at.col) - at.inside))) return null;
   // How far a line's text stands in beyond its innermost container.
   const indentOf = (at: { col: number; inside: number }, lead: string) => Math.max(0, at.col + columns(lead, at.col) - at.inside);
   const lead0 = leadOf(rest);
@@ -219,9 +296,18 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
     const lead = leadOf(got.rest);
     const text = got.rest.slice(lead.length);
     if (text === "") return "end";
-    if (proving && text.startsWith("<")) return "unproven";
-    if (indentOf(got, lead) - base >= 4) return proving && nestedFootnote ? "unproven" : "end";
-    if (endsTable(text)) return "end";
+    // In a footnote opened on another's label line, Markdown ends the table
+    // at any line indented one to three beyond the footnote's content and
+    // goes on with text at four to seven (strand tabellenende-wie-markdown,
+    // F4, measured; G4): the first is read as the end, the second is not proven.
+    const extra = indentOf(got, lead) - base;
+    if (nestedFootnote && extra >= 1 && extra <= 3) return "end";
+    if (nestedFootnote && extra >= 4) return "unproven";
+    if (extra >= 4) return "end";
+    if (BLOCK_START.test(text)) return "end";
+    const html = startsHtmlBlockAsMarkdown(text);
+    if (html === null) return "unproven";
+    if (html) return "end";
     return "row";
   };
   let ended = false;
@@ -239,11 +325,80 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
     out.push({ prefix: got.taken + lead, text: got.rest.slice(lead.length) });
   }
   if (proving && !ended && after != null && below(after) !== "end") return null;
-  if (proving && out.some((l) => l.text.startsWith("<"))) return null;
+  // A head that starts an HTML block is no table to Markdown (round 3, F1).
+  if (startsHtmlBlockAsMarkdown(out[0].text) !== false) return null;
   const delimCells = splitCells(out[1].text);
   if (delimCells.length === 0 || !delimCells.every((c) => DELIM_CELL.test(c))) return null;
   if (splitCells(out[0].text).length !== delimCells.length) return null;
   return out;
+}
+
+/** A line that opens a container whose paragraph can take a lazy line: a quote, a list item, a footnote. */
+const OPENS_A_CONTAINER = /^(?:>|[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|\[\^[^\]\s]+\]:)/;
+/** Every container opening at the start of a line (quotes, list markers, footnote labels). */
+const CONTAINER_OPENINGS = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\]\s]+\]:))+[ \t]*/;
+
+/** How many lines above a table's head are read to prove its start (`tableSourceLines`). */
+export const ABOVE_LIMIT = 1000;
+
+/**
+ * Whether a table whose head stands below `before` (nearest first) starts
+ * there to Markdown: no table above runs down to it. `take` strips a line's
+ * containers (null: the line is not in them, a lazy line), as for the rows.
+ * false where a table above may reach the head, or the start is not proven.
+ */
+function startsBelowATableAbove(
+  before: readonly string[],
+  take: (line: string) => { rest: string; col: number; inside: number } | null,
+  leadOf: (line: string) => string,
+  indentOf: (at: { col: number; inside: number }, lead: string) => number,
+): boolean {
+  const read = (line: string) => {
+    const got = take(line);
+    if (!got) return null;
+    const lead = leadOf(got.rest);
+    return { got, lead, text: got.rest.slice(lead.length) };
+  };
+  let deep = false;
+  for (let k = 0; k < before.length; k++) {
+    if (k >= ABOVE_LIMIT) return false;
+    const line = read(before[k]);
+    // What ends a table read downwards ends one above here: a line not in the
+    // table's containers, a blank line, the start of a block.
+    if (!line || line.text === "") return true;
+    // A line indented four or more ends a table above it (code follows), but
+    // under a paragraph it is no code (code cannot interrupt one): it is read
+    // on, as part of what stands above.
+    if (indentOf(line.got, line.lead) >= 4) {
+      deep = true;
+      continue;
+    }
+    // A quote, a list item or a footnote opening above: where it opens a
+    // paragraph, that runs on through the lines between, and the head is a
+    // lazy line of it, no table to Markdown (review of tabellenende-wie-markdown,
+    // round 1). Where it opens anything else (`- # h`, an empty item), the lines
+    // below stand outside it, and the head starts a table.
+    if (OPENS_A_CONTAINER.test(line.text)) {
+      const content = line.text.replace(CONTAINER_OPENINGS, "");
+      if (content.trim() === "" || BLOCK_START.test(content)) return true;
+      const html = startsHtmlBlockAsMarkdown(content);
+      if (html === null) return false;
+      return html;
+    }
+    if (BLOCK_START.test(line.text)) return true;
+    const html = startsHtmlBlockAsMarkdown(line.text);
+    if (html === null) return false;
+    if (html) return true;
+    const cells = splitCells(line.text);
+    if (cells.length > 0 && cells.every((c) => DELIM_CELL.test(c)) && k + 1 < before.length) {
+      // The head above it may stand behind its own container's opening (a
+      // table on a list item's marker line): read it without any.
+      const head = read(before[k + 1])?.text ?? before[k + 1].replace(CONTAINER_OPENINGS, "");
+      // A row of a table above, unless an indented line below it ended that table.
+      if (head.trim() !== "" && splitCells(head).length === cells.length) return deep;
+    }
+  }
+  return true;
 }
 
 /**
@@ -251,8 +406,8 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
  * its first line) into a model, or null if Markdown reads no table there.
  * What belongs to the table's containers is not read (`tableSourceLines`).
  */
-export function parseMarkdownTable(src: string, outer?: readonly TableContainer[], after?: string | null): TableModel | null {
-  const lines = tableSourceLines(src, outer, after);
+export function parseMarkdownTable(src: string, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[]): TableModel | null {
+  const lines = tableSourceLines(src, outer, after, before);
   if (!lines) return null;
   const delimCells = splitCells(lines[1].text);
   const headers = splitCells(lines[0].text);
@@ -299,17 +454,17 @@ const sameCells = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length
  *  - A new row takes what stands before the line above it.
  *  - Lines of `old` that Markdown does not count to the table stay as they
  *    are, after it.
+ *  - Where `old` is no table as Markdown reads it, nothing is written (null):
+ *    a table written anew at the start of its lines would lose the `>` and
+ *    the marker of its containers (strand tabellenende-wie-markdown, F3).
  *
  * Every writer of a whole table uses this.
  */
-export function serializeTableInPlace(old: string, m: TableModel, outer?: readonly TableContainer[], after?: string | null): string {
+export function serializeTableInPlace(old: string, m: TableModel, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[]): string | null {
   const fresh = serializeTable(m).split("\n");
-  const was = tableSourceLines(old, outer, after);
+  const was = tableSourceLines(old, outer, after, before);
   const oldLines = old.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
-  if (!was) {
-    const lead = (line: string | undefined) => (line ?? "").match(/^[ \t]*/)![0];
-    return fresh.map((line, i) => lead(oldLines[Math.min(i, oldLines.length - 1)]) + line).join("\n");
-  }
+  if (!was) return null;
   const tail = oldLines.slice(was.length);
   const out: string[] = [];
   const prefixes: string[] = [];

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as fs from "node:fs/promises";
 import * as os from "node:os";
@@ -14,7 +15,7 @@ import { ConflictAwareVaultAdapter } from "../../src/vault/ConflictAwareVaultAda
 import { SyncStateRepository } from "../../src/vault/SyncStateRepository.js";
 import { initializeSchema } from "../../src/db/Schema.js";
 import { VaultIndexer } from "../../src/vault/VaultIndexer.js";
-import { SyncQueue } from "../../src/sync/SyncQueue.js";
+import { MAX_OWN_UPLOADS, SyncQueue } from "../../src/sync/SyncQueue.js";
 import { SyncEngine } from "../../src/sync/SyncEngine.js";
 import { SyncWorker } from "../../src/sync/SyncWorker.js";
 import { WebDavSyncTarget } from "../../src/sync/WebDavSyncTarget.js";
@@ -127,7 +128,7 @@ async function device(target: ISyncTarget, root?: string) {
   const pulled: string[] = [];
   worker.onFilesChanged = (paths) => void pulled.push(...paths);
   return {
-    app, queue, repo, root, indexer, db,
+    app, queue, repo, root, indexer, db, engine,
     async cycle() {
       await worker.runCycle();
       for (const p of pulled.splice(0)) await indexer.indexPath(p);
@@ -215,7 +216,7 @@ describe("what the queue records of a deletion or a move: whether this device kn
     return rows.map((r) => `${r.operation} ${r.file_path}${r.new_path ? ` -> ${r.new_path}` : ""}: ${r.remote_known}`);
   }
 
-  it("by a base on its row or on a row below it, letters byte for byte, characters as characters; an upload without answer only for a move", async () => {
+  it("by a base on its row or on a row below it, letters byte for byte, characters as characters; an upload without answer only for a move, and as one to be proven (2)", async () => {
     const db = await realSqlite();
     closers.push(async () => { await db.close(); });
     const repo = new SyncStateRepository(db);
@@ -238,8 +239,45 @@ describe("what the queue records of a deletion or a move: whether this device kn
     await queue.queueRename("📁 Emoji", "Emoji");
     await queue.queueRename("Nothing.md", "Nothing 2.md");
     expect(await recorded(db)).toEqual([
-      "rename Sent.md -> Sent 2.md: 1", "rename Unseen -> Unseen 2: 0", "rename 📁 Emoji -> Emoji: 1", "rename Nothing.md -> Nothing 2.md: 0",
+      "rename Sent.md -> Sent 2.md: 2", "rename Unseen -> Unseen 2: 0", "rename 📁 Emoji -> Emoji: 1", "rename Nothing.md -> Nothing 2.md: 0",
     ]);
+    // What a move on uploads without answer is to prove: the bytes of each, by its path below the source.
+    expect((await db.query<{ own_uploads: string | null }>("SELECT own_uploads FROM offline_queue ORDER BY id")).map((r) => r.own_uploads))
+      .toEqual([JSON.stringify({ "": "p1" }), null, null, null]);
+    await db.execute("DELETE FROM offline_queue");
+    await repo.setPendingPushSha("New/a.md", "p2");
+    await repo.setPendingPushSha("New/sub/b.md", "p3");
+    await queue.queueRename("New", "Newer");
+    expect(await db.query("SELECT remote_known, own_uploads FROM offline_queue")).toEqual([
+      { remote_known: 2, own_uploads: JSON.stringify({ "a.md": "p2", "sub/b.md": "p3" }) },
+    ]);
+    // A folder holding a file with a base and one with only an upload is known, as a folder with a base is.
+    await db.execute("DELETE FROM offline_queue");
+    await repo.updateBaseState("Mixed/seen.md", "s3", "e3");
+    await repo.setPendingPushSha("Mixed/sent.md", "p4");
+    await repo.setPendingPushSha("Mixed/__proto__", "p5");
+    await queue.queueRename("Mixed", "Mixed 2");
+    expect(await db.query("SELECT remote_known, own_uploads FROM offline_queue")).toEqual([{ remote_known: 1, own_uploads: null }]);
+    // A name like `__proto__` is recorded as any other.
+    await db.execute("DELETE FROM offline_queue");
+    await repo.setPendingPushSha("Proto/__proto__", "p6");
+    await queue.queueRename("Proto", "Proto 2");
+    expect(await db.query("SELECT own_uploads FROM offline_queue")).toEqual([{ own_uploads: '{"__proto__":"p6"}' }]);
+    // More uploads than a move records: none, and the move is proven by nothing.
+    await db.execute("DELETE FROM offline_queue");
+    for (let i = 0; i <= MAX_OWN_UPLOADS; i++) await repo.setPendingPushSha(`Big/n${i}.md`, `q${i}`);
+    await queue.queueRename("Big", "Big 2");
+    expect(await db.query("SELECT remote_known, own_uploads FROM offline_queue")).toEqual([{ remote_known: 2, own_uploads: null }]);
+  });
+
+  it("a database from before own_uploads gains the column, and a move on an upload without answer records it", async () => {
+    const db = await realSqlite();
+    closers.push(async () => { await db.close(); });
+    await db.execute("ALTER TABLE offline_queue DROP COLUMN own_uploads");
+    await initializeSchema(db);
+    await new SyncStateRepository(db).setPendingPushSha("X.md", "p");
+    await new SyncQueue(db).queueRename("X.md", "Y.md");
+    expect(await db.query("SELECT remote_known, own_uploads FROM offline_queue")).toEqual([{ remote_known: 2, own_uploads: JSON.stringify({ "": "p" }) }]);
   });
 
   it("decided when queued, whatever row stands at the path later; a deletion moved behind keeps it; an older queue's rows read as not recorded", async () => {
@@ -761,7 +799,13 @@ function mulberry32(seed: number) {
 
 interface ChainPlan { ops: string[]; foreign: string | null }
 
-async function playChains(d: Awaited<ReturnType<typeof device>>, srv: ReturnType<typeof server>, seed: number, withForeign: boolean): Promise<ChainPlan> {
+/**
+ * `failed`: the new notes' first uploads fail — `before` the remote saw them,
+ * or `after` it applied them and only the answer was lost — before the chain
+ * goes on (umbenennen-nach-gescheitertem-hochladen): their rows carry the mark
+ * of an upload without answer, which proves nothing of the remote.
+ */
+async function playChains(d: Awaited<ReturnType<typeof device>>, srv: ReturnType<typeof server>, seed: number, withForeign: boolean, failed?: { gate: ReturnType<typeof failing>["gate"]; mode: "before" | "after" }): Promise<ChainPlan> {
   const random = mulberry32(seed);
   const pick = <T,>(xs: readonly T[]): T => xs[Math.floor(random() * xs.length)]!;
   const ops: string[] = [];
@@ -776,6 +820,12 @@ async function playChains(d: Awaited<ReturnType<typeof device>>, srv: ReturnType
   for (const p of fresh) {
     if (p.includes("/")) await d.app.createDir(p.slice(0, p.lastIndexOf("/")));
     await d.app.writeTextFile(p, `${p} new\n`);
+  }
+  if (failed) {
+    failed.gate.mode = failed.mode;
+    failed.gate.pass = failed.gate.pushes;
+    await d.cycle().catch(() => undefined);
+    failed.gate.pass = Infinity;
   }
   const exists = async (p: string) => d.app.exists(p);
   let counter = 0;
@@ -842,28 +892,209 @@ async function playChains(d: Awaited<ReturnType<typeof device>>, srv: ReturnType
   return { ops, foreign };
 }
 
+describe("a move after an upload whose answer never came (umbenennen-nach-gescheitertem-hochladen)", () => {
+  it("a path to reconcile that a full listing to its end did not carry is not at the remote: it asks for no further full listing (nachzug F3)", async () => {
+    const srv = server("dropbox");
+    const target = srv.target();
+    const d = await device(target);
+    await d.first();
+    const pull = vi.spyOn(target, "pull");
+    d.engine.keepRefusedPaths(["gone.md"]);
+    for (let i = 0; i < 6; i++) await d.cycle();
+    const full = pull.mock.calls.filter(([cursor]) => cursor === undefined).length;
+    expect(pull.mock.calls.length).toBe(6);
+    expect(full).toBe(1);
+  });
+
+  it("a folder of exactly as many uploads without answer as a move records moves once, without copies (nachzug 2, review Q4)", async () => {
+    const srv = server("drive");
+    const d = await device(srv.target());
+    await d.first();
+    await d.app.createDir("Big");
+    for (let i = 0; i < MAX_OWN_UPLOADS; i++) await d.app.writeTextFile(`Big/n${i}.md`, `note ${i}\n`);
+    await d.settle();
+    // Every upload arrived, every answer was lost: the rows carry only the mark.
+    for (let i = 0; i < MAX_OWN_UPLOADS; i++) {
+      const sha = createHash("sha256").update(`note ${i}\n`).digest("hex");
+      await d.db.execute("UPDATE sync_state SET base_sha256 = NULL, base_etag = NULL, base_text = NULL, pending_push_sha = ? WHERE path = ?", [sha, `Big/n${i}.md`]);
+    }
+    await d.app.renameItem("Big", "Bigger");
+    const queued = await d.db.queryOne<{ remote_known: number; own_uploads: string | null }>("SELECT remote_known, own_uploads FROM offline_queue WHERE operation = 'rename'");
+    expect(queued?.remote_known).toBe(2);
+    expect(Object.keys(JSON.parse(queued!.own_uploads!))).toHaveLength(MAX_OWN_UPLOADS);
+    for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+    const count = (o: Record<string, string>, pre: string) => Object.keys(o).filter((k) => k.startsWith(pre)).length;
+    const atServer = srv.files(), here = own(await d.files());
+    expect([count(atServer, "Big/"), count(atServer, "Bigger/"), count(here, "Big/"), count(here, "Bigger/")]).toEqual([0, MAX_OWN_UPLOADS, 0, MAX_OWN_UPLOADS]);
+  }, 120_000);
+
+  // The device uploads a new note and gets no answer; before its next cycle it
+  // renames the note. The upload marked the row (`pending_push_sha`), which
+  // is no proof the remote has it: whether it does, the move learns from the
+  // remote's bytes before it moves anything.
+  async function failedUpload(kind: Kind, landed: boolean) {
+    const srv = server(kind);
+    const { target, gate } = failing(srv.target());
+    const d = await device(target);
+    await d.first();
+    gate.mode = landed ? "after" : "before";
+    gate.pass = gate.pushes;
+    await d.app.writeTextFile("X.md", "mine X\n");
+    await d.cycle().catch(() => undefined);
+    gate.pass = Infinity;
+    expect((await d.repo.getSyncState("X.md"))?.pending_push_sha).toBeTruthy();
+    return { srv, d, gate };
+  }
+  const settled = async (d: Awaited<ReturnType<typeof device>>) => {
+    for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+  };
+  for (const kind of ["webdav", "drive", "dropbox", "s3"] as const) {
+    it(`${kind}: the upload never arrived and another device created the name: its note stays, this one goes up at the new name`, async () => {
+      const { srv, d } = await failedUpload(kind, false);
+      await srv.put("X.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      await settled(d);
+      expect(srv.files()).toEqual({ "X.md": THEIRS, "Y.md": "mine X\n" });
+      expect(own(await d.files())).toEqual({ "X.md": THEIRS, "Y.md": "mine X\n" });
+    });
+    it(`${kind}: another device's note seen while this one's move waited comes here once the move is through (nachzug F3, seed 92)`, async () => {
+      const { srv, d, gate } = await failedUpload(kind, true);
+      await srv.put("X.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      // One more cycle that breaks off after one push went through.
+      gate.mode = "after"; gate.pass = gate.pushes + 1;
+      await d.cycle().catch(() => undefined);
+      gate.pass = Infinity;
+      await d.app.renameItem("Y.md", "Z.md");
+      await d.app.renameItem("Z.md", "W.md");
+      await d.app.deleteItem("W.md", false, CONFIRMED);
+      await settled(d);
+      expect(srv.files()).toEqual({ "X.md": THEIRS });
+      expect(own(await d.files())).toEqual({ "X.md": THEIRS });
+    });
+    // Moved back and forth while the first moves are refused at another
+    // device's note: a refused move deletes no old name that holds the file
+    // here again (nachzug F2 and F4, seed 102). Without that, the deletion
+    // waits behind the file's own write, keeps the reconcile away from it and
+    // the write ends waiting for a person.
+    for (const [shape, landed] of [["arrived", true], ["never arrived", false]] as const) {
+      it(`${kind}: the upload ${shape}, the move goes back and forth at another device's note: it ends here as a copy, nothing waits (nachzug F2, seed 102)`, async () => {
+        const { srv, d, gate } = await failedUpload(kind, landed);
+        await srv.put("X.md", THEIRS);
+        await d.app.renameItem("X.md", "Y.md");
+        gate.mode = "after"; gate.pass = gate.pushes + 1;
+        await d.cycle().catch(() => undefined);
+        gate.pass = Infinity;
+        await d.app.renameItem("Y.md", "X.md");
+        await d.app.renameItem("X.md", "Y.md");
+        await d.app.renameItem("Y.md", "X.md");
+        await settled(d);
+        const here = own(await d.files());
+        expect(srv.files()).toEqual({ "X.md": THEIRS });
+        expect(Object.entries(here).filter(([p]) => !p.includes(".CONFLICT"))).toEqual([["X.md", THEIRS]]);
+        expect(Object.values(here)).toContain("mine X\n");
+        expect(await d.db.query("SELECT file_path FROM offline_queue")).toEqual([]);
+      });
+    }
+    it(`${kind}: a proven old name another device writes after the refused move keeps that device's text (nachzug 2, review Q1f)`, async () => {
+      const { srv, d } = await failedUpload(kind, true);
+      await srv.put("Y.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      await d.app.renameItem("Y.md", "Z.md");
+      await d.cycle().catch(() => undefined);
+      await srv.put("X.md", "third device at X\n");
+      await settled(d);
+      const all = [...Object.values(srv.files()), ...Object.values(own(await d.files()))];
+      expect(all).toContain("third device at X\n");
+      expect(all).toContain(THEIRS);
+      expect(all).toContain("mine X\n");
+    });
+    it(`${kind}: the upload arrived, only its answer was lost: the move moves it, without a copy`, async () => {
+      const { srv, d } = await failedUpload(kind, true);
+      await d.app.renameItem("X.md", "Y.md");
+      await settled(d);
+      expect(srv.files()).toEqual({ "Y.md": "mine X\n" });
+      expect(own(await d.files())).toEqual({ "Y.md": "mine X\n" });
+    });
+    it(`${kind}: the upload arrived, the move is refused at a name another device took: the old name goes, nothing comes back (nachzug F2)`, async () => {
+      const { srv, d } = await failedUpload(kind, true);
+      await srv.put("Y.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      await settled(d);
+      const remote = srv.files();
+      const here = own(await d.files());
+      expect(remote["X.md"]).toBeUndefined();
+      expect(here["X.md"]).toBeUndefined();
+      expect(remote["Y.md"]).toBe(THEIRS);
+      expect([...Object.values(remote), ...Object.values(here)]).toContain("mine X\n");
+    });
+    it(`${kind}: the upload arrived, the move is refused, and the note moved on before it went: the old name goes too (nachzug F2, seed 52)`, async () => {
+      const { srv, d } = await failedUpload(kind, true);
+      await srv.put("Y.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      await d.app.renameItem("Y.md", "Z.md");
+      await settled(d);
+      expect(srv.files()).toEqual({ "Y.md": THEIRS, "Z.md": "mine X\n" });
+      expect(own(await d.files())).toEqual({ "Y.md": THEIRS, "Z.md": "mine X\n" });
+    });
+    it(`${kind}: the upload never arrived, the move is refused, another device's note at both names: both stay`, async () => {
+      const { srv, d } = await failedUpload(kind, false);
+      await srv.put("X.md", THEIRS);
+      await srv.put("Y.md", "second other device\n");
+      await d.app.renameItem("X.md", "Y.md");
+      await settled(d);
+      const remote = srv.files();
+      expect(remote["X.md"]).toBe(THEIRS);
+      expect(remote["Y.md"]).toBe("second other device\n");
+      expect([...Object.values(remote), ...Object.values(own(await d.files()))]).toContain("mine X\n");
+    });
+    it(`${kind}: the upload arrived and another device wrote over it: its note stays`, async () => {
+      const { srv, d } = await failedUpload(kind, true);
+      await srv.put("X.md", THEIRS);
+      await d.app.renameItem("X.md", "Y.md");
+      await settled(d);
+      expect(srv.files()).toEqual({ "X.md": THEIRS, "Y.md": "mine X\n" });
+      expect(own(await d.files())).toEqual({ "X.md": THEIRS, "Y.md": "mine X\n" });
+    });
+  }
+});
+
 describe("chains of operations on one note before anything went out (oracle)", () => {
+  // Where the new notes' uploads arrived and only their answers were lost,
+  // and another device then wrote a note under a name one of them held, a
+  // chain may end apart from this vault — on `main` alike, seed for seed: a
+  // move refused at its destination (`replaceRefusedRename`) earlier in the
+  // chain leaves a note this device deleted or an older version of it at
+  // the remote, or another device's note there without bringing it here.
+  // Named follow-up `umbenennen-kette-nach-verweigerung`. There nothing may
+  // be lost: the other device's note stays at the remote, and every note of
+  // this vault stays here as it was, or in a conflict copy beside it.
+  const keptAll = (expected: Record<string, string>, remote: Record<string, string>, after: Record<string, string>, foreign: string) =>
+    remote[foreign] === THEIRS && Object.entries(expected).every(([p, t]) => p === foreign || after[p] === t
+      || Object.entries(after).some(([q, u]) => u === t && q.startsWith(`${p.replace(/\.md$/, "")}.CONFLICT-`)));
   const first = Number(process.env.CHAIN_ORACLE_FROM ?? 1);
   const seeds = first - 1 + Number(process.env.CHAIN_ORACLE_SEEDS ?? 10);
   for (const kind of ["drive", "dropbox", "webdav"] as const) {
     it(`${kind}: the server ends as this vault, and another device's note under a name a new note held stays and comes here`, async () => {
       const failures: string[] = [];
       for (let seed = first; seed <= seeds; seed++) {
-        for (const withForeign of [false, true]) {
+        for (const [withForeign, mode] of [[false, null], [true, null], [false, "before"], [true, "before"], [false, "after"], [true, "after"]] as const) {
           const srv = server(kind);
-          const d = await device(srv.target());
+          const { target, gate } = failing(srv.target());
+          const d = await device(target);
           await d.first();
-          const plan = await playChains(d, srv, seed, withForeign);
+          const plan = await playChains(d, srv, seed, withForeign, mode ? { gate, mode } : undefined);
           if (withForeign && plan.foreign === null) continue;
           const before = own(await d.files());
-          for (let i = 0; i < 3; i++) await d.settle();
+          for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
           const after = own(await d.files());
           const remote = srv.files();
           const expected = plan.foreign ? { ...before, [plan.foreign]: THEIRS } : before;
-          if (process.env.CHAIN_ORACLE_DUMP) process.stdout.write(`CHAIN ${kind} ${seed} ${withForeign} ${JSON.stringify(plan.ops)} ${JSON.stringify(Object.entries(remote).sort())} ${JSON.stringify(Object.entries(after).sort())}\n`);
+          if (process.env.CHAIN_ORACLE_DUMP) process.stdout.write(`CHAIN ${kind} ${seed} ${withForeign} ${mode} ${JSON.stringify(plan.ops)} ${JSON.stringify(Object.entries(remote).sort())} ${JSON.stringify(Object.entries(after).sort())}\n`);
           const sorted = (o: Record<string, string>) => JSON.stringify(Object.entries(o).sort());
-          if (sorted(remote) !== sorted(expected) || sorted(after) !== sorted(expected)) {
-            failures.push(`seed ${seed} foreign ${plan.foreign}: ${plan.ops.join("; ")}\n  expected ${sorted(expected)}\n  server   ${sorted(remote)}\n  here     ${sorted(after)}`);
+          const off = sorted(remote) !== sorted(expected) || sorted(after) !== sorted(expected);
+          if (off && !(mode === "after" && plan.foreign && keptAll(expected, remote, after, plan.foreign))) {
+            failures.push(`seed ${seed}${mode ? ` uploads failed ${mode}` : ""} foreign ${plan.foreign}: ${plan.ops.join("; ")}\n  expected ${sorted(expected)}\n  server   ${sorted(remote)}\n  here     ${sorted(after)}`);
           }
         }
       }

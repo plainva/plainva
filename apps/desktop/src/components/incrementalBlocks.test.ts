@@ -17,7 +17,7 @@ import { frontmatterBlock } from "../../../../packages/ui/src/components/frontma
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
 import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wikiLinkInline";
 import { tableSourceLines } from "../../../../packages/ui/src/components/tableModel";
-import { tableContainersAt, tableInRange } from "../../../../packages/ui/src/components/tableContainers";
+import { lineBelow, tableContainersAt, tableInRange } from "../../../../packages/ui/src/components/tableContainers";
 import { formulaHoldsWikiLink } from "@plainva/core";
 
 /**
@@ -66,10 +66,10 @@ function legacyTables(state: EditorState): string[] {
       if (node.name !== "Table") return;
       const startLine = state.doc.lineAt(node.from).number;
       let endLine = state.doc.lineAt(Math.min(node.to, state.doc.length)).number;
-      while (endLine > startLine + 1 && !state.doc.line(endLine).text.includes("|")) endLine--;
       const from = state.doc.line(startLine).from;
-      // The table ends where Markdown ends it, read in its containers (strand tabelle-im-container).
-      const lines = tableSourceLines(state.sliceDoc(from, state.doc.line(endLine).to), tableContainersAt(state, from));
+      // The table ends where Markdown ends it, read in its containers (strand
+      // tabelle-im-container), a row without a pipe included (tabellenende-wie-markdown).
+      const lines = tableSourceLines(state.sliceDoc(from, state.doc.line(endLine).to), tableContainersAt(state, from), lineBelow(state, state.doc.line(endLine).to));
       if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
       for (let i = startLine; i <= endLine; i++) if (active.has(i)) return false;
       const to = state.doc.line(endLine).to;
@@ -282,6 +282,31 @@ describe("block fields that follow the text (L6)", () => {
     // Long enough that the first parse stops early and the tree grows in steps.
     for (let seed = 101; seed <= 106; seed++) runSeed(seed, 200, 400);
   }, 300_000);
+
+  it("finds a table again when an edit above it, with no blank line between, changes how it starts", () => {
+    // `=` under a table's last row: lezer starts a second table on the rows
+    // below it, Markdown reads them as rows of the first (no table starts
+    // there; tabellenende-wie-markdown, round 1, H1). Broken into a paragraph
+    // above, the `=` makes it a heading and the table below is one to Markdown.
+    // Each edit leaves the second table's node as it was, behind the rescan.
+    const field = tableField(true);
+    const doc = "| a | b |\n| - | - |\n| 1 | 2 |\n=\n| 3 | 4 |\n| - | - |\n| 5 | 6 |\n\nend";
+    let state = EditorState.create({ doc, selection: EditorSelection.cursor(doc.length), extensions: [markdownExt, field] });
+    ensureSyntaxTree(state, state.doc.length, 5000);
+    state = state.update({}).state;
+    const second = doc.indexOf("| 3 | 4 |");
+    const drawsSecond = () => items(blockFieldDecorations(state, field), state.doc.length).some((i) => i.from === second);
+    expectSame(blockFieldDecorations(state, field), tableDecorationsFromScratch(state), state, "before");
+    expect(drawsSecond()).toBe(false);
+    const delim = doc.indexOf("| - | - |");
+    for (const [insert, drawn] of [["| x | x |", true], ["| - | - |", false]] as const) {
+      state = state.update({ changes: { from: delim, to: delim + insert.length, insert }, selection: EditorSelection.cursor(state.doc.length) }).state;
+      ensureSyntaxTree(state, state.doc.length, 5000);
+      state = state.update({}).state;
+      expectSame(blockFieldDecorations(state, field), tableDecorationsFromScratch(state), state, `after ${insert}`);
+      expect(drawsSecond(), insert).toBe(drawn);
+    }
+  });
 
   it("keeps the same decorations object when a caret move touches no block", () => {
     const field = tableField(true);

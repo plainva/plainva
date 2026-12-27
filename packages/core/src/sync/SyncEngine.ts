@@ -1,5 +1,5 @@
 import { SyncQueue, REMOTE_REFUSAL } from "./SyncQueue.js";
-import { ISyncTarget, RemoteChangedError, SyncContentRef, type ExpectedRemote, type SyncOperation } from "./ISyncTarget.js";
+import { ISyncTarget, REMOTE_KNOWN_IF_OWN_UPLOAD, RemoteChangedError, SyncContentRef, type ExpectedRemote, type SyncOperation } from "./ISyncTarget.js";
 import type { SyncStateRepository } from "../vault/SyncStateRepository.js";
 import { IVaultAdapter, type VaultFileInfo } from "../vault/IVaultAdapter.js";
 import { findCollidingPath, foldPathForCollision, foldPathNormalization, isTwinSpelling, toPathIdentity, type NameCollision } from "./pathIdentity.js";
@@ -8,6 +8,7 @@ import { isTextFile, mergeableText } from "./fileType.js";
 import { hasAppleDoubleHeader, isAppleDoubleName, isSystemJunkPath } from "../vault/systemJunk.js";
 import { unsyncableCopyPath } from "./unsyncablePaths.js";
 import { isWorkspaceNamespacePath } from "../workspace/path.js";
+import { UnsyncableFileError } from "./errorKind.js";
 
 async function sha256Bytes(bytes: Uint8Array): Promise<string> {
   const hashBuffer = await globalThis.crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -744,7 +745,19 @@ export class SyncEngine {
         // (below). Decided when queued: the rows move on with every later move
         // before the push. Like a deletion's condition, only with the rows
         // (`stateRepo`) the upload after it reads.
-        if (op.operation === "rename" && op.remote_known === 0 && this.stateRepo) op.expectedRemote = { kind: "absent" };
+        //
+        // Where only an upload of this device whose answer never came stood
+        // there (`REMOTE_KNOWN_IF_OWN_UPLOAD`), the move goes as known only if
+        // the remote holds that upload's bytes; otherwise as unknown: the
+        // upload may never have arrived, and the file there is another
+        // device's (umbenennen-nach-gescheitertem-hochladen, 2026-12-25).
+        const proven = op.operation === "rename" && this.stateRepo && op.remote_known === REMOTE_KNOWN_IF_OWN_UPLOAD
+          ? await this.provenOwnUploads(op)
+          : null;
+        if (op.operation === "rename" && this.stateRepo
+          && (op.remote_known === 0 || (op.remote_known === REMOTE_KNOWN_IF_OWN_UPLOAD && !proven))) {
+          op.expectedRemote = { kind: "absent" };
+        }
         let result;
         let deletedOnNewMarker = false;
         try {
@@ -786,7 +799,7 @@ export class SyncEngine {
           // reconcile compares with that file (`replaceRefusedRename`).
           if (op.operation === "rename" && op.new_path && isRemoteChanged(err)) {
             console.warn(`[SyncEngine] not moving ${op.file_path} onto ${op.new_path}: ${(err as Error).message}; the old name is deleted and the new one compared instead`);
-            await this.queue.replaceRefusedRename(op);
+            await this.queue.replaceRefusedRename(op, proven, (path) => this.vault.exists(path));
             this.reconcileAgain.add(op.new_path);
             consecutiveFailures = 0;
             continue;
@@ -1052,6 +1065,52 @@ export class SyncEngine {
   private async ownDeletionsBelow(folder: string): Promise<boolean> {
     const prefix = folder + "/";
     return (await this.queue.getPendingDeletePaths()).some((path) => path.startsWith(prefix));
+  }
+
+  /**
+   * The uploads of this device whose answers never came and that a move was
+   * queued on (`own_uploads`), by their paths at its source, where the remote
+   * holds the bytes of every one of them: for a file one download, for a
+   * folder one per such file below it. Asked only for a move queued on those
+   * uploads alone (`REMOTE_KNOWN_IF_OWN_UPLOAD`). Nothing recorded, a file
+   * missing, other bytes, or a file the service will not hand out
+   * (`UnsyncableFileError`, not this device's text): null, and the move goes
+   * as one of a file the remote never had from this device. No answer decides
+   * nothing: the error goes up, and the move waits and asks again like any
+   * push that failed (nachzug, F1), until its last attempt: that one goes as
+   * unknown rather than wait for a person (nachzug 2, Q2a). Named limit: a folder some of whose
+   * uploads arrived and some not moves as unknown; the copies that arrived
+   * stay at the old name and come here as the remote's files.
+   */
+  private async provenOwnUploads(op: SyncOperation): Promise<Map<string, string> | null> {
+    let uploads: unknown;
+    try {
+      uploads = op.own_uploads ? JSON.parse(op.own_uploads) : {};
+    } catch {
+      return null;
+    }
+    // Valid JSON that is no record (`null`, a list, a number) is as broken as invalid JSON.
+    if (typeof uploads !== "object" || uploads === null || Array.isArray(uploads)) return null;
+    const proven = new Map<string, string>();
+    for (const [below, sha] of Object.entries(uploads as Record<string, string>)) {
+      const path = below ? `${op.file_path}/${below}` : op.file_path;
+      let bytes: Uint8Array | null;
+      try {
+        bytes = await this.target.download(path);
+      } catch (err) {
+        if (err instanceof UnsyncableFileError) return null;
+        // The last attempt before the move would wait for a person: it goes
+        // as unknown instead, and holds up no write behind it (nachzug 2, Q2a).
+        if (op.retry_count + 1 >= this.maxRetryCount) {
+          console.warn(`[SyncEngine] could not compare ${op.file_path} with this device's uploads, the last time: ${(err as Error).message}; it moves as a file the remote never had from here`);
+          return null;
+        }
+        throw err;
+      }
+      if (!bytes || (await sha256Bytes(bytes)) !== sha) return null;
+      proven.set(path, sha);
+    }
+    return proven.size > 0 ? proven : null;
   }
 
   /**

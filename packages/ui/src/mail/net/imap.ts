@@ -633,14 +633,15 @@ export async function pageEnvelopes(
   const unseen = await conn.countUnseen();
   const range = beforeUid ? await rangeBelow(conn, exists, beforeUid, limit, offset) : topRange(exists, offset, limit);
   if (range && !conn.sequenceMoved) {
-    if (range.lo > range.hi) return { total: exists, unseen, messages: [] };
+    if (range.lo > range.hi) return { total: exists, unseen, messages: [], ended: true };
     const read = (await conn.fetchEnvelopesBySequence(range.lo, range.hi))?.sort((a, b) => a.seq - b.seq);
     const uids = read?.map((r) => r.envelope.uid) ?? [];
     // A server that moves the numbers without telling (a breach of RFC 3501 §7.4.1) could hand back rows of the
     // page above; a row at or over `beforeUid` sends the page the old way (review of `mail-abruf`, F1).
     const allBelow = !beforeUid || uids.every((uid) => uid < beforeUid);
     if (read && !conn.sequenceMoved && sameStretch(read.map((r) => r.seq), range.lo, range.hi) && rising(uids) && allBelow) {
-      return { total: exists, unseen, messages: read.map((r) => r.envelope).reverse() };
+      // The range reached sequence 1: nothing lies below it.
+      return { total: exists, unseen, messages: read.map((r) => r.envelope).reverse(), ended: range.lo === 1 };
     }
   }
   return pageTheOldWay(conn, offset, limit, unseen, beforeUid);
@@ -653,7 +654,8 @@ async function pageTheOldWay(conn: ImapConnection, offset: number, limit: number
   const from = beforeUid ? desc.filter((u) => u < beforeUid) : desc.slice(offset);
   const messages = await conn.fetchEnvelopes(from.slice(0, limit));
   messages.sort((a, b) => b.uid - a.uid);
-  return { total: all.length, unseen, messages };
+  // Ended by what the search found below, never by how many the fetch returned (H2).
+  return { total: all.length, unseen, messages, ended: from.length <= limit };
 }
 
 interface SeqRange {

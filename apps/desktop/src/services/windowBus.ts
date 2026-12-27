@@ -109,6 +109,12 @@ export interface BroadcastMap {
    * own: a client says it there (`sayLineEndsConverted`).
    */
   "line-ends-converted": { path: string; eol: "\n" | "\r\n" };
+  /**
+   * A move, rename or removal landed through the owner's chain, whoever asked
+   * for it (issue #209): a client's tabs and editors on the old path follow
+   * (`tellPathChange`), as the owner's do.
+   */
+  "path-changed": { change: import("./fileMoved").PathChange };
   /** A setting the other windows must re-apply (theme, density, font, zoom). */
   "settings-changed": { domain: string };
   /**
@@ -156,6 +162,14 @@ export interface BroadcastMap {
    * owner; the owner waits for that, never longer than a moment.
    */
   "drafts-flush": { id: string; labels: string[] | null };
+  /**
+   * The central page (re)started and handles the other windows now (review of
+   * 2026-12-20, F10): after a reload it has adopted the windows an earlier
+   * page opened, and knows nothing of them yet. Each says again what it is
+   * (`window-adopt`), which vault it shows, what it has open and whether it
+   * holds work, over the requests it already uses (`ownerReady.ts`).
+   */
+  "owner-ready": Record<string, never>;
 }
 
 export type BroadcastChannel = keyof BroadcastMap;
@@ -454,6 +468,12 @@ export interface RpcMap {
    */
   "window-close-hold": { args: { held: boolean }; result: void };
   /**
+   * An auxiliary window answers `owner-ready` (F10): the vault it was opened
+   * for, from its own address. The sender is the label. A later `hold-vault`
+   * says which vault it shows now.
+   */
+  "window-adopt": { args: { vaultPath: string | null }; result: void };
+  /**
    * Re-read the vault, or rebuild the index from scratch (multi-window C1).
    *
    * The indexer stays with the owner — a client holds a read-only connection to
@@ -507,6 +527,7 @@ export const BROADCAST_SCOPE: Record<BroadcastChannel, "vault" | "app"> = {
   "sync-status": "vault",
   "pim-changed": "vault",
   "line-ends-converted": "vault",
+  "path-changed": "vault",
   // App- or window-scoped: appearance is one setting for the process, and the
   // three window channels address a window by label, not a vault by path.
   "settings-changed": "app",
@@ -517,6 +538,7 @@ export const BROADCAST_SCOPE: Record<BroadcastChannel, "vault" | "app"> = {
   "reveal-path": "app",
   "close-requested": "app",
   "drafts-flush": "app",
+  "owner-ready": "app",
 };
 
 /**
@@ -593,6 +615,7 @@ export const RPC_SCOPE: Record<RpcKind, "vault" | "app"> = {
   "window-contents": "app",
   "window-always-on-top": "app",
   "window-close-hold": "app",
+  "window-adopt": "app",
   // About a WINDOW and the process-wide runtime registry, and it names its
   // vault in the arguments — addressing it by vault would be circular.
   "hold-vault": "app",
@@ -697,6 +720,7 @@ export const RPC_EFFECT: Record<RpcKind, "read" | "write" | "once"> = {
   "window-contents": "read",
   "window-always-on-top": "read",
   "window-close-hold": "read",
+  "window-adopt": "read",
   "hold-vault": "read",
   "owner-surface": "read",
   "reveal-in-tree": "read",

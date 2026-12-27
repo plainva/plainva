@@ -2774,7 +2774,15 @@ export class SyncWorker {
           this.reconcilePulledFile(path, remoteEtag, state, now, changedPaths, () => prefetcher.get(path), pullMtime?.get(path))
         , remoteEtag);
       }
-      if (unreached.size > 0) this.engine.keepRefusedPaths?.(unreached);
+      // A full listing that ran to its end carried every file the remote
+      // has: a path it did not carry is not there, and nothing is left to
+      // reconcile. One a listing of changes did not carry may lie there
+      // unchanged — another device's file this device skipped while its own
+      // move waited (nachzug F3): only a full listing brings it.
+      if (unreached.size > 0 && !(doFullListing && alive())) {
+        this.engine.keepRefusedPaths?.(unreached);
+        if (!doFullListing) this.engine.keepFullListingWish?.();
+      }
 
       // 2'. Files refused for good in an earlier cycle and not listed in this
       // one (a cursor pull lists only what changed): each is asked for again on

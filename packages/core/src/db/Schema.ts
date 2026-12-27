@@ -139,7 +139,8 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       force INTEGER DEFAULT 0,
       delete_confirmed_at INTEGER,
       delete_journaled INTEGER NOT NULL DEFAULT 0,
-      remote_known INTEGER
+      remote_known INTEGER,
+      own_uploads TEXT
     );`,
 
     `CREATE TABLE IF NOT EXISTS audit_log (
@@ -736,6 +737,12 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   // goes as it did; an older build ignores the column.
   if (!queueColumns.has("remote_known")) {
     await db.execute(`ALTER TABLE offline_queue ADD COLUMN remote_known INTEGER`);
+  }
+  // A move queued on uploads of this device whose answers never came: those
+  // uploads, to be compared with the remote before the move moves anything
+  // (umbenennen-nach-gescheitertem-hochladen). Additive, like the one above.
+  if (!queueColumns.has("own_uploads")) {
+    await db.execute(`ALTER TABLE offline_queue ADD COLUMN own_uploads TEXT`);
   }
   // The encrypted workspace's queue the same (release 0.9.0 A4): a deletion
   // the person confirmed in the app carries when. A row from before has none
