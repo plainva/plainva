@@ -2479,9 +2479,16 @@ export class SyncWorker {
           targetWantsFull = true;
         }
       }
+      // Another device's file the last push left at the remote, which this
+      // device skipped while its deletion or move waited: a listing of
+      // changes only would not carry it (loeschen-ohne-basis). Taken in every
+      // cycle; a full listing that could not pull every file gives it back
+      // (below), so a wish lasts until a listing has answered it.
+      const pushWantsFull = this.engine.takeFullListingWish?.() ?? false;
       const doFullListing =
         !this.cursor ||
         targetWantsFull ||
+        pushWantsFull ||
         this.cyclesSinceFull >= (cadence?.cursorPullsBetween ?? FULL_LISTING_EVERY_N_CYCLES) ||
         // Wall-clock safety net: background pauses freeze the cycle counter,
         // so measure real time too (see FULL_LISTING_MAX_AGE_MS).
@@ -2767,7 +2774,15 @@ export class SyncWorker {
           this.reconcilePulledFile(path, remoteEtag, state, now, changedPaths, () => prefetcher.get(path), pullMtime?.get(path))
         , remoteEtag);
       }
-      if (unreached.size > 0) this.engine.keepRefusedPaths?.(unreached);
+      // A full listing that ran to its end carried every file the remote
+      // has: a path it did not carry is not there, and nothing is left to
+      // reconcile. One a listing of changes did not carry may lie there
+      // unchanged — another device's file this device skipped while its own
+      // move waited (nachzug F3): only a full listing brings it.
+      if (unreached.size > 0 && !(doFullListing && alive())) {
+        this.engine.keepRefusedPaths?.(unreached);
+        if (!doFullListing) this.engine.keepFullListingWish?.();
+      }
 
       // 2'. Files refused for good in an earlier cycle and not listed in this
       // one (a cursor pull lists only what changed): each is asked for again on
@@ -3278,6 +3293,10 @@ export class SyncWorker {
           if (pullResult.nextCursor) this.cursor = pullResult.nextCursor;
           this.cyclesSinceFull++;
         }
+      } else if (pushWantsFull) {
+        // The cursor stays where it was, and may lie after the file the wish
+        // is for: the next pull lists in full again (review F3).
+        this.engine.keepFullListingWish?.();
       }
 
       // The cursor pull saw changes it could not resolve on its own (a brand-new

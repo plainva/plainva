@@ -2,6 +2,8 @@ import { formatQueueEntryReport, type BackupVaultAdapterOptions, type IDatabaseA
 import { type PersonalWorkspaceRuntime, type WorkspaceStateStore } from "@plainva/core/workspace";
 import { logDiagnostic, sayLineEndsConverted, workspaceWriteAuthorizer, type WorkspaceMoveQuestion } from "@plainva/ui";
 import { getWindowBus } from "./windowBus";
+import { noteChainRelocated, tellPathChange } from "./fileMoved";
+import { loadPart } from "@plainva/ui/partLoad";
 
 /**
  * What the desktop hands `buildVaultChain` when a vault opens (stability plan
@@ -50,6 +52,23 @@ export function desktopChainPorts(input: DesktopChainInput): VaultChainPorts {
       void getWindowBus()
         .then((bus) => bus.broadcast("line-ends-converted", { path: convertedPath, eol: lineEnd }, input.vaultPath))
         .catch(() => { /* no bus (browser/test): a single window has said it */ });
+    },
+    // A move, rename or removal that landed, whoever asked for it (issue
+    // #209): the tabs and editors of this window follow, every other window
+    // on the vault hears it over the bus and does the same, and the draft
+    // journal's entries follow a move — also the renames that report
+    // themselves nowhere else (a database row, the assistant, the sync).
+    onPathChanged: (change) => {
+      tellPathChange(input.vaultPath, change);
+      void getWindowBus()
+        .then((bus) => bus.broadcast("path-changed", { change }, input.vaultPath))
+        .catch(() => { /* no bus (browser/test): this window has followed */ });
+      if (change.kind === "moved") {
+        noteChainRelocated(input.vaultPath, change.from, change.to);
+        void loadPart(() => import("./draftJournal"))
+          .then(({ relocateDrafts }) => relocateDrafts(input.vaultPath, [{ from: change.from, to: change.to }]))
+          .catch((error) => console.warn("[vaultChainPorts] drafts did not follow the move", error));
+      }
     },
     kind: "external-folder",
   };

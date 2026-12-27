@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { setPlatformServices } from "@plainva/ui";
-import type { MailAccountConfig, MailEnvelope, RawImapEnvelopePage } from "@plainva/ui/mail";
+import type { MailAccountConfig, MailEnvelope, MailListBelow, RawImapEnvelopePage } from "@plainva/ui/mail";
 
 (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -55,11 +55,14 @@ vi.mock("@plainva/ui/mail", async (importOriginal) => ({
   cachedMessage: vi.fn(async () => null),
   cacheMessage: vi.fn(async () => undefined),
   fetchMessage: vi.fn(() => new Promise(() => undefined)),
-  listEnvelopes: vi.fn(async (_vault: string, _account: MailAccountConfig, _box: string, offset: number, limit: number, beforeId?: string): Promise<RawImapEnvelopePage> => {
+  listEnvelopes: vi.fn(async (_vault: string, _account: MailAccountConfig, _box: string, offset: number, limit: number, below?: MailListBelow): Promise<RawImapEnvelopePage> => {
+    const beforeId = below?.lastId;
     server.asked.push({ offset, limit, beforeId });
     const newest = [...server.uids].sort((a, b) => b - a);
     const from = beforeId === undefined || server.graph ? newest.slice(offset) : newest.filter((u) => u < Number(beforeId));
-    return { total: newest.length, unseen: 0, messages: from.slice(0, limit).map(envelopeOf) } as unknown as RawImapEnvelopePage;
+    const messages = from.slice(0, limit).map(envelopeOf);
+    // As `listEnvelopes` says it: a page below the list ends it where no more lay below than were asked for.
+    return { total: newest.length, unseen: 0, messages, ...(below && from.length <= limit ? { end: true } : {}) } as unknown as RawImapEnvelopePage;
   }),
 }));
 
@@ -142,6 +145,21 @@ describe("the phone's mail list, read again over Load more", () => {
     expect(shown()).toEqual(freshNewest(2 * PAGE));
     await loadMore();
     expect(shown()).toEqual(freshNewest(3 * PAGE));
+  });
+
+  it("goes on below the last row by its id and date, and ends where nothing lies below though mail arrived above", async () => {
+    server.uids = Array.from({ length: 45 }, (_, i) => i + 1);
+    await readAgain();
+    expect(shown()).toEqual(freshNewest(PAGE));
+    // Mail arrived above the list: the folder counts more than it shows, but nothing lies below it after this page.
+    for (let i = 0; i < 20; i++) server.uids.push(server.next++);
+    await loadMore();
+    const calls = vi.mocked((await import("@plainva/ui/mail")).listEnvelopes).mock.calls;
+    const asked = calls[calls.length - 1]?.[5];
+    expect(asked).toEqual({ lastId: "16", dateTs: 16_000, sameDate: 1, shown: PAGE });
+    expect(shown()).toHaveLength(45);
+    const more = [...container.querySelectorAll("button")].find((b) => b.textContent === "mail.loadMore" || /load more|mehr laden/i.test(b.textContent ?? ""));
+    expect(more, "nothing below the list: Load more goes").toBeUndefined();
   });
 
   it("shows a row once when mail arrives between two pages of a folder paged by offset (Graph)", async () => {

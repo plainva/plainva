@@ -36,7 +36,11 @@
  *   the family is back in the start files. A rule that is still to be met says
  *   `"fail"` (reported as a known failure); once its family is out, the gate
  *   fails until it is flipped to `"pass"` — a fixed rule is armed, never left
- *   silently loose.
+ *   silently loose. A rule that cannot hold in one shell by decision says
+ *   `"exempt"` for it and gives the reason in `"exempt"` (the phone's editor is
+ *   in its start, and with it its clipboard); a rule for a part that belongs
+ *   to the editor says `"shortlyAfter": "allowed"`: it may load once the editor
+ *   does, never in the start.
  *
  * - `mustStart`: module families that belong in the start files by decision
  *   (the editor, which draws the last open note): the gate fails when a
@@ -275,15 +279,25 @@ for (const shell of Object.keys(SHELLS)) {
   }
   for (const doubled of now.twice) failures.push(`${shell}: a module stands in more than one chunk, and would run twice: ${doubled}`);
   for (const rule of baseline.mustNotStart) {
+    const expected = typeof rule.expected === "string" ? rule.expected : rule.expected[shell];
+    if (expected === "exempt") {
+      if (!rule.exempt?.[shell]) failures.push(`${shell}: ${ruleName(rule)} is exempt without a reason — give "exempt": { "${shell}": "…" } in bundle-baseline.json`);
+      else console.log(`    exempt: ${ruleName(rule)} (${rule.exempt[shell]})`);
+      continue;
+    }
+    if (expected !== "pass" && expected !== "fail") {
+      failures.push(`${shell}: ${ruleName(rule)} says neither "pass", "fail" nor "exempt" for ${shell}`);
+      continue;
+    }
     const found = carriesRule(now, rule);
     const fails = found.length > 0;
-    const expected = typeof rule.expected === "string" ? rule.expected : rule.expected[shell];
     const detail = found.map(([family, chars]) => `${family} ${kb(chars)}`).join(", ");
     if (fails && expected === "fail") console.log(`    KNOWN FAILURE (${rule.until ?? "still to be met"}): ${ruleName(rule)} is in the start files — ${detail}`);
     else if (fails) failures.push(`${shell}: ${ruleName(rule)} must not be in the start files, found ${detail}`);
     else if (expected === "fail") failures.push(`${shell}: ${ruleName(rule)} is no longer in the start files — set its "expected" for ${shell} to "pass" in bundle-baseline.json, so the rule holds from now on`);
     else console.log(`    ok: ${ruleName(rule)} is not in the start files`);
-    if (after) {
+    if (after && rule.shortlyAfter === "allowed") console.log(`    ok: ${ruleName(rule)} may load shortly after the start (${rule.why})`);
+    else if (after) {
       const later = carriesRule(after, rule);
       if (later.length > 0) failures.push(`${shell}: ${ruleName(rule)} loads shortly after the start with the AI switched off, found ${later.map(([family, chars]) => `${family} ${kb(chars)}`).join(", ")}`);
       else console.log(`    ok: ${ruleName(rule)} does not load shortly after the start`);

@@ -352,6 +352,30 @@ const rows: Row[] = [
     doc: "> - Liste\n>\n>   | Ware | Preis |\n>   | --- | --- |\n>   | Brot | 3 |\n\nEnde\n", at: [0, 0, 1], typed: "4", outside: (d) => `Sync\n\n${d}`, finish: "enter",
     expect: { outcome: "reopened", field: [0, 0, 1], notice: null, final: (o) => o.replace(">   | Brot | 3 |", ">   | Brot | 4 |") },
   },
+  // Strand tabellenende-wie-markdown: a row without a pipe is a row of the
+  // table, also to the carrying over (its end comes from the widget's reading).
+  {
+    name: "a cell below a row without a pipe, a line inserted above, Enter: reopened, written in its row",
+    main: "gone (the table's lines ended at the row without a pipe)",
+    doc: "Intro\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\nnur Text\n| Milch | 2 |\n\nEnde\n", at: [0, 2, 1], typed: "4", outside: (d) => `Sync\n${d}`, finish: "enter",
+    expect: { outcome: "reopened", field: [0, 2, 1], notice: null, final: (o) => o.replace("| Milch | 2 |", "| Milch | 4 |") },
+  },
+  {
+    name: "a cell in a row without a pipe, a line inserted above, Enter: reopened, the row written with its pipes",
+    main: "the row was text below the table, no cell",
+    doc: "Intro\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\nnur Text\n\nEnde\n", at: [0, 1, 1], typed: "5", outside: (d) => `Sync\n${d}`, finish: "enter",
+    expect: { outcome: "reopened", field: [0, 1, 1], notice: null, final: (o) => o.replace("nur Text\n", "| nur Text | 5 |\n") },
+  },
+  {
+    // Only with the end the editor reads (a row without a pipe is a row) does
+    // the own table share more lines with itself than with a new table that
+    // repeats one of its rows (mutant "the carrier's end").
+    name: "a table with a row without a pipe, another row changed and a table with one of its rows added elsewhere, Enter: reopened, written in its row",
+    main: "gone (the table's lines ended at the row without a pipe)",
+    doc: "Intro\n\n| a | b |\n| --- | --- |\n| 1 | 2 |\nnur Text\n| 3 | 4 |\n\nEnde\n", at: [0, 2, 1], typed: "7",
+    outside: (d) => `${d.replace("| 1 | 2 |", "| 1 | 9 |")}\n| x | y |\n| --- | --- |\n| 1 | 2 |\n`, finish: "enter",
+    expect: { outcome: "reopened", field: [0, 2, 1], notice: null, final: (o) => o.replace("| 3 | 4 |", "| 3 | 7 |") },
+  },
 ];
 
 const record: Record<string, unknown> = {};

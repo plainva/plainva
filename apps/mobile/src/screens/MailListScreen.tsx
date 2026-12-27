@@ -4,7 +4,7 @@ import { Ban, CheckSquare, ChevronDown, Clock, Folder, FolderInput, Mail, MailOp
 import { firstAngleValue } from "@plainva/core";
 import { AreaBoundary, Banner, Button, EmptyState, Fab, formatDateTime, ICON, IconButton, mailRowActions, plainvaProducer, Row, RowList, SearchField, Switch, toast, useStableHandler, useWeekStartDay } from "@plainva/ui";
 import { mailRowDate } from "./mail/mailRowDate";
-import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
+import { addSnooze, filterSnoozedRows, onlySnoozedRows, parseSnoozeState, pruneSnoozes, removeSnooze, SNOOZE_PRESETS, snoozeEntryFor, snoozeUntil, undoSnoozes, type SnoozeEntry, type SnoozePreset, mailErrorText, listedHere, rereadRows, unseenRows, listBelow, totalAfterMore, takeListAnchor, restoreListAnchor, type ListAnchor } from "@plainva/ui/mail";
 import { applyMailBulk, MailBulkReport, type MailBulkReportItem, type MailBulkAction } from "@plainva/ui/mail";
 import { actionRef, mailRef, otherEpoch, pickOf, pickRows, pickedRow as rowPicked, unifiedId, type RowPick, type RowPicks } from "@plainva/ui/mail";
 import { mailListView, shownSource } from "./mail/mailListView";
@@ -630,16 +630,16 @@ export function MailListScreen({
     const seq = listSeq.current;
     setLoading(true);
     try {
-      // Below the last row shown, as the desktop asks: an IMAP page then
-      // starts under it whatever arrived or went since (Graph pages by offset).
-      const last = rows[rows.length - 1]?.id;
-      const page = await listEnvelopes(vault, account, mailbox, rows.length, PAGE, last === undefined ? undefined : uidOf(last));
+      // Below the last row shown, as the desktop asks (`listBelow`): an IMAP
+      // page starts under its UID, a Graph page under its date, whatever
+      // arrived or went since.
+      const page = await listEnvelopes(vault, account, mailbox, rows.length, PAGE, listBelow(rows));
       if (seq !== listSeq.current) return;
-      // De-duplicate: a message arriving during paging would otherwise appear
-      // twice (the server counts from the top, our offset does not move with it).
+      // A page below a date repeats the rows of that date already shown; they
+      // are shown once. Nothing below the list (`end`) ends it.
       const listed = addressRows(page.messages, { accountId: account.id, mailbox });
       setRows([...rows, ...unseenRows(rows, listed)]);
-      setTotal(page.total);
+      setTotal(totalAfterMore(page, rows.length + unseenRows(rows, listed).length));
     } catch (e) {
       if (seq === listSeq.current) toast.error(describeError(e));
     } finally {

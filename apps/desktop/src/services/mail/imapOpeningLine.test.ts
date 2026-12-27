@@ -45,6 +45,7 @@ describe("the opening line of an IMAP list row", () => {
 
   it("is in the envelope the desktop lists — and a transport that brings a line keeps its own", async () => {
     const page: RawImapEnvelopePage = {
+      ended: true,
       total: 2,
       unseen: 0,
       messages: [

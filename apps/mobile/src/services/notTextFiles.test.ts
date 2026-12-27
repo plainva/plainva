@@ -54,7 +54,7 @@ const remember = all(serviceFile, ts.isFunctionDeclaration).find((f) => f.name?.
 const forget = all(serviceFile, ts.isFunctionDeclaration).find((f) => f.name?.text === "forgetKeptText");
 if (methods.length !== 3 || !saver || !remember || !forget) throw new Error("the phone's read, duplicate and note saver moved — re-point this harness");
 const serviceCode = ts.transpileModule(
-  "const lastPersistedText = new Map(); const editorBaseText = new Map(); const editorTextShape = new Map(); const keptTexts = new Map();\n" +
+  "const lastPersistedText = new Map(); const goneUnder = new Set(); const editorBaseText = new Map(); const editorTextShape = new Map(); const keptTexts = new Map();\n" +
   `${remember.getText(serviceFile).replace(/^export /, "")}\n` +
   `${forget.getText(serviceFile).replace(/^export /, "")}\n` +
   `const vaultOps = {${methods.map((m) => m.getText(serviceFile)).join(",\n")}}; const noteSaver = ${saver.getText(serviceFile)};`,
