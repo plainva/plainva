@@ -577,6 +577,48 @@ Idle cycles against the stand-in with Nextcloud's properties and subtree tags, a
 
 At the 15 s default and 10 000 files that is about 0.22 GB an hour instead of 0.86 GB (a listing by name every cycle) or 1.41 GB (`allprop` every cycle). The device's own time per idle cycle falls with the bytes it parses; the server's time is not measured here.
 
+## Expanding CalDAV objects off the main thread: what it costs (measured 2026-12-27)
+
+A measurement for the expansion worker (one CalDAV object expanded per job, with a deadline, so that an object ical.js does not finish holds neither the interface nor the cycle). It sets the deadline and decides how jobs reach the worker. Nothing in the product changed with it.
+
+```bash
+pnpm exec tsx scripts/perf/caldav-expansion-time.ts                     # Node and WebKit
+pnpm exec tsx scripts/perf/caldav-expansion-time.ts --engine webkit --seeds 0
+```
+
+(from `packages/core`). The script builds `scripts/perf/caldavExpansionBench.ts` once, with the shipped `expandIcsEvents` and ical.js, into one bundle (Vite of `apps/desktop`). Node's main thread, a `worker_threads` worker, a page in Playwright's WebKit and its Web Worker all run that bundle. The window is the app's own: 60 days back, 400 ahead.
+
+**One object, under the work budget (`EXPANSION_WORK_LIMIT`).** Each object is expanded three times and the median counts. There are 27 aimed shapes: the forms of the reviews of `caldav-alte-serien`, rounds 2 and 3, and a few of the same kind in St. John's, Kiritimati and Etc/GMT+12. There are also 480 random series: 12 seeds of 40, any frequency, ages back to the year 1, up to 3 000 exceptions and 500 EXDATEs.
+
+| | Node 24 (V8) | WebKit (JavaScriptCore) |
+|---|---|---|
+| Slowest aimed shape | 485 ms (monthly, `BYSETPOS=-1`, Berlin, since 1970) | 111 ms (the same) |
+| Random series, median | 5.5 ms | 3 ms |
+| Random series, 99th percentile | 135 ms | 36 ms |
+| Slowest random series | 837 ms (monthly, `BYSETPOS=2`, since 1901, 903 exceptions; cut by the work budget) | 171 ms (the same) |
+
+The slowest objects are monthly rules with `BYSETPOS` from long ago. The budget counts the instants ical.js returns, not the days it tests in between, so these are not cut early. V8 is three to five times slower than JavaScriptCore on this code. Of the shells, the Windows desktop (WebView2) and Android (WebView) run V8; macOS, Linux (WebKitGTK) and the iPhone run JavaScriptCore.
+
+**A full pull through a worker.** A calendar as a server lists it: 70 % single events, the rest weekly, daily and monthly series with up to three exceptions. That makes about 25 rows per object in the window. The table compares each object on the main thread, as `pullEvents` does today, with the same objects through a worker with one message in flight. The best of three rounds counts, the order turned each round. Two runs on a machine shared with other work; the numbers move by a few percent between runs.
+
+| Objects | Engine | Main thread | 1 per message | 10 per message | 50 per message | 200 per message | 50 per message, answers as JSON text | The copy alone (`structuredClone`, 10 per message) |
+|---|---|---|---|---|---|---|---|---|
+| 2 000 | Node | 2.8–2.9 s | +11 to +25 % | +7 to +14 % | +5 to +12 % | +6 to +12 % | +4 % | +4 to +6 % |
+| 10 000 | Node | 14.4–14.9 s | +18 to +19 % | +12 to +14 % | +11 to +12 % | +11 % | +10 % | +5 to +7 % |
+| 2 000 | WebKit | 0.97–1.10 s | +22 to +43 % | +8 to +30 % | +6 to +21 % | +8 to +20 % | −3 % | −3 to +19 % |
+| 10 000 | WebKit | 5.0 s | +42 to +49 % | +28 to +30 % | +27 % | +27 % | +14 % | +20 % |
+
+What follows from it:
+
+- **Today a full pull holds the main thread for its whole length.** For 10 000 objects that is 5 s in JavaScriptCore and 15 s in V8 on this machine, and longer on a phone. A worker gives that time back to the interface. The pull itself then takes the extra time in the table.
+- **One object per message costs too much** (+18 to +49 % at 10 000). Most of the rest is the copy of the answers: in WebKit, `structuredClone` of the rows alone costs +20 %. **Answers sent back as one JSON text**, with 50 objects per message, cost the least: +4 % and −3 % at 2 000 objects, +10 % and +14 % at 10 000. Above about 10 % stays only WebKit at 10 000. So the worker is to take bundles of 50 with the answers as JSON text, the deadline per bundle, and after a missed deadline one object per job.
+- **The deadline.** The base is `EXPANSION_DEADLINE_MS` = 5 s, the floor of the build plan; per session the rule is ten times the slowest answer so far. On the desktop the slowest object takes 0.84 s in V8, so a legitimate object can only miss 5 s on a device five or more times slower than this machine. The phone is not measured here: the factor of a phone against this machine has to come from the Android emulator in CI or from a device, and the base moves with it. A bundle's deadline is the base, not 50 times it, because a bundle of ordinary objects takes milliseconds.
+
+**`performance.now()` while the app is suspended.** WebKit's `performance.now()` comes from `MonotonicTime::now()`, which is `mach_absolute_time()` on Darwin (`Source/WTF/wtf/CurrentTime.cpp`, `Source/WebCore/page/Performance.cpp`). Chromium's `TimeTicks::Now()` on Android is `CLOCK_MONOTONIC` (`base/time/time_now_posix.cc`); timers in both run on the same clocks. Both clocks stop while the device sleeps, but not while only the app is suspended and the device is awake. A deadline measured with them, or with a timer, can therefore pass while neither the worker nor the main thread ran. This was read in the sources and not measured on a device. Two consequences:
+
+- The expansion worker counts its deadline only while the page is visible and the main thread kept time. It uses a heartbeat on the main thread, and a gap longer than a second does not count.
+- **A finding in the existing code:** the scan worker of the editor (`noteScanner` in `packages/ui/src/components/readAsTextScan.ts`) reads neither visibility nor such a gap. A scan that runs while the app goes to the background can count as missed on return. That stops the worker and doubles the deadline, and from then on that editor scans nothing on its own thread. Nothing is written by that; what happens is what follows a missed deadline. It is not changed here.
+
 ## Budgets of the performance plan (§ 4), measured 2026-11-10
 
 Core numbers from `pnpm perf:core` (10 000-note fixture, this machine, after L1); bundle numbers

@@ -1,0 +1,226 @@
+/**
+ * What the expansion of one CalDAV object costs, and what a worker would add
+ * to a full pull (`caldav-entfaltung-worker`, package 1, 2026-12-27). A
+ * measurement, not a gate: it decides the deadline of the expansion worker
+ * and whether jobs go to it one by one or in bundles.
+ *
+ *   pnpm exec tsx scripts/perf/caldav-expansion-time.ts                  # Node and WebKit
+ *   pnpm exec tsx scripts/perf/caldav-expansion-time.ts --engine node    # one engine
+ *   pnpm exec tsx scripts/perf/caldav-expansion-time.ts --seeds 20 --per-seed 50 --sizes 2000,10000
+ *
+ * The code measured is built once (Vite, from `apps/desktop`) into one bundle
+ * of `caldavExpansionBench.ts` with the shipped `expandIcsEvents` and ical.js;
+ * every side runs that bundle:
+ * - Node: the main thread, and a `worker_threads` worker;
+ * - WebKit (Playwright's build, JavaScriptCore as in Safari and WKWebView):
+ *   the page's main thread, and a Web Worker made from the same bundle.
+ *
+ * Per object: each of `forms()` (the aimed shapes of the reviews of
+ * `caldav-alte-serien`) and of `randomObjects()` three times, the median.
+ * Throughput: a full pull of `ordinaryCalendar(n)` on the main thread against
+ * the same through a worker with 1, 10, 50 and 200 objects per message, one
+ * message in flight (`50t`: 50 per message, the answers sent back as one JSON
+ * text), and on the main thread with the copy a message makes
+ * (`structuredClone`, 10 per message); best of three, the order turned each
+ * round. One JSON line per engine, then a short table.
+ *
+ * The phone is not measured here: the Android WebView only in CI or on a
+ * device. JavaScriptCore in Playwright's WebKit is the engine of the iPhone,
+ * not its CPU.
+ */
+import { createRequire } from "node:module";
+import { Worker } from "node:worker_threads";
+import { fileURLToPath } from "node:url";
+import * as path from "node:path";
+
+type Bench = typeof import("./caldavExpansionBench.js");
+
+const args = process.argv.slice(2);
+const arg = (name: string, fallback: string) => {
+  const i = args.indexOf(`--${name}`);
+  return i >= 0 && args[i + 1] ? args[i + 1]! : fallback;
+};
+const engines = arg("engine", "node,webkit").split(",");
+const seeds = Number(arg("seeds", "12"));
+const perSeed = Number(arg("per-seed", "40"));
+const sizes = arg("sizes", "2000,10000").split(",").map(Number);
+/** Objects per message; a trailing `t` sends the answers back as JSON text (`50t`). */
+const bundles = arg("bundles", "1,10,50,200,50t").split(",");
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const coreRoot = path.resolve(here, "../..");
+const desktopRequire = createRequire(path.resolve(coreRoot, "../../apps/desktop/package.json"));
+
+/** What this script uses of Vite and Playwright; both come from `apps/desktop`, which core does not depend on. */
+interface ViteLike {
+  build(config: Record<string, unknown>): Promise<unknown>;
+}
+type EngineResult = Awaited<ReturnType<typeof runEngine>>;
+interface PageLike {
+  addInitScript(script: { content: string }): Promise<void>;
+  route(url: string, handler: (route: { fulfill(response: { contentType: string; body: string }): Promise<void> }) => Promise<void> | void): Promise<void>;
+  goto(url: string): Promise<unknown>;
+  addScriptTag(tag: { content: string }): Promise<unknown>;
+  evaluate<A>(run: (arg: A) => Promise<EngineResult>, arg: A): Promise<EngineResult>;
+}
+interface PlaywrightLike {
+  webkit: { launch(): Promise<{ newPage(): Promise<PageLike>; close(): Promise<void> }> };
+}
+/** The Web Worker of the page, as far as the page's side of the run uses it. */
+interface PageWorker {
+  onmessage: ((event: { data: { id: number } }) => void) | null;
+  postMessage(message: unknown): void;
+  terminate(): void;
+}
+
+async function buildBundle(): Promise<string> {
+  const vite = (await import(desktopRequire.resolve("vite"))) as ViteLike;
+  const out = await vite.build({
+    configFile: false,
+    root: coreRoot,
+    logLevel: "silent",
+    build: {
+      write: false,
+      minify: false,
+      lib: { entry: path.join(here, "caldavExpansionBenchEntry.ts"), formats: ["iife"], name: "CalDavBench", fileName: () => "bench.js" },
+    },
+  });
+  const outputs = (Array.isArray(out) ? out : [out]) as Array<{ output: Array<{ type: string; code?: string }> }>;
+  const chunk = outputs.flatMap((o) => o.output).find((o) => o.type === "chunk");
+  if (!chunk?.code) throw new Error("the bundle was not built");
+  return chunk.code;
+}
+
+/** The run of one engine, written so it can be handed to a page as it is: everything it needs comes in its arguments. */
+async function runEngine(
+  bench: Bench,
+  newWorker: () => { ask: (m: { id: number; jobs: unknown[] }) => Promise<{ id: number; answers: Array<{ rows: unknown[] }> }>; stop: () => void },
+  o: { seeds: number; perSeed: number; sizes: number[]; bundles: string[] }
+) {
+  const forms = bench.timeObjects(bench.forms());
+  const random: ReturnType<Bench["timeObjects"]> = [];
+  for (let s = 1; s <= o.seeds; s++) random.push(...bench.timeObjects(bench.randomObjects(s, o.perSeed)));
+  const throughput: Array<{ objects: number; inThreadMs: number; rows: number; copiedMs: number; copyShare: number; worker: Array<{ bundle: string; ms: number; overhead: number; sameRows: boolean }> }> = [];
+  for (const n of o.sizes) {
+    const cal = bench.ordinaryCalendar(n, n);
+    const worker = newWorker();
+    // Warm both sides up on a slice before anything counts.
+    bench.pullInThread(cal.slice(0, 200));
+    await bench.pullThroughWorker(cal.slice(0, 200), worker as never, 10);
+    let inThread = Infinity;
+    let copied = Infinity;
+    let rows = 0;
+    const best = new Map<string, { ms: number; rows: number }>();
+    for (let round = 0; round < 3; round++) {
+      const order = round % 2 === 0 ? ["thread", "copied", ...o.bundles] : [...o.bundles, "copied", "thread"];
+      for (const side of order) {
+        if (side === "copied") {
+          copied = Math.min(copied, bench.pullInThreadCopied(cal, 10).ms);
+        } else if (side === "thread") {
+          const t = bench.pullInThread(cal);
+          inThread = Math.min(inThread, t.ms);
+          rows = t.rows;
+        } else {
+          const t = await bench.pullThroughWorker(cal, worker as never, parseInt(side, 10), side.endsWith("t"));
+          const was = best.get(side);
+          if (!was || t.ms < was.ms) best.set(side, { ms: t.ms, rows: t.rows });
+        }
+      }
+    }
+    worker.stop();
+    throughput.push({
+      objects: n,
+      inThreadMs: Math.round(inThread),
+      rows,
+      copiedMs: Math.round(copied),
+      copyShare: Math.round((copied / inThread - 1) * 1000) / 10,
+      worker: o.bundles.map((b) => {
+        const t = best.get(b)!;
+        return { bundle: b, ms: Math.round(t.ms), overhead: Math.round((t.ms / inThread - 1) * 1000) / 10, sameRows: t.rows === rows };
+      }),
+    });
+  }
+  const top = (list: typeof forms, k: number) =>
+    [...list].sort((a, b) => b.ms - a.ms).slice(0, k).map((t) => ({ name: t.name, ms: Math.round(t.ms * 10) / 10, rows: t.rows, cut: t.cut, error: t.error, kb: Math.round(t.bytes / 1024) }));
+  const sorted = random.map((t) => t.ms).sort((a, b) => a - b);
+  return {
+    forms: { count: forms.length, maxMs: Math.round(Math.max(...forms.map((t) => t.ms)) * 10) / 10, slowest: top(forms, 8) },
+    random:
+      sorted.length === 0
+        ? null
+        : {
+            count: random.length,
+            medianMs: Math.round(sorted[Math.floor(sorted.length / 2)]! * 100) / 100,
+            p99Ms: Math.round(sorted[Math.floor(sorted.length * 0.99)]! * 10) / 10,
+            maxMs: Math.round(sorted[sorted.length - 1]! * 10) / 10,
+            slowest: top(random, 5),
+          },
+    throughput,
+  };
+}
+
+const runOptions = { seeds, perSeed, sizes, bundles };
+
+async function inNode(bundle: string) {
+  const bench = new Function(`${bundle}\nreturn CalDavBench;`)() as Bench;
+  const source = `${bundle}\nconst { parentPort } = require("node:worker_threads");\nparentPort.on("message", (m) => parentPort.postMessage(CalDavBench.serveJobs(m)));`;
+  const newWorker = () => {
+    const w = new Worker(source, { eval: true });
+    const waiting = new Map<number, (a: never) => void>();
+    w.on("message", (a: { id: number }) => waiting.get(a.id)?.(a as never));
+    return {
+      ask: (m: { id: number; jobs: unknown[] }) => new Promise<never>((resolve) => (waiting.set(m.id, resolve), w.postMessage(m))),
+      stop: () => void w.terminate(),
+    };
+  };
+  return runEngine(bench, newWorker as never, runOptions);
+}
+
+async function inWebKit(bundle: string) {
+  const { webkit } = desktopRequire("@playwright/test") as PlaywrightLike;
+  const browser = await webkit.launch();
+  try {
+    const page = await browser.newPage();
+    // tsx keeps function names with a helper (`__name`) the page does not have.
+    await page.addInitScript({ content: "globalThis.__name = (f) => f;" });
+    // A made-up origin answered by Playwright: no server, no port.
+    await page.route("http://bench.invalid/**", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>bench</title>" }));
+    await page.goto("http://bench.invalid/");
+    await page.addScriptTag({ content: bundle });
+    const workerSource = `${bundle}\nself.onmessage = (e) => self.postMessage(CalDavBench.serveJobs(e.data));`;
+    const runSource = runEngine.toString();
+    return await page.evaluate(
+      async ({ workerSource, runSource, options }: { workerSource: string; runSource: string; options: typeof runOptions }) => {
+        const url = URL.createObjectURL(new Blob([workerSource], { type: "text/javascript" }));
+        const PageWorkerClass = (globalThis as unknown as { Worker: new (url: string) => PageWorker }).Worker;
+        const newWorker = () => {
+          const w = new PageWorkerClass(url);
+          const waiting = new Map<number, (a: unknown) => void>();
+          w.onmessage = (e) => waiting.get((e.data as { id: number }).id)?.(e.data);
+          return {
+            ask: (m: { id: number }) => new Promise((resolve) => (waiting.set(m.id, resolve), w.postMessage(m))),
+            stop: () => w.terminate(),
+          };
+        };
+        const run = new Function(`return (${runSource});`)();
+        return run((globalThis as unknown as { CalDavBench: unknown }).CalDavBench, newWorker, options) as Promise<EngineResult>;
+      },
+      { workerSource, runSource, options: runOptions }
+    );
+  } finally {
+    await browser.close();
+  }
+}
+
+const bundle = await buildBundle();
+for (const engine of engines) {
+  const t0 = Date.now();
+  const result: EngineResult = engine === "webkit" ? await inWebKit(bundle) : await inNode(bundle);
+  console.log(JSON.stringify({ engine, node: process.version, seconds: Math.round((Date.now() - t0) / 1000), ...result }));
+  const random = result.random ? `; random objects median ${result.random.medianMs} ms, p99 ${result.random.p99Ms} ms, max ${result.random.maxMs} ms` : "";
+  console.log(`\n${engine}: slowest form ${result.forms.maxMs} ms (${result.forms.slowest[0]?.name})${random}`);
+  for (const t of result.throughput) {
+    console.log(`  full pull of ${t.objects} objects: ${t.inThreadMs} ms in thread (copied as 10/msg: +${t.copyShare} %); ` + t.worker.map((w) => `${w.bundle}/msg ${w.ms} ms (${w.overhead > 0 ? "+" : ""}${w.overhead} %${w.sameRows ? "" : ", ROWS DIFFER"})`).join(", "));
+  }
+  console.log("");
+}
