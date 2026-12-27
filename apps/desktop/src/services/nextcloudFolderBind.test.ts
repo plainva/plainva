@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { nextcloudEndpoints, syncStateBindingDecision, syncStateBindingFor } from "@plainva/ui";
+import { nextcloudEndpoints, sayDriveRootBound, syncStateBindingDecision, syncStateBindingFor } from "@plainva/ui";
 
 /**
  * Issue #231: a vault connected to a Nextcloud through the wizard was bound
@@ -152,3 +154,23 @@ describe("a Nextcloud vault binds its folder, never the whole drive (issue #231)
     expect(syncStateBindingDecision(folder, folder)).toBe("keep");
   });
 });
+
+describe("a vault already bound to the whole drive is told, never changed (issue #231)", () => {
+  it("says it once per vault and session, and only for a files root", () => {
+    const open = vi.fn();
+    expect(sayDriveRootBound("/v/folder", "https://cloud.example.com/remote.php/dav/files/anna/Plainva/v", open)).toBe(false);
+    expect(sayDriveRootBound("/v/own", "https://dav.example.com/", open)).toBe(false);
+    expect(sayDriveRootBound("/v/root", "https://cloud.example.com/remote.php/dav/files/anna/", open)).toBe(true);
+    expect(sayDriveRootBound("/v/root", "https://cloud.example.com/remote.php/dav/files/anna/", open), "once").toBe(false);
+    expect(sayDriveRootBound("/v/other-root", "https://cloud.example.com/remote.php/webdav", open)).toBe(true);
+  });
+
+  it("is asked where each shell builds the vault's WebDAV target, with the address it syncs", () => {
+    const root = join(__dirname, "..", "..", "..");
+    const desktop = readFileSync(join(root, "desktop", "src", "contexts", "VaultContext.tsx"), "utf8");
+    expect(desktop).toMatch(/new xml\.WebDavSyncTarget\(webdavCreds,[^\n]*\n(?:[^\n]*\n){0,3}\s*sayDriveRootBound\(path, webdavCreds\.url,/);
+    const phone = readFileSync(join(root, "mobile", "src", "services", "syncService.ts"), "utf8");
+    expect(phone).toMatch(/const rawTarget = await buildTarget\(p, credKeyFor\(v\.vaultId\)[^\n]*\n(?:[^\n]*\n)?\s*if \(p\.provider === "webdav"\) sayDriveRootBound\(v\.vaultId, p\.creds\.url,/);
+  });
+});
+

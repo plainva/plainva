@@ -12,6 +12,7 @@ export * from "./lib/deleteThreshold";
 export * from "./lib/transactionTurns";
 export * from "./lib/calendarGrid";
 export * from "./lib/cloudAccounts";
+export * from "./lib/driveRootNotice";
 export * from "./lib/cloudAccountsLabels";
 export * from "./lib/familyTarget";
 export * from "./lib/attachmentPath";

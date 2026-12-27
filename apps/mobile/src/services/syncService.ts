@@ -19,7 +19,7 @@ import {
   DRIVE_DEFAULT_SCOPE,
 } from "@plainva/core";
 import type { WorkspaceObjectStore } from "@plainva/core/workspace";
-import { assertEndpointConfirmedIn, isStepNoticeError, StepNoticeError, stepInterrupted, stepNotRun, waitForClosingSyncPlace, waitWithDeadline, confirmEndpointsIn, isEndpointConfirmedIn, syncLineText, formatListingReport, sayFirstSyncConflictCopies, logDiagnostic, getPlatformServices, type CloudAccountRecord, scaffoldVaultTemplate, toast, type VaultTemplateDefinition, type ServiceConnectionContext, ServiceCheckError, isServiceOff, bindSyncState, rootCreationAllowed, syncStateBindingFor, vaultSyncedBefore, type SyncStateBinding, type SyncStateBindingDecision, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteRetryDelay, encryptedRemoteSettingsPorts, heldFolderMessageKey, markEncryptedRemoteJoined, plainWorkspaceListed, settingsOnlyFolderCheck, workspaceDeparture, type EncryptedRemotePorts, reportingTo, readStoredSignIn } from "@plainva/ui";
+import { assertEndpointConfirmedIn, isStepNoticeError, StepNoticeError, stepInterrupted, stepNotRun, waitForClosingSyncPlace, waitWithDeadline, confirmEndpointsIn, isEndpointConfirmedIn, syncLineText, formatListingReport, sayFirstSyncConflictCopies, logDiagnostic, getPlatformServices, type CloudAccountRecord, scaffoldVaultTemplate, toast, type VaultTemplateDefinition, type ServiceConnectionContext, ServiceCheckError, isServiceOff, bindSyncState, rootCreationAllowed, syncStateBindingFor, vaultSyncedBefore, type SyncStateBinding, type SyncStateBindingDecision, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteRetryDelay, encryptedRemoteSettingsPorts, heldFolderMessageKey, markEncryptedRemoteJoined, plainWorkspaceListed, settingsOnlyFolderCheck, workspaceDeparture, type EncryptedRemotePorts, reportingTo, readStoredSignIn, sayDriveRootBound } from "@plainva/ui";
 import { assertEmptyRemoteVault, firstPullFailedAfter, isFirstPullPending as isCoreFirstPullPending } from "@plainva/core";
 import { syncProviderSlot, type MobileSyncProvider } from "./syncSlot";
 import type { StoredAccountToken } from "@plainva/ui";
@@ -592,6 +592,8 @@ async function startSettingsOnly(v: MobileVault, p: MobileSyncProvider, generati
   if (p.provider === "webdav") void allowHttpOrigin(p.creds.url);
   else if (p.provider === "s3") void allowHttpOrigin(p.creds.endpoint);
   const rawTarget = await buildTarget(p, credKeyFor(v.vaultId), v.vaultId, undefined, v.countRequest);
+  // Bound to a whole Nextcloud drive (issue 231): said once, never changed by itself.
+  if (p.provider === "webdav") sayDriveRootBound(v.vaultId, p.creds.url, () => window.dispatchEvent(new CustomEvent("m-open-settings")));
   // The profile is plain text: it never goes next to a workspace this device
   // has not joined (R8) - the same gate as the file worker's, before the
   // target is used for anything.

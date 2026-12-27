@@ -6905,6 +6905,8 @@
     "smtpHost": "Server SMTP",
     "cloudFolder": "Cartella cloud",
     "cloudFolderInUrl": "Con WebDAV la cartella fa parte dell'indirizzo del server: si sceglie lì, non qui.",
+    "driveRootLine": "Questo vault sincronizza tutto il tuo spazio Nextcloud, non una sua cartella.",
+    "driveRootHint": "Per sincronizzare solo la cartella del vault: attiva «Sospendi la sincronizzazione», poi ricollega il vault in una cartella locale vuota e scegli la sua cartella nel cloud. Non eliminare prima i file in più qui: finché dura questa connessione, eliminarli qui li elimina anche sul server.",
     "calendarNext": "Scegli i calendari e gli elenchi di attività nella sezione “Calendario”.",
     "finish": "Fine",
     "retry": "Riprova",

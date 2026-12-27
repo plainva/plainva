@@ -1,6 +1,6 @@
 # Konfiguracja synchronizacji
 
-Stan na: 2026-11-29
+Stan na: 2026-12-27
 
 Plainva opcjonalnie synchronizuje każdy vault z wybranym przez Ciebie magazynem — bezpośrednio z aplikacji, bez żadnej usługi pośredniczącej prowadzonej przez Plainva: Twoje dane przemieszczają się wyłącznie między Twoim komputerem a Twoim własnym kontem/serwerem. Ta strona prowadzi przez konfigurację dla każdego dostawcy.
 
@@ -48,6 +48,8 @@ Najprostsza droga dla własnych serwerów i większości magazynów w chmurze:
 3. **Połącz hasłem** sprawdza dane dostępowe; następnie przez **Wybierz folder…** wybierz **Folder w chmurze**. Także tutaj można utworzyć **nowy folder** — jak wszędzie, gdzie Plainva wybiera folder w chmurze, również na telefonie w **Zmień folder w chmurze**.
 
 Szczególny przypadek **Nextcloud**: JEDEN formularz obsługuje pliki **i** kalendarz — Plainva samodzielnie wyprowadza punkty końcowe WebDAV i CalDAV z adresu serwera (wyprowadzone adresy są pokazywane w asystencie; w **Inne logowanie** **punkty końcowe osobno** pozwalają na osobne adresy URL). Jeśli zaznaczysz obie usługi, jeden przebieg połączy obie.
+
+**Jeden folder, nigdy cały dysk.** Pełny adres plików z folderem (`…/remote.php/dav/files/<user>/<folder>/`) łączy dokładnie ten folder; przy samym adresie serwera Plainva pyta o folder i nie proponuje katalogu głównego dysku — byłby to cały Twój Nextcloud. Vault, który wcześniejsza wersja połączyła z całym dyskiem, mówi o tym na swojej stronie konta i przy otwarciu (**Ten vault synchronizuje cały dysk Nextcloud, a nie jeden jego folder.**); Plainva nigdy sama nie zmienia tego połączenia. Aby przenieść vault do jego folderu, najpierw włącz **Wstrzymaj synchronizację** i nie usuwaj wcześniej nadmiarowych plików tutaj: dopóki trwa to połączenie, usunięcie ich tutaj usuwa je także na serwerze. Następnie połącz vault ponownie w pustym folderze lokalnym i wybierz jego folder; połączony ponownie w starym folderze lokalnym, wysłałby do folderu vaultu wszystko, co przyszło z dysku.
 
 **Jeden formularz dla wszystkich usług.** Wszyscy dostawcy z danymi dostępowymi — Apple iCloud, Yahoo, AOL, Zoho, Fastmail, mailbox.org, Yandex, Mail.ru, Koofr, pCloud, Nextcloud, **WebDAV / CalDAV** i **Serwer e-mail (IMAP)** — pytają o dane dostępowe dla wszystkich wybranych usług w JEDNYM formularzu, na komputerze i na telefonie; dawniej telefon pytał o każdą usługę osobno. Tajemnica nazywa się tak, jak nazywa ją dostawca: **Hasło aplikacji** tylko tam, gdzie dostawca go wymaga (przycisk **Połącz hasłem aplikacji**); mailbox.org i pCloud przyjmują zwykłe **Hasło** (**Połącz hasłem**); niektórzy dostawcy IMAP wymagają **Kod autoryzacyjny** (**Połącz kodem autoryzacyjnym**) lub **Hasło poczty** (**Połącz hasłem poczty**). Gdy tajemnicę trzeba najpierw utworzyć, widać przy tym osobny krok — „Utwórz je w … i wklej tutaj.” — z **Otwórz instrukcję dla …**. Adresy serwerów pozostają zwinięte w **Inne logowanie** (**punkty końcowe osobno**, przy IMAP **serwery osobno**). Pole na nową tajemnicę na stronie konta nazywa się tak jak ona: **Nowe hasło aplikacji**, **Nowe hasło** lub **Nowy klucz tajny**. Przy koncie urządzenia **Na tym urządzeniu** (tylko telefon) jest zdanie i przycisk **Zezwól na dostęp**.
 

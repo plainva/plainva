@@ -1,6 +1,6 @@
 # Sync instellen
 
-Laatst bijgewerkt: 2026-11-29
+Laatst bijgewerkt: 2026-12-27
 
 Plainva synchroniseert elke vault optioneel met een opslag naar keuze — rechtstreeks vanuit de app, zonder tussenliggende dienst van Plainva: je gegevens gaan uitsluitend tussen je computer en je eigen account/server. Deze pagina loodst je door de installatie per provider.
 
@@ -48,6 +48,8 @@ De eenvoudigste weg voor eigen servers en de meeste cloudopslag:
 3. **Verbinden met wachtwoord** controleert de toegangsgegevens; kies daarna de **Cloudmap** via **Map kiezen…**. Ook hier kun je een **nieuwe map** aanmaken — zoals overal waar Plainva een cloudmap kiest, op de telefoon ook onder **Cloudmap wijzigen**.
 
 Bijzonderheid **Nextcloud**: ÉÉN formulier dekt bestanden **en** agenda — Plainva leidt de WebDAV- en CalDAV-endpoints zelf af uit het serveradres (de afgeleide adressen worden in de assistent getoond; onder **Andere aanmelding** maakt **endpoints afzonderlijk** aparte URL's mogelijk). Vink beide diensten aan en één keer verbinden koppelt ze allebei.
+
+**Eén map, nooit de hele schijf.** Een volledig bestandsadres met de map (`…/remote.php/dav/files/<user>/<map>/`) verbindt precies die map; met alleen het serveradres vraagt Plainva naar de map, en de hoofdmap van de schijf wordt niet aangeboden — dat zou je hele Nextcloud zijn. Een vault die een eerdere versie met de hele schijf heeft verbonden, meldt dat op de accountpagina en bij het openen (**Deze vault synchroniseert je hele Nextcloud-schijf, niet één map daarin.**); Plainva verandert die verbinding nooit uit zichzelf. Om de vault naar zijn map te verplaatsen, zet je eerst **Synchronisatie pauzeren** aan en verwijder je de extra bestanden hier niet eerder: zolang die verbinding bestaat, verwijdert dat ze ook op de server. Verbind de vault daarna opnieuw in een lege lokale map en kies zijn map; opnieuw verbonden in de oude lokale map zou alles wat van de schijf kwam naar de map van de vault worden geüpload.
 
 **Eén formulier voor alle diensten.** Alle providers met toegangsgegevens — Apple iCloud, Yahoo, AOL, Zoho, Fastmail, mailbox.org, Yandex, Mail.ru, Koofr, pCloud, Nextcloud, **WebDAV / CalDAV** en **E-mailserver (IMAP)** — vragen de toegangsgegevens voor alle gekozen diensten in ÉÉN formulier, op de computer en op de telefoon; eerder vroeg de telefoon per dienst. Het geheim heet zoals de provider het noemt: **App-wachtwoord** alleen waar de provider er een vraagt (knop **Verbinden met app-wachtwoord**); mailbox.org en pCloud nemen het gewone **Wachtwoord** (**Verbinden met wachtwoord**); sommige IMAP-providers vragen een **Autorisatiecode** (**Verbinden met autorisatiecode**) of een **E-mailwachtwoord** (**Verbinden met e-mailwachtwoord**). Moet het geheim eerst worden aangemaakt, dan staat er een zichtbare stap bij — "Maak het aan bij ... en plak het hier." — met **...-gids openen**. De serveradressen blijven ingeklapt onder **Andere aanmelding** (**endpoints afzonderlijk**, bij IMAP **servers afzonderlijk**). Het veld voor een nieuw geheim op een accountpagina heet zoals het geheim: **Nieuw app-wachtwoord**, **Nieuw wachtwoord** of **Nieuwe geheime sleutel**. Bij het apparaataccount **Op dit apparaat** (alleen telefoon) staat een zin en de knop **Toegang toestaan**.
 

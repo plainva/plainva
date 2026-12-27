@@ -1,6 +1,6 @@
 # Sync Setup
 
-Last updated: 2026-11-29
+Last updated: 2026-12-27
 
 Plainva optionally syncs each vault with a storage of your choice — straight from the app, with no Plainva-run service in between: your data travels exclusively between your computer and your own account/server. This page walks through the setup per provider.
 
@@ -48,6 +48,8 @@ The simplest route for self-hosted servers and most cloud storages:
 3. **Connect with password** validates the credentials; afterwards pick the **Cloud folder** via **Choose folder…**. A **new folder** can be created here too — as everywhere Plainva picks a cloud folder, on the phone under **Change cloud folder** as well.
 
 **Nextcloud** special: ONE form covers files **and** calendar — Plainva derives the WebDAV and CalDAV endpoints from the server address itself (the derived addresses are shown in the assistant; under **Other sign-in**, **endpoints one by one** allows separate URLs). Tick both services and a single pass connects both.
+
+**A folder, never the whole drive.** A full files address with its folder (`…/remote.php/dav/files/<user>/<folder>/`) connects exactly that folder; with the server address alone Plainva asks for the folder, and the drive's root is not offered — it would be your whole Nextcloud. A vault an earlier version connected to the whole drive says so on its account page and when it opens (**This vault syncs your whole Nextcloud drive, not one folder in it.**); Plainva never changes that binding by itself. To move the vault to its folder, switch on **Pause sync** first and do not delete the extra files here before: while that connection lasts, deleting them here deletes them on the server too. Then connect the vault again in an empty local folder and pick its folder — connected again in the old local folder, everything that came from the drive would be uploaded into the vault's folder.
 
 **One form for all services.** Every provider with credentials — Apple iCloud, Yahoo, AOL, Zoho, Fastmail, mailbox.org, Yandex, Mail.ru, Koofr, pCloud, Nextcloud, **WebDAV / CalDAV** and **Email server (IMAP)** — asks for the credentials of all chosen services in ONE form, on the desktop and on the phone alike; the phone used to ask per service. The secret is named the way the provider names it: **App password** only where the provider requires one (button **Connect with app password**); mailbox.org and pCloud take the normal **Password** (**Connect with password**); some IMAP providers require an **Authorization code** (**Connect with authorization code**) or a **Mail password** (**Connect with mail password**). If the secret has to be created first, a visible step says so — “Create it at … and paste it here.” — with **Open the … guide**. The server addresses stay folded under **Other sign-in** (**endpoints one by one**, with IMAP **servers one by one**). The field for a new secret on an account page is named like the secret: **New app password**, **New password** or **New secret key**. For the device account **On this device** (phone only) there is a sentence and the button **Allow access**.
 

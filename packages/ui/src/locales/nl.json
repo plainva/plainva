@@ -6759,6 +6759,8 @@
     "smtpHost": "SMTP-server",
     "cloudFolder": "Cloudmap",
     "cloudFolderInUrl": "Bij WebDAV is de map onderdeel van het serveradres — kies hem daar, niet hier.",
+    "driveRootLine": "Deze vault synchroniseert je hele Nextcloud-schijf, niet één map daarin.",
+    "driveRootHint": "Om alleen de map van de vault te synchroniseren: zet „Synchronisatie pauzeren” aan, verbind de vault daarna opnieuw in een lege lokale map en kies daar de map in de cloud. Verwijder de extra bestanden hier niet eerder: zolang deze verbinding bestaat, verwijdert dat ze ook op de server.",
     "calendarNext": "Kies agenda's en takenlijsten in het gedeelte “Agenda”.",
     "finish": "Klaar",
     "retry": "Opnieuw proberen",

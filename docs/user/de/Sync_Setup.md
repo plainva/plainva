@@ -1,6 +1,6 @@
 # Sync einrichten
 
-Stand: 2026-11-29
+Stand: 2026-12-27
 
 Plainva synchronisiert jeden Vault optional mit einem Speicher Deiner Wahl — direkt aus der App, ohne Zusatzdienst von Plainva: Deine Daten laufen ausschließlich zwischen Deinem Rechner und Deinem eigenen Konto/Server. Diese Seite führt durch die Einrichtung je Anbieter.
 
@@ -48,6 +48,8 @@ Der einfachste Weg für eigene Server und die meisten Cloud-Speicher:
 3. **Mit Passwort verbinden** prüft die Zugangsdaten; danach wählst Du über **Ordner auswählen…** den **Cloud-Ordner**. Auch hier lässt sich ein **neuer Ordner** anlegen — wie überall, wo Plainva einen Cloud-Ordner wählt, auch mobil unter **Cloud-Ordner ändern**.
 
 Besonderheit **Nextcloud**: EIN Formular reicht für Dateien **und** Kalender — aus der Server-Adresse leitet Plainva die WebDAV- und CalDAV-Endpunkte selbst ab (die abgeleiteten Adressen werden im Assistenten angezeigt; unter **Andere Anmeldung** erlaubt **Endpunkte einzeln** getrennte URLs). Hakst Du beide Dienste an, verbindet ein Durchgang beides.
+
+**Ein Ordner, nie das ganze Laufwerk.** Eine volle Dateien-Adresse mit Ordner (`…/remote.php/dav/files/<user>/<ordner>/`) verbindet genau diesen Ordner; mit der Server-Adresse allein fragt Plainva nach dem Ordner, und die Wurzel des Laufwerks wird nicht angeboten — das wäre Deine ganze Nextcloud. Ein Vault, den eine frühere Version mit dem ganzen Laufwerk verbunden hat, sagt das auf seiner Kontoseite und beim Öffnen (**Dieser Vault gleicht Dein ganzes Nextcloud-Laufwerk ab, nicht einen Ordner darin.**); Plainva ändert diese Verbindung nie von selbst. Um den Vault auf seinen Ordner umzustellen, schalte zuerst **Abgleich pausieren** ein und lösche die zusätzlichen Dateien hier nicht vorher: Solange diese Verbindung besteht, löscht das sie auch auf dem Server. Verbinde den Vault dann in einem leeren lokalen Ordner neu und wähle seinen Ordner — im alten lokalen Ordner neu verbunden, würde alles, was vom Laufwerk kam, in den Ordner des Vaults hochgeladen.
 
 **Ein Formular für alle Dienste.** Alle Anbieter mit Zugangsdaten — Apple iCloud, Yahoo, AOL, Zoho, Fastmail, mailbox.org, Yandex, Mail.ru, Koofr, pCloud, Nextcloud, **WebDAV / CalDAV** und **E-Mail-Server (IMAP)** — fragen die Zugangsdaten für alle gewählten Dienste in EINEM Formular ab, am Rechner wie am Telefon; früher fragte das Telefon je Dienst. Das Geheimnis heißt so, wie der Anbieter es nennt: **App-Passwort** nur dort, wo der Anbieter eines verlangt (Knopf **Mit App-Passwort verbinden**); mailbox.org und pCloud nehmen das normale **Passwort** (**Mit Passwort verbinden**); manche IMAP-Anbieter verlangen einen **Autorisierungscode** (**Mit Autorisierungscode verbinden**) oder ein **E-Mail-Passwort** (**Mit E-Mail-Passwort verbinden**). Muss das Geheimnis erst angelegt werden, steht ein sichtbarer Schritt dabei — „Lege es bei … an und füge es hier ein.“ — mit **Anleitung von … öffnen**. Die Server-Adressen bleiben eingeklappt unter **Andere Anmeldung** (**Endpunkte einzeln**, bei IMAP **Server einzeln**). Das Feld für ein neues Geheimnis auf einer Konto-Seite heißt wie das Geheimnis: **Neues App-Passwort**, **Neues Passwort** oder **Neuer geheimer Schlüssel**. Beim Gerätekonto **Auf diesem Gerät** (nur Telefon) steht ein Satz und der Knopf **Zugriff erlauben**.
 

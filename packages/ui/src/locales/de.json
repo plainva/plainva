@@ -6759,6 +6759,8 @@
     "smtpHost": "SMTP-Server",
     "cloudFolder": "Cloud-Ordner",
     "cloudFolderInUrl": "Bei WebDAV ist der Ordner Teil der Server-Adresse — er wird dort gewählt, nicht hier.",
+    "driveRootLine": "Dieser Vault gleicht Dein ganzes Nextcloud-Laufwerk ab, nicht einen Ordner darin.",
+    "driveRootHint": "Um nur den Ordner des Vaults abzugleichen: Schalte „Abgleich pausieren“ ein und verbinde den Vault dann in einem leeren lokalen Ordner neu; dort wählst Du seinen Ordner in der Cloud. Lösche die zusätzlichen Dateien hier nicht vorher: Solange diese Verbindung besteht, löscht das sie auch auf dem Server.",
     "calendarNext": "Kalender und Aufgabenlisten wählst Du im Bereich „Kalender“ aus.",
     "finish": "Fertig",
     "retry": "Erneut versuchen",
