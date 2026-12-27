@@ -2373,9 +2373,10 @@ export const vaultOps = {
   },
 
   async pushRecent(v: MobileVault, path: string): Promise<void> {
-    if (!/\.md$/i.test(path) || isHiddenPath(path)) return;
+    if (!/\.(md|base)$/i.test(path) || isHiddenPath(path)) return;
     try {
       await pushRecentOnDisk(v.belowChain, path, Date.now());
+      window.dispatchEvent(new CustomEvent("m-recents-changed"));
     } catch {
       /* recents are best-effort; never block opening a note */
     }

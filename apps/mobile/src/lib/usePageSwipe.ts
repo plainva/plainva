@@ -43,7 +43,7 @@ export const PAGE_SWIPE_FLICK = 0.4;
 /** Back owns the first pixels of the left edge - Android's gesture, and the app's own on iOS. */
 export const ANDROID_EDGE_PX = BACK_EDGE_PX;
 /** The settle animation; 0 under reduced motion. */
-export const PAGE_SETTLE_MS = 200;
+export const PAGE_SETTLE_MS = 320;
 
 export interface PageSwipeState {
   /** Horizontal offset of the page in px while the finger drags (0 at rest). */

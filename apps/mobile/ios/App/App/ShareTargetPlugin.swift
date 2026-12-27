@@ -20,7 +20,18 @@ public class ShareTargetPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     @objc func listPendingShares(_ call: CAPPluginCall) {
-        run(call) { store in ["entries": try store.list()] }
+        io.async {
+            do {
+                let store = try ShareQueueStore()
+                call.resolve(["entries": try store.list()])
+            } catch ShareQueueFailure.storage {
+                // Builds without an App Group entitlement (e.g. free Personal Team)
+                // have no shared inbox container; treat as empty instead of erroring on boot.
+                call.resolve(["entries": []])
+            } catch {
+                call.reject((error as? ShareQueueFailure)?.rawValue ?? "SHARE_STORAGE")
+            }
+        }
     }
     @objc func readFileChunk(_ call: CAPPluginCall) {
         run(call) { store in

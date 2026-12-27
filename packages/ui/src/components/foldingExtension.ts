@@ -1,6 +1,6 @@
 import { foldService, codeFolding, foldKeymap, foldable, foldEffect, unfoldEffect, foldedRanges } from "@codemirror/language";
-import { keymap, type EditorView } from "@codemirror/view";
-import type { EditorState } from "@codemirror/state";
+import { Decoration, keymap, ViewPlugin, WidgetType, type DecorationSet, type EditorView, type ViewUpdate } from "@codemirror/view";
+import { RangeSetBuilder, type EditorState } from "@codemirror/state";
 
 // Foldable headings & callouts (#10). No fold gutter is added (the line-number
 // gutter was intentionally removed in #6): folding is driven by the keymap
@@ -103,6 +103,79 @@ export function isLineFolded(state: EditorState, pos: number): boolean {
   return hit;
 }
 
+class HeadingFoldWidget extends WidgetType {
+  constructor(readonly folded: boolean) {
+    super();
+  }
+
+  eq(other: HeadingFoldWidget) {
+    return this.folded === other.folded;
+  }
+
+  toDOM(view: EditorView) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = this.folded ? "cm-md-heading-fold is-folded" : "cm-md-heading-fold";
+    btn.setAttribute("aria-label", this.folded ? "Unfold heading" : "Fold heading");
+    btn.setAttribute("aria-expanded", String(!this.folded));
+    btn.textContent = this.folded ? "▸" : "▾";
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const pos = view.posAtDOM(btn);
+      toggleFoldAtLine(view, pos);
+    });
+    return btn;
+  }
+
+  ignoreEvent() {
+    return true;
+  }
+}
+
+function buildHeadingFoldWidgets(view: EditorView): DecorationSet {
+  const builder = new RangeSetBuilder<Decoration>();
+  const doc = view.state.doc;
+  const seen = new Set<number>();
+  for (const { from, to } of view.visibleRanges) {
+    let pos = from;
+    while (pos <= to) {
+      const line = doc.lineAt(pos);
+      if (!seen.has(line.number)) {
+        seen.add(line.number);
+        if (/^#{1,6}\s/.test(line.text)) {
+          const folded = isLineFolded(view.state, line.from);
+          const hasRange = folded || Boolean(foldable(view.state, line.from, line.to));
+          if (hasRange) {
+            builder.add(line.from, line.from, Decoration.widget({ widget: new HeadingFoldWidget(folded), side: -1 }));
+          }
+        }
+      }
+      if (line.to >= to) break;
+      pos = line.to + 1;
+    }
+  }
+  return builder.finish();
+}
+
+const headingFoldWidgets = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = buildHeadingFoldWidgets(view);
+    }
+    update(update: ViewUpdate) {
+      const foldChanged = update.transactions.some((tr) =>
+        tr.effects.some((e) => e.is(foldEffect) || e.is(unfoldEffect)),
+      );
+      if (update.docChanged || update.viewportChanged || foldChanged) {
+        this.decorations = buildHeadingFoldWidgets(update.view);
+      }
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
 export function markdownFolding() {
-  return [headingFold, quoteFold, listFold, codeFolding(), keymap.of(foldKeymap)];
+  return [headingFold, quoteFold, listFold, codeFolding(), headingFoldWidgets, keymap.of(foldKeymap)];
 }

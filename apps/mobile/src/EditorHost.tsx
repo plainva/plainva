@@ -3,6 +3,7 @@ import { chromeScrollPublisher, getChromeScroll, readerScrollSource, resetChrome
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SheetGrip } from "./components/SheetGrip";
 import { createPhoneTasksQueryHost } from "./components/phoneTasksQueryHost";
+import { createPhoneQueryBlockHost } from "./components/phoneQueryBlockHost";
 import { useTranslation } from "react-i18next";
 import i18n from "@plainva/ui/i18n";
 import { mobileCommentOperations } from "./services/commentOperations";
@@ -425,6 +426,10 @@ export function EditorHost({
   useEffect(() => {
     tasksQueryHost.update({ vault, notePath: path, editable, onOpenNote, onEditAt });
   }, [tasksQueryHost, vault, path, editable, onOpenNote, onEditAt]);
+  const [queryBlockHost] = useState(() => createPhoneQueryBlockHost());
+  useEffect(() => {
+    queryBlockHost.update({ vault, onOpenNote, onEditAt });
+  }, [queryBlockHost, vault, onOpenNote, onEditAt]);
   useLayoutEffect(() => {
     depsRef.current = {
       queryService: vault.queryService,
@@ -571,6 +576,7 @@ export function EditorHost({
       // mobile renders a tappable preview card — note text stripped to
       // plain prose, .base as a database card, both opening their target.
       tasksQueryHost,
+      queryBlockHost,
       buildNoteEmbedExtension: (_ctx, isLive) =>
         buildNoteEmbedCoreExtension(
           {

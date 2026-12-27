@@ -4,6 +4,7 @@ import {
   PimCacheRepository,
   PimWorker,
   CalDavPimTarget,
+  DevicePimTarget,
   GooglePimTarget,
   GraphPimTarget,
   type IDatabaseAdapter,
@@ -11,7 +12,8 @@ import {
   type PimAccountRow,
   type PimStatus,
 } from "@plainva/core";
-import { assertEndpointConfirmedIn, confirmationEndpoint, formatPimCycle, isEndpointConfirmedIn, isSignedOutSlot, logDiagnostic, markTaskSyncInputChanged } from "@plainva/ui";
+import { assertEndpointConfirmedIn, confirmationEndpoint, formatPimCycle, isEndpointConfirmedIn, isSignedOutSlot, logDiagnostic, markTaskSyncInputChanged, timedDevicePimPort } from "@plainva/ui";
+import { devicePimPort, isDevicePimSupported } from "../../platform/devicePim";
 import { getPimCredentials, type PimStoredCredentials } from "./pimCredentials";
 import { buildPimAuthProvider } from "./pimAuth";
 import { loadPart } from "@plainva/ui/partLoad";
@@ -81,6 +83,12 @@ export function createPimRuntime(opts: {
   const cache = new PimCacheRepository(opts.db);
 
   const buildTarget = async (account: PimAccountRow): Promise<IPimTarget | null> => {
+    // Device calendar & reminders (macOS EventKit).
+    if (account.provider === "device") {
+      return isDevicePimSupported()
+        ? new DevicePimTarget(timedDevicePimPort(devicePimPort(), (line) => logDiagnostic("device", line)))
+        : null;
+    }
     // An account connected through the union consent has NO per-service slot —
     // its one sign-in lives in the account slot and is read through the broker.
     // Treating a missing slot as "cannot be served" therefore skipped exactly

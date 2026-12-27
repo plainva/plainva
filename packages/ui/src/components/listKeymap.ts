@@ -59,7 +59,16 @@ function handleEnter(view: EditorView): boolean {
   const sel = view.state.selection.main;
   if (!sel.empty) return false;
   const line = view.state.doc.lineAt(sel.head);
-  const info = parseListLine(line.text);
+  let info = parseListLine(line.text);
+  // A bullet line ending with two trailing spaces creates a CommonMark hard break;
+  // pressing Enter on the continuation line should still continue the list.
+  if (!info && line.number > 1 && line.text.trim() !== "") {
+    const prev = view.state.doc.line(line.number - 1);
+    if (/ {2,}$/.test(prev.text)) {
+      info = parseListLine(prev.text);
+      if (info && info.content.trim() === "") info = null;
+    }
+  }
   if (!info) return false;
   // Only continue when the caret is at/after the marker's content (not when
   // editing inside the indent before the marker).
@@ -75,6 +84,11 @@ function handleEnter(view: EditorView): boolean {
     userEvent: "input",
   });
   return true;
+}
+
+/** Exported so mobile beforeinput can run the same list Enter rule before keyboard trimming. */
+export function runListEnter(view: EditorView): boolean {
+  return handleEnter(view);
 }
 
 function handleTab(view: EditorView): boolean {
@@ -107,8 +121,24 @@ function handleShiftTab(view: EditorView): boolean {
   return true;
 }
 
+function handleBackspace(view: EditorView): boolean {
+  if (completionStatus(view.state) === "active") return false;
+  const sel = view.state.selection.main;
+  if (!sel.empty) return false;
+  const line = view.state.doc.lineAt(sel.head);
+  const info = parseListLine(line.text);
+  if (!info || info.indent.length === 0) return false;
+  const col = sel.head - line.from;
+  const prefixLen = line.text.length - info.content.length;
+  // Only outdent when the caret sits at the end of the marker prefix (or right inside it),
+  // not when deleting characters in the middle of the item's text.
+  if (col < info.indent.length || col > prefixLen) return false;
+  return handleShiftTab(view);
+}
+
 export const listKeymap: readonly KeyBinding[] = [
   { key: "Enter", run: handleEnter },
+  { key: "Backspace", run: handleBackspace },
   { key: "Tab", run: handleTab },
   { key: "Shift-Tab", run: handleShiftTab },
 ];

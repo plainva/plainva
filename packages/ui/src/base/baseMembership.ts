@@ -164,14 +164,51 @@ export function createDeletionMemberLookup(deps: BaseDataDeps): MemberLookup {
   return memberLookup(deps, databaseScope);
 }
 
+function hasAnyFilter(node: unknown): boolean {
+  if (typeof node === "string") return node.trim().length > 0;
+  if (!node || typeof node !== "object" || Array.isArray(node)) return false;
+  for (const key of ["and", "or", "not"] as const) {
+    const val = (node as Record<string, unknown>)[key];
+    if (Array.isArray(val) && val.some(hasAnyFilter)) return true;
+    if (typeof val === "string" && val.trim().length > 0) return true;
+    if (val && typeof val === "object" && hasAnyFilter(val)) return true;
+  }
+  return false;
+}
+
 /**
  * Which databases a note is shown as a member of: the note's database bar
  * and section (`buildNoteDatabaseContext`) and the database that governs a
- * note's properties on the phone. Today the same rule as the deletion — so a
- * database whose only filter is on a property, or that has none, holds every
- * note of the vault; the overhaul of the bar (C2) changes it HERE, and only
- * here (R16).
+ * note's properties on the phone.
+ *
+ * Unlike `createDeletionMemberLookup`, this keeps ALL top-level filters
+ * (including property filters and `file.inFolder(...)`) and excludes bases
+ * with no filters at all — so a note only shows databases whose rules it
+ * actually matches.
  */
 export function createDisplayMemberLookup(deps: BaseDataDeps): MemberLookup {
-  return memberLookup(deps, databaseScope);
+  const cache = new Map<string, BaseMembers>();
+  return async (base: BaseInfo) => {
+    const cached = cache.get(base.path);
+    if (cached) return cached;
+    const cfg = base.config as { filters?: unknown } | null;
+    if (!hasAnyFilter(cfg?.filters)) {
+      const empty: BaseMembers = { set: new Set(), rows: [] };
+      cache.set(base.path, empty);
+      return empty;
+    }
+    let rows: Array<{ path: string; title: string }>;
+    try {
+      rows = (await deps.queryDatabaseFiles(base.config)).map((r) => {
+        const path = normBasePath(r["file.path"] ?? r.path);
+        const title = r["file.name"] ?? r.title;
+        return { path, title: (title == null ? "" : String(title)) || noteDisplayName(path) };
+      });
+    } catch {
+      rows = [];
+    }
+    const entry: BaseMembers = { set: new Set(rows.map((r) => r.path)), rows };
+    cache.set(base.path, entry);
+    return entry;
+  };
 }

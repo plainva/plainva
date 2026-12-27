@@ -1,5 +1,5 @@
 import { usePimTick } from "../../hooks/usePimTick";
-import { activeIn, BASE_COL_WIDTH_DEFAULT, clampBaseColWidth, patchView, setViewWidth, withColumn, type ViewPatch } from "@plainva/ui";
+import { activeIn, BASE_COL_WIDTH_DEFAULT, clampBaseColWidth, patchView, setViewOrder, setViewSort, setViewSummary, setViewWidth, withColumn, type ViewPatch } from "@plainva/ui";
 import { BaseConfigChangeRefusedError, composeLineage, lineageBetween, readContentBinary, reportingTo, type ViewLineage, type ViewsChange, formatDate } from "@plainva/ui";
 import { AreaBoundary, baseDateProperty, clampRating, clampRatingMax, DEFAULT_RATING_GLYPH, FILE_DAY, isReadOnlyDateColumn, pinboardCache } from "@plainva/ui";
 import { useCallback, useEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from "react";
@@ -382,6 +382,11 @@ export function BaseScreen({
   // Off on the graph view: its page is a non-scrolling flex column and the
   // canvas owns one-finger drags (pan), so PTR would otherwise fire on a pan.
   const ptrRef = useRef<HTMLDivElement>(null);
+  const [resizingCol, setResizingCol] = useState<string | null>(null);
+  const tableElRef = useRef<HTMLTableElement | null>(null);
+  const colElsRef = useRef<Record<string, HTMLTableColElement | null>>({});
+  const thElsRef = useRef<Record<string, HTMLElement | null>>({});
+  const colResizeRef = useRef<{ col: string; startX: number; startW: number; startTotal: number } | null>(null);
   const ptrIndicator = usePullToRefresh(
     ptrRef,
     undefined,
@@ -1176,15 +1181,16 @@ export function BaseScreen({
     const paths = [...rowSel.selection];
     if (paths.length === 0 || !rows) return;
 
+    const picked = rows.filter((r) => rowSel.selection.has(rowPath(r)));
+    const sampleOf = (c: string) => (picked.find((r) => r[c] != null && r[c] !== "") ?? rows.find((r) => r[c] != null && r[c] !== ""))?.[c];
     const settable = orderedColumns.filter(
-      (c) => !c.startsWith("file.") && !isReverse(c) && BULK_SETTABLE_INPUTS.has(columnInput(c, rows[0]?.[c]))
+      (c) => !c.startsWith("file.") && !isReverse(c) && (BULK_SETTABLE_INPUTS.has(columnInput(c, sampleOf(c))) || ["list", "tags", "multiselect", "url"].includes(columnInput(c, sampleOf(c))))
     );
     if (settable.length === 0) {
       toast.info(t("database.bulkSetNoColumns"));
       return;
     }
 
-    const picked = rows.filter((r) => rowSel.selection.has(rowPath(r)));
     // The column is the TARGET of the bulk edit, not a value (E20).
     const col = await mTargets({
       title: t("database.bulkSetTitle", { count: paths.length }),
@@ -1202,7 +1208,7 @@ export function BaseScreen({
     });
     if (!col) return;
 
-    const input = columnInput(col, rows[0]?.[col]);
+    const input = columnInput(col, sampleOf(col));
     const options: string[] = (config?.columns?.[col]?.options ?? []).map((o: any) =>
       typeof o === "string" ? o : String(o?.value ?? o?.name ?? "")
     ).filter(Boolean);
@@ -1227,11 +1233,22 @@ export function BaseScreen({
       if (pick === null) return;
       value = pick;
     } else {
-      const res = await mPrompt({ title: columnLabel(col), placeholder: t("database.bulkSetClear") });
+      const isList = input === "list" || input === "tags" || input === "multiselect";
+      const res = await mPrompt({
+        title: columnLabel(col),
+        placeholder: isList
+          ? t("database.bulkSetListPlaceholder", { defaultValue: "Kommagetrennte Werte (leer = entfernen)" })
+          : t("database.bulkSetClear"),
+      });
       if (res.cancelled) return;
-      value = input === "number" && res.value.trim() !== "" && Number.isFinite(Number(res.value))
-        ? Number(res.value)
-        : res.value;
+      if (isList) {
+        const items = res.value.split(",").map((s) => s.trim()).filter(Boolean);
+        value = items.length > 0 ? items : "";
+      } else {
+        value = input === "number" && res.value.trim() !== "" && Number.isFinite(Number(res.value))
+          ? Number(res.value)
+          : res.value;
+      }
     }
 
     if (isLargeBulkChange(paths.length, (allRows ?? rows).length)) {
@@ -1671,8 +1688,9 @@ export function BaseScreen({
       view?.widths && typeof view.widths === "object" ? (view.widths as Record<string, number>) : {};
     const tableCols = ["file.name", ...orderedColumns];
     const hasExplicitWidths = tableCols.some((c) => typeof colWidths[c] === "number" && Number.isFinite(colWidths[c]));
+    const SEL_COL_WIDTH = 44; // matches --touch-sm
     const totalWidth = hasExplicitWidths
-      ? 36 +
+      ? SEL_COL_WIDTH +
         tableCols.reduce((sum, c) => sum + (typeof colWidths[c] === "number" ? clampBaseColWidth(colWidths[c]) : BASE_COL_WIDTH_DEFAULT), 0)
       : undefined;
     const saveColumnWidth = (col: string, width: number | null) => {
@@ -1681,52 +1699,188 @@ export function BaseScreen({
       setLoaded({ config: next, stem: loaded.stem });
       void persistConfig(next, config);
     };
-    const promptColumnWidth = async (col: string) => {
-      const label = col === "file.name" ? t("database.colFileName") : columnLabel(col);
-      const current = typeof colWidths[col] === "number" ? String(colWidths[col]) : "";
-      const answer = await mPrompt({
-        title: `${t("database.resizeColumn")} — ${label}`,
-        initial: current,
-        placeholder: t("database.columnWidthPrompt"),
-      });
-      if (answer.cancelled) return;
-      const trimmed = answer.value.trim();
-      if (!trimmed) {
-        saveColumnWidth(col, null);
-        return;
+    const beginColResize = (e: React.PointerEvent, col: string) => {
+      e.preventDefault();
+      e.stopPropagation();
+      (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+      const startW = Math.round(
+        thElsRef.current[col]?.getBoundingClientRect().width || colWidths[col] || BASE_COL_WIDTH_DEFAULT,
+      );
+      let startTotal = SEL_COL_WIDTH;
+      for (const c of tableCols) {
+        const w = Math.round(
+          thElsRef.current[c]?.getBoundingClientRect().width || colWidths[c] || BASE_COL_WIDTH_DEFAULT,
+        );
+        const cEl = colElsRef.current[c];
+        if (cEl) cEl.style.width = `${w}px`;
+        startTotal += w;
       }
-      const parsed = Number(trimmed);
-      if (!Number.isFinite(parsed)) return;
-      saveColumnWidth(col, parsed);
+      if (tableElRef.current) {
+        tableElRef.current.style.tableLayout = "fixed";
+        tableElRef.current.style.width = `${startTotal}px`;
+        tableElRef.current.style.minWidth = "100%";
+      }
+      colResizeRef.current = { col, startX: e.clientX, startW, startTotal };
+    };
+    const moveColResize = (e: React.PointerEvent) => {
+      const st = colResizeRef.current;
+      if (!st) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const nextW = clampBaseColWidth(st.startW + (e.clientX - st.startX));
+      const cEl = colElsRef.current[st.col];
+      if (cEl) cEl.style.width = `${nextW}px`;
+      if (tableElRef.current) tableElRef.current.style.width = `${st.startTotal + (nextW - st.startW)}px`;
+    };
+    const endColResize = (e: React.PointerEvent) => {
+      const st = colResizeRef.current;
+      if (!st) return;
+      e.preventDefault();
+      e.stopPropagation();
+      colResizeRef.current = null;
+      try { (e.currentTarget as Element).releasePointerCapture?.(e.pointerId); } catch { /* not captured */ }
+      const finalW = clampBaseColWidth(st.startW + (e.clientX - st.startX));
+      saveColumnWidth(st.col, finalW);
+    };
+    const cancelColResize = (e: React.PointerEvent) => {
+      const st = colResizeRef.current;
+      if (!st) return;
+      colResizeRef.current = null;
+      try { (e.currentTarget as Element).releasePointerCapture?.(e.pointerId); } catch { /* not captured */ }
+      const cEl = colElsRef.current[st.col];
+      if (cEl) cEl.style.width = `${st.startW}px`;
+      if (tableElRef.current) tableElRef.current.style.width = `${st.startTotal}px`;
     };
     const openColumnMenu = async (col: string) => {
+      if (resizingCol === col) {
+        setResizingCol(null);
+        return;
+      }
+      if (!config || !loaded) return;
       const label = col === "file.name" ? t("database.colFileName") : columnLabel(col);
+      const colIdx = tableCols.indexOf(col);
+      const curSort = Array.isArray(config?.views?.[viewIndex]?.sort) ? config.views[viewIndex].sort : [];
+      const normCol = col.replace(/^note\./, "");
+      const isSortedByCol = curSort.some((s: any) => String(s?.property ?? s?.field ?? "").replace(/^note\./, "") === normCol);
+      const curOrder = tableCols.slice();
       const options = [
+        { value: "sort-asc", label: t("database.sortAsc", { defaultValue: "Aufsteigend sortieren (A–Z)" }) },
+        { value: "sort-desc", label: t("database.sortDesc", { defaultValue: "Absteigend sortieren (Z–A)" }) },
+        ...(isSortedByCol ? [{ value: "sort-clear", label: t("database.sortClear", { defaultValue: "Sortierung entfernen" }) }] : []),
+        ...(colIdx > 0 ? [{ value: "move-left", label: t("database.moveColumnLeft", { defaultValue: "Nach links verschieben" }) }] : []),
+        ...(colIdx >= 0 && colIdx < curOrder.length - 1 ? [{ value: "move-right", label: t("database.moveColumnRight", { defaultValue: "Nach rechts verschieben" }) }] : []),
+        ...(col !== "file.name" && curOrder.length > 1 ? [{ value: "hide", label: t("database.hideColumn", { defaultValue: "Spalte ausblenden" }) }] : []),
+        ...(col !== "file.name" && !col.startsWith("file.") ? [
+          { value: "property", label: t("database.editProperty", { defaultValue: "Eigenschaft bearbeiten…" }) },
+        ] : []),
+        { value: "summary", label: t("database.columnSummary", { defaultValue: "Zusammenfassung (Summary)" }) },
         { value: "resize", label: t("database.resizeColumn") },
         ...(typeof colWidths[col] === "number" ? [{ value: "reset", label: t("database.columnWidthReset") }] : []),
       ];
       const pick = await mActions({ title: label, options });
-      if (pick === "resize") void promptColumnWidth(col);
-      else if (pick === "reset") saveColumnWidth(col, null);
+      if (pick === "resize") {
+        setResizingCol(col);
+      } else if (pick === "reset") {
+        setResizingCol(null);
+        saveColumnWidth(col, null);
+      } else if (pick === "sort-asc" || pick === "sort-desc") {
+        const dir = pick === "sort-asc" ? "ASC" : "DESC";
+        const next = setViewSort(config, viewIndex, [{ property: col, direction: dir }]).config;
+        setLoaded({ config: next, stem: loaded.stem });
+        void persistConfig(next, config);
+      } else if (pick === "sort-clear") {
+        const next = setViewSort(config, viewIndex, []).config;
+        setLoaded({ config: next, stem: loaded.stem });
+        void persistConfig(next, config);
+      } else if (pick === "move-left" && colIdx > 0) {
+        const reordered = curOrder.slice();
+        [reordered[colIdx - 1], reordered[colIdx]] = [reordered[colIdx], reordered[colIdx - 1]];
+        const next = setViewOrder(config, viewIndex, reordered).config;
+        setLoaded({ config: next, stem: loaded.stem });
+        void persistConfig(next, config);
+      } else if (pick === "move-right" && colIdx >= 0 && colIdx < curOrder.length - 1) {
+        const reordered = curOrder.slice();
+        [reordered[colIdx], reordered[colIdx + 1]] = [reordered[colIdx + 1], reordered[colIdx]];
+        const next = setViewOrder(config, viewIndex, reordered).config;
+        setLoaded({ config: next, stem: loaded.stem });
+        void persistConfig(next, config);
+      } else if (pick === "hide" && col !== "file.name" && curOrder.length > 1) {
+        const filtered = curOrder.filter((c) => c !== col);
+        const next = setViewOrder(config, viewIndex, filtered).config;
+        setLoaded({ config: next, stem: loaded.stem });
+        void persistConfig(next, config);
+      } else if (pick === "property" && !col.startsWith("file.")) {
+        setPropEdit(col);
+      } else if (pick === "summary") {
+        const chosen = await mSelect({
+          title: t("database.columnSummary", { defaultValue: "Zusammenfassung (Summary)" }),
+          options: [
+            { value: "none", label: t("common.none", { defaultValue: "Keine" }) },
+            { value: "count", label: t("database.summaryCount", { defaultValue: "Anzahl" }) },
+            { value: "sum", label: t("database.summarySum", { defaultValue: "Summe" }) },
+            { value: "avg", label: t("database.summaryAvg", { defaultValue: "Durchschnitt" }) },
+            { value: "min", label: t("database.summaryMin", { defaultValue: "Minimum" }) },
+            { value: "max", label: t("database.summaryMax", { defaultValue: "Maximum" }) },
+          ],
+        });
+        if (chosen) {
+          const next = setViewSummary(config, viewIndex, col, chosen === "none" ? null : chosen).config;
+          setLoaded({ config: next, stem: loaded.stem });
+          void persistConfig(next, config);
+        }
+      }
+    };
+    const renderHeaderCell = (col: string, label: string) => {
+      const isResizing = resizingCol === col;
+      return (
+        <th
+          key={col}
+          ref={(el) => { thElsRef.current[col] = el; }}
+          className={isResizing ? "is-resizing" : undefined}
+          onClick={() => { void openColumnMenu(col); }}
+        >
+          <span className="m-basetable-th-label">{label}</span>
+          {isResizing && (
+            <span
+              className="m-basetable-resize-handle"
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("database.resizeColumn")}
+              data-testid={`base-resize-handle-${col}`}
+              onPointerDown={(e) => beginColResize(e, col)}
+              onPointerMove={moveColResize}
+              onPointerUp={endColResize}
+              onPointerCancel={cancelColResize}
+              onClick={(e) => e.stopPropagation()}
+            />
+          )}
+        </th>
+      );
     };
     const allSelected = selRows.length > 0 && selRows.every((r) => rowSel.selection.has(r.path));
     return (
     <div className="m-basetable-wrap">
       <table
+        ref={tableElRef}
         className={hasExplicitWidths ? "m-basetable m-basetable--fixed" : "m-basetable"}
         style={totalWidth ? { width: `${totalWidth}px` } : undefined}
       >
-        {hasExplicitWidths && (
-          <colgroup>
-            <col className="m-basetable-selcol" />
-            {tableCols.map((c) => (
-              <col
-                key={c}
-                style={{ width: typeof colWidths[c] === "number" ? clampBaseColWidth(colWidths[c]) : BASE_COL_WIDTH_DEFAULT }}
-              />
-            ))}
-          </colgroup>
-        )}
+        <colgroup>
+          <col className="m-basetable-selcol" />
+          {tableCols.map((c) => (
+            <col
+              key={c}
+              ref={(el) => { colElsRef.current[c] = el; }}
+              style={
+                typeof colWidths[c] === "number"
+                  ? { width: clampBaseColWidth(colWidths[c]) }
+                  : hasExplicitWidths
+                    ? { width: BASE_COL_WIDTH_DEFAULT }
+                    : undefined
+              }
+            />
+          ))}
+        </colgroup>
         <thead>
           <tr>
             <th
@@ -1745,10 +1899,8 @@ export function BaseScreen({
             >
               <ChoiceMark multiple on={allSelected} />
             </th>
-            <th onClick={() => { void openColumnMenu("file.name"); }}>{t("mobile.baseName")}</th>
-            {orderedColumns.map((c) => (
-              <th key={c} onClick={() => { void openColumnMenu(c); }}>{columnLabel(c)}</th>
-            ))}
+            {renderHeaderCell("file.name", t("mobile.baseName"))}
+            {orderedColumns.map((c) => renderHeaderCell(c, columnLabel(c)))}
           </tr>
         </thead>
         <tbody>

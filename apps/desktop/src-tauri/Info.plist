@@ -14,5 +14,13 @@
 <dict>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Plainva records a voice memo only when you start one. The recording stays as a file in your vault; it is not sent anywhere.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Plainva shows and edits your macOS calendars when you connect the device calendar account.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Plainva shows and edits your macOS calendars when you connect the device calendar account.</string>
+	<key>NSRemindersUsageDescription</key>
+	<string>Plainva shows and edits your macOS reminders when you connect the device calendar account.</string>
+	<key>NSRemindersFullAccessUsageDescription</key>
+	<string>Plainva shows and edits your macOS reminders when you connect the device calendar account.</string>
 </dict>
 </plist>

@@ -385,6 +385,48 @@ export const editorTheme = EditorView.theme({
   ".cm-md-bullet--foldable.is-folded": {
     color: "var(--accent-color)",
   },
+  // Clickable chevron next to foldable headings (Obsidian-style).
+  ".cm-md-heading-fold": {
+    display: "inline-block",
+    width: "16px",
+    height: "16px",
+    marginLeft: "-18px",
+    marginRight: "2px",
+    padding: "0",
+    border: "none",
+    background: "transparent",
+    color: "var(--text-faint)",
+    fontSize: "12px",
+    lineHeight: "16px",
+    textAlign: "center",
+    verticalAlign: "middle",
+    cursor: "pointer",
+    opacity: "0",
+    transition: "opacity 120ms ease, color 120ms ease",
+    borderRadius: "var(--radius-xs)",
+    userSelect: "none",
+  },
+  ".cm-line:hover .cm-md-heading-fold, .cm-line:focus-within .cm-md-heading-fold, .cm-md-heading-fold:focus-visible": {
+    opacity: "0.75",
+  },
+  ".cm-md-heading-fold:hover": {
+    opacity: "1",
+    color: "var(--accent-color)",
+  },
+  ".cm-md-heading-fold.is-folded": {
+    opacity: "1",
+    color: "var(--accent-color)",
+  },
+  "@media (hover: none), (pointer: coarse)": {
+    ".cm-md-heading-fold": {
+      opacity: "0.5",
+      marginLeft: "-14px",
+      marginRight: "4px",
+      width: "20px",
+      height: "20px",
+      lineHeight: "20px",
+    },
+  },
   ".cm-md-task": {
     width: "var(--md-task-size)",
     height: "var(--md-task-size)",

@@ -219,8 +219,8 @@ export function embedCompletionSource(deps: EditorTriggerDeps) {
 // `#tag` -> tag suggestions from the vault index; inserts `#tag`.
 export function tagCompletionSource(deps: EditorTriggerDeps) {
   return async (context: CompletionContext): Promise<CompletionResult | null> => {
-    // Require at least one tag char so a bare `#` (or an ATX heading "# ") never triggers.
-    const word = context.matchBefore(/#[\p{L}\p{N}/_-]+/u);
+    // Open immediately on `#` (space after `#` does not match, so ATX headings are unaffected).
+    const word = context.matchBefore(/#[\p{L}\p{N}/_-]*/u);
     if (!word) return null;
     const before = word.from > 0 ? context.state.sliceDoc(word.from - 1, word.from) : "";
     if (before && !/[\s([{]/.test(before)) return null; // not part of a word

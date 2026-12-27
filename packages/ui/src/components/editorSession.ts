@@ -23,6 +23,8 @@ import type { DrawnSelection } from "../lib/drawnSelection";
 import { drawnSelectionWatch } from "./drawnSelectionWatch";
 import { mathInlinePlugin, mathMermaidBlockField } from "./mathMermaidLive";
 import { tasksQueryBlockField, type TasksQueryHost } from "./tasksQueryLive";
+import { inlineBaseBlockField } from "./inlineBaseLive";
+import { queryBlockField } from "./queryBlockLive";
 import { anchorAwareHtmlBlock } from "./anchorBlockParser";
 import { frontmatterBlock } from "./frontmatterBlockParser";
 import { boundedInlineSyntax } from "../lib/boundedMarkdown";
@@ -34,7 +36,7 @@ import { anchorMarkerHidePlugin } from "./anchorMarkerHide";
 import { createSuggestMode, suggestionBase, suggestionChunksReady, type SuggestionChunk } from "./suggestMode";
 import { editorCompletion } from "./editorCompletion";
 import { documentHeaderExtension, type DocumentHeaderTexts } from "./documentHeader";
-import { listKeymap } from "./listKeymap";
+import { listKeymap, runListEnter } from "./listKeymap";
 import { listIndentPlugin } from "./listIndent";
 import { caretInListItem } from "./editorTouchCommands";
 import { textDirectionExtension } from "./textDirectionExtension";
@@ -128,6 +130,11 @@ export interface EditorSessionDeps {
    * Absent: the block stays text.
    */
   tasksQueryHost?: TasksQueryHost;
+  /**
+   * Fills an inline ```base block in the live mode. Absent: the block stays text.
+   */
+  inlineBaseHost?: TasksQueryHost;
+  queryBlockHost?: TasksQueryHost;
   onOpenPath?: (path: string, newTab: boolean) => void;
   /**
    * Opens a clicked in-app link. `kind` distinguishes a wiki target (a NAME the
@@ -405,6 +412,8 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
               error: cfg.i18n.t("reader.mermaidError"),
             }),
             tasksQueryBlockField(() => deps.current.tasksQueryHost),
+            inlineBaseBlockField(() => deps.current.inlineBaseHost),
+            queryBlockField(() => deps.current.queryBlockHost),
           ]
         : [],
       markdownDecorationPlugin(isLive),
@@ -590,8 +599,25 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // first strong character says, read from the source behind the Markdown
     // syntax. The interface keeps its direction; only the note's text turns.
     textDirectionExtension(),
-    // Markdown list auto-continuation (#10): Enter/Tab/Shift-Tab.
-    Prec.high(keymap.of(listKeymap)),
+    // Markdown list auto-continuation (#10): Enter/Backspace/Tab/Shift-Tab.
+    // Prec.highest ensures listKeymap runs before @codemirror/lang-markdown's
+    // Prec.high keymap (insertNewlineContinueMarkup / deleteMarkupBackward).
+    Prec.highest(keymap.of(listKeymap)),
+    // On mobile soft keyboards, trailing double spaces can be trimmed/autocorrected
+    // before CodeMirror synthesizes Enter; intercept insertParagraph/insertLineBreak first.
+    cfg.touchInput
+      ? EditorView.domEventHandlers({
+          beforeinput: (event, view) => {
+            if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
+              if (runListEnter(view)) {
+                event.preventDefault();
+                return true;
+              }
+            }
+            return false;
+          },
+        })
+      : [],
     // Selection formatting shortcuts (bold/italic/strike/highlight/link/task).
     keymap.of(formattingKeymap),
     // "Select all" reaches the whole document, whichever way it was asked for

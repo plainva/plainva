@@ -186,6 +186,9 @@
   --dur-1: 120ms;
   --dur-2: 180ms;
   --dur-3: 260ms; /* larger spatial moves (sheets, container transforms) */
+  --dur-swipe: 320ms;
+  --dur-nav-open: 580ms;
+  --dur-nav-pop: 460ms;
   --ease-1: cubic-bezier(0.2, 0, 0, 1);
   /* M3 Expressive spring easings: spatial may overshoot slightly, effects don't.
      Consumed in later phases; reduced-motion collapses the durations below. */
@@ -379,6 +382,9 @@
     --dur-1: 0.01ms;
     --dur-2: 0.01ms;
     --dur-3: 0.01ms;
+    --dur-swipe: 0.01ms;
+    --dur-nav-open: 0.01ms;
+    --dur-nav-pop: 0.01ms;
     --ease-spatial: linear;
   }
 }
@@ -389,5 +395,8 @@
   --dur-1: 0.01ms;
   --dur-2: 0.01ms;
   --dur-3: 0.01ms;
+  --dur-swipe: 0.01ms;
+  --dur-nav-open: 0.01ms;
+  --dur-nav-pop: 0.01ms;
   --ease-spatial: linear;
 }

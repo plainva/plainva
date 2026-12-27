@@ -1,6 +1,7 @@
 import { fetch as httpFetch } from "@tauri-apps/plugin-http";
 import { adoptedPimConfig, ownConfirmedAccessConfig, reportingTo } from "@plainva/ui";
 import { CalDavPimTarget, GooglePimTarget, GraphPimTarget, type PimAccountRow, type IPimTarget } from "@plainva/core";
+import { isDevicePimSupported, requestDevicePimAccess, type DevicePimStatus } from "../../platform/devicePim";
 import { calendarGrantProbe } from "../accountBroker";
 import { restartPimAccountAfterLogin, type PimRuntime } from "./pimRuntime";
 import { authorizeGooglePim, authorizeMicrosoftPim, buildPimAuthProvider } from "./pimAuth";
@@ -316,6 +317,37 @@ async function retireRemovedCalDavSecret(runtime: PimRuntime, vaultPath: string,
   if (!url || !user) return;
   const { retireCalDavSecret } = await loadPart(() => import("../settingsSecrets"));
   await retireCalDavSecret(vaultPath, url, user);
+}
+
+export async function hasDevicePimAccount(runtime: PimRuntime): Promise<boolean> {
+  const rows = await runtime.cache.listAccounts();
+  return rows.some((r) => r.provider === "device");
+}
+
+export async function connectDevicePimAccount(
+  runtime: PimRuntime,
+  label: string,
+): Promise<{ ok: true; account: PimAccountRow } | { ok: false; status: DevicePimStatus }> {
+  if (!isDevicePimSupported()) {
+    return { ok: false, status: { events: "unsupported", reminders: "unsupported" } };
+  }
+  const existing = (await runtime.cache.listAccounts()).find((r) => r.provider === "device");
+  if (existing) return { ok: true, account: existing };
+  const status = await requestDevicePimAccess();
+  if (status.events !== "fullAccess" && status.reminders !== "fullAccess") {
+    return { ok: false, status };
+  }
+  const account: PimAccountRow = {
+    id: newAccountId(),
+    provider: "device",
+    label,
+    config: { device: true, platform: "macos" },
+    enabled: true,
+  };
+  await runtime.cache.upsertAccount(account);
+  runtime.worker.start();
+  void runtime.worker.triggerImmediate();
+  return { ok: true, account };
 }
 
 export async function setPimAccountEnabled(runtime: PimRuntime, account: PimAccountRow, enabled: boolean): Promise<void> {

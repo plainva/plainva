@@ -83,17 +83,24 @@ export function useEdgeSwipeBack({
       leaving?.classList.remove("is-edge-dragging");
       leaving?.classList.add("is-edge-leaving");
       let done = false;
+      const onTransitionEnd = (ev: TransitionEvent) => {
+        if (ev.target === leaving && ev.propertyName === "transform") finish();
+      };
       const finish = () => {
         if (done) return;
         done = true;
+        leaving?.removeEventListener("transitionend", onTransitionEnd);
         onBack();
-        // The step may be refused (a draft asks first): the page comes back.
-        window.requestAnimationFrame(() => {
-          leaving?.classList.remove("is-edge-leaving");
-          leaving?.style.removeProperty("--m-edge-dx");
-        });
+        // Wait for React to commit the previous view before clearing the
+        // off-screen transform so the outgoing note never flashes back at x=0.
+        window.setTimeout(() => {
+          window.requestAnimationFrame(() => {
+            leaving?.classList.remove("is-edge-leaving");
+            leaving?.style.removeProperty("--m-edge-dx");
+          });
+        }, 120);
       };
-      leaving?.addEventListener("transitionend", finish, { once: true });
+      leaving?.addEventListener("transitionend", onTransitionEnd);
       window.setTimeout(finish, LEAVE_FALLBACK_MS);
     };
     document.addEventListener("touchstart", onStart, { passive: true, capture: true });

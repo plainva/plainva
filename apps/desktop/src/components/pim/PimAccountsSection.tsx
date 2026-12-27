@@ -7,6 +7,8 @@ import type { PimAccountRow, PimCalendar, PimTaskList, SignInVerdict } from "@pl
 import { useVault, meetingFolderKey, meetingNoteTemplateKey, templateFolderKey, DEFAULT_MEETING_FOLDER, defaultCalendarKey } from "../../contexts/VaultContext";
 import { getSettingsStore } from "../../services/settingsStore";
 import { vaultFeaturesSaved } from "../../services/vaultFeaturesRelay";
+import { isDevicePimSupported, openDevicePimSettings } from "../../platform/devicePim";
+import { connectDevicePimAccount } from "../../services/pim/pimAccounts";
 import { Select } from "../Select";
 
 /**
@@ -57,6 +59,10 @@ export function PimAccountsSection({ onOpenCloudAccounts }: { onOpenCloudAccount
 
   const { pimRuntime, vaultPath, vaultAdapter } = useVault();
   const [accounts, setAccounts] = useState<PimAccountRow[]>([]);
+  const [deviceConnecting, setDeviceConnecting] = useState(false);
+  const [deviceNotice, setDeviceNotice] = useState<string | null>(null);
+  const hasDeviceAccount = accounts.some((a) => a.provider === "device");
+  const canConnectDevice = isDevicePimSupported() && !hasDeviceAccount;
   const duplicates = useMemo(() => reviewDuplicatePimRows(accounts), [accounts]);
   const [calendars, setCalendars] = useState<Array<PimCalendar & { accountId: string; selected: boolean }>>([]);
   const [taskLists, setTaskLists] = useState<Array<PimTaskList & { accountId: string; selected: boolean }>>([]);
@@ -269,6 +275,53 @@ export function PimAccountsSection({ onOpenCloudAccounts }: { onOpenCloudAccount
               </Button>
             )}
           </EmptyState>
+        )}
+
+        {canConnectDevice && pimRuntime && (
+          <SettingRow
+            label={t("cloudAccounts.familyDevice", { defaultValue: "Auf diesem Gerät" })}
+            desc={t("pim.deviceConnectDesc", { defaultValue: "Interne macOS-Kalender und Erinnerungen über EventKit verbinden." })}
+          >
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={deviceConnecting}
+              data-testid="pim-connect-device"
+              onClick={async () => {
+                setDeviceConnecting(true);
+                setDeviceNotice(null);
+                try {
+                  const res = await connectDevicePimAccount(pimRuntime, t("cloudAccounts.familyDevice", { defaultValue: "Auf diesem Gerät" }));
+                  if (res.ok) {
+                    const rows = await pimRuntime.cache.listAccounts();
+                    setAccounts(rows);
+                    setDeviceNotice(t("pim.deviceConnected", { defaultValue: "Kalender und Erinnerungen auf diesem Gerät wurden verbunden." }));
+                  } else {
+                    setDeviceNotice(t("pim.deviceAccessNeeded", { defaultValue: "Ohne Zugriff kann Plainva die Kalender und Erinnerungen auf diesem Gerät nicht anzeigen." }));
+                  }
+                } finally {
+                  setDeviceConnecting(false);
+                }
+              }}
+            >
+              {deviceConnecting
+                ? t("common.loading", { defaultValue: "Verbinde…" })
+                : t("pim.connectDevice", { defaultValue: "Verbinden" })}
+            </Button>
+          </SettingRow>
+        )}
+
+        {deviceNotice && (
+          <SettingCardBlock>
+            <Banner kind="info">
+              <span>{deviceNotice}</span>
+              {!hasDeviceAccount && isDevicePimSupported() && (
+                <Button variant="ghost" size="sm" onClick={() => void openDevicePimSettings()}>
+                  {t("common.openSettings", { defaultValue: "Einstellungen öffnen" })}
+                </Button>
+              )}
+            </Banner>
+          </SettingCardBlock>
         )}
 
         {/* Duplicated rows are named, never folded automatically: a calendar row

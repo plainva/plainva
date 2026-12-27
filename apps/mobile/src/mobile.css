@@ -166,8 +166,8 @@ textarea {
 .m-screen {
   flex: 1;
   min-height: 0;
-  /* The app comes up with a short fade (F5; keyframes m-app-in below). */
-  animation: m-app-in var(--dur-2) var(--ease-effects);
+  /* The app comes up with a smooth fade + rise (keyframes m-app-in below). */
+  animation: m-app-in var(--dur-nav-open) var(--ease-effects) backwards;
   /* Beside the rail this is a flex ITEM, and a flex item's automatic minimum
      size is its content (finding 2026-08-21). Two columns of content asked for
      1131 px inside a 1024 px window, the shell handed that width down, and every
@@ -678,14 +678,19 @@ textarea {
 .m-editor {
   flex: 1;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .m-editor .cm-editor {
   height: 100%;
+  max-width: 100%;
 }
 
 .m-editor .cm-scroller {
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
+  max-width: 100%;
   padding-bottom: calc(24px + env(safe-area-inset-bottom));
 }
 
@@ -1499,7 +1504,7 @@ textarea {
 .m-swipe-front {
   position: relative;
   background: var(--bg-primary);
-  transition: transform var(--dur-2) var(--ease-1);
+  transition: transform var(--dur-swipe) var(--ease-1);
   /* Without this the gesture is DEAD on a phone, and it was: measured with a
      real touch drag, the WebView answered `pointerdown`, two `pointermove` and
      then a `pointercancel` — it had claimed the drag for the list's own scroll
@@ -1578,8 +1583,10 @@ textarea {
   position: sticky;
   right: 0;
   margin-left: auto;
-  background: var(--surface-container);
-  border-left: 1px solid var(--border-color-light);
+  background: var(--accent-container);
+  color: var(--on-accent-container);
+  border: 1px solid var(--border-color);
+  box-shadow: var(--shadow-1);
 }
 .m-stepper {
   display: inline-flex;
@@ -1659,6 +1666,10 @@ textarea {
    desktop-tuned 1.5rem the shared .cm-content would bring. */
 .m-page--note .m-editor .cm-content {
   padding: 0.5rem 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
 }
 .m-datestrip {
   display: flex;
@@ -2006,11 +2017,14 @@ textarea {
   max-width: 100%;
 }
 .m-basetable-wrap {
-  overflow-x: auto;
+  overflow: auto;
+  max-height: calc(100dvh - 180px);
+  -webkit-overflow-scrolling: touch;
   padding: 0 0 var(--space-4);
 }
 .m-basetable {
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   width: 100%;
   font-size: var(--text-ui);
 }
@@ -2036,8 +2050,44 @@ textarea {
   max-width: none;
 }
 .m-basetable th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--bg-main, var(--bg-primary, var(--surface-base, Canvas)));
   color: var(--text-muted);
   font-weight: 600;
+}
+.m-basetable th.is-resizing {
+  overflow: visible;
+  color: var(--on-accent-container);
+  background: var(--accent-container);
+}
+.m-basetable-th-label {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.m-basetable-resize-handle {
+  position: absolute;
+  top: 0;
+  right: calc(var(--space-3) * -1);
+  bottom: 0;
+  width: var(--space-6);
+  touch-action: none;
+  cursor: col-resize;
+  z-index: var(--z-sticky);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.m-basetable-resize-handle::after {
+  content: "";
+  width: var(--space-1);
+  height: 70%;
+  border-radius: var(--radius-pill);
+  background: var(--accent-color);
+  box-shadow: var(--shadow-1);
 }
 .m-basetable td:has(.pv-chips) {
   white-space: normal;
@@ -2801,7 +2851,7 @@ textarea {
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  scroll-snap-type: x proximity;
+  overscroll-behavior-x: contain;
 }
 .m-caro::-webkit-scrollbar {
   display: none;
@@ -2809,7 +2859,6 @@ textarea {
 .m-caro-card {
   flex: none;
   width: 132px;
-  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -3140,7 +3189,11 @@ textarea {
 @keyframes m-screen-in {
   from {
     opacity: 0;
-    transform: translateX(16px);
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }
 /* Addressed at the PAGE, not at the column that holds it. `.m-screen > *` used
@@ -3149,7 +3202,7 @@ textarea {
    when only its children change, so `m-screen-in` ran once at boot and never
    again; the Today exception below could not fire at all (§ 3.4). */
 .m-col > *:not(.m-page--note) {
-  animation: m-screen-in var(--dur-2) var(--ease-spatial) backwards;
+  animation: m-screen-in var(--dur-swipe) var(--ease-effects) backwards;
 }
 /* Today enters with a plain fade instead of the shared horizontal overshoot:
    its date strip auto-centers on mount, which fought the spring and read as a
@@ -5281,7 +5334,7 @@ textarea {
   touch-action: auto;
 }
 .m-pager.is-settling {
-  transition: transform var(--dur-2) var(--ease-1);
+  transition: transform var(--dur-swipe) var(--ease-1);
 }
 @media (prefers-reduced-motion: reduce) {
   .m-pager.is-settling {
@@ -5413,12 +5466,21 @@ textarea {
 @keyframes m-nav-push-1 { from { transform: translateX(30%); opacity: 0.4; } to { transform: none; opacity: 1; } }
 @keyframes m-nav-pop-0 { from { transform: translateX(-20%); opacity: 0.6; } to { transform: none; opacity: 1; } }
 @keyframes m-nav-pop-1 { from { transform: translateX(-20%); opacity: 0.6; } to { transform: none; opacity: 1; } }
-.m-col.is-nav-push-0 { animation: m-nav-push-0 var(--dur-3) var(--ease-spatial); }
-.m-col.is-nav-push-1 { animation: m-nav-push-1 var(--dur-3) var(--ease-spatial); }
-.m-col.is-nav-pop-0 { animation: m-nav-pop-0 var(--dur-3) var(--ease-spatial); }
-.m-col.is-nav-pop-1 { animation: m-nav-pop-1 var(--dur-3) var(--ease-spatial); }
+.m-col.is-nav-push-0 { animation: m-nav-push-0 var(--dur-nav-open) var(--ease-spatial); }
+.m-col.is-nav-push-1 { animation: m-nav-push-1 var(--dur-nav-open) var(--ease-spatial); }
+.m-col.is-nav-pop-0 { animation: m-nav-pop-0 var(--dur-nav-pop) var(--ease-spatial); }
+.m-col.is-nav-pop-1 { animation: m-nav-pop-1 var(--dur-nav-pop) var(--ease-spatial); }
 /* The app comes up with a short fade instead of appearing at once (F5). */
-@keyframes m-app-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes m-app-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
 /* Back from the left edge on iOS (W5): the column follows the finger, then
    slides out before the step is taken. */
 .m-col.is-edge-dragging {
@@ -5428,6 +5490,7 @@ textarea {
 .m-col.is-edge-leaving {
   transform: translateX(100%);
   box-shadow: var(--shadow-2);
+  pointer-events: none;
   transition: transform var(--dur-2) var(--ease-effects);
 }
 

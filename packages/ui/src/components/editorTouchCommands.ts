@@ -177,7 +177,14 @@ export function toggleLinePrefix(view: EditorView, prefix: string): void {
       insert: next,
     });
   }
-  if (changes.length) view.dispatch({ changes, userEvent: "input" });
+  if (changes.length) {
+    const changeSet = state.changes(changes);
+    view.dispatch({
+      changes: changeSet,
+      selection: state.selection.map(changeSet, 1),
+      userEvent: "input",
+    });
+  }
   if (blocked) notifyBlockConflict(view);
   view.focus();
 }
@@ -195,8 +202,10 @@ export function cycleHeading(view: EditorView): void {
   const level = m ? m[1].length : 0;
   const next = level >= 3 ? 0 : level + 1;
   const insert = next === 0 ? "" : "#".repeat(next) + " ";
+  const changeSet = state.changes({ from: line.from, to: line.from + (m ? m[0].length : 0), insert });
   view.dispatch({
-    changes: { from: line.from, to: line.from + (m ? m[0].length : 0), insert },
+    changes: changeSet,
+    selection: state.selection.map(changeSet, 1),
     userEvent: "input",
   });
   view.focus();
@@ -273,7 +282,14 @@ export function setHeadingLevel(view: EditorView, level: number): void {
     if (cur === next) continue;
     changes.push({ from: line.from, to: line.from + cur.length, insert: next });
   }
-  if (changes.length) view.dispatch({ changes, userEvent: "input" });
+  if (changes.length) {
+    const changeSet = state.changes(changes);
+    view.dispatch({
+      changes: changeSet,
+      selection: state.selection.map(changeSet, 1),
+      userEvent: "input",
+    });
+  }
   if (blocked) notifyBlockConflict(view);
   view.focus();
 }

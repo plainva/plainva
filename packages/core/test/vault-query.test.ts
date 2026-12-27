@@ -72,7 +72,7 @@ describe("VaultQueryService", () => {
     const q = db.queries[0];
     expect(q.query).toContain("instr(lower(f.path), ?) > 0");
     expect(q.query).toContain("instr(lower(f.path), ?) = 0");
-    expect(q.query).toContain("EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND (t.tag = ? OR t.tag LIKE ?))");
+    expect(q.query).toContain("EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND (t.tag = ? OR t.tag LIKE ? ESCAPE '\\'))");
     expect(q.query).toContain("NOT EXISTS (SELECT 1 FROM tags t");
     expect(q.params as any[]).toEqual(['"foo"*', "notes", "archiv", "intern", "intern/%", "alt", "alt/%", 50]);
   });

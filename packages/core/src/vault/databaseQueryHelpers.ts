@@ -44,7 +44,7 @@ export function isWholeVaultFolder(folder: string): boolean {
 
 /** Anchored source recognition: a quoted property value is never SQL syntax. */
 export function parseDatabaseSourceFilter(filter: string): { kind: "folder" | "tag"; value: string } | null {
-  const folder = filter.match(SOURCE_FOLDER_RE);
+  const folder = filter.match(SOURCE_FOLDER_EQ_RE) ?? filter.match(SOURCE_IN_FOLDER_RE);
   if (folder) return { kind: "folder", value: unescapeValue(folder[1]) };
   const tag = filter.match(SOURCE_TAG_RE);
   return tag ? { kind: "tag", value: unescapeValue(tag[1]).replace(/^#/, "") } : null;
@@ -155,7 +155,8 @@ export function buildPropertyPredicate(filter: string): ((row: DatabaseRow) => b
 // Obsidian-authored ones) may nest deeper — previously such groups were
 // preserved but IGNORED by the query. This evaluator applies them correctly.
 
-const SOURCE_FOLDER_RE = new RegExp(`^file\\.folder\\s*==\\s*${QUOTED}$`);
+const SOURCE_FOLDER_EQ_RE = new RegExp(`^file\\.folder\\s*==\\s*${QUOTED}$`);
+const SOURCE_IN_FOLDER_RE = new RegExp(`^file\\.inFolder\\(${QUOTED}\\)$`);
 const SOURCE_TAG_RE = new RegExp(`^file\\.hasTag\\(${QUOTED}\\)$`);
 
 export interface FilterEvalContext {
@@ -190,7 +191,7 @@ export function buildFilterNodePredicate(
   ctx: FilterEvalContext
 ): ((row: DatabaseRow) => boolean) | null {
   if (typeof node === "string") {
-    const folder = node.match(SOURCE_FOLDER_RE);
+    const folder = node.match(SOURCE_FOLDER_EQ_RE) ?? node.match(SOURCE_IN_FOLDER_RE);
     if (folder) {
       const value = unescapeValue(folder[1]);
       if (isWholeVaultFolder(value)) return () => true;
@@ -255,6 +256,104 @@ export function unappliedFilterConditions(node: any): string[] {
     const list = (node as any)[key];
     if (list == null) continue;
     for (const child of Array.isArray(list) ? list : [list]) out.push(...unappliedFilterConditions(child));
+  }
+  return out;
+}
+
+/**
+ * Escape a string for embedding inside double-quoted Obsidian filter literals.
+ */
+function escapeFilterLiteral(v: string): string {
+  return v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+}
+
+function hostPropertyValue(hostRow: DatabaseRow | null | undefined, prop: string): unknown {
+  if (!hostRow) return undefined;
+  const bare = prop.replace(/^note\./, "");
+  if (bare in hostRow) return hostRow[bare];
+  if (`note.${bare}` in hostRow) return hostRow[`note.${bare}`];
+  return databaseFilterValue(hostRow, bare);
+}
+
+function hostValueToString(val: unknown): string {
+  if (val === undefined || val === null) return "";
+  if (Array.isArray(val)) return val.map((v) => String(v ?? "")).filter(Boolean).join(",");
+  return String(val);
+}
+
+const NEVER_MATCH_FILTER = '__plainva_no_match__ == "__1__"';
+
+/**
+ * Resolve Obsidian inline-base `this.<prop>` expressions against the host
+ * note's properties before running `queryDatabaseFiles`.
+ *
+ * Handles the common inline-base patterns:
+ *  - `this.Paket` (truthy / non-empty check on host note)
+ *  - `!this.Paket` (empty check on host note)
+ *  - `Paket.toString().contains(this.Paket.toString())` (and `!` negated)
+ *  - `contains(Paket, this.Paket)` (and `!` negated)
+ *  - `Paket == this.Paket` / `Paket != this.Paket`
+ */
+export function resolveInlineBaseFilters(node: any, hostRow: DatabaseRow | null | undefined): any {
+  if (typeof node === "string") {
+    const trimmed = node.trim();
+
+    // Standalone truthiness: `this.Prop` or `!this.Prop`
+    const truthyMatch = trimmed.match(/^(!?)this\.([\w.\-\u00C0-\u024F]+)$/);
+    if (truthyMatch) {
+      const negated = truthyMatch[1] === "!";
+      const val = hostPropertyValue(hostRow, truthyMatch[2]);
+      const ok = !isEmptyValue(val) && val !== false;
+      const matched = negated ? !ok : ok;
+      // Matched -> drop (always true), unmatched -> impossible predicate.
+      return matched ? null : NEVER_MATCH_FILTER;
+    }
+
+    // `Col.toString().contains(this.Prop.toString())` (optional `!` and optional `.toString()`)
+    const methodThisContains = trimmed.match(/^(!?)([\w.\-\u00C0-\u024F]+)(?:\.toString\(\))?\.contains\(this\.([\w.\-\u00C0-\u024F]+)(?:\.toString\(\))?\)$/);
+    if (methodThisContains) {
+      const negated = methodThisContains[1] === "!";
+      const col = methodThisContains[2];
+      const hostStr = hostValueToString(hostPropertyValue(hostRow, methodThisContains[3]));
+      if (!hostStr) return negated ? null : NEVER_MATCH_FILTER;
+      return `${negated ? "!" : ""}contains(${col}, "${escapeFilterLiteral(hostStr)}")`;
+    }
+
+    // `contains(Col, this.Prop)` (optional `!` and optional `.toString()`)
+    const fnThisContains = trimmed.match(/^(!?)contains\((.+?),\s*this\.([\w.\-\u00C0-\u024F]+)(?:\.toString\(\))?\)$/);
+    if (fnThisContains) {
+      const negated = fnThisContains[1] === "!";
+      const col = fnThisContains[2].trim();
+      const hostStr = hostValueToString(hostPropertyValue(hostRow, fnThisContains[3]));
+      if (!hostStr) return negated ? null : NEVER_MATCH_FILTER;
+      return `${negated ? "!" : ""}contains(${col}, "${escapeFilterLiteral(hostStr)}")`;
+    }
+
+    // `Col == this.Prop` / `Col != this.Prop`
+    const cmpThis = trimmed.match(/^([\w.\-\u00C0-\u024F]+)(?:\.toString\(\))?\s*(==|!=|>=|<=|>|<)\s*this\.([\w.\-\u00C0-\u024F]+)(?:\.toString\(\))?$/);
+    if (cmpThis) {
+      const col = cmpThis[1];
+      const op = cmpThis[2];
+      const hostStr = hostValueToString(hostPropertyValue(hostRow, cmpThis[3]));
+      return `${col} ${op} "${escapeFilterLiteral(hostStr)}"`;
+    }
+
+    return node;
+  }
+
+  if (!node || typeof node !== "object" || Array.isArray(node)) return node;
+  const out: Record<string, any> = {};
+  for (const key of Object.keys(node)) {
+    if (key === "and" || key === "or" || key === "not") {
+      const raw = node[key];
+      const list = Array.isArray(raw) ? raw : [raw];
+      const resolved = list
+        .map((child) => resolveInlineBaseFilters(child, hostRow))
+        .filter((child) => child !== null && child !== undefined);
+      if (resolved.length > 0) out[key] = resolved;
+    } else {
+      out[key] = node[key];
+    }
   }
   return out;
 }

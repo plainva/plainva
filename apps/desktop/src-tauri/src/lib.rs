@@ -22,6 +22,7 @@ mod embedding;
 mod linux_appimage;
 #[cfg(target_os = "macos")]
 mod macos_spellcheck;
+mod macos_eventkit;
 #[cfg(target_os = "linux")]
 mod linux_spellcheck;
 mod leave;
@@ -545,6 +546,21 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             device_clock::device_clock,
+            macos_eventkit::device_pim_supported,
+            macos_eventkit::device_pim_authorization_status,
+            macos_eventkit::device_pim_request_access,
+            macos_eventkit::device_pim_open_settings,
+            macos_eventkit::device_pim_list_collections,
+            macos_eventkit::device_pim_events,
+            macos_eventkit::device_pim_event,
+            macos_eventkit::device_pim_create_event,
+            macos_eventkit::device_pim_update_event,
+            macos_eventkit::device_pim_delete_event,
+            macos_eventkit::device_pim_reminders,
+            macos_eventkit::device_pim_reminder,
+            macos_eventkit::device_pim_create_reminder,
+            macos_eventkit::device_pim_update_reminder,
+            macos_eventkit::device_pim_delete_reminder,
             clipboard_read::read_clipboard_text,
             window_retire::window_retire,
             window_retire::window_retiring,

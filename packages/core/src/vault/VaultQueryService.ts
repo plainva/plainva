@@ -118,13 +118,34 @@ function operatorClauses(parsed: ParsedSearchQuery): { where: string[]; params: 
     where.push(`instr(lower(f.path), ?) = 0`);
     params.push(p);
   }
+  const escapeLike = (s: string) => s.replace(/\\/g, "\\\\").replace(/%/g, "\\%").replace(/_/g, "\\_");
   for (const tag of parsed.tags) {
-    where.push(`EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND (t.tag = ? OR t.tag LIKE ?))`);
-    params.push(tag, `${tag}/%`);
+    if (tag.endsWith("/*")) {
+      const prefix = tag.slice(0, -2);
+      where.push(`EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND t.tag LIKE ? ESCAPE '\\')`);
+      params.push(`${escapeLike(prefix)}/%`);
+    } else if (tag.endsWith("*")) {
+      const prefix = tag.slice(0, -1);
+      where.push(`EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND t.tag LIKE ? ESCAPE '\\')`);
+      params.push(`${escapeLike(prefix)}%`);
+    } else {
+      where.push(`EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND (t.tag = ? OR t.tag LIKE ? ESCAPE '\\'))`);
+      params.push(tag, `${escapeLike(tag)}/%`);
+    }
   }
   for (const tag of parsed.notTags) {
-    where.push(`NOT EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND (t.tag = ? OR t.tag LIKE ?))`);
-    params.push(tag, `${tag}/%`);
+    if (tag.endsWith("/*")) {
+      const prefix = tag.slice(0, -2);
+      where.push(`NOT EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND t.tag LIKE ? ESCAPE '\\')`);
+      params.push(`${escapeLike(prefix)}/%`);
+    } else if (tag.endsWith("*")) {
+      const prefix = tag.slice(0, -1);
+      where.push(`NOT EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND t.tag LIKE ? ESCAPE '\\')`);
+      params.push(`${escapeLike(prefix)}%`);
+    } else {
+      where.push(`NOT EXISTS (SELECT 1 FROM tags t WHERE t.file_id = f.id AND (t.tag = ? OR t.tag LIKE ? ESCAPE '\\'))`);
+      params.push(tag, `${escapeLike(tag)}/%`);
+    }
   }
   return { where, params };
 }

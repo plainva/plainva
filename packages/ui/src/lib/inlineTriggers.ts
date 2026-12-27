@@ -112,17 +112,37 @@ export async function searchLinkTargets(source: TriggerQuerySource, term: string
   });
 }
 
-/** The vault's tags that begin with `term`, in the order the index lists them. */
+/** The vault's tags matching `term` (prefix first, then word/segment boundary, then substring). */
 export async function searchTags(source: TriggerQuerySource, term: string, limit = 20): Promise<InlineSuggestion[]> {
   const lower = term.toLowerCase();
   const all = await source.getAllTags();
-  return all
-    .filter((entry) => entry.tag.replace(/^#/, "").toLowerCase().startsWith(lower))
-    .slice(0, limit)
-    .map((entry): InlineSuggestion => {
-      const bare = entry.tag.replace(/^#/, "");
-      return { kind: "tag", label: `#${bare}`, insert: `#${bare}`, count: entry.count };
-    });
+  const ranked: Array<{ entry: (typeof all)[number]; bare: string; rank: number }> = [];
+  for (const entry of all) {
+    const bare = entry.tag.replace(/^#/, "");
+    const hay = bare.toLowerCase();
+    if (!lower) {
+      ranked.push({ entry, bare, rank: 0 });
+      continue;
+    }
+    const idx = hay.indexOf(lower);
+    if (idx === -1) continue;
+    let rank = 2;
+    if (idx === 0) rank = 0;
+    else if (hay[idx - 1] === "/" || hay[idx - 1] === "-" || hay[idx - 1] === "_") rank = 1;
+    ranked.push({ entry, bare, rank });
+  }
+  ranked.sort((a, b) => {
+    if (a.rank !== b.rank) return a.rank - b.rank;
+    const countDiff = (b.entry.count ?? 0) - (a.entry.count ?? 0);
+    if (countDiff !== 0) return countDiff;
+    return a.bare.localeCompare(b.bare);
+  });
+  return ranked.slice(0, limit).map(({ entry, bare }): InlineSuggestion => ({
+    kind: "tag",
+    label: `#${bare}`,
+    insert: `#${bare}`,
+    count: entry.count,
+  }));
 }
 
 /**

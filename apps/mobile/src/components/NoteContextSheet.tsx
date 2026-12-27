@@ -1,5 +1,5 @@
 import { Suspense, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { AreaBoundary, countWords, reportVisible, isHiddenPropertyKey, propertyNameFixed, propertyPanelModel, renamePropertyType, tagColorAttrs, tagSegments, unreadablePropertiesBlock, useKeptResolution } from "@plainva/ui";
+import { AreaBoundary, BacklinkSectionBody, backlinkSections, countWords, readStoredBacklinkView, reportVisible, isHiddenPropertyKey, propertyNameFixed, propertyPanelModel, renamePropertyType, tagColorAttrs, tagSegments, unreadablePropertiesBlock, useKeptResolution, writeStoredBacklinkView, type BacklinkSection, type BacklinkViewMode } from "@plainva/ui";
 import { SheetGrip } from "../components/SheetGrip";
 import { useTranslation } from "react-i18next";
 import { ArrowUpDown, Check, ExternalLink, FileText, ListTree, Lock, MessageSquare, Pencil, PenLine, Plus } from "lucide-react";
@@ -165,7 +165,20 @@ export function NoteContextSheet({
   // panel asks the same question and says the same sentence (ADR 0009,
   // addendum 2026-10-22); the sheet showed no row at all and no word why.
   const [unreadable, setUnreadable] = useState(false);
-  const [backlinks, setBacklinks] = useState<Array<GroupedBacklink & { places: BacklinkContext[] }>>([]);
+  const [backlinks, setBacklinks] = useState<Array<GroupedBacklink & { places: BacklinkContext[]; sections: BacklinkSection[] }>>([]);
+  const [backlinkView, setBacklinkView] = useState<BacklinkViewMode>(() => readStoredBacklinkView());
+  const [backlinkVisible, setBacklinkVisible] = useState(20);
+  const activeNoteTitle = useMemo(() => {
+    const base = path.split(/[/\\]/).pop() ?? path;
+    return base.replace(/\.md$/i, "");
+  }, [path]);
+  const toggleBacklinkView = () => {
+    setBacklinkView((cur) => {
+      const next: BacklinkViewMode = cur === "compact" ? "section" : "compact";
+      writeStoredBacklinkView(next);
+      return next;
+    });
+  };
   // The reader's order (finding 2026-09-19): the list had none — the query
   // carried no ORDER BY. Title A–Z unless chosen otherwise; the same
   // device-local memory the desktop panel reads.
@@ -195,7 +208,7 @@ export function NoteContextSheet({
   const propPress = useLongPress<{ key: string; value: unknown; editable: boolean }>((row) => setPropSheet(row));
 
   useEffect(() => {
-    setEdit(null); setAdding(false); setProps([]); setUnreadable(false);
+    setEdit(null); setAdding(false); setProps([]); setUnreadable(false); setBacklinkVisible(20);
   }, [vault, path]);
 
   // Which database governs this note — it decides which editor a property
@@ -228,27 +241,41 @@ export function NoteContextSheet({
         setProps(rows);
         setUnreadable(unreadablePropertiesBlock(text, fm));
       }
-      const q = vault.queryService;
-      if (q) {
-        const links = await q.getBacklinks(path, { visibleOnly: true });
-        // One row per source with its places (P7): the same grouping and the
-        // same outline context the desktop panel shows.
-        const bl = [];
-        for (const g of groupBacklinks(links)) {
-          let places: BacklinkContext[] = [];
-          if (g.lines.length > 0) {
-            const source = await vaultOps.read(vault, g.source_path).catch(() => null);
-            if (source !== null) places = backlinkContexts(source, g.lines);
-          }
-          bl.push({ ...g, places });
-        }
-        if (!stale) setBacklinks(bl);
-      }
     })();
     return () => {
       stale = true;
     };
   }, [vault, path, tick]);
+
+  // Load backlinks lazily only when the backlinks tab is actually opened.
+  useEffect(() => {
+    if (tab !== "backlinks") return;
+    let stale = false;
+    void (async () => {
+      const q = vault.queryService;
+      if (!q) return;
+      const links = await q.getBacklinks(path, { visibleOnly: true });
+      const groupedAll = groupBacklinks(links);
+      const bl: Array<GroupedBacklink & { places: BacklinkContext[]; sections: BacklinkSection[] }> = [];
+      for (let i = 0; i < groupedAll.length; i++) {
+        const g = groupedAll[i];
+        let places: BacklinkContext[] = [];
+        let sections: BacklinkSection[] = [];
+        if (i < backlinkVisible && g.lines.length > 0) {
+          const source = await vaultOps.read(vault, g.source_path).catch(() => null);
+          if (source !== null) {
+            if (backlinkView === "section") sections = backlinkSections(source, g.lines);
+            else places = backlinkContexts(source, g.lines);
+          }
+        }
+        bl.push({ ...g, places, sections });
+      }
+      if (!stale) setBacklinks(bl);
+    })();
+    return () => {
+      stale = true;
+    };
+  }, [vault, path, tick, tab, backlinkView, backlinkVisible]);
 
   const valueText = (v: unknown): string => (Array.isArray(v) ? v.join(", ") : v == null ? "" : String(v));
   // Tags are chips here as on the desktop (finding 2026-09-19): the row showed
@@ -577,11 +604,17 @@ export function NoteContextSheet({
               <p className="m-hint">{t("mobile.noBacklinks")}</p>
             ) : (
               <>
-              {/* One row is already in order; the control earns its place from
-                  two on. It names the active order and opens the sort sheet —
-                  the desktop panel's button and menu, in the phone's form. */}
-              {orderedBacklinks.length > 1 && (
-                <div className="m-btnrow">
+              <div className="pv-bl-toolbar">
+                <Button
+                  variant="ghost"
+                  data-testid="backlinks-view-toggle"
+                  onClick={toggleBacklinkView}
+                >
+                  {backlinkView === "section"
+                    ? t("backlinks.viewSection", { defaultValue: "Abschnitt" })
+                    : t("backlinks.viewCompact", { defaultValue: "Kompakt" })}
+                </Button>
+                {orderedBacklinks.length > 1 && (
                   <Button
                     variant="ghost"
                     icon={<ArrowUpDown size={ICON.meta} />}
@@ -592,9 +625,9 @@ export function NoteContextSheet({
                   >
                     {t(listSortLabelKey(backlinkSort.key))}
                   </Button>
-                </div>
-              )}
-              {orderedBacklinks.map((b) => (
+                )}
+              </div>
+              {orderedBacklinks.slice(0, backlinkVisible).map((b) => (
                 <div key={b.source_path}>
                   <button
                     className="m-row"
@@ -608,30 +641,52 @@ export function NoteContextSheet({
                     <span>{backlinkTitle(b)}</span>
                     {b.count > 1 && <span className="m-badge-muted">×{b.count}</span>}
                   </button>
-                  {/* Its places (P7): breadcrumb of headings and list parents,
-                      the line below; a tap lands on that line. */}
-                  {b.places.map((ctx) => {
-                    const chain = contextChain(ctx);
-                    return (
-                      <button
-                        className="m-row m-row--place"
-                        data-testid="backlink-place"
-                        key={ctx.line}
-                        onClick={() => {
-                          setPendingSearchJump({ path: b.source_path, line: ctx.line, term: ctx.lineText });
-                          onClose();
-                          onOpenNote(b.source_path);
-                        }}
-                      >
-                        <span className="m-backlink-place">
-                          {chain && <span className="m-backlink-chain">{chain}</span>}
-                          <span className="m-backlink-line">{ctx.lineText}</span>
-                        </span>
-                      </button>
-                    );
-                  })}
+                  {backlinkView === "section"
+                    ? b.sections.map((sec) => {
+                        const chain = sec.headings.join(" › ");
+                        return (
+                          <div
+                            key={sec.line}
+                            className="pv-bl-section"
+                            data-testid="backlink-section"
+                            onClick={() => {
+                              setPendingSearchJump({ path: b.source_path, line: sec.line, term: activeNoteTitle });
+                              onClose();
+                              onOpenNote(b.source_path);
+                            }}
+                          >
+                            {chain && <div className="pv-bl-section-chain">{chain}</div>}
+                            <BacklinkSectionBody markdown={sec.markdown} truncated={sec.truncated} highlight={activeNoteTitle} />
+                          </div>
+                        );
+                      })
+                    : b.places.map((ctx) => {
+                        const chain = contextChain(ctx);
+                        return (
+                          <button
+                            className="m-row m-row--place"
+                            data-testid="backlink-place"
+                            key={ctx.line}
+                            onClick={() => {
+                              setPendingSearchJump({ path: b.source_path, line: ctx.line, term: ctx.lineText });
+                              onClose();
+                              onOpenNote(b.source_path);
+                            }}
+                          >
+                            <span className="m-backlink-place">
+                              {chain && <span className="m-backlink-chain">{chain}</span>}
+                              <span className="m-backlink-line">{ctx.lineText}</span>
+                            </span>
+                          </button>
+                        );
+                      })}
                 </div>
               ))}
+              {orderedBacklinks.length > backlinkVisible && (
+                <Button variant="ghost" onClick={() => setBacklinkVisible((n) => n + 20)}>
+                  {t("common.loadMore", { defaultValue: "Weitere laden" })} ({orderedBacklinks.length - backlinkVisible})
+                </Button>
+              )}
               </>
             ))}
 

@@ -3,7 +3,7 @@ import { useVault } from "../contexts/VaultContext";
 import { ArrowUpDown, Link as LinkIcon, FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { backlinkContexts, contextChain, groupBacklinks, type BacklinkContext } from "./backlinksModel";
-import { BACKLINK_SORT_KEYS, Button, EmptyState, backlinkTitle, errorText, ICON, listSortLabelKey, nextBacklinkSort, readStoredBacklinkSort, setPendingSearchJump, sortBacklinks, writeStoredBacklinkSort, type BacklinkSort, type BacklinkSortKey } from "@plainva/ui";
+import { BACKLINK_SORT_KEYS, BacklinkSectionBody, Button, EmptyState, backlinkSections, backlinkTitle, errorText, ICON, listSortLabelKey, nextBacklinkSort, readStoredBacklinkSort, readStoredBacklinkView, setPendingSearchJump, sortBacklinks, writeStoredBacklinkSort, writeStoredBacklinkView, type BacklinkSection, type BacklinkSort, type BacklinkSortKey, type BacklinkViewMode } from "@plainva/ui";
 import { DropdownMenu } from "./DropdownMenu";
 
 interface BacklinksPanelProps {
@@ -37,6 +37,23 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
   // lines are known. A panel that showed only the file name made the reader
   // open every note to learn why it linked here.
   const [contexts, setContexts] = useState<Map<string, BacklinkContext[]>>(new Map());
+  const [sections, setSections] = useState<Map<string, BacklinkSection[]>>(new Map());
+  const [viewMode, setViewMode] = useState<BacklinkViewMode>(() => readStoredBacklinkView());
+  const [visibleCount, setVisibleCount] = useState(20);
+  const fileCacheRef = useRef<Map<string, string>>(new Map());
+  const activeNoteTitle = useMemo(() => {
+    if (!activePath) return undefined;
+    const base = activePath.split(/[/\\]/).pop() ?? activePath;
+    return base.replace(/\.md$/i, "");
+  }, [activePath]);
+
+  const toggleViewMode = () => {
+    setViewMode((cur) => {
+      const next: BacklinkViewMode = cur === "compact" ? "section" : "compact";
+      writeStoredBacklinkView(next);
+      return next;
+    });
+  };
 
   // One row per linking file — repeated links inside the same note collapse
   // into a single entry with an occurrence badge (maintainer request 2026-07-04).
@@ -55,6 +72,7 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
     });
   };
   const grouped = useMemo(() => sortBacklinks(groupBacklinks(backlinks), sort), [backlinks, sort]);
+  const visibleGrouped = useMemo(() => grouped.slice(0, visibleCount), [grouped, visibleCount]);
   // Which place links to WHICH heading (issue #92): the anchor per source line.
   const anchorAt = useMemo(() => {
     const m = new Map<string, string>();
@@ -65,28 +83,56 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
   useEffect(() => { onCountChange?.(grouped.length); }, [grouped, onCountChange]);
 
   useEffect(() => {
+    fileCacheRef.current.clear();
+  }, [fileTreeVersion]);
+
+  useEffect(() => {
+    setVisibleCount(20);
+  }, [activePath]);
+
+  useEffect(() => {
     let active = true;
-    if (!vaultAdapter || grouped.length === 0) {
+    if (!vaultAdapter || visibleGrouped.length === 0) {
       setContexts(new Map());
+      setSections(new Map());
       return;
     }
     void (async () => {
-      const next = new Map<string, BacklinkContext[]>();
-      for (const g of grouped) {
-        if (g.lines.length === 0) continue;
-        try {
-          next.set(g.source_path, backlinkContexts(await vaultAdapter.readTextFile(g.source_path), g.lines));
-        } catch {
-          /* the file row stays; only its places are missing */
-        }
+      const nextCtx = new Map<string, BacklinkContext[]>();
+      const nextSec = new Map<string, BacklinkSection[]>();
+      const toLoad = visibleGrouped.filter((g) => g.lines.length > 0);
+      const BATCH = 6;
+      for (let i = 0; i < toLoad.length; i += BATCH) {
+        if (!active) return;
+        const slice = toLoad.slice(i, i + BATCH);
+        await Promise.all(
+          slice.map(async (g) => {
+            try {
+              let content = fileCacheRef.current.get(g.source_path);
+              if (content === undefined) {
+                content = await vaultAdapter.readTextFile(g.source_path);
+                fileCacheRef.current.set(g.source_path, content);
+              }
+              if (viewMode === "section") {
+                nextSec.set(g.source_path, backlinkSections(content, g.lines));
+              } else {
+                nextCtx.set(g.source_path, backlinkContexts(content, g.lines));
+              }
+            } catch {
+              /* the file row stays; only its places are missing */
+            }
+          }),
+        );
       }
-      if (active) setContexts(next);
+      if (!active) return;
+      if (viewMode === "section") setSections(nextSec);
+      else setContexts(nextCtx);
     })();
     return () => { active = false; };
-  }, [grouped, vaultAdapter]);
+  }, [visibleGrouped, vaultAdapter, viewMode]);
 
-  const openAt = (path: string, ctx: BacklinkContext, newTab: boolean) => {
-    setPendingSearchJump({ path, line: ctx.line, term: ctx.lineText });
+  const openAt = (path: string, line: number, term: string, newTab: boolean) => {
+    setPendingSearchJump({ path, line, term });
     onOpenPath(path, newTab);
     window.dispatchEvent(new CustomEvent("plainva-search-jump", { detail: { path } }));
   };
@@ -126,42 +172,55 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
   // parent list items as a muted breadcrumb, the line itself below; a click
   // on a place lands on that line, a click on the file opens it as before.
   const sortControl = (
-    <div style={{ display: 'flex', justifyContent: 'flex-end', position: 'relative' }}>
+    <div className="pv-bl-toolbar" style={{ position: 'relative' }}>
       <Button
-        ref={sortBtnRef}
         variant="ghost"
         size="sm"
-        icon={<ArrowUpDown size={ICON.meta} />}
-        aria-haspopup="menu"
-        aria-expanded={sortMenu}
-        data-tip={t('browse.sortBy')}
-        data-testid="backlinks-sort"
-        onClick={() => setSortMenu((open) => !open)}
+        data-testid="backlinks-view-toggle"
+        onClick={toggleViewMode}
       >
-        {t(listSortLabelKey(sort.key))}
+        {viewMode === "section"
+          ? t("backlinks.viewSection", { defaultValue: "Abschnitt" })
+          : t("backlinks.viewCompact", { defaultValue: "Kompakt" })}
       </Button>
-      <DropdownMenu
-        open={sortMenu}
-        anchorRef={sortBtnRef}
-        onClose={() => setSortMenu(false)}
-        align="right"
-        ariaLabel={t('browse.sortBy')}
-        items={BACKLINK_SORT_KEYS.map((key) => ({
-          id: `backlinks-sort-${key}`,
-          label: t(listSortLabelKey(key)),
-          hint: sort.key === key ? t(sort.dir === 'asc' ? 'browse.sortAsc' : 'browse.sortDesc') : undefined,
-          active: sort.key === key,
-          onSelect: () => chooseSort(key),
-        }))}
-      />
+      {grouped.length > 1 && (
+        <>
+          <Button
+            ref={sortBtnRef}
+            variant="ghost"
+            size="sm"
+            icon={<ArrowUpDown size={ICON.meta} />}
+            aria-haspopup="menu"
+            aria-expanded={sortMenu}
+            data-tip={t('browse.sortBy')}
+            data-testid="backlinks-sort"
+            onClick={() => setSortMenu((open) => !open)}
+          >
+            {t(listSortLabelKey(sort.key))}
+          </Button>
+          <DropdownMenu
+            open={sortMenu}
+            anchorRef={sortBtnRef}
+            onClose={() => setSortMenu(false)}
+            align="right"
+            ariaLabel={t('browse.sortBy')}
+            items={BACKLINK_SORT_KEYS.map((key) => ({
+              id: `backlinks-sort-${key}`,
+              label: t(listSortLabelKey(key)),
+              hint: sort.key === key ? t(sort.dir === 'asc' ? 'browse.sortAsc' : 'browse.sortDesc') : undefined,
+              active: sort.key === key,
+              onSelect: () => chooseSort(key),
+            }))}
+          />
+        </>
+      )}
     </div>
   );
 
   const listItems = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-      {/* One row is already in order; the control earns its place from two on. */}
-      {grouped.length > 1 && sortControl}
-      {grouped.map((link) => (
+      {grouped.length > 0 && sortControl}
+      {visibleGrouped.map((link) => (
         <div key={link.source_path}>
           <div
             onClick={(e) => onOpenPath(link.source_path, e.ctrlKey || e.metaKey)}
@@ -184,28 +243,52 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
               >×{link.count}</span>
             )}
           </div>
-          {(contexts.get(link.source_path) ?? []).map((ctx) => {
-            const chain = contextChain(ctx);
-            return (
-              <div
-                key={ctx.line}
-                className="pv-rowhover pv-backlink-place"
-                data-testid="backlink-place"
-                onClick={(e) => openAt(link.source_path, ctx, e.ctrlKey || e.metaKey)}
-                style={{ marginLeft: 'var(--space-6)', padding: 'var(--space-1) var(--space-2)', borderRadius: 'var(--radius-sm)', cursor: 'pointer', minWidth: 0 }}
-              >
-                {chain && (
-                  <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{chain}</div>
-                )}
-                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ctx.lineText}</div>
-                {anchorAt.get(`${link.source_path}:${ctx.line}`) && (
-                  <div data-testid="backlink-anchor" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>→ {anchorAt.get(`${link.source_path}:${ctx.line}`)}</div>
-                )}
-              </div>
-            );
-          })}
+          {viewMode === "section"
+            ? (sections.get(link.source_path) ?? []).map((sec) => {
+                const chain = sec.headings.join(" › ");
+                return (
+                  <div
+                    key={sec.line}
+                    className="pv-bl-section pv-backlink-place"
+                    data-testid="backlink-section"
+                    onClick={(e) => openAt(link.source_path, sec.line, activeNoteTitle ?? "", e.ctrlKey || e.metaKey)}
+                  >
+                    {chain && <div className="pv-bl-section-chain">{chain}</div>}
+                    <BacklinkSectionBody markdown={sec.markdown} truncated={sec.truncated} highlight={activeNoteTitle} />
+                  </div>
+                );
+              })
+            : (contexts.get(link.source_path) ?? []).map((ctx) => {
+                const chain = contextChain(ctx);
+                return (
+                  <div
+                    key={ctx.line}
+                    className="pv-rowhover pv-backlink-place"
+                    data-testid="backlink-place"
+                    onClick={(e) => openAt(link.source_path, ctx.line, ctx.lineText, e.ctrlKey || e.metaKey)}
+                    style={{ marginLeft: 'var(--space-6)', padding: 'var(--space-1) var(--space-2)', borderRadius: 'var(--radius-sm)', cursor: 'pointer', minWidth: 0 }}
+                  >
+                    {chain && (
+                      <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{chain}</div>
+                    )}
+                    <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ctx.lineText}</div>
+                    {anchorAt.get(`${link.source_path}:${ctx.line}`) && (
+                      <div data-testid="backlink-anchor" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>→ {anchorAt.get(`${link.source_path}:${ctx.line}`)}</div>
+                    )}
+                  </div>
+                );
+              })}
         </div>
       ))}
+      {grouped.length > visibleCount && (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => setVisibleCount((n) => n + 20)}
+        >
+          {t("common.loadMore", { defaultValue: "Weitere laden" })} ({grouped.length - visibleCount})
+        </Button>
+      )}
     </div>
   );
 

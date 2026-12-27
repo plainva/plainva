@@ -5532,17 +5532,19 @@ describe("the system's assistant reaches the app on the phone (AI harness P4.7)"
 describe("the page change runs on a motion token that the motion switches collapse", () => {
   const tokens = () => styles("packages/ui/src/styles/tokens.css");
 
-  it("push and pop animate on --dur-3", () => {
+  it("push and pop animate on --dur-nav-open", () => {
     for (const kind of ["push-0", "push-1", "pop-0", "pop-1"]) {
-      expect(mobileCss().decl(`.m-col.is-nav-${kind}`, "animation", null), `.m-col.is-nav-${kind} slides on the spatial token — apps/mobile/src/mobile.css`).toBe(`m-nav-${kind} var(--dur-3) var(--ease-spatial)`);
+      expect(mobileCss().decl(`.m-col.is-nav-${kind}`, "animation", null), `.m-col.is-nav-${kind} slides on the nav motion token — apps/mobile/src/mobile.css`).toBe(`m-nav-${kind} var(--dur-nav-open) var(--ease-spatial)`);
     }
   });
 
-  it("\"Animations off\" and reduced motion collapse --dur-3", () => {
+  it("\"Animations off\" and reduced motion collapse --dur-nav-open and --dur-3", () => {
     const TOKENS = "packages/ui/src/styles/tokens.css";
     expect(tokens().rulesFor(':root[data-motion="off"]').length, `"Animations off" has its block — ${TOKENS}`).toBeGreaterThan(0);
+    expect(tokens().decl(':root[data-motion="off"]', "--dur-nav-open"), `"Animations off" collapses --dur-nav-open — ${TOKENS}`).toBe("0.01ms");
     expect(tokens().decl(':root[data-motion="off"]', "--dur-3"), `"Animations off" collapses --dur-3 — ${TOKENS}`).toBe("0.01ms");
     expect(tokens().rulesFor(':root:not([data-motion="on"])', /prefers-reduced-motion:\s*reduce/).length, `reduced motion has its block — ${TOKENS}`).toBeGreaterThan(0);
+    expect(tokens().decl(':root:not([data-motion="on"])', "--dur-nav-open", /prefers-reduced-motion:\s*reduce/), `reduced motion collapses --dur-nav-open — ${TOKENS}`).toBe("0.01ms");
     expect(tokens().decl(':root:not([data-motion="on"])', "--dur-3", /prefers-reduced-motion:\s*reduce/), `reduced motion collapses --dur-3 — ${TOKENS}`).toBe("0.01ms");
   });
 });

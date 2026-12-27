@@ -53,48 +53,35 @@ describe("membership of a note in the databases, per caller (R16 pin)", () => {
 const DISPLAY: Record<string, unknown> = {
   "A/Pakete.md": {
     "memberOf": [
-      "A/Pakete.base (Pakete, -)",
-      "DB/Eigenschaft.base (Eigenschaft, Offen)",
-      "DB/Obsidian.base (Obsidian, Obsidian)",
-      "DB/Ohne.base (Ohne, Alles)"
+      "A/Pakete.base (Pakete, -)"
     ],
     "linked": []
   },
   "Archiv/Projekte/Alpha.md": {
     "memberOf": [
       "DB/Eigenschaft.base (Eigenschaft, Offen)",
-      "DB/Obsidian.base (Obsidian, Obsidian)",
-      "DB/Ohne.base (Ohne, Alles)",
       "DB/Tag.base (Tag, Getaggt)"
     ],
     "linked": []
   },
   "B/Pakete.md": {
     "memberOf": [
-      "B/Pakete.base (Pakete, -)",
-      "DB/Eigenschaft.base (Eigenschaft, Offen)",
-      "DB/Obsidian.base (Obsidian, Obsidian)",
-      "DB/Ohne.base (Ohne, Alles)"
+      "B/Pakete.base (Pakete, -)"
     ],
     "linked": []
   },
   "Inbox/Gamma.md": {
     "memberOf": [
-      "B/Pakete.base (Pakete, -)",
-      "DB/Eigenschaft.base (Eigenschaft, Offen)",
-      "DB/Obsidian.base (Obsidian, Obsidian)",
-      "DB/Ohne.base (Ohne, Alles)"
+      "B/Pakete.base (Pakete, -)"
     ],
     "linked": []
   },
   "Kontakte/Kim.md": {
     "memberOf": [
-      "DB/Ansicht.base (Ansicht, Kunden)",
-      "DB/Eigenschaft.base (Eigenschaft, Offen)",
-      "DB/Obsidian.base (Obsidian, Obsidian)",
-      "DB/Ohne.base (Ohne, Alles)"
+      "DB/Ansicht.base (Ansicht, Kunden)"
     ],
     "linked": [
+      "DB/Obsidian.base x1",
       "DB/Ordner.base x1"
     ]
   },
@@ -102,7 +89,6 @@ const DISPLAY: Record<string, unknown> = {
     "memberOf": [
       "DB/Eigenschaft.base (Eigenschaft, Offen)",
       "DB/Obsidian.base (Obsidian, Obsidian)",
-      "DB/Ohne.base (Ohne, Alles)",
       "DB/Ordner.base (Ordner, Alle)",
       "DB/Tag.base (Tag, Getaggt)"
     ],
@@ -112,9 +98,7 @@ const DISPLAY: Record<string, unknown> = {
   },
   "Projekte/Beta.md": {
     "memberOf": [
-      "DB/Eigenschaft.base (Eigenschaft, Offen)",
       "DB/Obsidian.base (Obsidian, Obsidian)",
-      "DB/Ohne.base (Ohne, Alles)",
       "DB/Ordner.base (Ordner, Alle)"
     ],
     "linked": []
@@ -124,40 +108,35 @@ const DISPLAY: Record<string, unknown> = {
 /** The cascade deletion of each database: its rows, and where each is also a member. */
 const DELETION: Record<string, unknown> = {
   "A/Pakete.base": [
-    "A/Pakete.md also Eigenschaft, Obsidian, Ohne"
+    "A/Pakete.md also Eigenschaft, Ohne"
   ],
   "B/Pakete.base": [
-    "B/Pakete.md also Eigenschaft, Obsidian, Ohne",
-    "Inbox/Gamma.md also Eigenschaft, Obsidian, Ohne"
+    "B/Pakete.md also Eigenschaft, Ohne",
+    "Inbox/Gamma.md also Eigenschaft, Ohne"
   ],
   "DB/Ansicht.base": [
-    "Kontakte/Kim.md also Eigenschaft, Obsidian, Ohne"
+    "Kontakte/Kim.md also Eigenschaft, Ohne"
   ],
   "DB/Eigenschaft.base": [
-    "B/Pakete.md also Pakete, Obsidian, Ohne",
-    "A/Pakete.md also Pakete, Obsidian, Ohne",
-    "Kontakte/Kim.md also Ansicht, Obsidian, Ohne",
-    "Inbox/Gamma.md also Pakete, Obsidian, Ohne",
-    "Archiv/Projekte/Alpha.md also Obsidian, Ohne, Tag",
+    "B/Pakete.md also Pakete, Ohne",
+    "A/Pakete.md also Pakete, Ohne",
+    "Kontakte/Kim.md also Ansicht, Ohne",
+    "Inbox/Gamma.md also Pakete, Ohne",
+    "Archiv/Projekte/Alpha.md also Ohne, Tag",
     "Projekte/Beta.md also Obsidian, Ohne, Ordner",
     "Projekte/Alpha.md also Obsidian, Ohne, Ordner, Tag"
   ],
   "DB/Kaputt.base": [],
   "DB/Obsidian.base": [
-    "B/Pakete.md also Pakete, Eigenschaft, Ohne",
-    "A/Pakete.md also Pakete, Eigenschaft, Ohne",
-    "Kontakte/Kim.md also Ansicht, Eigenschaft, Ohne",
-    "Inbox/Gamma.md also Pakete, Eigenschaft, Ohne",
-    "Archiv/Projekte/Alpha.md also Eigenschaft, Ohne, Tag",
     "Projekte/Beta.md also Eigenschaft, Ohne, Ordner",
     "Projekte/Alpha.md also Eigenschaft, Ohne, Ordner, Tag"
   ],
   "DB/Ohne.base": [
-    "B/Pakete.md also Pakete, Eigenschaft, Obsidian",
-    "A/Pakete.md also Pakete, Eigenschaft, Obsidian",
-    "Kontakte/Kim.md also Ansicht, Eigenschaft, Obsidian",
-    "Inbox/Gamma.md also Pakete, Eigenschaft, Obsidian",
-    "Archiv/Projekte/Alpha.md also Eigenschaft, Obsidian, Tag",
+    "B/Pakete.md also Pakete, Eigenschaft",
+    "A/Pakete.md also Pakete, Eigenschaft",
+    "Kontakte/Kim.md also Ansicht, Eigenschaft",
+    "Inbox/Gamma.md also Pakete, Eigenschaft",
+    "Archiv/Projekte/Alpha.md also Eigenschaft, Tag",
     "Projekte/Beta.md also Eigenschaft, Obsidian, Ordner",
     "Projekte/Alpha.md also Eigenschaft, Obsidian, Ordner, Tag"
   ],
@@ -166,7 +145,7 @@ const DELETION: Record<string, unknown> = {
     "Projekte/Alpha.md also Eigenschaft, Obsidian, Ohne, Tag"
   ],
   "DB/Tag.base": [
-    "Archiv/Projekte/Alpha.md also Eigenschaft, Obsidian, Ohne",
+    "Archiv/Projekte/Alpha.md also Eigenschaft, Ohne",
     "Projekte/Alpha.md also Eigenschaft, Obsidian, Ohne, Ordner"
   ]
 };

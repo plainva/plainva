@@ -68,7 +68,18 @@ export function applyBlockAction(view: EditorView, from: number, action: BlockAc
   if (!blk) return false;
   const text = view.state.sliceDoc(blk.from, blk.to);
   if (action.kind === "turn") {
-    view.dispatch({ changes: { from: blk.from, to: blk.to, insert: turnInto(text, action.target) }, userEvent: "input" });
+    const nextText = turnInto(text, action.target);
+    const changeSet = view.state.changes({ from: blk.from, to: blk.to, insert: nextText });
+    const nextPrefix = /^(\s*(?:[-*+]\s\[[ xX/-]\]\s|[-*+]\s|\d+[.)]\s|>\s|#{1,6}\s))/.exec(nextText)?.[1] ?? "";
+    const curHead = view.state.selection.main.head;
+    const anchor = curHead >= blk.from && curHead <= blk.from + nextPrefix.length
+      ? blk.from + nextPrefix.length
+      : view.state.selection.map(changeSet, 1).main.head;
+    view.dispatch({
+      changes: changeSet,
+      selection: { anchor: Math.min(anchor, blk.from + nextText.length) },
+      userEvent: "input",
+    });
   } else if (action.kind === "duplicate") {
     // A real, separate block: blank line between original and the copy.
     const insert = `\n\n${text}`;

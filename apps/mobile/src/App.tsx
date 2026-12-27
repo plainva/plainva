@@ -395,7 +395,7 @@ export default function App() {
   const openNote = (path: string) => {
     // Databases, images and attachments are routed by the feature (issue #55);
     // every path into the app comes through here, so this is the one gate.
-    if (routeVaultPath(path, { openBase: (p) => push({ kind: "base", path: p }), openAttachment })) return;
+    if (routeVaultPath(path, { openBase: (p) => { void vaultOps.pushRecent(vault, p); push({ kind: "base", path: p }); }, openAttachment })) return;
     void vaultOps.noteOpened(vault, path); // real MRU (B2) + next cold start (T6)
     push({ kind: "note", path });
   };
@@ -417,7 +417,10 @@ export default function App() {
     const folder = browseFolder() || getMobileSettings().inboxFolder;
     void vaultOps.createNote(vault, folder).then((path) => {
       // null = the template's questions were cancelled, so nothing was created.
-      if (path) setNav((s) => pushCapturedNote(s, slots, path));
+      if (path) {
+        void vaultOps.noteOpened(vault, path);
+        setNav((s) => pushCapturedNote(s, slots, path));
+      }
     });
   };
 
@@ -558,7 +561,10 @@ export default function App() {
 
   const quickNewFromTemplate = (item: { path: string; title: string }) => {
     void newNoteFromTemplate(vault, t, item, browseFolder() || getMobileSettings().inboxFolder).then((p) => {
-      if (p) setNav((s) => pushCapturedNote(s, slots, p));
+      if (p) {
+        void vaultOps.noteOpened(vault, p);
+        setNav((s) => pushCapturedNote(s, slots, p));
+      }
     });
   };
 
@@ -566,7 +572,10 @@ export default function App() {
   // the shared rule live in services/templatePrompt.
   const quickCreateTemplate = () => {
     void createTemplatePrompt(vault, t).then((created) => {
-      if (created) setNav((s) => pushCapturedNote(s, slots, created));
+      if (created) {
+        void vaultOps.noteOpened(vault, created);
+        setNav((s) => pushCapturedNote(s, slots, created));
+      }
     });
   };
 
@@ -582,6 +591,7 @@ export default function App() {
       const name = value?.trim().replace(/[\\/]/g, "-");
       if (cancelled || !name) return;
       const path = await createDatabase(vault, browseFolder(), name, t("database.viewTable"));
+      void vaultOps.pushRecent(vault, path);
       // Mini wizard (E3): a fresh database opens straight into configure.
       push({ kind: "base", path, configOpen: true });
     })();
@@ -650,7 +660,7 @@ export default function App() {
     <ShellProviders index={vault.queryService ?? null} embeddings={ai.embeddings} gists={ai.gists}>
     <div className={`m-app${isKeyboardOpen ? " is-keyboard-open" : ""}${onboarded && reservesFabStrip(top, nav.activeTab) ? " has-fab" : ""}`}>
       {runPendingIntents}
-      <AreaBoundary area="shell:shareInbox" size="quiet"><ShareInbox key={vault.vaultId} vault={vault} vaultName={vaultName} onChooseVault={() => push({ kind: "vaults", path: "" })} onUnlock={() => push({ kind: "settingsArea", path: "security" })} onImported={(path) => setNav(state => pushCapturedNote(state, slots, path))} /></AreaBoundary>
+      <AreaBoundary area="shell:shareInbox" size="quiet"><ShareInbox key={vault.vaultId} vault={vault} vaultName={vaultName} onChooseVault={() => push({ kind: "vaults", path: "" })} onUnlock={() => push({ kind: "settingsArea", path: "security" })} onImported={(path) => { void vaultOps.noteOpened(vault, path); setNav(state => pushCapturedNote(state, slots, path)); }} /></AreaBoundary>
       <AreaBoundary area="shell:indexNotice" size="quiet"><IndexBuildNotice vaultId={vault.vaultId} indexClosed={vault.indexClosed} failure={vault.indexDatabaseFailure} onRebuild={rebuildActiveIndexDatabase} /></AreaBoundary>
       {!onboarded && <AreaBoundary area="shell:onboarding" placeClassName="m-onboarding"><OnboardingChoice onChoose={finishOnboarding} /></AreaBoundary>}
 

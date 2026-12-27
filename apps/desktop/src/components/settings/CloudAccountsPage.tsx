@@ -1,4 +1,6 @@
 import { desktopPasswordChangePorts } from "../../services/accountPassword";
+import { isDevicePimSupported } from "../../platform/devicePim";
+import { connectDevicePimAccount } from "../../services/pim/pimAccounts";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, ChevronRight, LogOut, Plus, RotateCw, Trash2, Users } from "lucide-react";
@@ -1189,7 +1191,7 @@ export const CloudAccountsPage: React.FC<{
           </SettingCardNote>
         )}
       </SettingCard>
-      <div style={{ marginTop: "var(--space-3)" }}>
+      <div style={{ marginTop: "var(--space-3)", display: "flex", gap: "var(--space-2)", flexWrap: "wrap" }}>
         <Button
           variant="primary"
           icon={<Plus size={ICON.meta} />}
@@ -1199,6 +1201,39 @@ export const CloudAccountsPage: React.FC<{
         >
           {t("cloudAccounts.addAccount")}
         </Button>
+        {isDevicePimSupported() && pimRuntime && (
+          <Button
+            variant="secondary"
+            disabled={!isActiveVault || busy}
+            data-testid="cloudacct-add-device"
+            onClick={async () => {
+              setBusy(true);
+              try {
+                const res = await connectDevicePimAccount(
+                  pimRuntime,
+                  t("cloudAccounts.familyDevice", { defaultValue: "Auf diesem Gerät" }),
+                );
+                if (res.ok) {
+                  toast.success(
+                    t("pim.deviceConnected", {
+                      defaultValue: "Apple Kalender und Erinnerungen auf diesem Gerät wurden verbunden.",
+                    }),
+                  );
+                } else {
+                  toast.error(
+                    t("pim.deviceAccessNeeded", {
+                      defaultValue: "Ohne Zugriff kann Plainva die Kalender und Erinnerungen auf diesem Gerät nicht anzeigen.",
+                    }),
+                  );
+                }
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {t("cloudAccounts.familyDevice", { defaultValue: "Auf diesem Gerät" })}
+          </Button>
+        )}
       </div>
     </div>
   );

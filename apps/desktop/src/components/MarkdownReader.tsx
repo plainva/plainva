@@ -26,6 +26,9 @@ import { loadPart } from "@plainva/ui/partLoad";
 
 // An embedded database loads its viewer with the first one (performance plan L5).
 const BaseViewer = deferredPart(() => import('./BaseViewer').then((m) => m.BaseViewer));
+const InlineBaseView = deferredPart(() => import('./base/InlineBaseView').then((m) => m.InlineBaseView));
+import { QueryBlockView } from '@plainva/ui';
+import { createVaultQuerySearcher } from './QueryBlockPlugin';
 
 interface MarkdownReaderProps {
   content: string;
@@ -321,7 +324,7 @@ export function taskCheckboxOrdinal(box: HTMLInputElement): number {
 }
 
 export const MarkdownReader: React.FC<MarkdownReaderProps> = ({ content, onOpenPath, embedDepth = 0, fullWidth = false, sourcePath, docIcons, showLinkIcons = false, onToggleTask, onToggleHtmlBox, anchors, onActivateAnchor, onEditAtLine }) => {
-  const { vaultAdapter, queryService } = useVault();
+  const { vaultAdapter, queryService, fileTreeVersion } = useVault();
   const { t, i18n } = useTranslation();
   const source = useMemo(() => prepareReaderSource(content, {
     formatDate: (date) => formatRelativeDate(date, new Date(), (i18n.language || "de").slice(0, 2)),
@@ -719,6 +722,37 @@ export const MarkdownReader: React.FC<MarkdownReaderProps> = ({ content, onOpenP
                     onOpenPath={onOpenPath}
                     onEditQuery={onEditAtLine && fenceLine > 0 && embedDepth === 0 ? (line) => onEditAtLine(fenceLine + (line ?? 1)) : undefined}
                   />
+                );
+              }
+              if (lang === "query" || lang === "tag-page") {
+                const fenceLine = Number((node as { properties?: { dataSourceLine?: unknown } } | undefined)?.properties?.dataSourceLine) || 0;
+                return (
+                  <AreaBoundary area="block:query" size="section" resetKey={`${sourcePath ?? ""}:${fenceLine}`}>
+                    <QueryBlockView
+                      source={text.replace(/\n$/, "")}
+                      lang={lang}
+                      searcher={createVaultQuerySearcher(queryService)}
+                      readFile={vaultAdapter ? (p) => vaultAdapter.readTextFile(p) : undefined}
+                      refreshKey={fileTreeVersion}
+                      onOpenPath={onOpenPath}
+                      onEditQuery={onEditAtLine && fenceLine > 0 && embedDepth === 0 ? (line) => onEditAtLine(fenceLine + (line ?? 1)) : undefined}
+                    />
+                  </AreaBoundary>
+                );
+              }
+              if (lang === "base") {
+                const fenceLine = Number((node as { properties?: { dataSourceLine?: unknown } } | undefined)?.properties?.dataSourceLine) || 0;
+                return (
+                  <AreaBoundary area="block:inlineBase" size="section" resetKey={`${sourcePath ?? ""}:${fenceLine}`}>
+                    <Suspense fallback={<div className="pv-inline-base-status">{t("editor.loading")}</div>}>
+                      <InlineBaseView
+                        source={text.replace(/\n$/, "")}
+                        hostPath={sourcePath}
+                        onOpenPath={onOpenPath}
+                        onEditQuery={onEditAtLine && fenceLine > 0 && embedDepth === 0 ? (line) => onEditAtLine(fenceLine + (line ?? 1)) : undefined}
+                      />
+                    </Suspense>
+                  </AreaBoundary>
                 );
               }
               return <CodeBlock code={text.replace(/\n$/, "")} lang={lang} />;

@@ -62,6 +62,8 @@ import { readFile } from "@tauri-apps/plugin-fs";
 import { noteEmbedPlugin } from "./NoteEmbedPlugin";
 import { AiSelectionButton } from "./ai/AiSelectionButton";
 import { createTasksQueryHost } from "./TasksQueryPlugin";
+import { createInlineBaseHost } from "./InlineBasePlugin";
+import { createQueryBlockHost } from "./QueryBlockPlugin";
 import { MenuSurface, MenuItem, MenuSeparator, MenuLabel } from "@plainva/ui";
 import { isOwnerWindow } from "../services/windowContext";
 import { applyIndexChanges, duplicateFile, promptRenameFile } from "../services/fileActions";
@@ -2941,6 +2943,20 @@ export const Editor: React.FC<{
   useEffect(() => {
     tasksQueryHost.update({ i18n, vaultContext, notePath: activePath ?? "", onOpenPath });
   }, [tasksQueryHost, i18n, vaultContext, activePath, onOpenPath]);
+  const [inlineBaseHost] = useState(() => createInlineBaseHost());
+  useEffect(() => {
+    inlineBaseHost.update({ i18n, vaultContext, notePath: activePath ?? "", onOpenPath });
+  }, [inlineBaseHost, i18n, vaultContext, activePath, onOpenPath]);
+  const [queryBlockHost] = useState(() => createQueryBlockHost());
+  useEffect(() => {
+    queryBlockHost.update({
+      i18n,
+      queryService,
+      readFile: vaultAdapter ? (p) => vaultAdapter.readTextFile(p) : undefined,
+      refreshKey: vaultContext.fileTreeVersion,
+      onOpenPath,
+    });
+  }, [queryBlockHost, i18n, queryService, vaultAdapter, vaultContext.fileTreeVersion, onOpenPath]);
   // The pill on an inline suggestion (K5) reaches the accept/decline handlers
   // through this ref: they are declared further down (they need the anchor
   // resolutions), and a closure taken here would read them before their line.
@@ -3026,6 +3042,8 @@ export const Editor: React.FC<{
       },
       buildNoteEmbedExtension: (context, isLive) => noteEmbedPlugin(context, isLive),
       tasksQueryHost,
+      inlineBaseHost,
+      queryBlockHost,
     };
   });
 
