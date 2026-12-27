@@ -21,7 +21,7 @@ import type { MailAccountConfig, MailEnvelope, RawImapEnvelopePage } from "@plai
  */
 
 const account: MailAccountConfig = { id: "m1", label: "anna@example.org", host: "imap.example.org", port: 993, user: "anna@example.org" };
-const server = vi.hoisted(() => ({ moved: [] as string[], failUid: "8" }));
+const server = vi.hoisted(() => ({ moved: [] as string[], failUid: "8", gate: null as Promise<void> | null }));
 
 const envelopeOf = (uid: number): MailEnvelope => ({
   id: String(uid),
@@ -51,12 +51,17 @@ vi.mock("@plainva/ui/mail", async (importOriginal) => ({
   listEnvelopes: vi.fn(async (): Promise<RawImapEnvelopePage> => ({ total: 3, unseen: 0, messages: [9, 8, 7].map(envelopeOf) }) as unknown as RawImapEnvelopePage),
   setMessageJunk: vi.fn(async () => undefined),
   moveMessage: vi.fn(async (_v: string, _a: unknown, _box: string, ref: { id: string }) => {
-    if (ref.id === server.failUid) throw new Error("NO [CANNOT] the move was refused");
+    if (ref.id === server.failUid) {
+      if (server.gate) await server.gate;
+      throw new Error("NO [CANNOT] the move was refused");
+    }
     server.moved.push(ref.id);
   }),
 }));
 
 const { MailListScreen } = await import("./screens/MailListScreen");
+const { MAIL_DUE_EVENT } = await import("./services/mail/mailDue");
+const { listEnvelopes } = await import("@plainva/ui/mail");
 
 let container: HTMLDivElement;
 let root: Root;
@@ -74,9 +79,12 @@ const rowOf = (uid: string) => {
 };
 const shown = () => items().map(uidOf);
 const picked = () => items().filter((li) => li.querySelector(".m-slotmark.is-on")).map(uidOf);
+/** What the bar counts: the selection itself, rows on screen or not. */
+const counted = () => container.querySelector(".m-selectbar--mail > span")?.textContent ?? "";
 
 beforeEach(async () => {
   server.moved = [];
+  server.gate = null;
   localStorage.clear();
   setPlatformServices({
     loadSettings: async () => ({ get: async () => undefined, set: async () => {}, delete: async () => true, keys: async () => [], save: async () => {} }),
@@ -115,5 +123,34 @@ describe("Spam on a pick whose second move fails, on the phone", () => {
     expect(server.moved).toEqual(["9"]);
     expect(shown()).toEqual(["8", "7"]);
     expect(picked()).toEqual(["8", "7"]);
+    // The moved row is not picked unseen either (review `mail-aktion-nach-fehler-1`, F2).
+    expect(counted()).toMatch(/\b2\b/);
+    expect(counted()).not.toMatch(/\b3\b/);
+  });
+
+  it("a read of the list again while the move is on the way picks no moved row (F6)", async () => {
+    let release: () => void = () => {};
+    server.gate = new Promise<void>((done) => { release = done; });
+    await act(async () => { rowOf("9")!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+    await settle();
+    for (const uid of ["8", "7"]) {
+      await act(async () => rowOf(uid)!.click());
+      await settle();
+    }
+    const spam = [...document.querySelectorAll<HTMLElement>("button[aria-label]")].find((b) => /reportJunk|spam/i.test(b.getAttribute("aria-label") ?? ""));
+    await act(async () => spam!.click());
+    await settle();
+    // 9 is moved, the move of 8 waits; the list is read again meanwhile (from before the move: 9, 8, 7).
+    const reads = vi.mocked(listEnvelopes).mock.calls.length;
+    await act(async () => { window.dispatchEvent(new Event(MAIL_DUE_EVENT)); });
+    await settle();
+    expect(vi.mocked(listEnvelopes).mock.calls.length, "the list was read again mid-action").toBeGreaterThan(reads);
+    release();
+    await settle();
+    expect(server.moved).toEqual(["9"]);
+    // The read again brought 9 back (it was read before the move); the end of the action takes it off again.
+    expect(shown()).toEqual(["8", "7"]);
+    expect(picked()).toEqual(["8", "7"]);
+    expect(counted()).toMatch(/\b2\b/);
   });
 });

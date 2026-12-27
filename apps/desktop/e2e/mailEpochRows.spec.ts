@@ -234,5 +234,8 @@ test('Spam on a pick whose second move fails: the moved row leaves the list, the
   await expect(rows.filter({ hasText: 'Erste' })).toHaveCount(0);
   await expect(page.locator('[data-testid="mail-envelope"][aria-selected="true"]')).toHaveCount(2);
   await expect(page.getByTestId('mail-bulkbar')).toBeVisible();
+  // The bar counts the selection itself: the moved row is not picked unseen (review `mail-aktion-nach-fehler-1`, F2).
+  await expect(page.getByTestId('mail-bulkbar')).toContainText(/\b2\b/);
+  await expect(page.getByTestId('mail-bulkbar')).not.toContainText(/\b3\b/);
   await expect(page.locator('.pv-toast').last()).toContainText('refused');
 });

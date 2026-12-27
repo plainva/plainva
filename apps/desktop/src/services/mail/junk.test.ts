@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { applyJunk, isJunkFolder, JunkMoveError, pickJunkFolder, planJunkAction, type JunkItem } from "@plainva/ui/mail";
+import { applyJunk, isJunkFolder, JunkMoveError, MailCredentialsMissingError, mailErrorText, pickJunkFolder, planJunkAction, type JunkItem } from "@plainva/ui/mail";
 
 /**
  * Spam and not-spam (S12).
@@ -147,5 +147,14 @@ describe("a move that fails partway (plan mail-aktion-nach-fehler, B3)", () => {
     const error = await applyJunk([{ mailbox: "INBOX", uid: "1" }], "Junk", false, { move: async () => { throw "offline"; } }).catch((e: unknown) => e);
     expect((error as JunkMoveError).done).toEqual([]);
     expect((error as JunkMoveError).message).toBe("offline");
+  });
+
+  it("a failed Spam is said in the words of the failure it met, on every surface (review mail-aktion-nach-fehler-1, F1)", () => {
+    const t = ((k: string, o?: { defaultValue?: string }) => `${k}${o?.defaultValue ? `|${o.defaultValue}` : ""}`) as never;
+    for (const failure of [new MailCredentialsMissingError(), new Error("NO [CANNOT] the move was refused"), "offline"]) {
+      const wrapped = new JunkMoveError(failure, [{ mailbox: "INBOX", uid: "1" }], { moved: 1, flagged: 1 });
+      expect(mailErrorText(wrapped, t)).toBe(mailErrorText(failure, t));
+    }
+    expect(mailErrorText(new JunkMoveError(new MailCredentialsMissingError(), [], { moved: 0, flagged: 0 }), t)).toContain("mail.credentialsMissing");
   });
 });
