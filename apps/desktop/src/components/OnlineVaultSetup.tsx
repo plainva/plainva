@@ -161,7 +161,8 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
   };
   const address = (id: keyof ConnectValues) => foldMachineText(value(id));
   /** The connected address is a Nextcloud files root: the whole drive, so a folder below it must be picked (issue #231). */
-  const rootNeedsFolder = credsRef.current?.provider === "webdav" && webDavAddressNeedsFolder(credsRef.current.url);
+  /** The connected WebDAV address is a Nextcloud files root: the whole drive, never the vault (issue 231). Set with `pickProvider`. */
+  const [rootNeedsFolder, setRootNeedsFolder] = useState(false);
 
   const pick = (def: ConnectProvider | null) => {
     setTile(def);
@@ -171,6 +172,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
     setStatus(undefined);
     setError(null);
     credsRef.current = null;
+    setRootNeedsFolder(false);
   };
 
   /** The files address of a provider with credentials: Nextcloud derives it, a suite knows it, WebDAV is asked. */
@@ -226,6 +228,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
       }
       const c = credsRef.current;
       setPickProvider(c?.provider ?? null);
+      setRootNeedsFolder(c?.provider === "webdav" && webDavAddressNeedsFolder(c.url));
       setRootLabel(
         c?.provider === "webdav"
           ? (() => { try { return new URL(c.url).host || providerName; } catch { return providerName; } })()
