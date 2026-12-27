@@ -1,4 +1,7 @@
 import { classifyFolderRole, pickInboxFolder } from "./mailOut";
+import { JunkMoveError } from "./junkMoveError";
+
+export { JunkMoveError };
 
 /**
  * Reporting spam, and taking it back (S12).
@@ -125,18 +128,3 @@ export async function applyJunk(
   return { moved, flagged };
 }
 
-/**
- * A move of `applyJunk` failed: `done` lies in the target folder already, the
- * rest where it was. Its message is the failure's own, so a shell says what it
- * said before (`mailErrorText` reads the message).
- */
-export class JunkMoveError extends Error {
-  constructor(
-    readonly failure: unknown,
-    readonly done: readonly JunkItem[],
-    readonly result: JunkResult,
-  ) {
-    super(failure instanceof Error ? failure.message : String(failure));
-    this.name = "JunkMoveError";
-  }
-}

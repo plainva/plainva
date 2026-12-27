@@ -4,7 +4,7 @@ import { isMailCredentialsMissing } from "./credentialsError";
 import { unconfirmedEndpointOf } from "../lib/endpointConfirmation";
 import { GRAPH_UPLOAD_FAILED } from "./graphMail";
 import { MAIL_MAILBOX_CHANGED } from "./transport";
-import { JunkMoveError } from "./junk";
+import { JunkMoveError } from "./junkMoveError";
 
 /**
  * The sentence a mail failure gets on screen.
