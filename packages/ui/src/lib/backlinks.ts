@@ -72,8 +72,8 @@ export function extractBacklinkSection(
   const headingTexts = stack.map((h) => h.text);
 
   const curText = lines[idx] ?? "";
-  let startIdx = idx;
-  let endIdx = idx;
+  let startIdx: number;
+  let endIdx: number;
 
   const listMatch = SECTION_LIST_RE.exec(curText);
   if (listMatch) {

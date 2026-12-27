@@ -62,10 +62,10 @@ export function normalizeTagPageBlockSource(source: string): string {
   const terms: string[] = [];
   let inTagsList = false;
   for (const line of lines) {
-    const kv = /^tags:\s*(.*)$/i.exec(line);
+    const kv = /^tags:[ \t]*(\S.*)?$/i.exec(line);
     if (kv) {
       inTagsList = true;
-      const rest = kv[1].trim();
+      const rest = (kv[1] ?? "").trim();
       if (rest) {
         const cleaned = rest.replace(/^\[|\]$/g, "");
         for (const part of cleaned.split(/[,\s]+/).filter(Boolean)) {
@@ -76,7 +76,7 @@ export function normalizeTagPageBlockSource(source: string): string {
       continue;
     }
     if (inTagsList) {
-      const item = /^-\s*(.+)$/.exec(line);
+      const item = /^-[ \t]*(\S.*)$/.exec(line);
       if (item) {
         const val = item[1].trim().replace(/^["']|["']$/g, "");
         if (val) terms.push(val.startsWith("#") ? `tag:${val}` : `tag:#${val}`);

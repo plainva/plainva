@@ -64,7 +64,7 @@ function handleEnter(view: EditorView): boolean {
   // pressing Enter on the continuation line should still continue the list.
   if (!info && line.number > 1 && line.text.trim() !== "") {
     const prev = view.state.doc.line(line.number - 1);
-    if (/ {2,}$/.test(prev.text)) {
+    if (prev.text.endsWith("  ")) {
       info = parseListLine(prev.text);
       if (info && info.content.trim() === "") info = null;
     }

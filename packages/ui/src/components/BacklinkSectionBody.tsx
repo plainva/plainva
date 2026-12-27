@@ -7,7 +7,7 @@ interface BacklinkSectionBodyProps {
   highlight?: string;
 }
 
-const INLINE_RE = /(\[\[[^\]|]+(?:\|[^\]]+)?\]\]|`[^`]+`|\*\*[^*]+\*\*|\*[^*\n]+\*|(?<=^|[\s([{])#[\p{L}\p{N}/_-]+)/gu;
+const INLINE_RE = /(\[\[[^\]|\n[]+(?:\|[^\]\n]+)?\]\]|`[^`\n]+`|\*\*[^*\n]+\*\*|\*[^*\n]+\*|(?<=^|[\s([{])#[\p{L}\p{N}/_-]+)/gu;
 
 function renderInline(text: string, highlight?: string): React.ReactNode[] {
   const nodes: React.ReactNode[] = [];
@@ -72,7 +72,7 @@ export const BacklinkSectionBody: React.FC<BacklinkSectionBodyProps> = ({ markdo
   return (
     <div className="pv-bl-section-body">
       {lines.map((line, i) => {
-        const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+        const heading = /^(#{1,6})[ \t]+(\S.*)$/.exec(line);
         if (heading) {
           const lvl = heading[1].length;
           return (
@@ -81,7 +81,7 @@ export const BacklinkSectionBody: React.FC<BacklinkSectionBodyProps> = ({ markdo
             </div>
           );
         }
-        const task = /^([ \t]*)(?:[-+*]|\d+[.)])\s+\[([ xX/-])\]\s+(.*)$/.exec(line);
+        const task = /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+\[([ xX/-])\][ \t]+(\S.*)$/.exec(line);
         if (task) {
           const indent = Math.min(Math.floor(task[1].replace(/\t/g, "  ").length / 2), 6);
           const done = task[2] === "x" || task[2] === "X";
@@ -96,7 +96,7 @@ export const BacklinkSectionBody: React.FC<BacklinkSectionBodyProps> = ({ markdo
             </div>
           );
         }
-        const bullet = /^([ \t]*)(?:[-+*]|(\d+[.)]))\s+(.*)$/.exec(line);
+        const bullet = /^([ \t]*)(?:[-+*]|(\d+[.)]))[ \t]+(\S.*)$/.exec(line);
         if (bullet) {
           const indent = Math.min(Math.floor(bullet[1].replace(/\t/g, "  ").length / 2), 6);
           return (

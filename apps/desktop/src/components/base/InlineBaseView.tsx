@@ -113,7 +113,7 @@ function replaceInlineBaseBlock(markdown: string, oldSource: string, newSource: 
     }
   }
   // Blockquote-prefixed (> ```base) block
-  const bqRe = /((?:^[ \t]*>[ \t]*)+```base[^\n]*\r?\n)([\s\S]*?)(\r?\n(?:[ \t]*>[ \t]*)+```)/gm;
+  const bqRe = /(^[ \t]*(?:>[ \t]?)+```base[^\n]*\r?\n)([\s\S]*?)(\r?\n[ \t]*(?:>[ \t]?)+```)/gm;
   while ((match = bqRe.exec(markdown)) !== null) {
     const prefixMatch = /^([ \t]*>[ \t]*)/.exec(match[1]);
     const prefix = prefixMatch ? prefixMatch[1] : "> ";
