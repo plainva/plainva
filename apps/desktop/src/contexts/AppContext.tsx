@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, ReactNode } from "react";
+import { TabTransferError } from "../services/tabTransferError";
 import { open } from "@tauri-apps/plugin-dialog";
 import i18n from "@plainva/ui/i18n";
 import { toast } from "@plainva/ui";
@@ -179,9 +180,18 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     let stop: (() => void) | null = null;
     let cancelled = false;
     void installOwnerAppBus()
-      .then((off) => {
-        if (cancelled) off();
-        else stop = off;
+      .then(async (off) => {
+        if (cancelled) {
+          off();
+          return;
+        }
+        stop = off;
+        // After a reload of this page the windows an earlier one opened live
+        // on: taken in, then told to say what they are (F10). Once the
+        // requests above are answered here, or their answers would be lost.
+        const { adoptLiveAuxWindows, announceOwnerReady } = await loadPart(() => import("../services/windowManager"));
+        await adoptLiveAuxWindows();
+        if (!cancelled) await announceOwnerReady();
       })
       .catch((e) => console.warn("[AppContext] no window bus in this window", e));
     return () => {
@@ -370,12 +380,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         .catch(() => {
           /* browser/test: no OS window to bring forward */
         });
-      throw new Error("The main window holds unsaved work");
+      throw new TabTransferError("main-holds-draft", "The main window holds unsaved work");
     }
     // Refused for another reason (an overlapping vault, said in a notice of its
     // own): the hand-over fails now instead of waiting for a vault that will
     // not come.
-    if (!(await openVault(path))) throw new Error("The main window did not open the vault");
+    if (!(await openVault(path))) throw new TabTransferError("main-unavailable", "The main window did not open the vault");
   }, [openVault]);
 
   useEffect(() => {

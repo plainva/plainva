@@ -538,10 +538,14 @@ async function expectStep(page: Page, step: "files" | "calendar" | "mail" | "sum
   await expect(page.getByTestId("connectrun-frame")).toHaveAttribute("data-step", step, { timeout: 20000 });
 }
 
-/** "Choose folder", then the folder picker's own folder. */
+/**
+ * "Choose folder", then the default folder at the account's root: one tap, as
+ * in v0.9.4, and the button names the folder it binds (review of 2026-12-24,
+ * F-1).
+ */
 async function connectAndPick(page: Page): Promise<void> {
   await page.getByTestId("connectrun-choose-folder").click();
-  await page.getByRole("button", { name: "Use this folder" }).click({ timeout: 15000 });
+  await page.getByRole("button", { name: "Use folder “Plainva”" }).click({ timeout: 15000 });
 }
 
 

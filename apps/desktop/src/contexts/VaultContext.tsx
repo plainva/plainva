@@ -5,7 +5,7 @@ import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeature
 import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseRebuildOffered, indexDatabaseWorkspace, type IndexDatabaseFailureKind, type IndexDatabaseWorkspace } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
 import { announceCredentials } from "../services/credentialsAnnouncement";
-import { FILE_MOVED_EVENT, type FileMovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, takeChainRelocated, tellPathChange, type FileMovedDetail } from "../services/fileMoved";
 import { MANUAL_REFRESH_TRIGGER, keptErrorText, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
@@ -87,7 +87,7 @@ import { workspaceActivationStore } from "../services/workspaceActivationStore";
 import type { PreparedPersonalWorkspace } from "../services/workspaceSecurity/workspaceLifecycle";
 import { workspaceProviderName } from "../services/workspaceSecurity/workspaceProvider";
 const workspaceLifecycle = () => loadPart(() => import("../services/workspaceSecurity/workspaceLifecycle"));
-import { WORKSPACE_MINIMUM_CLIENT_VERSION, changeWorkspaceFallbackPassphrase, clearPublicationRuntimes, clearWorkspaceRuntime, persistPublicationRuntime, readPublicationRuntime, describeWorkspaceKeyStorage, getWorkspaceSecurityStatus, readWorkspaceRuntime, beginWorkspaceLock, lockWorkspaceRuntime, persistWorkspaceRuntime, saveWorkspaceSecurityStatus, unlockWorkspaceRuntime, updateWorkspaceRuntime, type WorkspaceKeyStorage, type WorkspaceSecurityPublicStatus } from "../services/workspaceSecurity/workspaceKeychain";
+import { WORKSPACE_MINIMUM_CLIENT_VERSION, changeWorkspaceFallbackPassphrase, clearPublicationRuntimes, clearWorkspaceRuntime, persistPublicationRuntime, readPublicationRuntime, describeWorkspaceKeyStorage, getWorkspaceSecurityStatus, scrubWorkspaceSecurityStatus, readWorkspaceRuntime, beginWorkspaceLock, lockWorkspaceRuntime, persistWorkspaceRuntime, saveWorkspaceSecurityStatus, unlockWorkspaceRuntime, updateWorkspaceRuntime, type WorkspaceKeyStorage, type WorkspaceSecurityPublicStatus } from "../services/workspaceSecurity/workspaceKeychain";
 import { WORKSPACE_KEY_BUNDLE_MISSING } from "../services/workspaceSecurity/workspaceClosed";
 import { beginWorkspaceJoin as beginWorkspaceJoinFlow, cancelWorkspaceJoin, completeWorkspaceJoin, detectRemoteWorkspace, hasPendingWorkspaceJoin, type PendingJoin, type WorkspaceInvite } from "../services/workspaceSecurity/workspacePairing";
 import { startBackupScheduler } from "../services/backupScheduler";
@@ -99,6 +99,7 @@ import { CALENDAR_TAB_PATH } from "../components/graph/virtualPaths";
 import { openClientVault, type ClientVaultServices } from "../services/clientVault";
 import { readDailyDayOfPath } from "../services/dailyNaming";
 import { getWindowBus } from "../services/windowBus";
+import { onOwnerReady } from "../services/ownerReady";
 import { applyMirroredSyncStatus, askSyncStatus, broadcastIndexChanged, installOwnerBus, installSyncStatusMirror, type OwnerCommentDeps, type OwnerWorkspaceHistoryDeps } from "../services/ownerBus";
 import { createClientSyncWorker } from "../services/clientSyncWorker";
 import { createRemoteIndexer, type IndexerApi } from "../services/remoteIndexer";
@@ -951,6 +952,8 @@ export const VaultProvider: React.FC<{
       const sync = await syncModules();
       const syncQueue = new sync.SyncQueue(dbAdapter);
       const workspaceSecurityStatus = await perfMeasure("vault open: workspace status", () => getWorkspaceSecurityStatus(path));
+      // A status an older version kept with a parse failure's words is cut where it lies (review B1); shown cut already.
+      if (workspaceSecurityStatus) void scrubWorkspaceSecurityStatus(path).catch(reportingTo("workspace:status-cut"));
       // "Locked" and "no key bundle here" are different answers and need different offers
       // (finding 2026-08-25, B6). They used to arrive as the same null.
       const workspaceAccess = workspaceSecurityStatus ? await readWorkspaceRuntime(path) : null;
@@ -1323,8 +1326,8 @@ export const VaultProvider: React.FC<{
               // the etag and the CalDAV href, and it retries next cycle.
               pendingDeletions: pendingTaskDeletions(),
               deletionsInFlight: taskDeletionsInFlight(),
-              onDeletionResolved: (intent, outcome) =>
-                resolveTaskDeletion(intent as TaskDeletionOrder, outcome),
+              onDeletionResolved: (intent, outcome, detail) =>
+                resolveTaskDeletion(intent as TaskDeletionOrder, outcome, detail),
             });
             // Task notes are being renamed in bulk (E12): come back once that is done.
             if (res.paused) afterTaskSyncResume(() => void runTaskSyncNow());
@@ -2213,6 +2216,15 @@ export const VaultProvider: React.FC<{
         offs.push(
           await bus.onBroadcast("line-ends-converted", ({ path, eol }) => sayLineEndsConverted(path, eol)),
         );
+        // A move, rename or removal the owner's chain made — perhaps one this
+        // window asked for (issue #209): this window's tabs and editors follow,
+        // as the owner's do.
+        offs.push(
+          // Filed under the vault the owner named; the bus already left out another vault's.
+          await bus.onBroadcast("path-changed", ({ change }, _from, vault) => {
+            if (vault) tellPathChange(vault, change);
+          }),
+        );
         // There is one sync worker, in the owner. This window has no way to
         // observe it, so without the mirror its status bar would say "local"
         // for a vault that syncs — honest-looking and wrong (C3).
@@ -2300,12 +2312,17 @@ export const VaultProvider: React.FC<{
         });
     };
     tell(clientVault);
+    // A central page that reloaded starts with no holders: told again (F10).
+    const offReady = onOwnerReady(() => tell(clientVault));
     // Released on the way out, never in the cleanup: this effect re-runs on
     // every switch, and a release there would tear the old runtime down before
     // the new hold arrives — for a switch back to the same vault, twice over.
     const drop = () => tell(null);
     window.addEventListener("beforeunload", drop);
-    return () => window.removeEventListener("beforeunload", drop);
+    return () => {
+      offReady();
+      window.removeEventListener("beforeunload", drop);
+    };
   }, [isClient, windowLabel, clientVault]);
 
   const loadClientVault = async (path: string) => {
@@ -3720,8 +3737,11 @@ export const VaultProvider: React.FC<{
       if (moves.length === 0) return;
       // The draft journal follows the same reports (issue 113, V3): an entry
       // left under the old path would never be offered again. A client
-      // window hands the moves to the owner inside relocateDrafts.
-      void relocateDrafts(vaultPath, moves);
+      // window hands the moves to the owner inside relocateDrafts. A move the
+      // vault's chain told took its entries along already (`noteChainRelocated`,
+      // first review F4): moved twice, a late copy could overtake a move back.
+      const untold = moves.filter((move) => !takeChainRelocated(vaultPath, move.from, move.to));
+      if (untold.length) void relocateDrafts(vaultPath, untold);
       void recordCommentMovesRef.current(moves).catch((error) => {
         console.error("[VaultContext] comment moves not recorded", error);
         toast.warning(i18n.t("comments.commentMoveFailed"));

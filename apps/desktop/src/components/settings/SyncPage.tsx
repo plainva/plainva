@@ -31,6 +31,7 @@ import {
   resolveNameCollisionCases,
   formatDateTime,
   formatTime,
+  shownCloudFolder,
 } from "@plainva/ui";
 import { groupNameCollisions, type JournalCheckResult } from "@plainva/core";
 import { renameToName } from "../../services/fileActions";
@@ -557,8 +558,10 @@ export const SyncPage: React.FC<SyncPageProps> = (p) => {
             <div className="pv-acct-who">
               <div className="pv-acct-name">{t("cloudAccounts.filesVia", { name: accountName || provider })}</div>
               {/* The folder, or "/" for the root — the old fallback line only
-                  repeated what the row already says (3.2, cloudFolderHint). */}
-              <div className="pv-acct-id">{rootFolder || "/"}</div>
+                  repeated what the row already says (3.2, cloudFolderHint).
+                  An empty folder of Drive, OneDrive and Dropbox is the default
+                  one and shows as its name (review of 2026-12-24, F-A). */}
+              <div className="pv-acct-id">{shownCloudFolder(provider, rootFolder) || "/"}</div>
             </div>
             {/* Cloud folder, interval and pausing belong to the files of THIS account (plan "Verbinden", V3). */}
             <Button variant="ghost" onClick={() => p.onOpenCloudAccounts(filesAccount?.id, "files")} data-testid="sync-manage-account">

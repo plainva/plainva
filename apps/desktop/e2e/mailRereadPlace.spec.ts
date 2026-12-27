@@ -104,3 +104,24 @@ test('a folder renumbered since (new UIDVALIDITY) keeps no row of its old number
   await more.click();
   await expect.poll(() => uids(page)).toEqual(served.slice(0, 150));
 });
+
+test('"Load more" goes once nothing lies below the list, though mail arrived above it since', async ({ page }) => {
+  // 70 mails: 50 on the first page, 20 below them.
+  const folder = Array.from({ length: 70 }, (_, i) => mail(1999 - i));
+  await page.addInitScript((rows) => { (window as any).__pagedInbox = rows; }, folder);
+  await page.goto('/');
+  await expect(page.getByText('Todo').first()).toBeVisible({ timeout: 20000 });
+  await page.getByTestId('ribbon-mail').click();
+  const rows = page.getByTestId('mail-envelope');
+  await expect(rows).toHaveCount(50);
+  // Twenty arrive above the list: the folder counts 90 now, the list will show 70.
+  await page.evaluate(() => {
+    const w = window as any;
+    const top = w.__pagedInbox[0];
+    w.__pagedInbox = [...Array.from({ length: 20 }, (_, i) => ({ ...top, uid: 3000 - i, subject: `New ${i}`, messageId: `new${i}@x`, dateTs: top.dateTs + (20 - i) * 60_000 })), ...w.__pagedInbox];
+  });
+  const more = page.getByRole('button', { name: /Mehr laden|Load more/ });
+  await more.click();
+  await expect(rows).toHaveCount(70);
+  await expect(more).toHaveCount(0);
+});

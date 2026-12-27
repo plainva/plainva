@@ -19,7 +19,7 @@ import {
 } from "../services/syncTargets";
 import { SyncFolderPickerModal } from "./SyncFolderPickerModal";
 import { TauriVaultAdapter } from "../adapters/TauriVaultAdapter";
-import { planVaultScaffold, writeNewVault } from "@plainva/ui";
+import { defaultCloudFolderName, planVaultScaffold, shownCloudFolder, writeNewVault } from "@plainva/ui";
 import { newVaultFolderPorts } from "../services/newVaultFolderDisk";
 import {
   Banner,
@@ -142,6 +142,8 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
   const [cloudFolder, setCloudFolder] = useState<string | null>(null);
   /** The picker's root, named when the sign-in succeeds: the server's host, the bucket, the drive. */
   const [rootLabel, setRootLabel] = useState("");
+  /** The provider the picker lists: its root is the root (S3, WebDAV) or offers the default folder. */
+  const [pickProvider, setPickProvider] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -219,6 +221,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
         credsRef.current = { provider: "webdav", ...creds };
       }
       const c = credsRef.current;
+      setPickProvider(c?.provider ?? null);
       setRootLabel(
         c?.provider === "webdav"
           ? (() => { try { return new URL(c.url).host || providerName; } catch { return providerName; } })()
@@ -427,7 +430,12 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
       )}
       <ServiceStatusCard services={["files"]} status={status ? { files: status } : {}} waitingKey={plan.waitingKey}>
         {connected && (
-          <SettingRow label={t("splash.cloudFolderLabel")} desc={cloudFolder ? `${rootLabel} / ${cloudFolder}` : t("splash.cloudFolderRoot", { root: rootLabel })}>
+          <SettingRow label={t("splash.cloudFolderLabel")} desc={(() => {
+            // An empty folder of Drive, OneDrive or Dropbox binds the default
+            // folder, and is shown as it (review of 2026-12-24, B-2).
+            const shown = shownCloudFolder(pickProvider ?? "", cloudFolder ?? "");
+            return shown ? `${rootLabel} / ${shown}` : t("splash.cloudFolderRoot", { root: rootLabel });
+          })()}>
             <Button variant="secondary" size="sm" icon={<Cloud size={ICON.meta} />} onClick={() => setPickerOpen(true)} disabled={busy} data-testid="online-choose-folder">
               {t("settings.browseFolders")}
             </Button>
@@ -469,7 +477,8 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
           listFolders={listFolders}
           createFolder={createFolderAt}
           rootLabel={rootLabel}
-          allowRoot
+          allowRoot={pickProvider === "s3" || pickProvider === "webdav"}
+          rootDefault={defaultCloudFolderName(pickProvider ?? "")}
           onSelect={(picked) => { setCloudFolder(picked); setPickerOpen(false); }}
           onCancel={() => setPickerOpen(false)}
         />

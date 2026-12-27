@@ -60,6 +60,7 @@ afterEach(() => {
 });
 
 const button = (text: string) => [...container.querySelectorAll("button")].find((b) => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+const goUp = () => [...container.querySelectorAll("button.m-row")][0] as HTMLButtonElement;
 const part = (active: string) => <FilesPart vaultId="one" vault={{ vaultId: active } as MobileVault} on />;
 
 describe("FilesPart: the cloud folder pick", () => {
@@ -79,18 +80,42 @@ describe("FilesPart: the cloud folder pick", () => {
     expect(sync.changed).toEqual([]);
   });
 
-  it("a pick handler that holds another vault than the one it was opened for binds nothing, with the render guard in place", async () => {
+  it("is not drawn for another vault's account the page moves to, not even for one render, and binds nothing", async () => {
     // The page itself moves to another vault's account while the sheet is
-    // open: the vault on screen matches the page again, so the render guard
-    // lets the sheet stand, and its handler now holds the second vault.
+    // open: the vault on screen matches the page again, so `active` alone let
+    // the sheet stand with the first vault's provider (review of 2026-12-21).
+    // The pick handler refuses such a vault as well; this guard keeps the
+    // sheet from being drawn at all.
     await act(async () => root.render(part("one")));
     await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    const listedBefore = sync.listed;
     await act(async () => root.render(<FilesPart vaultId="two" vault={{ vaultId: "two" } as MobileVault} on />));
-    // The sheet still stands here (this test reaches the handler, not the guard).
-    await act(async () => button("OneFolder")!.click());
-    await act(async () => button("Use this folder")!.click());
-    expect(sync.changed).toEqual([]);
+    expect(button("OneFolder")).toBeUndefined();
     expect(button("Use this folder")).toBeUndefined();
+    expect(sync.listed).toBe(listedBefore);
+    expect(sync.changed).toEqual([]);
+  });
+
+  it("offers the root of a OneDrive only as the default folder it binds (B4; review of 2026-12-24, F-1)", async () => {
+    await act(async () => root.render(part("one")));
+    await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    expect(button("Use this folder"), "the root is no folder of its own").toBeUndefined();
+    await act(async () => button("OneFolder")!.click());
+    expect(button("Use this folder")!.disabled).toBe(false);
+    await act(async () => goUp().click());
+    await act(async () => button("Use folder “Plainva”")!.click());
+    // Stored empty, as an earlier version stored it: the target resolves the default folder.
+    expect(sync.changed).toEqual([{ vaultId: "one", path: "" }]);
+  });
+
+  it("does not bring a pick back by itself when the page returns to the vault it was opened in (review of 2026-12-24, F-5)", async () => {
+    await act(async () => root.render(part("one")));
+    await act(async () => (container.querySelector('[data-testid="account-files-folder"]') as HTMLElement).click());
+    expect(button("OneFolder")).toBeDefined();
+    await act(async () => root.render(<FilesPart vaultId="two" vault={{ vaultId: "two" } as MobileVault} on />));
+    await act(async () => root.render(part("one")));
+    expect(button("OneFolder"), "the sheet stays closed").toBeUndefined();
+    expect(sync.changed).toEqual([]);
   });
 
   it("lists and creates through the vault's stored slot, so the one Microsoft sign-in opens them (B1)", async () => {

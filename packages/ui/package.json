@@ -9,6 +9,8 @@
     ".": "./src/index.ts",
     "./i18n": "./src/i18n.ts",
     "./partLoad": "./src/lib/partLoad.ts",
+    "./copyHtml": "./src/lib/copyHtml.ts",
+    "./readerRemarkSteps": "./src/lib/readerRemarkSteps.ts",
     "./styles/tokens.css": "./src/styles/tokens.css",
     "./styles/ui.css": "./src/styles/ui.css",
     "./themes/index.css": "./src/themes/index.css",

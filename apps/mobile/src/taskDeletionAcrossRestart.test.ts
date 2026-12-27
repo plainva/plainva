@@ -29,7 +29,7 @@ vi.mock("./services/newNote", () => ({ configuredNoteType: () => "Task" }));
 vi.mock("./services/templateVault", () => ({ phoneTemplateVault: async () => null }));
 
 import { PimCacheRepository, initializeSchema, readTaskNoteIdentity, type IDatabaseAdapter, type IPimTarget, type PimTaskRef, type TaskAnchorRecord } from "@plainva/core";
-import { UNDO_SEND_MS, __resetTaskDeletionsForTest, cancelInFlightTaskDeletion, collectTaskAnchors, requestTaskDeletion } from "@plainva/ui";
+import { KEPT_DELETION_GRACE_MS, UNDO_SEND_MS, __resetTaskDeletionsForTest, cancelInFlightTaskDeletion, collectTaskAnchors, requestTaskDeletion } from "@plainva/ui";
 import { __resetTaskSyncRuntimeForTest, runMobileTaskSync, startTaskSyncRuntime } from "./services/pim/taskSyncRuntime";
 import type { MobileVault } from "./services/vaultService";
 
@@ -136,6 +136,10 @@ describe("phone: a confirmed task deletion outlives the app ended in the backgro
     // Next start, with the account reachable.
     const { target, deleted } = provider();
     startTaskSyncRuntime({ vault, cache, buildTarget: async () => target });
+    await runMobileTaskSync();
+    // Right after the start the kept order waits for the vault to settle.
+    expect(deleted).toEqual([]);
+    vi.setSystemTime(Date.now() + KEPT_DELETION_GRACE_MS);
     await runMobileTaskSync();
     expect(deleted).toEqual([expect.objectContaining({ uid: "u2", listId: "l1" })]);
     expect((await cache.getTaskStates("a1", "l1")).find((r) => r.uid === "u2")?.notePath).toBeNull();

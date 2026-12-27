@@ -29,6 +29,14 @@ export type SyncUploader = (req: {
   length?: number;
 }) => Promise<{ status: number; headers: Record<string, string>; body: string }>;
 
+/**
+ * `SyncOperation.remote_known` of a move queued where this device's only claim
+ * to the path at the remote was an upload whose answer never came
+ * (`pending_push_sha`): known only once the remote's bytes prove it
+ * (umbenennen-nach-gescheitertem-hochladen, 2026-12-25).
+ */
+export const REMOTE_KNOWN_IF_OWN_UPLOAD = 2;
+
 export interface SyncOperation {
   id: number;
   file_path: string;
@@ -57,6 +65,27 @@ export interface SyncOperation {
   /** Its intent has been saved in the local deletion journal. */
   delete_journaled?: number;
   /**
+   * Deletions and moves (loeschen-ohne-basis): whether this device knew a
+   * version of the path at the remote when the operation was queued — a base
+   * on its sync row, or for a folder on a row below it. 0: it did not; the
+   * remote's file there is another device's, and is neither deleted nor moved
+   * (`expectedRemote` `absent`). Decided when queued, because the rows move
+   * on with every later move of the file before the push. 1: it did. Null:
+   * not recorded (queued by an older version, or by the sync itself): the
+   * operation goes as it did before. `REMOTE_KNOWN_IF_OWN_UPLOAD` (moves
+   * only): only an upload of this device whose answer never came stood
+   * there; the move goes as known only where the remote holds the bytes of
+   * that upload (`own_uploads`), otherwise as 0.
+   */
+  remote_known?: number | null;
+  /**
+   * Moves queued as `REMOTE_KNOWN_IF_OWN_UPLOAD`: the uploads that stood at
+   * the source, a JSON object from the path below the source ("" for the
+   * source itself) to the SHA-256 of the bytes that upload sent. Recorded
+   * when queued, like `remote_known`: the rows move on with every later move.
+   */
+  own_uploads?: string | null;
+  /**
    * Writes only: the version this upload expects the remote to hold — the one
    * of its merge base, or no file at all (Sammelplan § 3.103). The engine sets
    * it right before the push; a target that can make the write conditional
@@ -64,6 +93,14 @@ export interface SyncOperation {
    * `RemoteChangedError` otherwise. Absent: the write is unconditional, as
    * before. Targets that cannot condition a write (Drive) ignore it; the
    * engine's probe (3b) is their guard.
+   *
+   * Deletions: the version of the merge base (`marker`), or `absent` where
+   * this device never knew a version of the path — then a file the remote
+   * holds there is another device's and is not deleted (`RemoteChangedError`);
+   * a folder decides as without an expectation (F44). Moves: `absent` where
+   * this device never knew the source — then a file there, or a folder holding
+   * a file, is not moved: `renameSourceMissing`, and the engine uploads this
+   * device's file at the new name (loeschen-ohne-basis, 2026-12-24).
    */
   expectedRemote?: ExpectedRemote;
   /**

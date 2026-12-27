@@ -27,7 +27,7 @@ import { TransferReviewStep, useInlineTransferReview } from "./components/Transf
 import { getConnectSecrets, rememberConnectSecrets } from "./services/connectSecrets";
 import { loadConnectQueue, runServices } from "./services/connectQueue";
 import { runConsentScope } from "./services/connectConsent";
-import { trimEndChars } from "@plainva/core";
+import { typedFolder, withPickedRoot } from "./services/pickedRoot";
 import { loadPart } from "@plainva/ui/partLoad";
 
 type ProviderId = MobileSyncProvider["provider"];
@@ -195,7 +195,12 @@ export function AddVaultScreen({
             },
           });
     setBusy(false);
-    setPickFor(p);
+    // A prefix typed into the form is where the vault goes: connected there,
+    // as the desktop's wizard does, not dropped behind a sheet that starts at
+    // the bucket's root (second review of 2026-12-24, H-1).
+    const typed = typedFolder(p);
+    if (typed !== null) connectAt(p, typed);
+    else setPickFor(p);
   };
 
   const connectAt = (p: MobileSyncProvider, folder: string) => {
@@ -205,20 +210,7 @@ export function AddVaultScreen({
     if (p.provider === "webdav") {
       rememberConnectSecrets({ baseUrl: p.creds.url, user: p.creds.user, password: p.creds.pass });
     }
-    const withRoot: MobileSyncProvider =
-      p.provider === "webdav"
-        ? {
-            provider: "webdav",
-            creds: {
-              ...p.creds,
-              url: folder
-                ? trimEndChars(p.creds.url, "/") + "/" + folder.split("/").map(encodeURIComponent).join("/")
-                : p.creds.url,
-            },
-          }
-        : p.provider === "s3"
-          ? { provider: "s3", creds: { ...p.creds, prefix: folder || p.creds.prefix } }
-          : p;
+    const withRoot = withPickedRoot(p, folder);
     const run = createMode
       ? createProviderVault(vault, withRoot, {
           template: getVaultTemplates(i18n.language).find((d) => d.id === createTemplateId) ?? null,
@@ -356,6 +348,8 @@ export function AddVaultScreen({
           onClose={() => setPickFor(null)}
           onPick={(folder) => connectAt(pickFor, folder)}
           title={t("settings.browseFolders")}
+          // The connect form's browse, like the desktop's OnlineVaultSetup.
+          allowRoot
         />
         </AreaBoundary>
       )}
