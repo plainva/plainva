@@ -7,7 +7,7 @@ import { copyFromEditable, editableIsEditor, insertIntoEditable, deleteEditableS
 import { toast } from "@plainva/ui";
 import { loadPart } from "@plainva/ui/partLoad";
 import { errorText } from "@plainva/ui";
-import { readClipboardFormats, readClipboardText } from "../services/clipboardRead";
+import { readClipboardFormats, readClipboardTextForMenu } from "../services/clipboardRead";
 
 /**
  * The app's own right-click menu (webview hardening, 2026-07-07). The native
@@ -63,7 +63,7 @@ export function ContextMenuHost() {
     if (!editable) return;
     // An editor reads the clipboard's HTML too, and pastes with the decision of a paste from the keyboard: a copy
     // out of Plainva as its Markdown (issue #209). Every other field takes the text.
-    const read: Promise<string | ClipboardText> = editableIsEditor(editable) ? readClipboardFormats() : readClipboardText();
+    const read: Promise<string | ClipboardText> = editableIsEditor(editable) ? readClipboardFormats() : readClipboardTextForMenu();
     read
       // The read can take until its deadline: a field that left the page by then (another
       // note opened) gets nothing, or the insert would land in whatever has the focus now.

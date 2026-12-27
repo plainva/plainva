@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({ ...(await importOriginal<object>()), invoke }));
 import { readClipboardOnAction } from "@plainva/ui";
-import { isLinuxDesktop, readClipboardText } from "./clipboardRead";
+import { isLinuxDesktop, readClipboardFormats, readClipboardText, readClipboardTextForMenu } from "./clipboardRead";
 
 /** WebKitGTK's answer to every script read while `javascript-can-access-clipboard` is off (measured, 2.52.6). */
 const webKitGtkRefusal = () => Object.assign(new Error("The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."), { name: "NotAllowedError" });
@@ -90,11 +90,40 @@ describe("reading the clipboard's text on a person's action (issue #214)", () =>
     });
   });
 
+  describe("the menu under Linux: an empty text pastes nothing and says so", () => {
+    it("an empty text from read_clipboard_text is a refusal for the menu, text and formats alike", async () => {
+      const refusal = webKitGtkRefusal();
+      onSystem(UA.webKitGtk, { readText: () => Promise.reject(refusal) });
+      invoke.mockResolvedValue("");
+      await expect(readClipboardTextForMenu()).rejects.toBe(refusal);
+      await expect(readClipboardFormats()).rejects.toBe(refusal);
+      invoke.mockResolvedValue(" ");
+      await expect(readClipboardTextForMenu()).resolves.toBe(" ");
+      await expect(readClipboardFormats()).resolves.toEqual({ plain: " ", html: "" });
+    });
+
+    it("a template's {{clipboard}} keeps the empty text, as on every other system", async () => {
+      onSystem(UA.webKitGtk, { readText: () => Promise.reject(webKitGtkRefusal()) });
+      invoke.mockResolvedValue("");
+      await expect(readClipboardText()).resolves.toBe("");
+    });
+
+    it.each([["the Mac", UA.mac], ["Windows", UA.windows]])("on %s the menu reads an empty clipboard as before", async (_name, ua) => {
+      onSystem(ua, { readText: () => Promise.resolve("") });
+      await expect(readClipboardTextForMenu()).resolves.toBe("");
+      const declined = Object.assign(new Error("declined"), { name: "NotAllowedError" });
+      onSystem(ua, { readText: () => Promise.reject(declined) });
+      invoke.mockResolvedValue("must not be read");
+      await expect(readClipboardTextForMenu()).rejects.toBe(declined);
+      expect(invoke).not.toHaveBeenCalled();
+    });
+  });
+
   it("every place that reads on a person's action, in both shells, reads through it", () => {
     const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
     for (const file of ["../components/ContextMenuHost.tsx", "./templateInteractive.ts", "../../../mobile/src/services/templateInteractive.ts"]) {
       const text = read(file);
-      expect(text, file).toMatch(/readClipboardText\(\)|readClipboardOnAction\(\)/);
+      expect(text, file).toMatch(/readClipboardText\(\)|readClipboardTextForMenu\(\)|readClipboardOnAction\(\)/);
       expect(text, file).not.toMatch(/clipboard\.readText\(|clipboard\.read\(/);
     }
   });
