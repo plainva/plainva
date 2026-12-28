@@ -622,7 +622,30 @@ What follows from it:
 | 500 heavy series | 154.3 s | 144.1 s (−6.6 %) | 29.8 s | 30.9 s (+4 %) | 0 of 500 in both |
 | 2 000 ordinary objects | 3.5 s | 3.8 s (+6.7 %) | 1.2 s | 1.5 s (+19 %) | 0 |
 
-No deadline was missed and no object was rerun: a calendar of heavy series loses no time to deadlines, and it takes as long through the worker as on the main thread, which it now leaves free. The +19 % at 2 000 ordinary objects in WebKit is 232 ms in one run, including the worker's start; the throughput table above (+4 % / −3 % at 2 000) measured the transport alone. The phone is measured in package 4.
+No deadline was missed and no object was rerun: a calendar of heavy series loses no time to deadlines, and it takes as long through the worker as on the main thread, which it now leaves free. The +19 % at 2 000 ordinary objects in WebKit is 232 ms in one run, including the worker's start; the throughput table above (+4 % / −3 % at 2 000) measured the transport alone. The phone is measured in package 4, below.
+
+**The worker's start, and whether it stays (measured 2026-12-28, package 4).** Both shells hand every CalDAV target of the cycle the one expander of the session (`sharedCalDavExpander`, `packages/ui/src/pim/caldavExpander.ts`). Its worker starts with the first object a pull hands it and stays: it is started once per app session, not per cycle or per account, and again only after a missed deadline or a crash. `caldav-expansion-time.ts --part start --engine node,chromium,webkit --ordinary 2000`, one run each; Chromium is the engine of the Android WebView, WebKit's JavaScriptCore that of the iPhone, on this machine's CPU:
+
+| 2 000 ordinary objects | Worker start alone | Main thread | Cold (fresh expander) | Warm (same expander, four pulls) |
+|---|---|---|---|---|
+| Node (V8) | 36–41 ms | 3 302 ms | 3 665 ms | 3 415–3 442 ms |
+| Chromium (V8) | 16–26 ms | 2 151 ms | 2 352 ms | 2 189–2 207 ms |
+| WebKit (JSC) | 17–21 ms | 1 106 ms | 1 469 ms | 1 252–1 355 ms |
+
+The worker's start alone is about 20 ms. The rest of a cold pull's surcharge is ical.js running for the first time in a fresh thread (its code not yet optimised), which a warm worker does not pay again. That explains most of the +19 % in WebKit of the table above (232 ms there, 363 ms here, cold). Warm, WebKit still costs +13 to +23 %, the copy of the answers in JavaScriptCore; V8 costs +2 to +4 %.
+
+The idle worker's memory, in Chromium through the DevTools protocol after a collection (`Runtime.getHeapUsage` of the worker): 1.4 MB of heap after one pull, 1.4 MB after five, the same 10 s later. It does not grow with pulls. An idle worker runs no timer (the heartbeat runs only while a bundle is out), so it costs no CPU. **So the worker stays for the session**: 1.4 MB against about 100 to 360 ms of every cold pull. What a thread costs beyond its heap (stack, the engine's own structures) is not in this number. JavaScriptCore has no such interface in Playwright; there the memory is not measured.
+
+**The worker's own file.** A worker build used to carry the whole package entry it imported from: Vite's worker build ran without `packageBarrels()`, so `import { serveExpansionRequest } from "@plainva/core"` brought all of the core (zod, parse5, yaml, micromark, HPKE). Both shells now give their worker builds the same plugin as the page (`worker.plugins` in both `vite.config.ts`). Measured with `pnpm perf:bundle`; the files of the start and of shortly after the start are unchanged:
+
+| Worker file | Before | After |
+|---|---|---|
+| `caldavExpansionWorker` (both shells) | 607 KB | 256 KB (ical.js 268 KB of source in it) |
+| `readAsTextWorker` (the editor's scan, both shells) | 493 KB | 216 KB |
+| `kdf.worker` (key derivation, desktop) | 482 KB | 30 KB |
+| `scriptWorker`, `spawnWorker` | 9 KB, 371 KB | unchanged |
+
+**Bundle gate with the wiring:** desktop start 4.08 MB (baseline 4.07 MB), shortly after 1.83 MB (1.81 MB); phone start 4.29 MB (4.27 MB), shortly after 1.03 MB (1.03 MB); within the budget. On the desktop the expander (`caldavExpander.ts`, 1 KB) loads shortly after the start with the calendar runtime; `caldavExpansion.ts` was there already with package 2. On the phone both come with the calendar targets (`pimTargets`, loaded with the first account).
 - **The deadline.** The base is `EXPANSION_DEADLINE_MS` = 5 s, the floor of the build plan; per session the rule is ten times the slowest answer so far. On the desktop the slowest object takes 0.84 s in V8, so a legitimate object can only miss 5 s on a device five or more times slower than this machine. The phone is not measured here: the factor of a phone against this machine has to come from the Android emulator in CI or from a device, and the base moves with it. A bundle's deadline is the base, not 50 times it, because a bundle of ordinary objects takes milliseconds.
 
 **`performance.now()` while the app is suspended.** WebKit's `performance.now()` comes from `MonotonicTime::now()`, which is `mach_absolute_time()` on Darwin (`Source/WTF/wtf/CurrentTime.cpp`, `Source/WebCore/page/Performance.cpp`). Chromium's `TimeTicks::Now()` on Android is `CLOCK_MONOTONIC` (`base/time/time_now_posix.cc`); timers in both run on the same clocks. Both clocks stop while the device sleeps, but not while only the app is suspended and the device is awake. A deadline measured with them, or with a timer, can therefore pass while neither the worker nor the main thread ran. This was read in the sources and not measured on a device. Two consequences:

@@ -343,3 +343,25 @@ export async function pullThroughExpander(objects: NamedObject[], spawn: (() => 
   }
   return { mode: spawn ? "workerExpander" : "in thread", ms, rows, overdue };
 }
+
+/** A full pull through an expander already made: a second pull through the same one finds its worker started. */
+export async function pullWith(objects: NamedObject[], expander: { expand: typeof inThreadExpander.expand }): Promise<{ ms: number; rows: number }> {
+  const jobs = objects.map((o, i) => ({ ics: o.ics, calendarId: "cal", href: `/cal/${i}.ics`, etag: `"${i}"`, rangeStartTs: RANGE_START, rangeEndTs: RANGE_END }));
+  const t0 = performance.now();
+  const results = await expander.expand(jobs);
+  const ms = performance.now() - t0;
+  return { ms, rows: results.reduce((n, r) => n + ("rows" in r ? r.rows.length : 0), 0) };
+}
+
+/** From `new Worker` to its `{ ready: true }`: the worker's start alone (ical.js loaded and evaluated). */
+export async function workerStartMs(spawn: () => ExpansionWorker | null): Promise<number> {
+  const t0 = performance.now();
+  const worker = spawn();
+  if (!worker) return NaN;
+  await new Promise<void>((resolve) => (worker.onmessage = () => resolve()));
+  const ms = performance.now() - t0;
+  worker.terminate();
+  return ms;
+}
+
+export { workerExpander as makeWorkerExpander };

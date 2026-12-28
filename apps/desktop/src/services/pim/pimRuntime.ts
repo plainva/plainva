@@ -15,6 +15,7 @@ import { assertEndpointConfirmedIn, confirmationEndpoint, formatPimCycle, isEndp
 import { getPimCredentials, type PimStoredCredentials } from "./pimCredentials";
 import { buildPimAuthProvider } from "./pimAuth";
 import { loadPart } from "@plainva/ui/partLoad";
+import { sharedCalDavExpander } from "@plainva/ui/caldavExpander";
 
 /**
  * Per-vault PIM runtime: cache repository + pull worker, bound to the vault's
@@ -100,7 +101,8 @@ export function createPimRuntime(opts: {
       // here (F57). The sync and "Check connection" say why (`syncTarget`).
       if (!(await isEndpointConfirmedIn(opts.vaultPath, confirmationEndpoint(creds.url)))) return null;
       // A series the expansion could not finish is said in the diagnostics log.
-      return new CalDavPimTarget({ url: creds.url, user: creds.user, pass: creds.pass }, httpFetch, undefined, { onDiagnostic: (line) => logDiagnostic("pim", line) });
+      // Its objects are expanded off this thread, by the session's one worker.
+      return new CalDavPimTarget({ url: creds.url, user: creds.user, pass: creds.pass }, httpFetch, undefined, { onDiagnostic: (line) => logDiagnostic("pim", line), expander: sharedCalDavExpander() });
     }
     const auth = buildPimAuthProvider(opts.vaultPath, account.id, creds);
     return creds.kind === "google" ? new GooglePimTarget(auth, httpFetch) : new GraphPimTarget(auth, httpFetch);
