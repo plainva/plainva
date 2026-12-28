@@ -366,6 +366,9 @@ export function workerExpander(options: WorkerExpanderOptions): CalDavExpander {
     const jobs: CalDavExpandJob[] = [];
     for (let i = start; i < request.jobs.length && count < (alone ? 1 : bundleSize); i++, count++) {
       const job = request.jobs[i]!;
+      // A bundle ends before an object remembered as overdue: `advance` marks it and goes on behind it, so it is not
+      // sent again with the same ETag for the hour wherever it stands in a request (review 2026-12-28, F2).
+      if (count > 0 && remembered(job)) break;
       jobs.push(EXPAND_JOB_KEYS.reduce((copy, key) => (job[key] !== undefined ? { ...copy, [key]: job[key] } : copy), {} as CalDavExpandJob));
     }
     const wait = (alone ? 2 : 1) * Math.max(deadline, 10 * slowest);

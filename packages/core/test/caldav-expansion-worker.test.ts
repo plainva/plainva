@@ -262,6 +262,70 @@ describe("workerExpander", () => {
     }
   });
 
+  it("an object remembered as overdue is skipped wherever it stands in a request, not only first (review 2026-12-28, F2)", async () => {
+    const { made, spawn } = fakeWorkers(time);
+    const ex = workerExpander({ spawn, clock: time.clock });
+    const first = ex.expand([job("/cal/hang.ics")]);
+    await time.advance(4 * EXPANSION_DEADLINE_MS);
+    expect("overdue" in (await first)[0]!).toBe(true);
+    const workers = made.length;
+    const hrefsSent = () => made.flatMap((w) => w.sent).flatMap((m) => m.jobs.map((j) => j.href));
+    const sentBefore = hrefsSent().length;
+    // Answered without the clock moving: no deadline is spent on the remembered object, in second place or in the middle.
+    expect(rowsOf(await ex.expand([job("/cal/a.ics"), job("/cal/hang.ics")]))).toEqual([expect.any(Number), "overdue"]);
+    expect(rowsOf(await ex.expand([job("/cal/a.ics"), job("/cal/hang.ics"), job("/cal/b.ics")]))).toEqual([expect.any(Number), "overdue", expect.any(Number)]);
+    // The worker that missed was ended; one fresh worker serves both requests, and the remembered object reaches none.
+    expect(made).toHaveLength(workers + 1);
+    expect(hrefsSent().slice(sentBefore)).toEqual(["/cal/a.ics", "/cal/a.ics", "/cal/b.ics"]);
+  });
+
+  it("the deadline grows with the slowest answer so far: after a slow object, a slower one still answers", async () => {
+    const { made, spawn } = fakeWorkers(time);
+    const ex = workerExpander({ spawn, clock: time.clock });
+    const slow = ex.expand([job(`/cal/slow-${EXPANSION_DEADLINE_MS - 1_000}.ics`)]);
+    await time.advance(EXPANSION_DEADLINE_MS);
+    expect(rowsOf(await slow)).toEqual([expect.any(Number)]);
+    // Ten times the slowest is far over the floor, and also over twice the floor a lone run would get.
+    const slower = ex.expand([job(`/cal/slow-${4 * EXPANSION_DEADLINE_MS}.ics`)]);
+    await time.advance(5 * EXPANSION_DEADLINE_MS);
+    expect(rowsOf(await slower)).toEqual([expect.any(Number)]);
+    expect(made).toHaveLength(1);
+  });
+
+  it("an answer that is not the one awaited is ignored: another bundle's, or another index", async () => {
+    const posted: ExpansionRequest[] = [];
+    const spawn = (): ExpansionWorker => {
+      const w: ExpansionWorker = {
+        onmessage: null,
+        onerror: null,
+        terminate() {},
+        postMessage(request) {
+          posted.push(request);
+          queueMicrotask(() => {
+            const wrong = encodeExpandResult({ error: "not this one" });
+            w.onmessage?.({ data: { bundle: request.bundle + 1, index: 0, text: wrong } });
+            w.onmessage?.({ data: { bundle: request.bundle, index: 1, text: wrong } });
+            request.jobs.forEach((j, i) => serveExpansionRequest({ bundle: request.bundle, jobs: [j] }, (r) => "index" in r && w.onmessage?.({ data: { ...r, index: i } })));
+          });
+        },
+      };
+      queueMicrotask(() => w.onmessage?.({ data: { ready: true } }));
+      return w;
+    };
+    const ex = workerExpander({ spawn, clock: time.clock });
+    const jobs = [job("/cal/a.ics"), job("/cal/b.ics")];
+    expect(isDeepStrictEqual(await ex.expand(jobs), await inThreadExpander.expand(jobs))).toBe(true);
+    expect(posted).toHaveLength(1);
+  });
+
+  it("a job reaches the worker with its six keys only, whatever else the caller's object carries", async () => {
+    const { made, spawn } = fakeWorkers(time);
+    const ex = workerExpander({ spawn, clock: time.clock });
+    await ex.expand([{ ...job("/cal/a.ics"), password: "s3cret", headers: { Authorization: "Basic x" } } as unknown as CalDavExpandJob]);
+    const sent = made[0]!.sent[0]!.jobs[0]!;
+    expect(Object.keys(sent).sort()).toEqual([...EXPAND_JOB_KEYS].sort());
+  });
+
   it("an error answer is an error, as an unreadable object always was", async () => {
     const { spawn } = fakeWorkers(time);
     const ex = workerExpander({ spawn, clock: time.clock });
@@ -274,10 +338,14 @@ describe("workerExpander", () => {
     expect(rowsOf(await none.expand([job("/cal/a.ics")]))).toEqual([expect.any(Number)]);
     expect(lines).toHaveLength(1);
 
-    // A worker that fails to load before any deadline was missed: this thread.
-    const { spawn } = fakeWorkers(time, { failToLoad: [0] });
-    const failing = workerExpander({ spawn, clock: time.clock });
+    // A worker that fails to load before any deadline was missed: this thread, from then on, and no second worker.
+    const failed = fakeWorkers(time, { failToLoad: [0] });
+    const failedLines: string[] = [];
+    const failing = workerExpander({ spawn: failed.spawn, clock: time.clock, onDiagnostic: (l) => failedLines.push(l) });
     expect(rowsOf(await failing.expand([job("/cal/a.ics")]))).toEqual([expect.any(Number)]);
+    expect(rowsOf(await failing.expand([job("/cal/b.ics"), job("/cal/c.ics")]))).toEqual([expect.any(Number), expect.any(Number)]);
+    expect(failed.made).toHaveLength(1);
+    expect(failedLines).toEqual(["caldav: series are expanded on the main thread (the worker failed to load)"]);
 
     // After a miss, a worker that cannot be had leaves the object unread.
     let calls = 0;
@@ -337,6 +405,8 @@ describe("CalDavPimTarget with an expander", () => {
     const target = new CalDavPimTarget(CREDS, fetchFn, undefined, { expander: leaving((h) => h.endsWith("b.ics")) });
     const res = await target.pullEventsDelta("https://cloud.example.org/cal/", "tok-1", RS, RE);
     expect(new Set(res.events.map((e) => e.href))).toEqual(new Set(["https://cloud.example.org/cal/a.ics"]));
+    // The unread object is neither replaced nor deleted: the cache keeps its rows (review 2026-12-28, M14).
+    expect(res.deletedHrefs).toEqual([]);
     expect(res.nextCursor).toBe("tok-2");
   });
 
