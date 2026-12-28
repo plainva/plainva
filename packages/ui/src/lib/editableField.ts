@@ -19,21 +19,19 @@ import { loadPart } from "./partLoad";
 import { announceWrittenValue, cutToRoom } from "./fieldPaste";
 
 /**
- * Loads the menu's way into an editor (`codeMirrorSelectAll`) once an editor stands (review 4 of issue #209), so a
- * pick from the menu runs inside its click and waits for nothing: a copy that waited for this part could find its
- * editor gone, or lose the person's action a web view asks for. What is written never depends on it being there:
- * a copy without it waits, and refuses an editor that left the page meanwhile (`copyInCodeMirror`).
+ * Hands the menu its way into an editor (`codeMirrorSelectAll`) with the editor itself: a note's editor session gives
+ * it as it is made (`createEditorSession`, follow-up 2 to issue #209), so a pick from the menu over a note runs inside
+ * its click and waits for nothing. A copy that waited for this part could lose the person's action a web view asks
+ * for (WebKit), or find its editor gone.
  */
-export function preloadEditorMenu(): Promise<void> {
-  return codeMirror ? Promise.resolve() : loadCodeMirror().then(() => undefined, () => undefined);
+export function provideEditorMenu(module: typeof import("./codeMirrorSelectAll")): void {
+  codeMirror = module;
 }
 
 /**
- * Whether the menu's way into an editor is there at this moment, so its copy runs inside the click (review 4 of issue
- * #209, F-G). Where it is not (just after an editor opened, or its load failed), the menu writes the text it shows at
- * once, as before #209: a web view that asks for the person's action (WebKit) refuses a copy that waited for the part,
- * and a copy without the Markdown is better than none. The load itself starts when the menu opens over an editor
- * (`findEditable`), and again with every such menu while it is not there.
+ * Whether the menu's way into an editor is there at this moment. Over an editor that is not a note's (the mail
+ * composer) it loads when the menu first opens there (`findEditable`); until then the menu's copy waits for it, and
+ * still copies the editor's own source, never the text it shows (follow-up 2 to issue #209, FP1).
  */
 export function editorMenuReady(): boolean {
   return codeMirror !== null;

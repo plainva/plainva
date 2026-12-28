@@ -108,12 +108,14 @@ export const COPY_RICH_HTML_MAX_INLINE_DEPTH = 32;
 
 const isMarkChar = (c: number) => c === 42 || c === 95 || c === 126 || c === 61; // * _ ~ =
 const isSpaceAt = (text: string, i: number) => i < 0 || i >= text.length || /\s/.test(text[i]);
+const isPunctuationAt = (text: string, i: number) => i >= 0 && i < text.length && /[\p{P}\p{S}]/u.test(text[i]);
 
 /**
- * The deepest the inline marks of `text` stand open, read once from left to right: a run of `*`, `_`, `~` or `=` after
- * a blank and before a letter opens, one after a letter and before a blank closes, `[` opens and `]` closes; a line's
- * end closes what its line opened only where a paragraph ends (a blank line). An over-estimate is harmless (the HTML
- * the editor gave before, with the same id); it is never read for what is written.
+ * The deepest the inline marks of `text` stand open, read once from left to right: a run of `*`, `_`, `~` or `=` that
+ * can only open opens and one that can only close closes, as CommonMark's flanking reads them (a run before a letter,
+ * after a blank or a punctuation mark, opens; `**Name**:` closes before the colon, follow-up 2 to #209, FP2), `[`
+ * opens and `]` closes; a line's end closes what its line opened only where a paragraph ends (a blank line). An
+ * over-estimate is harmless (the HTML the editor gave before, with the same id); it is never read for what is written.
  */
 function inlineDepth(text: string): number {
   let depth = 0;
@@ -129,10 +131,14 @@ function inlineDepth(text: string): number {
     else if (isMarkChar(c)) {
       let j = i;
       while (j + 1 < text.length && isMarkChar(text.charCodeAt(j + 1))) j++;
-      const before = isSpaceAt(text, i - 1);
-      const after = isSpaceAt(text, j + 1);
-      if (before && !after) depth++;
-      else if (!before && after) depth = Math.max(0, depth - 1);
+      const spaceBefore = isSpaceAt(text, i - 1);
+      const spaceAfter = isSpaceAt(text, j + 1);
+      const punctBefore = isPunctuationAt(text, i - 1);
+      const punctAfter = isPunctuationAt(text, j + 1);
+      const opens = !spaceAfter && (!punctAfter || spaceBefore || punctBefore);
+      const closes = !spaceBefore && (!punctBefore || spaceAfter || punctAfter);
+      if (opens && !closes) depth++;
+      else if (closes && !opens) depth = Math.max(0, depth - 1);
       i = j;
     }
     if (depth > deepest) deepest = depth;

@@ -560,6 +560,25 @@ describe("a copy, a cut and the start of a drag cost what they cost before, howe
     expect(copyGetsRichHtml("a * b ".repeat(200))).toBe(true);
   });
 
+  it("FP2 (follow-up 2): a mark closed before a punctuation mark closes, one opened after it opens", () => {
+    // The handbook's form: 33 and more bold terms in one list, each closed before its colon (21 windows of the repo's
+    // and the docs' Markdown went flat).
+    const terms = (after: string) => Array.from({ length: 60 }, (_, i) => `- **Name ${i}**${after} text`).join("\n");
+    for (const after of [":", ",", ".", ";", ")", "!", "?"]) expect(copyGetsRichHtml(terms(after)), after).toBe(true);
+    expect(copyGetsRichHtml("Use **this**, **that**: and *one*. ".repeat(60))).toBe(true);
+    expect(copyGetsRichHtml("(**a**) \"_b_\" ".repeat(100))).toBe(true);
+    // Between two punctuation marks a run could open or close: it counts neither way, so many open nothing …
+    expect(copyGetsRichHtml(`${'a "**, '.repeat(COPY_RICH_HTML_MAX_INLINE_DEPTH + 1)}x`)).toBe(true);
+    // … and what stood open stays open.
+    expect(copyGetsRichHtml(`${"*a (*\"b ".repeat(COPY_RICH_HTML_MAX_INLINE_DEPTH + 1)}x`)).toBe(false);
+    // Opened after a punctuation mark and before a letter: it opens, and counts.
+    const deep = (open: string, n: number) => `${`(${open}a `.repeat(n)}x`;
+    for (const open of ["*", "**", "_"]) {
+      expect(copyGetsRichHtml(deep(open, COPY_RICH_HTML_MAX_INLINE_DEPTH)), open).toBe(true);
+      expect(copyGetsRichHtml(deep(open, COPY_RICH_HTML_MAX_INLINE_DEPTH + 1)), open).toBe(false);
+    }
+  });
+
   it("over the size: the HTML the editor gave before, with the id; the round trip is whole", () => {
     const block = "## Part **one**\n\n- [ ] task [[Note|n]]\n  - sub\n\n";
     const big = block.repeat(Math.ceil((COPY_RICH_HTML_MAX_CHARS + 1) / block.length));

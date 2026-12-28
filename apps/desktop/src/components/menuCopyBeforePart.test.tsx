@@ -4,8 +4,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { i18n as I18nInstance } from "i18next";
 import { EditorSelection } from "@codemirror/state";
-import type { EditorView } from "@codemirror/view";
-import { COPY_ATTRIBUTE, createEditorSession, editorMenuReady, findEditable, preloadEditorMenu, readOnlyEditorAt, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { EditorView } from "@codemirror/view";
+import { COPY_ATTRIBUTE, createEditorSession, editorMenuReady, findEditable, readOnlyEditorAt, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { ContextMenuHost } from "./ContextMenuHost";
 import { closeContextMenu, openContextMenu } from "../services/contextMenuStore";
@@ -17,8 +17,10 @@ import { initWebviewHardening, resetWebviewHardeningForTests } from "../services
  *
  * F-G, measured on 27.12.2026 in Playwright's WebKit 27.2 and Chromium 160, after a click: `execCommand("copy")`
  * after a microtask, a macrotask or 300 ms copies in both; after an awaited dynamic import it answers false in
- * WebKit and no copy event comes. A menu copy that waited for its part could so copy nothing: until the part is
- * there, the menu writes the text it shows at once, inside the click, as before #209.
+ * WebKit and no copy event comes. A note's editor so hands the menu its part as it is made (follow-up 2, FP1).
+ * An editor that is not a note's (the mail composer) loads it when a menu first opens there; until then the menu's
+ * copy waits for it and copies the editor's source, never the text the menu shows (FP1: it wrote that, without the
+ * Markdown, and a cut deleted the Markdown).
  *
  * This file must load nothing of the part before its first test: it is its own file for that.
  */
@@ -94,24 +96,27 @@ const itemNamed = (key: string) => {
 };
 
 describe("the menu's copy over a note's editor (review 4 of #209, F-G)", () => {
-  it("before its part is there writes the text it shows inside the click; the menu's opening starts the part's load", async () => {
-    expect(editorMenuReady.name).toBe("editorMenuReady");
-    const view = note("one **two** three");
-    view.focus();
-    view.dispatch({ selection: EditorSelection.single(4, 11) });
-    act(() => root.render(<ContextMenuHost />));
-    act(() => openContextMenu({ x: 1, y: 1, selection: "SHOWN", editable: findEditable(view.contentDOM) }));
-    act(() => itemNamed("contextMenu.copy").click());
-    // Inside the click, before anything waited.
-    expect(texts).toEqual(["SHOWN"]);
-    expect(writes).toEqual([]);
-    // Opening the menu over the editor started the part's load (`findEditable`): the next copy is the editor's own.
-    await vi.waitFor(() => {
+  it("over an editor that is no note's, before its part is there, copies and cuts the editor's source, never the shown text", async () => {
+    // A bare editor, as the mail composer is: it hands the menu nothing.
+    const parent = document.body.appendChild(document.createElement("div"));
+    const view = new EditorView({ parent, doc: "one **two** three" });
+    try {
+      expect(editorMenuReady()).toBe(false);
+      view.focus();
+      view.dispatch({ selection: EditorSelection.single(4, 11) });
+      act(() => root.render(<ContextMenuHost />));
       act(() => openContextMenu({ x: 1, y: 1, selection: "SHOWN", editable: findEditable(view.contentDOM) }));
       act(() => itemNamed("contextMenu.copy").click());
-      expect(writes).toHaveLength(1);
-    }, { timeout: 5000, interval: 50 });
-    expect(writes[0]["text/plain"]).toBe("two");
+      // The source as written (a bare editor copies its Markdown as text alone).
+      await vi.waitFor(() => expect(texts).toEqual(["**two**"]), { timeout: 5000 });
+      act(() => openContextMenu({ x: 1, y: 1, selection: "SHOWN", editable: findEditable(view.contentDOM) }));
+      act(() => itemNamed("contextMenu.cut").click());
+      await vi.waitFor(() => expect(view.state.doc.toString()).toBe("one  three"), { timeout: 5000 });
+      expect(texts).toEqual(["**two**", "**two**"]);
+      expect(writes).toEqual([]);
+    } finally {
+      view.destroy();
+    }
   });
 
   it("a cut out of a field that left the page while the clipboard waited copies and deletes nothing there", async () => {
@@ -133,8 +138,7 @@ describe("the menu's copy over a note's editor (review 4 of #209, F-G)", () => {
     expect(other.value).toBe("keep me");
   });
 
-  it("once its part is there copies through the editor: its text and the copy's HTML", async () => {
-    await preloadEditorMenu();
+  it("over a note copies through the editor inside the click: its text and the copy's HTML", async () => {
     const view = note("one **two** three");
     view.focus();
     view.dispatch({ selection: EditorSelection.single(4, 11) });
@@ -177,7 +181,6 @@ describe("the menu's copy over a note read only (review 3 of #209, F3)", () => {
   });
 
   it("copies through the editor as Ctrl+C there does, where it wrote the drawn text", async () => {
-    await preloadEditorMenu();
     initWebviewHardening();
     try {
       const reader = note("Intro\n\n## Steps **now**\n", false);
@@ -194,5 +197,30 @@ describe("the menu's copy over a note read only (review 3 of #209, F3)", () => {
     } finally {
       resetWebviewHardeningForTests();
     }
+  });
+});
+
+
+describe("the menu's paste of a copy without text (follow-up 2 to #209, FP5)", () => {
+  it("a copy out of Plainva whose text is empty (an HTML comment) pastes as its Markdown", async () => {
+    const from = note("x <!-- c --> y");
+    from.focus();
+    from.dispatch({ selection: EditorSelection.single(2, 12) });
+    act(() => root.render(<ContextMenuHost />));
+    // The menu shows what the page holds selected; the editor copies its own selection.
+    act(() => openContextMenu({ x: 1, y: 1, selection: "c", editable: findEditable(from.contentDOM) }));
+    act(() => itemNamed("contextMenu.copy").click());
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    // The live preview shows nothing of a comment: the copy's text is empty, its HTML names the copy.
+    expect(writes[0]["text/plain"]).toBe("");
+    expect(writes[0]["text/html"]).toContain(COPY_ATTRIBUTE);
+    const clipboard = navigator.clipboard as unknown as Record<string, unknown>;
+    clipboard.read = async () => [{ types: Object.keys(writes[0]), getType: async (type: string) => new Blob([writes[0][type]]) }];
+    const to = note("ab");
+    to.focus();
+    to.dispatch({ selection: EditorSelection.cursor(1) });
+    act(() => openContextMenu({ x: 1, y: 1, selection: "", editable: findEditable(to.contentDOM) }));
+    act(() => itemNamed("contextMenu.paste").click());
+    await vi.waitFor(() => expect(to.state.doc.toString()).toBe("a<!-- c -->b"));
   });
 });
