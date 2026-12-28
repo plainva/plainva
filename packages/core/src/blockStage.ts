@@ -129,7 +129,8 @@ const WINDOW_LINES = 1_000;
  * fewer times — the most measured 2.74 times where twice read up to 2.97 (`stageReadBound` in the search) — and up
  * to 73 % faster (a note of 4.3 MB of one quoted table, 5 442 ms against 1 469 ms). What one reading may hold stays
  * bound by `LINE_MOST_SHARE` whatever the factor: where that bound does not cut a reading short, the last one may be up
- * to twice as long as before (measured up to 1 MB more of live heap). The notes of the memory gate are cut into
+ * to twice as long as before (measured 1.9 MB more of live heap on the desktop, from 3.4 to 5.3 MB, and 1.6 MB more
+ * on the phone, from 1.4 to 3.0 MB). The notes of the memory gate are cut into
  * windows that never grow (0 of 580 readings), and read line for line alike.
  */
 export const WINDOW_GROWTH = 4;
