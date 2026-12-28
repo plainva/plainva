@@ -130,3 +130,31 @@ test("on a gallery card the relation chip opens its note too", async ({ page, co
     sql.close();
   }
 });
+
+test("an untyped column reads by its schema as on the desktop: a link stays a text link, an address stays text", async ({ page, context }) => {
+  // Review 2026-12-28 (B-F1, B-F2): the phone took the type from the value, so
+  // an untyped `[[Nobody]]` became a chip that looked whole and did nothing,
+  // and an untyped address opened with one tap where the desktop shows text.
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [
+      ["vault/Lose.base", ["filters:", "  and:", '    - file.folder == "Projekte"', "views:", "  - type: table", "    name: Table", "    order:", "      - file.name", "      - note.ref", "      - note.mail", ""].join("\n")],
+      ["vault/Kunden/ACME.md", "# ACME\n\nThe customer note, reached from the text link.\n"],
+      ["vault/Projekte/Alpha.md", '---\nref: "[[ACME]]"\nmail: ada@example.com\n---\n# Alpha\n'],
+    ]);
+    await page.getByText(/^Lose$/).first().click();
+    const row = page.locator('tr[data-row-title="Alpha"]');
+    await expect(row).toBeVisible({ timeout: 20000 });
+    const ref = row.locator("td").nth(1);
+    await expect(ref.locator(".pv-web-link")).toHaveText("ACME");
+    await expect(ref.getByTestId("cell-link-chip")).toHaveCount(0);
+    await expect(ref.getByTestId("cell-link-chip-broken")).toHaveCount(0);
+    await expect(row.locator("td").nth(2).getByTestId("cell-contact-link")).toHaveCount(0);
+    await ref.locator(".pv-web-link").click();
+    await expect(page.locator(".cm-content")).toContainText("The customer note, reached from the text link.", { timeout: 15000 });
+    expect(await opened(page)).toEqual([]);
+  } finally {
+    sql.close();
+  }
+});

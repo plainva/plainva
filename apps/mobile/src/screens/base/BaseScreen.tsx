@@ -876,9 +876,12 @@ export function BaseScreen({
    */
   const inlineLinkText = (col: string, v: unknown): string | null => {
     if (rowSel.active || isReverse(col)) return null;
-    const input = columnInput(col, v);
-    if (input !== "text") return null;
-    const raw = typeof v === "string" ? v : Array.isArray(v) ? v.map(String).join(", ") : null;
+    // By the column's schema alone, as the desktop reads it (useBaseCells,
+    // formatValueForDisplay): an untyped single value is text whose links are
+    // alive; a list is links only in a column typed as text.
+    const schema = config?.columns?.[col]?.input;
+    if (schema !== undefined && String(schema) !== "text") return null;
+    const raw = typeof v === "string" ? v : Array.isArray(v) && schema !== undefined ? v.map(String).join(", ") : null;
     return raw && hasInlineLinks(raw) ? raw : null;
   };
 
@@ -890,7 +893,10 @@ export function BaseScreen({
    */
   const linkChipsOf = (col: string, v: unknown): { target: string; display: string }[] | null => {
     if (rowSel.active || col.startsWith("file.")) return null;
-    const input = columnInput(col, v);
+    // The column's schema decides, not the value: the desktop draws chips only
+    // for a column typed as relation or link (renderTypedDisplay), an untyped
+    // `[[…]]` stays a text link there and here (review 2026-12-28, B-F1/B-F2).
+    const input = columnInput(col);
     if (input !== "relation" && input !== "link" && !isReverse(col)) return null;
     const values = Array.isArray(v) ? v.map(String) : v == null || v === "" ? [] : [String(v)];
     const chips = values.filter((x) => x.trim() !== "").map((x) => {
@@ -904,7 +910,8 @@ export function BaseScreen({
   /** The address a url, e-mail or phone cell opens with one tap, or null (the shared rule, contactPropertyHref). */
   const contactHrefOf = (col: string, v: unknown): string | null => {
     if (rowSel.active) return null;
-    const input = columnInput(col, v);
+    // By the schema alone, as the desktop: an untyped address is text.
+    const input = columnInput(col);
     if (input !== "url" && input !== "email" && input !== "phone") return null;
     return contactPropertyHref(input, v);
   };
