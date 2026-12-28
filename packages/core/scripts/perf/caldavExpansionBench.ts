@@ -18,6 +18,7 @@
  */
 import { expandIcsEvents } from "../../src/pim/CalDavPimTarget.js";
 import type { PimEvent } from "../../src/pim/types.js";
+import { inThreadExpander, workerExpander, type ExpansionWorker } from "../../src/pim/caldavExpansion.js";
 
 const DAY = 86_400_000;
 const MIN = 60_000;
@@ -301,4 +302,44 @@ export function pullInThreadCopied(objects: NamedObject[], bundle: number): Thro
     for (const a of answer.answers ?? []) rows += a.rows.length;
   }
   return { mode: `in thread, copied as ${bundle} per message`, ms: performance.now() - t0, rows };
+}
+
+// ---- the expander as the shells run it
+
+export { inThreadExpander, serveExpansionRequest, workerExpander } from "../../src/pim/caldavExpansion.js";
+
+/**
+ * Heavy but legitimate series: monthly rules with `BYSETPOS` from decades
+ * ago, the slowest shape under the work budget (`forms()`: 0.5 s in V8).
+ * Requirement 3 of the review: a calendar of these must not lose time to
+ * deadlines on a full pull.
+ */
+export function heavyCalendar(n: number): NamedObject[] {
+  const out: NamedObject[] = [];
+  for (let k = 0; k < n; k++) {
+    const year = 1960 + (k % 40);
+    const pos = ["-1", "1", "2", "-2"][k % 4]!;
+    const days = ["MO,TU,WE,TH,FR", "MO,WE,FR", "TU,TH", "SA,SU"][(k >> 2) % 4]!;
+    out.push({
+      name: `heavy #${k}`,
+      ics: cal(ev(`h${k}`, [`DTSTART;TZID=${B}:${year}0105T090000`, "DURATION:PT30M", `RRULE:FREQ=MONTHLY;BYDAY=${days};BYSETPOS=${pos}`]), BERLIN),
+    });
+  }
+  return out;
+}
+
+/** A full pull through an expander (`workerExpander` with the engine's worker, or this thread). */
+export async function pullThroughExpander(objects: NamedObject[], spawn: (() => ExpansionWorker | null) | null): Promise<Throughput & { overdue: number }> {
+  const expander = spawn ? workerExpander({ spawn }) : inThreadExpander;
+  const jobs = objects.map((o, i) => ({ ics: o.ics, calendarId: "cal", href: `/cal/${i}.ics`, etag: `"${i}"`, rangeStartTs: RANGE_START, rangeEndTs: RANGE_END }));
+  const t0 = performance.now();
+  const results = await expander.expand(jobs);
+  const ms = performance.now() - t0;
+  let rows = 0;
+  let overdue = 0;
+  for (const r of results) {
+    if ("rows" in r) rows += r.rows.length;
+    else if ("overdue" in r) overdue++;
+  }
+  return { mode: spawn ? "workerExpander" : "in thread", ms, rows, overdue };
 }

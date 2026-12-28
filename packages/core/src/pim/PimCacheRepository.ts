@@ -682,18 +682,30 @@ export class PimCacheRepository {
    * stayed for good, read by nobody (`listEvents` shows no masters, and a
    * write to a series starts from one of its occurrences). A master an
    * occurrence still points at, inside the window or in the older cache,
-   * stays: it carries the series' rule and what a write needs. */
+   * stays: it carries the series' rule and what a write needs.
+   *
+   * `keepHrefs`: objects the pull listed but could not read this time
+   * (`PullEventsResult.keptHrefs`). Their rows are left exactly as they are,
+   * in the window and before it. Limit, named: a kept series does not grow
+   * past the window its rows were last read in; it is read again at the next
+   * full refresh. */
   async replaceEventWindow(
     accountId: string,
     calId: string,
     windowStartTs: number,
     windowEndTs: number,
-    events: PimEvent[]
+    events: PimEvent[],
+    keepHrefs: readonly string[] = []
   ): Promise<void> {
+    // `href NOT IN (...)` per group, all of them together: a row is kept when
+    // any group names it. A row without an href is never kept.
+    const kept = chunk([...keepHrefs], CHUNK).filter((group) => group.length > 0);
+    const notKept = kept.map((group) => ` AND (href IS NULL OR href NOT IN (${group.map(() => "?").join(", ")}))`).join("");
+    const keptParams = kept.flat();
     await this.writeAtomic([
       {
-        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND start_ts >= ? AND start_ts < ?`,
-        params: [accountId, calId, windowStartTs, windowEndTs],
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND start_ts >= ? AND start_ts < ?${notKept}`,
+        params: [accountId, calId, windowStartTs, windowEndTs, ...keptParams],
       },
       ...this.eventInsertStatements(accountId, calId, events),
       {
@@ -702,8 +714,8 @@ export class PimCacheRepository {
         sql:
           `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND recurrence IS NOT NULL AND series_master IS NULL ` +
           `AND start_ts < ? ` +
-          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)`,
-        params: [accountId, calId, windowStartTs, accountId, calId],
+          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)${notKept}`,
+        params: [accountId, calId, windowStartTs, accountId, calId, ...keptParams],
       },
     ]);
   }

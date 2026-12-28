@@ -7,6 +7,7 @@
  *   pnpm exec tsx scripts/perf/caldav-expansion-time.ts                  # Node and WebKit
  *   pnpm exec tsx scripts/perf/caldav-expansion-time.ts --engine node    # one engine
  *   pnpm exec tsx scripts/perf/caldav-expansion-time.ts --seeds 20 --per-seed 50 --sizes 2000,10000
+ *   pnpm exec tsx scripts/perf/caldav-expansion-time.ts --part expander --heavy 500 --ordinary 2000
  *
  * The code measured is built once (Vite, from `apps/desktop`) into one bundle
  * of `caldavExpansionBench.ts` with the shipped `expandIcsEvents` and ical.js;
@@ -46,6 +47,11 @@ const perSeed = Number(arg("per-seed", "40"));
 const sizes = arg("sizes", "2000,10000").split(",").map(Number);
 /** Objects per message; a trailing `t` sends the answers back as JSON text (`50t`). */
 const bundles = arg("bundles", "1,10,50,200,50t").split(",");
+/** `objects` (time per object), `throughput` (bundles against the main thread), `expander` (the real `workerExpander`). */
+const parts = arg("part", "objects,throughput").split(",");
+/** For `expander`: heavy but legitimate series, and ordinary objects. */
+const heavy = Number(arg("heavy", "500"));
+const ordinary = Number(arg("ordinary", "2000"));
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const coreRoot = path.resolve(here, "../..");
@@ -95,13 +101,27 @@ async function buildBundle(): Promise<string> {
 async function runEngine(
   bench: Bench,
   newWorker: () => { ask: (m: { id: number; jobs: unknown[] }) => Promise<{ id: number; answers: Array<{ rows: unknown[] }> }>; stop: () => void },
-  o: { seeds: number; perSeed: number; sizes: number[]; bundles: string[] }
+  o: { seeds: number; perSeed: number; sizes: number[]; bundles: string[]; parts: string[]; heavy: number; ordinary: number },
+  spawnExpansion: () => unknown
 ) {
-  const forms = bench.timeObjects(bench.forms());
+  // The real expander: a full pull of heavy series and of ordinary objects, on the main thread and through it.
+  const expander: Array<{ calendar: string; objects: number; inThreadMs: number; workerMs: number; overhead: number; overdue: number; sameRows: boolean }> = [];
+  if (o.parts.includes("expander")) {
+    for (const [calendar, objects] of [["heavy", bench.heavyCalendar(o.heavy)], ["ordinary", bench.ordinaryCalendar(o.ordinary, 3)]] as const) {
+      if (objects.length === 0) continue;
+      // Warm both up on a slice.
+      await bench.pullThroughExpander(objects.slice(0, 20), null);
+      await bench.pullThroughExpander(objects.slice(0, 20), spawnExpansion as never);
+      const thread = await bench.pullThroughExpander(objects, null);
+      const worker = await bench.pullThroughExpander(objects, spawnExpansion as never);
+      expander.push({ calendar, objects: objects.length, inThreadMs: Math.round(thread.ms), workerMs: Math.round(worker.ms), overhead: Math.round((worker.ms / thread.ms - 1) * 1000) / 10, overdue: worker.overdue, sameRows: worker.rows === thread.rows });
+    }
+  }
+  const forms = o.parts.includes("objects") ? bench.timeObjects(bench.forms()) : [];
   const random: ReturnType<Bench["timeObjects"]> = [];
-  for (let s = 1; s <= o.seeds; s++) random.push(...bench.timeObjects(bench.randomObjects(s, o.perSeed)));
+  if (o.parts.includes("objects")) for (let s = 1; s <= o.seeds; s++) random.push(...bench.timeObjects(bench.randomObjects(s, o.perSeed)));
   const throughput: Array<{ objects: number; inThreadMs: number; rows: number; copiedMs: number; copyShare: number; worker: Array<{ bundle: string; ms: number; overhead: number; sameRows: boolean }> }> = [];
-  for (const n of o.sizes) {
+  for (const n of o.parts.includes("throughput") ? o.sizes : []) {
     const cal = bench.ordinaryCalendar(n, n);
     const worker = newWorker();
     // Warm both sides up on a slice before anything counts.
@@ -144,7 +164,8 @@ async function runEngine(
     [...list].sort((a, b) => b.ms - a.ms).slice(0, k).map((t) => ({ name: t.name, ms: Math.round(t.ms * 10) / 10, rows: t.rows, cut: t.cut, error: t.error, kb: Math.round(t.bytes / 1024) }));
   const sorted = random.map((t) => t.ms).sort((a, b) => a - b);
   return {
-    forms: { count: forms.length, maxMs: Math.round(Math.max(...forms.map((t) => t.ms)) * 10) / 10, slowest: top(forms, 8) },
+    expander,
+    forms: { count: forms.length, maxMs: forms.length ? Math.round(Math.max(...forms.map((t) => t.ms)) * 10) / 10 : 0, slowest: top(forms, 8) },
     random:
       sorted.length === 0
         ? null
@@ -159,11 +180,12 @@ async function runEngine(
   };
 }
 
-const runOptions = { seeds, perSeed, sizes, bundles };
+const runOptions = { seeds, perSeed, sizes, bundles, parts, heavy, ordinary };
 
 async function inNode(bundle: string) {
   const bench = new Function(`${bundle}\nreturn CalDavBench;`)() as Bench;
-  const source = `${bundle}\nconst { parentPort } = require("node:worker_threads");\nparentPort.on("message", (m) => parentPort.postMessage(CalDavBench.serveJobs(m)));`;
+  // One worker source for both: a message with `id` is the measurement's own, one with `bundle` the expander's.
+  const source = `${bundle}\nconst { parentPort } = require("node:worker_threads");\nparentPort.on("message", (m) => m.id !== undefined ? parentPort.postMessage(CalDavBench.serveJobs(m)) : CalDavBench.serveExpansionRequest(m, (r) => parentPort.postMessage(r)));\nparentPort.postMessage({ ready: true });`;
   const newWorker = () => {
     const w = new Worker(source, { eval: true });
     const waiting = new Map<number, (a: never) => void>();
@@ -173,7 +195,15 @@ async function inNode(bundle: string) {
       stop: () => void w.terminate(),
     };
   };
-  return runEngine(bench, newWorker as never, runOptions);
+  /** The expander's worker: Node's port under the shape of a Web Worker. */
+  const spawnExpansion = () => {
+    const w = new Worker(source, { eval: true });
+    const like = { onmessage: null as null | ((e: { data: unknown }) => void), onerror: null as null | ((e: unknown) => void), postMessage: (m: unknown) => w.postMessage(m), terminate: () => void w.terminate() };
+    w.on("message", (data) => like.onmessage?.({ data }));
+    w.on("error", (error) => like.onerror?.(error));
+    return like;
+  };
+  return runEngine(bench, newWorker as never, runOptions, spawnExpansion);
 }
 
 async function inWebKit(bundle: string) {
@@ -187,7 +217,7 @@ async function inWebKit(bundle: string) {
     await page.route("http://bench.invalid/**", (route) => route.fulfill({ contentType: "text/html", body: "<!doctype html><title>bench</title>" }));
     await page.goto("http://bench.invalid/");
     await page.addScriptTag({ content: bundle });
-    const workerSource = `${bundle}\nself.onmessage = (e) => self.postMessage(CalDavBench.serveJobs(e.data));`;
+    const workerSource = `${bundle}\nself.onmessage = (e) => e.data.id !== undefined ? self.postMessage(CalDavBench.serveJobs(e.data)) : CalDavBench.serveExpansionRequest(e.data, (r) => self.postMessage(r));\nself.postMessage({ ready: true });`;
     const runSource = runEngine.toString();
     return await page.evaluate(
       async ({ workerSource, runSource, options }: { workerSource: string; runSource: string; options: typeof runOptions }) => {
@@ -203,7 +233,9 @@ async function inWebKit(bundle: string) {
           };
         };
         const run = new Function(`return (${runSource});`)();
-        return run((globalThis as unknown as { CalDavBench: unknown }).CalDavBench, newWorker, options) as Promise<EngineResult>;
+        // A Web Worker already has the shape the expander uses.
+        const spawnExpansion = () => new PageWorkerClass(url);
+        return run((globalThis as unknown as { CalDavBench: unknown }).CalDavBench, newWorker, options, spawnExpansion) as Promise<EngineResult>;
       },
       { workerSource, runSource, options: runOptions }
     );
@@ -219,6 +251,9 @@ for (const engine of engines) {
   console.log(JSON.stringify({ engine, node: process.version, seconds: Math.round((Date.now() - t0) / 1000), ...result }));
   const random = result.random ? `; random objects median ${result.random.medianMs} ms, p99 ${result.random.p99Ms} ms, max ${result.random.maxMs} ms` : "";
   console.log(`\n${engine}: slowest form ${result.forms.maxMs} ms (${result.forms.slowest[0]?.name})${random}`);
+  for (const x of result.expander) {
+    console.log(`  workerExpander, full pull of ${x.objects} ${x.calendar} objects: ${x.inThreadMs} ms in thread, ${x.workerMs} ms through the worker (${x.overhead > 0 ? "+" : ""}${x.overhead} %), ${x.overdue} overdue${x.sameRows ? "" : ", ROWS DIFFER"}`);
+  }
   for (const t of result.throughput) {
     console.log(`  full pull of ${t.objects} objects: ${t.inThreadMs} ms in thread (copied as 10/msg: +${t.copyShare} %); ` + t.worker.map((w) => `${w.bundle}/msg ${w.ms} ms (${w.overhead > 0 ? "+" : ""}${w.overhead} %${w.sameRows ? "" : ", ROWS DIFFER"})`).join(", "));
   }

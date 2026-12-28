@@ -200,6 +200,20 @@ export interface PimAuthProvider {
 
 export interface PullEventsResult {
   events: PimEvent[];
+  /**
+   * Objects the pull listed but could not read this time (CalDAV: unreadable,
+   * or not expanded in time by the worker, `caldavExpansion.ts`). Their rows
+   * in the cache stay as they are on a full refresh (`replaceEventWindow`'s
+   * `keepHrefs`); an object the server no longer lists is not here and loses
+   * its rows as before.
+   */
+  keptHrefs?: string[];
+}
+
+/** What a pull may be handed besides its window. */
+export interface PullOptions {
+  /** Aborted when the cycle that asked is stopped or superseded: work not begun is dropped. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -460,7 +474,7 @@ export interface IPimTarget {
   /** All event instances of the calendar overlapping [rangeStart, rangeEnd)
    * (UTC ms). Recurring series arrive EXPANDED (server-side for Google/Graph,
    * ical.js for CalDAV) plus one master row carrying `recurrence`. */
-  pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number): Promise<PullEventsResult>;
+  pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number, options?: PullOptions): Promise<PullEventsResult>;
   /**
    * Incremental variant (C2/S18) — optional: a provider without a change feed
    * simply omits it and keeps getting full refreshes.
@@ -478,7 +492,8 @@ export interface IPimTarget {
     calendarId: string,
     cursor: string | null,
     rangeStartTs: number,
-    rangeEndTs: number
+    rangeEndTs: number,
+    options?: PullOptions
   ): Promise<PullEventsDeltaResult>;
   /**
    * Task lists of the account. `collections` is the result of a `listCalendars`
