@@ -728,15 +728,28 @@ export class PimCacheRepository {
    * the provider explicitly named. An event that is merely absent from this
    * page stays — it is unchanged, not gone, and a delta feed has no way to say
    * "still there" for every row it did not send.
+   *
+   * `replacedHrefs` are resources the step read anew (CalDAV): their earlier
+   * rows go before the new ones are written, so a changed series is what a
+   * full refresh would make of it, not its old occurrences next to the new.
    */
   async applyEventDelta(
     accountId: string,
     calId: string,
     events: PimEvent[],
     deletedUids: string[],
-    deletedHrefs: string[] = []
+    deletedHrefs: string[] = [],
+    replacedHrefs: string[] = []
   ): Promise<void> {
-    const statements = this.eventInsertStatements(accountId, calId, events);
+    const statements: BatchStatement[] = [];
+    for (const group of chunk(replacedHrefs, CHUNK)) {
+      if (group.length === 0) continue;
+      statements.push({
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...group],
+      });
+    }
+    statements.push(...this.eventInsertStatements(accountId, calId, events));
     for (const group of chunk(deletedUids, CHUNK)) {
       if (group.length === 0) continue;
       statements.push({

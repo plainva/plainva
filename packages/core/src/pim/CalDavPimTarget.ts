@@ -940,6 +940,7 @@ export class CalDavPimTarget implements IPimTarget {
     if (!cursor) return { events: [], deletedUids: [], nextCursor: token };
 
     const events: PimEvent[] = [];
+    const replaced: string[] = [];
     for (const group of chunkList(changed, 50)) {
       const body =
         `<?xml version="1.0" encoding="utf-8"?>
@@ -963,6 +964,9 @@ export class CalDavPimTarget implements IPimTarget {
         // (nothing upserted, nothing removed); the cursor moves on.
         if ("error" in result) console.warn(`[CalDavPimTarget] skipping unparseable object ${job.href}:`, result.error);
         if (!("rows" in result)) return;
+        // Read anew: its rows replace every row this resource gave before, also
+        // when it has none left in the window (a series moved out of it).
+        replaced.push(job.href);
         for (const cut of result.cuts) this.cutAt(job.href)(cut);
         // `expandIcsEvents` bounds the OCCURRENCES of a series, but leaves a
         // single event as it is — for `pullEvents` the server's `time-range`
@@ -970,12 +974,16 @@ export class CalDavPimTarget implements IPimTarget {
         // so the window has to be applied here or a cursor would slowly pull
         // the whole calendar's history into a windowed cache.
         //
-        // The series MASTER row is kept regardless: it carries the recurrence
-        // badge, its DTSTART may sit years in the past, and the cache query
-        // keeps it out of the day grid anyway.
+        // The series MASTER row is kept while the window holds it or one of its
+        // occurrences: it carries the recurrence badge, and its DTSTART may sit
+        // years in the past. A master with nothing in the window is what a full
+        // refresh removes (`replaceEventWindow`), and since its rows are replaced
+        // here, the delta leaves the resource as a full refresh would
+        // (review 2026-12-28, F3).
+        const inWindow = (ev: PimEvent) => ev.start.ts < rangeEndTs && ev.end.ts > rangeStartTs;
+        const shown = new Set(result.rows.filter((ev) => inWindow(ev) && ev.seriesMaster).map((ev) => ev.seriesMaster));
         for (const ev of result.rows) {
-          const inWindow = ev.start.ts < rangeEndTs && ev.end.ts > rangeStartTs;
-          if (inWindow || ev.recurrence) events.push(ev);
+          if (inWindow(ev) || (ev.recurrence && !ev.seriesMaster && shown.has(ev.uid))) events.push(ev);
         }
       });
     }
@@ -984,6 +992,7 @@ export class CalDavPimTarget implements IPimTarget {
       events,
       deletedUids: [],
       deletedHrefs: removed.map((h) => this.resolve(h)),
+      ...(replaced.length > 0 ? { replacedHrefs: replaced } : {}),
       nextCursor: token,
     };
   }

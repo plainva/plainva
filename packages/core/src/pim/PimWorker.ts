@@ -872,6 +872,8 @@ export class PimWorker {
       events?: PimEvent[];
       deletedUids?: string[];
       deletedHrefs?: string[];
+      /** Delta: resources read anew, whose earlier rows the step replaces (`PullEventsDeltaResult.replacedHrefs`). */
+      replacedHrefs?: string[];
       /** Full refresh: objects listed but not read this time, whose rows stay (`PullEventsResult.keptHrefs`). */
       keptHrefs?: string[];
       /** What to store; `null` drops the cursor so the next cycle re-anchors.
@@ -941,6 +943,7 @@ export class PimWorker {
               events: inheritSeriesTitles(res.events),
               deletedUids: res.deletedUids,
               deletedHrefs: res.deletedHrefs,
+              replacedHrefs: res.replacedHrefs,
               cursor: encodeEventCursor({ token: res.nextCursor, fullAt: stored!.fullAt }),
             };
           } catch (e) {
@@ -989,14 +992,14 @@ export class PimWorker {
       // the same lock once per calendar.
       await this.store(async () => {
         if (r.full) await cache.replaceEventWindow(account.id, r.calId, startTs, endTs, r.events!, r.keptHrefs ?? []);
-        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? []);
+        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? [], r.replacedHrefs ?? []);
         await cache.setScopeState(account.id, `events:${r.calId}`, { cursor: r.cursor, lastError: null });
       });
       eventCount += r.events!.length;
       this.retries.delete(calKey(r.calId));
       const key = `events:${r.calId}`;
       if (r.full) parts.set(key, fingerprint(r.events!));
-      else if (r.events!.length > 0 || (r.deletedUids?.length ?? 0) > 0 || (r.deletedHrefs?.length ?? 0) > 0) {
+      else if (r.events!.length > 0 || (r.deletedUids?.length ?? 0) > 0 || (r.deletedHrefs?.length ?? 0) > 0 || (r.replacedHrefs?.length ?? 0) > 0) {
         // A feed names only what changed: anything it names is news. What
         // the window holds then is not known here, so the next full refresh
         // is compared against nothing and reports once.

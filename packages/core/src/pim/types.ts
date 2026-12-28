@@ -238,6 +238,13 @@ export interface PullEventsDeltaResult {
    * CalDAV's `sync-collection` reports a deleted href with 404 — the object is
    * gone, so its UID cannot be read any more. */
   deletedHrefs?: string[];
+  /** Resources this step read anew: every row that came from one of them is
+   * replaced by `events`, as a full refresh would replace it. Without this a
+   * moved series kept its old occurrences next to the new ones until the next
+   * full refresh (review 2026-12-28, F3). An object that could not be read is
+   * not named here and keeps its rows. Not a deletion from absence: only rows
+   * of a resource the step has the new text of are touched. */
+  replacedHrefs?: string[];
   /** Cursor for the next run. Empty string means "this collection cannot do
    * deltas" — the caller stores no cursor and keeps refreshing fully. */
   nextCursor: string;
