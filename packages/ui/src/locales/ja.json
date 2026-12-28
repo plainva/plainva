@@ -5925,7 +5925,8 @@
     "renameAction": "名前を変更",
     "renameDone": "{{notes}} 件のノートで #{{old}} を #{{new}} に変更しました",
     "renameHint": "右クリック：タグの名前を変更",
-    "renamePartial": "#{{old}} を {{notes}} 件のノートで #{{new}} に変更しました。{{failed}} 件は書き込めませんでした。"
+    "renamePartial": "#{{old}} を {{notes}} 件のノートで #{{new}} に変更しました。{{failed}} 件は書き込めませんでした。",
+    "renameInvalid": "#{{name}} はタグにできないため、何も名前を変更していません。タグは文字、数字、_、-、/ で構成され、数字だけにはできません。"
   },
   "pinboard": {
     "pinned": "固定済み",

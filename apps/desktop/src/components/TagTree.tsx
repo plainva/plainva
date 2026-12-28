@@ -144,8 +144,13 @@ export function TagTree({ onSelectPath, filter, focusTag }: TagTreeProps) {
       confirmLabel: t("tags.renameAction", { defaultValue: "Umbenennen" }),
     });
     if (next === null) return;
-    const newName = normalizeRenameTarget(next, fullTag, isValidTagName);
-    if (newName === null) return;
+    const target = normalizeRenameTarget(next, fullTag, isValidTagName);
+    if ("refused" in target) {
+      // A name the reading rule would not read as this tag is said, never renamed to in silence.
+      if (target.refused === "invalid") await appMessage({ title: t("tags.renameTag"), message: t("tags.renameInvalid", { name: target.name }) });
+      return;
+    }
+    const newName = target.name;
     // Which notes, what on failure, what to report: one shared rule, so the
     // phone cannot decide any of it differently.
     const { notes, failed } = await renameTagAcrossVault(

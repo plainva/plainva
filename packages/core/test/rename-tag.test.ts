@@ -67,6 +67,13 @@ describe("renameTagInText", () => {
     expect(isValidTagName("")).toBe(false);
     expect(isValidTagName("two words")).toBe(false);
   });
+
+  it("isValidTagName takes exactly the names the reading rule reads as one whole tag", () => {
+    // What the rule reads (tagRule.ts): letters, digits, `_`, `-` and `/`, not digits alone.
+    for (const name of ["job", "Job", "a/b", "a/b/c", "y1984", "x_y", "work-2", "über", "日本", "#job"]) expect(isValidTagName(name), name).toBe(true);
+    // `#a.b` reads as the tag `a` and text, `#📚` and `#1984` as no tag: a rename to them lost the tag (finding 2026-12-28).
+    for (const name of ["📚", "books📚", "❤️", "a.b", "c++", "x©", "1984", "a#b", "##", "a,b", "a b", "\tjob\nx"]) expect(isValidTagName(name), name).toBe(false);
+  });
 });
 
 /**

@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import { renameTagAcrossVault, normalizeRenameTarget } from "@plainva/ui";
-import { contentHasTag, renameTagInText, isValidTagName } from "@plainva/core";
+import { contentHasTag, extractLinksAndTags, isValidTagName, parseMarkdownAst, renameTagInText } from "@plainva/core";
 
 function vault(seed: Record<string, string>, unreadable: string[] = []) {
   const files = new Map(Object.entries(seed));
@@ -62,11 +63,52 @@ describe("renameTagAcrossVault", () => {
 
 describe("normalizeRenameTarget", () => {
   it("accepts a name typed with a leading hash", () => {
-    expect(normalizeRenameTarget("#job", "work", isValidTagName)).toBe("job");
+    expect(normalizeRenameTarget("#job", "work", isValidTagName)).toEqual({ name: "job" });
   });
-  it("refuses empty, unchanged and invalid names", () => {
-    expect(normalizeRenameTarget("   ", "work", isValidTagName)).toBeNull();
-    expect(normalizeRenameTarget("work", "work", isValidTagName)).toBeNull();
-    expect(normalizeRenameTarget("has space", "work", isValidTagName)).toBeNull();
+  it("refuses empty and unchanged names quietly, and says when a name cannot be a tag", () => {
+    expect(normalizeRenameTarget("   ", "work", isValidTagName)).toEqual({ refused: "empty", name: "" });
+    expect(normalizeRenameTarget("work", "work", isValidTagName)).toEqual({ refused: "unchanged", name: "work" });
+    expect(normalizeRenameTarget("has space", "work", isValidTagName)).toEqual({ refused: "invalid", name: "has space" });
+    expect(normalizeRenameTarget("#a.b", "work", isValidTagName)).toEqual({ refused: "invalid", name: "a.b" });
+  });
+});
+
+describe("rename, then read (finding 2026-12-28)", () => {
+  const SEED = {
+    "a.md": "---\ntags: [work]\n---\nSee #work and #work/sub today.\n",
+    "b.md": "Plain #work.\n",
+  };
+  /** The tags the index reads from a note: the same parse and scan the indexer runs. */
+  const indexed = (text: string) => new Set(extractLinksAndTags(parseMarkdownAst(text, { preserveObsidianSyntax: true }), text).tags.map((tag) => String(tag.name)));
+
+  it("a name it takes is the tag the index reads afterwards, and the old one is gone", async () => {
+    expect.hasAssertions();
+    for (const name of ["job", "Work", "a/b", "y1984", "x_y", "über", "日本"]) {
+      const target = normalizeRenameTarget(name, "work", isValidTagName);
+      expect(target, name).toEqual({ name });
+      const v = vault(SEED);
+      expect((await renameTagAcrossVault(v.deps, "work", name)).notes, name).toBe(2);
+      const a = indexed(v.files.get("a.md")!);
+      const b = indexed(v.files.get("b.md")!);
+      expect([a.has(name), a.has(`${name}/sub`), b.has(name)], name).toEqual([true, true, true]);
+      expect([a.has("work"), a.has("work/sub"), b.has("work")], name).toEqual([false, false, false]);
+    }
+  });
+
+  it("a name it refuses is one the index would not read: renamed anyway, the tag would leave the pane", async () => {
+    expect.hasAssertions();
+    for (const name of ["📚", "books📚", "❤️", "a.b", "c++", "x©", "1984", "a#b"]) {
+      expect(normalizeRenameTarget(name, "work", isValidTagName), name).toEqual({ refused: "invalid", name });
+      // What the old check let through: the rename writes, and the body's tag is no longer read as `name`.
+      const v = vault(SEED);
+      await renameTagAcrossVault(v.deps, "work", name);
+      expect(indexed(v.files.get("b.md")!).has(name), name).toBe(false);
+    }
+  });
+
+  it("the tag tree says why a name was refused, instead of renaming in silence", () => {
+    expect.hasAssertions();
+    const source = readFileSync(new URL("../components/TagTree.tsx", import.meta.url), "utf8");
+    expect(source).toMatch(/refused === "invalid"[^\n]*tags\.renameInvalid/);
   });
 });

@@ -1,6 +1,6 @@
 # Buscar
 
-Última actualización: 2026-11-20
+Última actualización: 2026-12-28
 
 Plainva ofrece tres formas de buscar: búsqueda de texto completo en todo el vault, el selector rápido para abrir archivos, y buscar y reemplazar dentro de una nota.
 
@@ -81,7 +81,7 @@ La vista **Etiquetas** de la barra lateral lista todas las `#etiquetas` del vaul
 
 En la nota, una etiqueta se dibuja como una pequeña píldora, tanto al escribir como al leer; el texto sigue siendo `#proyecto/web`. Un clic en la píldora (en el teléfono: un toque en modo lectura) abre las notas que llevan la etiqueta. Lo que cuenta como etiqueta es lo mismo en todas partes — en la lista de etiquetas, en una tarea y al renombrar: un `#` al inicio de la línea o tras un espacio, seguido de letras, dígitos, `_`, `-` o `/`. Solo dígitos no es una etiqueta (`#42` sigue siendo un número), y tampoco lo es nada dentro de código o de un enlace. **Colorear etiquetas** en **Configuración → App → Apariencia** da a cada etiqueta un color que se deriva de su nombre; las etiquetas anidadas comparten el color de su etiqueta superior. El ajuste pertenece a este dispositivo y no guarda nada en tus notas.
 
-**Renombrar una etiqueta** en todo el vault: haz clic derecho en una etiqueta de la vista **Etiquetas** e introduce un nuevo nombre. Plainva reescribe la etiqueta en todas partes — en el cuerpo de las notas (`#tag` y sus etiquetas anidadas `#tag/child`) y en el frontmatter (`tags:`) — guardando cada nota afectada por la misma vía segura. Las etiquetas no relacionadas que simplemente contienen ese nombre (por ejemplo, `#area/tag`) permanecen intactas.
+**Renombrar una etiqueta** en todo el vault: haz clic derecho en una etiqueta de la vista **Etiquetas** e introduce un nuevo nombre. Plainva reescribe la etiqueta en todas partes — en el cuerpo de las notas (`#tag` y sus etiquetas anidadas `#tag/child`) y en el frontmatter (`tags:`) — guardando cada nota afectada por la misma vía segura. Las etiquetas no relacionadas que simplemente contienen ese nombre (por ejemplo, `#area/tag`) permanecen intactas. El nombre nuevo tiene que ser uno que Plainva lea como etiqueta: letras, dígitos, `_`, `-` y `/`, y no solo dígitos. Con cualquier otro nombre, Plainva lo indica y no renombra nada.
 
 ## Navegar dentro de una nota
 

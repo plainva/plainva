@@ -1,6 +1,6 @@
 # L'application mobile
 
-Dernière mise à jour : 2026-12-21
+Dernière mise à jour : 2026-12-28
 
 Plainva est aussi disponible sous forme d'application pour Android et iOS. Elle fonctionne sur les mêmes fichiers Markdown, le même format **OKF** et le même moteur de synchronisation que l'application de bureau — votre vault reste identique dans les deux mondes.
 
@@ -87,7 +87,7 @@ L'ordinateur montre la même journée dans un onglet : [Aujourd'hui sur l'ordina
 
 ## Tags
 
-La liste des tags se trouve sous **Notes**. Toucher ouvre les notes d'un tag ; le chevron développe les tags imbriqués. Un **appui long** sur un tag propose **Renommer l’étiquette** — dans tout le vault, comme sur le bureau : Plainva réécrit chaque note qui le porte (dans le frontmatter et sous forme de `#tag` dans le texte, y compris ses enfants `tag/child`), puis vous indique dans combien de notes il a été remplacé. Une note qui ne peut être ni lue ni écrite est ignorée — les autres sont tout de même renommées.
+La liste des tags se trouve sous **Notes**. Toucher ouvre les notes d'un tag ; le chevron développe les tags imbriqués. Un **appui long** sur un tag propose **Renommer l’étiquette** — dans tout le vault, comme sur le bureau : Plainva réécrit chaque note qui le porte (dans le frontmatter et sous forme de `#tag` dans le texte, y compris ses enfants `tag/child`), puis vous indique dans combien de notes il a été remplacé. Une note qui ne peut être ni lue ni écrite est ignorée — les autres sont tout de même renommées. Le nouveau nom doit être un nom que Plainva lit comme une étiquette : des lettres, des chiffres, `_`, `-` et `/`, et pas uniquement des chiffres. Pour tout autre nom, Plainva le signale et ne renomme rien.
 
 ## Rechercher et remplacer dans tout le vault
 

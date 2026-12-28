@@ -1,5 +1,5 @@
 import { frontmatterSpan, renameFrontmatterTag } from "../frontmatter-surgical.js";
-import { findInlineTagsInSource } from "../tagRule.js";
+import { findInlineTags, findInlineTagsInSource } from "../tagRule.js";
 
 const SENTINEL = "\u0000pv-tag-probe";
 
@@ -12,10 +12,21 @@ const SENTINEL = "\u0000pv-tag-probe";
  * changed notes back through the atomic + backup chain.
  */
 
-/** True when a string is usable as a fresh tag name (no `#`, no whitespace). */
+/**
+ * True when a string can be a tag's new name: written as `#name`, the reading rule
+ * (`tagRule.ts`) reads exactly one tag from it, and that tag is the whole name. A
+ * leading `#` the person typed is not part of the name.
+ *
+ * The rule is asked, not copied: until 2026-12-28 this only refused an empty name
+ * and whitespace, so a rename to `📚`, `a.b` or `c++` was written into every note
+ * and the tag then left the tag pane — `#a.b` reads as the tag `a` followed by
+ * text, `#📚` as no tag at all. Whatever the rule reads, a rename may write.
+ */
 export function isValidTagName(name: string): boolean {
   const n = name.replace(/^#/, "").trim();
-  return n.length > 0 && !/\s/.test(n);
+  if (n.length === 0) return false;
+  const read = findInlineTags(`#${n}`);
+  return read.length === 1 && read[0].name === n;
 }
 
 export function renameTagInText(

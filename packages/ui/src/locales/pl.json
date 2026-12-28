@@ -6342,7 +6342,8 @@
     "renameAction": "Zmień nazwę",
     "renameDone": "Zmieniono #{{old}} na #{{new}} w {{notes}} notatkach",
     "renameHint": "Prawy przycisk: zmień nazwę tagu",
-    "renamePartial": "Zmieniono #{{old}} na #{{new}} w {{notes}} notatkach; {{failed}} nie udało się zapisać."
+    "renamePartial": "Zmieniono #{{old}} na #{{new}} w {{notes}} notatkach; {{failed}} nie udało się zapisać.",
+    "renameInvalid": "#{{name}} nie może być tagiem, więc niczego nie zmieniono. Tag składa się z liter, cyfr, _, - i /, i nie może składać się z samych cyfr."
   },
   "pinboard": {
     "pinned": "Przypięte",

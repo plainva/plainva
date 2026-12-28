@@ -1,6 +1,6 @@
 # The mobile app
 
-Last updated: 2026-12-21
+Last updated: 2026-12-28
 
 Plainva is also available as an app for Android and iOS. It works on the same Markdown files, the same **OKF** format and the same sync engine as the desktop app — your vault stays identical in both worlds.
 
@@ -87,7 +87,7 @@ The desktop shows the same day as a tab: [Today on the desktop](Journal.md#today
 
 ## Tags
 
-The tag list lives under **Notes**. Tapping opens a tag's notes; the chevron expands nested tags. **Long-pressing** a tag offers **Rename tag** — vault-wide, as on the desktop: Plainva rewrites every note that carries it (in the frontmatter and as `#tag` in the text, including its `tag/child` children) and then tells you in how many notes it was replaced. A note that cannot be read or written is skipped — the rest are renamed anyway.
+The tag list lives under **Notes**. Tapping opens a tag's notes; the chevron expands nested tags. **Long-pressing** a tag offers **Rename tag** — vault-wide, as on the desktop: Plainva rewrites every note that carries it (in the frontmatter and as `#tag` in the text, including its `tag/child` children) and then tells you in how many notes it was replaced. A note that cannot be read or written is skipped — the rest are renamed anyway. The new name has to be one Plainva reads as a tag: letters, digits, `_`, `-` and `/`, and not digits alone. For any other name Plainva says so and renames nothing.
 
 ## Find & replace across the vault
 

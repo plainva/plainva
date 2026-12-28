@@ -102,8 +102,13 @@ export function TagsScreen({
       initial: fullTag,
     });
     if (res.cancelled) return;
-    const newName = normalizeRenameTarget(res.value, fullTag, isValidTagName);
-    if (newName === null) return;
+    const target = normalizeRenameTarget(res.value, fullTag, isValidTagName);
+    if ("refused" in target) {
+      // A name the reading rule would not read as this tag is said, never renamed to in silence.
+      if (target.refused === "invalid") toast.warning(t("tags.renameInvalid", { name: target.name }));
+      return;
+    }
+    const newName = target.name;
     if (!vault.queryService) return;
     const service = vault.queryService;
     const out = await renameTagAcrossVault(

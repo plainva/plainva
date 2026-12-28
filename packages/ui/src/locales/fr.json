@@ -6203,7 +6203,8 @@
     "renameAction": "Renommer",
     "renameDone": "#{{old}} renommée en #{{new}} dans {{notes}} notes",
     "renameHint": "Clic droit : renommer l’étiquette",
-    "renamePartial": "#{{old}} renommée en #{{new}} dans {{notes}} notes ; {{failed}} n’ont pas pu être écrites."
+    "renamePartial": "#{{old}} renommée en #{{new}} dans {{notes}} notes ; {{failed}} n’ont pas pu être écrites.",
+    "renameInvalid": "#{{name}} ne peut pas être une étiquette : rien n'a été renommé. Une étiquette se compose de lettres, de chiffres, de _, de - et de /, et pas uniquement de chiffres."
   },
   "pinboard": {
     "pinned": "Épinglées",

@@ -58,17 +58,26 @@ export async function renameTagAcrossVault(
   return { notes, failed };
 }
 
+/** What a rename is asked to do: a name to rename to, or why there is nothing to do. */
+export type RenameTarget =
+  | { name: string }
+  /** `invalid`: the reading rule would not read `#name` as this one tag — the person is told, nothing is renamed. */
+  | { refused: "empty" | "unchanged" | "invalid"; name: string };
+
 /**
  * Is this a rename worth doing at all? Same answer on both shells: strip a
- * leading `#` the user may have typed, refuse the empty and the unchanged.
- * The name's own validity is core's `isValidTagName`, passed in.
+ * leading `#` the user may have typed, refuse the empty and the unchanged
+ * quietly — the person asked for nothing — and say when the name could not
+ * be a tag. The name's own validity is core's `isValidTagName`, passed in.
  */
 export function normalizeRenameTarget(
   input: string,
   fullTag: string,
   isValid: (name: string) => boolean,
-): string | null {
+): RenameTarget {
   const name = input.replace(/^#/, "").trim();
-  if (!name || name === fullTag || !isValid(name)) return null;
-  return name;
+  if (!name) return { refused: "empty", name };
+  if (name === fullTag) return { refused: "unchanged", name };
+  if (!isValid(name)) return { refused: "invalid", name };
+  return { name };
 }
