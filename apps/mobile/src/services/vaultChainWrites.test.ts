@@ -983,3 +983,17 @@ describe("every writer of the phone hands a shared function the vault's chain", 
     expect(await queued()).toEqual(["mkdir Attachments", `write ${path}`]);
   });
 });
+
+describe("a tick in the task list of the phone, on a recurring checkbox with a field Plainva does not know after its rule", () => {
+  it("makes the next task, as the desktop does (the Reminder plugin's `⏰`)", async () => {
+    expect.hasAssertions();
+    const path = "Projects/Chores.md";
+    const line = "- [ ] Take out the bins 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-05";
+    await syncedVault({ [path]: `# Chores\n\n${line}\n` }, [path]);
+    await tick({ path, ordinal: 0, text: "Take out the bins 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-05", state: "open" });
+    expect(shown).toEqual([]);
+    const [, , next, ticked] = (await raw.readTextFile(path)).split("\n");
+    expect(next).toMatch(/^- \[ \] Take out the bins 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-12 🆔 pv-[0-9a-f]{32}$/);
+    expect(ticked).toMatch(/^- \[x\] Take out the bins 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-05 🆔 \S+ ✅ \d{4}-\d{2}-\d{2}$/);
+  });
+});

@@ -23,6 +23,8 @@ import { FRONTMATTERS, random, randomNote, TASK_LINES } from "./helpers/taskList
  */
 const READINGS: Record<number, string> = {
   1: "200044b3bb5d4c63fcc9de1a8dbff3f5e44cd65fb763b90b32e29f481261a204",
+  // A recurrence ends at a field Plainva does not know (`⏰` of the Reminder plugin).
+  2: "6f5ce27c5f2f0208f7119856b28c50c82bf8c11614bac061304f0b0be774d23c",
 };
 
 const EVERY_FIELD: Record<keyof ScannedTask, true> = {
@@ -47,6 +49,7 @@ export const EVERY_FORM = [
   "- [ ] repeats 🔁 every week 📅 2026-01-05",
   "- [ ] repeats when done 🔁 every 2 days when done ⏳ 2026-01-05",
   "- [ ] repeats in no rule we know 🔁 every blue moon",
+  "- [ ] repeats up to a field we do not know 🔁 every week ⏰ 2026-01-05 07:00 📅 2026-01-05",
   "- [ ] repeats and waits ⛔ abc 🔁 every month",
   "- [ ] repeats and ends 🏁 delete 🔁 every year",
   "- [ ] twin 🆔 same 🔁 every week",

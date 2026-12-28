@@ -14,7 +14,8 @@ describe("Tasks emoji metadata and source edits", () => {
   it("reads dates and explicit identity while preserving unknown content", () => {
     const text = "Überprüfung 😀 ➕ 2026-08-01 📅 2026-09-15 ✅ 2026-09-14 🆔 review-1 🔁 every 2 weeks 🧭 custom";
     const task = scanTasks("- [x] " + text)[0];
-    expect(task).toMatchObject({ created: "2026-08-01", completed: "2026-09-14", due: "2026-09-15", taskId: "review-1", recurrenceSupported: false });
+    // The rule ends before `🧭`, a field Plainva does not know: `every 2 weeks` is a rule it repeats.
+    expect(task).toMatchObject({ created: "2026-08-01", completed: "2026-09-14", due: "2026-09-15", taskId: "review-1", recurrence: "every 2 weeks", recurrenceSupported: true });
     expect(task.text).toBe(text); expect(tasksDescription(text)).toContain("Überprüfung 😀");
   });
   it("keeps invalid dates, duplicated fields, escaped emoji and inline code literal", () => {
@@ -119,5 +120,41 @@ describe("a due time after the due date (Sammelplan § 3.145 Nr. 1, E3)", () => 
       ["2026-09-21", "10:00", false],
       ["2026-09-14", "10:00", true],
     ]);
+  });
+});
+
+describe("a recurrence ends at a field Plainva does not know (the Reminder plugin's `⏰`, rückmeldungen 2026-12-28)", () => {
+  const today = { today: "2026-09-14", newId: () => "test-origin" };
+  it("reads the rule up to the field, and the field stays in the words of the task", () => {
+    expect.hasAssertions();
+    const text = "Take out the bins 🔁 every week ⏰ 2026-09-14 07:00 📅 2026-09-14";
+    expect(readTasksMetadata(text)).toMatchObject({ recurrence: "every week", repeatRule: { unit: "week", interval: 1, whenDone: false }, due: "2026-09-14" });
+    expect(tasksDescription(text)).toBe("Take out the bins ⏰ 2026-09-14 07:00");
+    expect(scanTasks("- [ ] " + text)[0]).toMatchObject({ recurrence: "every week", recurrenceSupported: true });
+  });
+  it("ticking the box makes the next task again; the line keeps every character, the field goes along unchanged", () => {
+    expect.hasAssertions();
+    const raw = "- [ ] Take out the bins 🔁 every week ⏰ 2026-09-14 07:00 📅 2026-09-14\n";
+    const done = setChecklistTaskDone(raw, 0, true, today);
+    const [next, ticked] = done.content.split("\n");
+    expect(next).toMatch(/^- \[ \] Take out the bins 🔁 every week ⏰ 2026-09-14 07:00 📅 2026-09-21 🆔 pv-[0-9a-f]{32}$/);
+    expect(ticked).toBe("- [x] Take out the bins 🔁 every week ⏰ 2026-09-14 07:00 📅 2026-09-14 🆔 test-origin ✅ 2026-09-14");
+  });
+  it("ends at any pictograph after a space, at the end of the line too, and never inside a word, code or after an escape", () => {
+    expect.hasAssertions();
+    const rule = (text: string) => readTasksMetadata(text).recurrence;
+    expect(rule("Water 🔁 every 2 days when done 🌱 balcony")).toBe("every 2 days when done");
+    expect(rule("Call 🔁 every week ❤️ mum")).toBe("every week");
+    expect(rule("Note 🔁 every month ©")).toBe("every month");
+    // Not a pictograph after a space: these stay part of the value, as before (no rule of the Tasks plugin either).
+    expect(rule("Word 🔁 every week⏰ 07:00")).toBe("every week⏰ 07:00");
+    expect(rule("Code 🔁 every week `⏰ 07:00`")).toBe("every week `⏰ 07:00`");
+    expect(rule("Part 🔁 every 3 weeks 1️⃣ first")).toBe("every 3 weeks 1️⃣ first");
+    // A flag is two regional indicators, which Unicode does not count as pictographs.
+    expect(rule("Off 🔁 every week 🇩🇪 holiday")).toBe("every week 🇩🇪 holiday");
+    expect(rule("Escaped 🔁 every week \\⏰ 07:00")).toBe("every week \\⏰ 07:00");
+    // Words and punctuation of a rule are never cut.
+    expect(rule("Run 🔁 every day!")).toBe("every day!");
+    expect(rule("Meet 🔁 every week on Monday, Friday")).toBe("every week on Monday, Friday");
   });
 });

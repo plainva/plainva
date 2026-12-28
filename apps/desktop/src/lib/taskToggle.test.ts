@@ -53,4 +53,13 @@ describe("toggleTaskAtIndex (read-mode checkbox toggle, P3.1)", () => {
     const src = "- [ ] siehe [[Link]] und [md](x.md)";
     expect(toggleTaskAtIndex(src, 0, true).content).toBe("- [x] siehe [[Link]] und [md](x.md)");
   });
+
+  it("a recurring checkbox with a field Plainva does not know after its rule makes the next task (Reminder plugin `⏰`)", () => {
+    expect.hasAssertions();
+    const src = "- [ ] Müll rausbringen 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-05\n";
+    const result = toggleTaskAtIndex(src, 0, true, { today: "2026-12-28", newId: () => "origin" });
+    const [next, ticked] = result.content.split("\n");
+    expect(next).toMatch(/^- \[ \] Müll rausbringen 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-12 🆔 pv-[0-9a-f]{32}$/);
+    expect(ticked).toBe("- [x] Müll rausbringen 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-05 🆔 origin ✅ 2026-12-28");
+  });
 });

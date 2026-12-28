@@ -26,7 +26,16 @@ const symbols: Record<string, Field> = { "➕": "created", "✅": "completed", "
 const markers = /(?:^|(?<=\s))(➕|✅|📅|⏳|🛫|❌|🆔|🔁)\uFE0F?\s*/gu;
 /** `HH:MM` right after the due date, standing on its own (not `14:30h`, not `14:305`). */
 const dueTimeAfter = /^[ \t]+([01]\d|2[0-3]):([0-5]\d)(?=\s|$)/;
-const boundary = /\s(?=[➕✅📅⏳🛫🆔🔁⛔🏁🔺⏫🔼🔽⏬❌]|#[\p{L}\p{N}]|\^[\w-]+(?:\s|$))/u;
+/**
+ * Where the value of a recurrence (`🔁 every week`) ends: before the next
+ * field, a tag or a block id. A field Plainva does not know ends it too —
+ * any pictograph after a space, such as the `⏰ 2027-01-05 07:00` of the
+ * Reminder plugin. Without that, the rule read as `every week ⏰ …`, was no
+ * rule, and ticking the box made no next task. The Tasks plugin allows only
+ * `[a-zA-Z0-9, !]` in the value, so no rule it reads holds a pictograph, and
+ * none is cut short by this.
+ */
+const boundary = /\s(?=[➕✅📅⏳🛫🆔🔁⛔🏁🔺⏫🔼🔽⏬❌]|\p{Extended_Pictographic}|#[\p{L}\p{N}]|\^[\w-]+(?:\s|$))/u;
 
 /** Civil calendar days, validated without interpreting the device timezone. */
 export function tasksDayNumber(value: string): number | null {

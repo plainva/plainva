@@ -162,6 +162,35 @@ describe("the task table answers as the scan of every note did", () => {
     expect(tasks.map((t) => [t.path, t.text])).toEqual([["A.md", "a"], ["C.md", "c"]]);
   });
 
+  it("over an index of the reading before (reading 1): a rule up to a field it did not know reads anew at once, and the next full pass fills it in without reading a file", async () => {
+    const files = new MemoryVaultAdapter(1_000);
+    await files.writeTextFile("Chores.md", "- [ ] Bins 🔁 every week ⏰ 2026-01-05 07:00 📅 2026-01-05\n- [ ] Plain\n");
+    await writeRandomNotes(files, 31, 20);
+    const { db, indexer } = await indexed(files);
+    // What reading 1 kept for that note: the rule ran into the field after it and was no rule.
+    const row = (await db.queryOne<{ tasks: string }>(`SELECT t.tasks FROM note_tasks t JOIN files f ON f.rowid = t.file_rowid WHERE f.path = 'Chores.md'`))!;
+    const before = row.tasks.replace('"recurrence":"every week"', '"recurrence":"every week ⏰ 2026-01-05 07:00"').replace('"recurrenceSupported":true', '"recurrenceSupported":false');
+    expect(before).not.toBe(row.tasks);
+    await db.execute(`UPDATE note_tasks SET reading = 1`);
+    await db.execute(`UPDATE note_tasks SET tasks = ? WHERE file_rowid = (SELECT rowid FROM files WHERE path = 'Chores.md')`, [before]);
+    expect(TASK_READING).toBe(2);
+    expect(await notesWithoutRow(db)).toBeGreaterThan(10);
+    // At once: a row of reading 1 does not count, the list scans the text and reads the rule.
+    const listed = await expectSameAsScan(db);
+    expect(listed.find((t) => t.path === "Chores.md" && t.text.startsWith("Bins"))).toMatchObject({ recurrence: "every week", recurrenceSupported: true });
+
+    let reads = 0;
+    const read = files.readTextFile.bind(files);
+    const readBytes = files.readBinaryFile.bind(files);
+    files.readTextFile = async (path) => { reads++; return read(path); };
+    files.readBinaryFile = async (path) => { reads++; return readBytes(path); };
+    await indexer.indexVaultFull();
+    expect(reads).toBe(0);
+    expect(await notesWithoutRow(db)).toBe(0);
+    expect(await counted(db, `SELECT count(*) AS n FROM note_tasks WHERE reading <> ${TASK_READING}`)).toBe(0);
+    await expectSameAsScan(db);
+  });
+
   it("never lets a row of another reading count, and the next full pass reads it anew", async () => {
     const files = new MemoryVaultAdapter(1_000);
     await files.writeTextFile("A.md", "- [ ] a\n- [x] b\n");
