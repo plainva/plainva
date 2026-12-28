@@ -4,7 +4,7 @@ import { useSheetGuard } from "../hooks/useSheetGuard";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, CornerLeftUp, Folder, FolderPlus } from "lucide-react";
 import { Banner, Button, ICON, TextInput } from "@plainva/ui";
-import { errorText, useStableHandler } from "@plainva/ui";
+import { cloudFolderName, errorText, useStableHandler } from "@plainva/ui";
 
 /**
  * The folder name a typed text stands for. Names only - a slash would create a
@@ -14,7 +14,8 @@ import { errorText, useStableHandler } from "@plainva/ui";
  * the moment the rewrite changes anything.
  */
 export function folderNameOf(typed: string): string {
-  return typed.replace(/[/\\]/g, "").trim();
+  // Never "." or ".." either (review of 2026-12-28, F4): one rule with the desktop's picker.
+  return cloudFolderName(typed);
 }
 
 /**

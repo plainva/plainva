@@ -147,10 +147,8 @@ test('copy and paste from the app\'s own menu keep the Markdown too', async ({ p
   // A right click on selected text keeps the selection: the menu copies what is selected.
   await page.locator('.cm-line').first().getByText('Plan').click({ button: 'right' });
   await expect.poll(() => page.evaluate(() => { const r = (document.querySelector('.cm-content') as any).cmTile.root.view.state.selection.main; return [r.from, r.to]; })).toEqual([0, PASSAGE_END]);
+  // The note's editor gave the menu its way in as it was made (follow-up 2 to #209, FP1): nothing to wait for.
   await page.getByRole('menuitem', { name: /^(Copy|Kopieren)$/ }).click();
-  // The copy goes out a moment after the click when the menu's part is still on its way (review 4 of #209: under
-  // load it took up to 600 ms, and the note opened below took its editor away first; the menu then writes the text it
-  // showed, `copyFromView`). This test is about the editor's own copy: it waits until that is on the clipboard.
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).not.toBe('');
   await openNote(page, 'Target');
   await expect.poll(() => view(page)).toBe('Target\n');

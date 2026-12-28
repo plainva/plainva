@@ -5,10 +5,11 @@ import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeature
 import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseRebuildOffered, indexDatabaseWorkspace, type IndexDatabaseFailureKind, type IndexDatabaseWorkspace } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
 import { announceCredentials } from "../services/credentialsAnnouncement";
-import { FILE_MOVED_EVENT, takeChainRelocated, tellPathChange, type FileMovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, takeChainRelocated, type FileMovedDetail } from "../services/fileMoved";
 import { MANUAL_REFRESH_TRIGGER, keptErrorText, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
+import { listenForPathChanges, pathChangesListening, receivePathChange } from "../services/pathChangeOrder";
 import { desktopChainPorts } from "../services/vaultChainPorts";
 import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo, useRef, ReactNode } from "react";
 import { useApp } from "./AppContext";
@@ -54,7 +55,7 @@ import { askHeldWork, holdsUnsavedWork } from "../services/windowCloseGuard";
 import { LoadStarts } from "../services/loadStarts";
 import { currentWindowParams } from "../services/windowContext";
 import { createContentRefResolver, tauriSyncUploader } from "../services/syncUpload";
-import { createIndexNotices, indexFailureSaid, createLimiter, entryEventWindow, runEntryEventSync, formatListingReport, formatTaskSync, logDiagnostic, logIndexDiagnostics, noteLargeFileTrimmed, plainvaProducer, profileDefault, sayLineEndsConverted, setExtraTextExtensions, toast, useStableHandler } from "@plainva/ui";
+import { createIndexNotices, indexFailureSaid, createLimiter, entryEventWindow, runEntryEventSync, formatListingReport, formatTaskSync, logDiagnostic, logIndexDiagnostics, noteLargeFileTrimmed, plainvaProducer, profileDefault, sayLineEndsConverted, setExtraTextExtensions, sayDriveRootBound, toast, useStableHandler } from "@plainva/ui";
 import { appConfirm, appPrompt } from "../services/appDialogs";
 import { askMassDeletion as askMassDeletionWith, askSuspendedDeletions as askSuspendedDeletionsWith, type MassDeletionAnswers, type SuspendedDeletionAnswers, type SuspendedDeletionInfo } from "@plainva/ui";
 
@@ -117,6 +118,7 @@ import { AUTO_REFRESH_LIMITS, buildRefreshToast, planAutoRefresh, runVaultRefres
 import type { PimRuntime } from "../services/pim/pimRuntime";
 import { recordConfirmedTaskDeletions, runTaskSync } from "../services/pim/taskSync";
 import {
+  endTaskDeletionSession,
   initTaskDeletion,
   pendingTaskDeletions,
   taskDeletionsInFlight,
@@ -1597,6 +1599,8 @@ export const VaultProvider: React.FC<{
           const webdavTarget = new xml.WebDavSyncTarget(webdavCreds, fetch, undefined, tauriSyncUploader);
           webdavTarget.allowRootCreation = !hasSyncedBefore;
           target = webdavTarget;
+          // Bound to a whole Nextcloud drive (issue #231): said once, never changed by itself.
+          sayDriveRootBound(path, webdavCreds.url, () => window.dispatchEvent(new CustomEvent("plainva-open-sync-settings")));
         }
 
         if (target) {
@@ -2221,10 +2225,14 @@ export const VaultProvider: React.FC<{
         // as the owner's do.
         offs.push(
           // Filed under the vault the owner named; the bus already left out another vault's.
-          await bus.onBroadcast("path-changed", ({ change }, _from, vault) => {
-            if (vault) tellPathChange(vault, change);
+          // Told in the order the owner's chain landed them (F8), not as the bus delivers them.
+          await bus.onBroadcast("path-changed", (message, from, vault) => {
+            if (vault) receivePathChange(vault, from, message);
           }),
         );
+        // Listening now: what the owner tells from here on, this window hears;
+        // it asks where the owner's count stands (second review of the follow-up, H1).
+        if (!cancelled) pathChangesListening(true);
         // There is one sync worker, in the owner. This window has no way to
         // observe it, so without the mirror its status bar would say "local"
         // for a vault that syncs — honest-looking and wrong (C3).
@@ -2271,10 +2279,16 @@ export const VaultProvider: React.FC<{
       .catch((e) => console.warn("[VaultContext] no window bus in this window", e));
     return () => {
       cancelled = true;
+      pathChangesListening(false);
       stop?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isClient]);
+  // The vault this window listens for: at its first load and back from another,
+  // it asks where the owner's count stands there.
+  useEffect(() => {
+    if (isClient) listenForPathChanges(state.vaultPath);
+  }, [isClient, state.vaultPath]);
 
   /**
    * Client mode: open the vault read-mostly (services/clientVault.ts) and put
@@ -2674,6 +2688,9 @@ export const VaultProvider: React.FC<{
     worker?.stop();
     state.indexQueue?.stop();
     state.pimRuntime?.stop();
+    // A kept task deletion of this vault counts no more while it is closed
+    // (review B2 of `aufgaben-loeschung-nachzug-2`); the next vault handed over begins anew.
+    endTaskDeletionSession();
     syncTargetRef.current = null;
     syncProviderRef.current = null;
     workspacePlaneVaultRef.current = null;

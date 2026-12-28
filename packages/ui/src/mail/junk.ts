@@ -1,4 +1,7 @@
 import { classifyFolderRole, pickInboxFolder } from "./mailOut";
+import { JunkMoveError } from "./junkMoveError";
+
+export { JunkMoveError };
 
 /**
  * Reporting spam, and taking it back (S12).
@@ -90,6 +93,10 @@ export interface JunkResult {
  * rejects the keyword costs nothing but a caught error.
  *
  * A failing move is the real failure and propagates; a failing keyword is not.
+ * It propagates as a `JunkMoveError` that names the messages moved before it
+ * (plan `mail-aktion-nach-fehler`, B3): they lie in the target folder now, and a
+ * list that went on showing them offered actions at numbers that are gone. The
+ * rest is not tried: the next move would most likely fail the same way.
  */
 export async function applyJunk(
   items: readonly JunkItem[],
@@ -99,6 +106,7 @@ export async function applyJunk(
 ): Promise<JunkResult> {
   let moved = 0;
   let flagged = 0;
+  const done: JunkItem[] = [];
   for (const item of items) {
     if (ops.setJunk) {
       try {
@@ -109,8 +117,14 @@ export async function applyJunk(
         // message where it belongs, and the message to the person stays honest.
       }
     }
-    await ops.move(item, target);
+    try {
+      await ops.move(item, target);
+    } catch (cause) {
+      throw new JunkMoveError(cause, done, { moved, flagged });
+    }
+    done.push(item);
     moved++;
   }
   return { moved, flagged };
 }
+

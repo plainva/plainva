@@ -105,6 +105,19 @@ describe("what the vault offers", () => {
     expect((await searchTags(source(), "h")).map((hit) => hit.insert)).toEqual(["#home"]);
   });
 
+  it("finds a tag by any part of its name, the ones that begin with it first", async () => {
+    // The index lists tags by name (`getAllTags`); within each group that order stays.
+    const vault: TriggerQuerySource = { ...source(), getAllTags: async () => [
+      { tag: "#newclient", count: 2 }, { tag: "client", count: 4 }, { tag: "Clients", count: 1 }, { tag: "work/client", count: 7 }, { tag: "home", count: 9 },
+    ] };
+    expect((await searchTags(vault, "client")).map((hit) => hit.insert)).toEqual(["#client", "#Clients", "#newclient", "#work/client"]);
+    expect((await searchTags(vault, "IEN")).map((hit) => hit.insert)).toEqual(["#newclient", "#client", "#Clients", "#work/client"]);
+    expect((await searchTags(vault, "rk/c")).map((hit) => hit.insert)).toEqual(["#work/client"]);
+    expect(await searchTags(vault, "xyz")).toEqual([]);
+    // The limit is taken after the ordering: the tags that begin with the term are never cut for the others.
+    expect((await searchTags(vault, "client", 2)).map((hit) => hit.insert)).toEqual(["#client", "#Clients"]);
+  });
+
   it("offers nothing for a tag that is written out in full, even when a longer one begins the same way", async () => {
     const vault = source();
     expect(await suggestForTrigger(vault, { kind: "tag", from: 0, to: 5, term: "home" })).toEqual([]);
@@ -199,6 +212,9 @@ describe("the journal's capture field", () => {
     const onCancel = vi.fn();
     const host = await mount(<InlineSuggestProvider source={source()}><Journal onSubmit={() => {}} onCancel={onCancel} /></InlineSuggestProvider>);
     const field = host.querySelector<HTMLTextAreaElement>('[data-testid="journal-capture-input"]')!;
+    await type(field, "#ome");
+    // A part of the name is enough (Rückmeldungen 2026-12-28, Nr. 5).
+    expect(options().map((option) => option.textContent)).toEqual(["#home9×"]);
     await type(field, "#cl");
     expect(options().map((option) => option.textContent)).toEqual(["#client4×", "#clinic1×"]);
     const escape = await press(field, "Escape");

@@ -1,6 +1,8 @@
-import { changeOf, readExactText, TextFileChangedError, type IVaultAdapter, type DeletionConfirmation, type TextChange, type TextFileChange, type TextFileState, type TextFileUpdate, type VaultFileInfo, type VaultListing, type WatchEvent } from "@plainva/core";
+import { changeOf, readExactText, TextFileChangedError, VaultFileNotFoundError, type IVaultAdapter, type DeletionConfirmation, type TextChange, type TextFileChange, type TextFileState, type TextFileUpdate, type VaultFileInfo, type VaultListing, type WatchEvent } from "@plainva/core";
 import { bytesToBase64 } from "./TauriVaultAdapter";
 import type { WindowBus } from "../services/windowBus";
+import { followNote, heardSeq } from "../services/fileMoved";
+import { pathChangeCoveredMark, pathChangesHeld, pathChangesSettled } from "../services/pathChangeOrder";
 
 /**
  * The vault as an auxiliary window sees it (multi-window P0).
@@ -75,14 +77,39 @@ export class RemoteVaultAdapter implements IVaultAdapter {
 
   // --- writes: delegated to the owner ------------------------------------
 
+  /**
+   * A write goes out only when this window holds no path change of the vault
+   * back (first review of the follow-up, H1): while one is held, the old name
+   * may hold another note already. It waits for the change to be told, and a
+   * path that change moved or removed is refused as a file that is gone; an
+   * editor carries its text where the change says (`carryAndFollow`). Across a
+   * gap this window cannot know where the path stands: the owner says whether
+   * a change since the last one its record holds touched it, and the write
+   * goes out only if none did (second review, F-A).
+   */
+  private async afterHeld<T>(path: string, write: () => Promise<T>): Promise<T> {
+    if (pathChangesHeld(this.vaultPath)) {
+      const since = heardSeq();
+      const mark = pathChangeCoveredMark(this.vaultPath);
+      await pathChangesSettled(this.vaultPath);
+      const now = followNote(this.vaultPath, path, { seq: since });
+      // Moved: the editor carries. No trail (a gap, or removed): the owner judges.
+      if (now !== path && (now !== null || !mark
+        || !(await this.bus.request("path-untouched-since", { path, epoch: mark.epoch, n: mark.n }, { vaultPath: this.vaultPath })))) {
+        throw new VaultFileNotFoundError(path);
+      }
+    }
+    return write();
+  }
+
   getConflictSession(path: string) { return this.bus.request("conflict-read", { path }, { vaultPath: this.vaultPath }); }
   listConflictSessions() { return this.bus.request("conflict-list", {}, { vaultPath: this.vaultPath }); }
   listConflictDiagnostics() { return this.bus.request("conflict-diagnostics", {}, { vaultPath: this.vaultPath }); }
   preserveConflict(path: string, content: string, writer: import("@plainva/core").PreservingConflictWriter) {
-    return this.bus.request("conflict-preserve", { path, content, writer }, { vaultPath: this.vaultPath });
+    return this.afterHeld(path, () => this.bus.request("conflict-preserve", { path, content, writer }, { vaultPath: this.vaultPath }));
   }
   writeEditorText(path: string, content: string, baseText: string | null) {
-    return this.bus.request("editor-write", { path, content, baseText }, { vaultPath: this.vaultPath });
+    return this.afterHeld(path, () => this.bus.request("editor-write", { path, content, baseText }, { vaultPath: this.vaultPath }));
   }
   resolveConflict(path: string, resolution: import("@plainva/core").ConflictResolution) {
     return this.bus.request("conflict-resolve", { path, resolution }, { vaultPath: this.vaultPath });
@@ -92,7 +119,7 @@ export class RemoteVaultAdapter implements IVaultAdapter {
   }
 
   async writeTextFile(path: string, content: string): Promise<void> {
-    await this.bus.request("write", { path, content }, { vaultPath: this.vaultPath });
+    await this.afterHeld(path, () => this.bus.request("write", { path, content }, { vaultPath: this.vaultPath }));
   }
 
   /**
@@ -119,13 +146,13 @@ export class RemoteVaultAdapter implements IVaultAdapter {
 
   /** … and the texts made of it, written only if the file still is that (`null`: it is not). */
   writeTextFileChange(path: string, expected: TextFileState, next: TextFileChange): Promise<TextFileUpdate | null> {
-    return this.bus.request("update-write", { path, expected, next }, { vaultPath: this.vaultPath });
+    return this.afterHeld(path, () => this.bus.request("update-write", { path, expected, next }, { vaultPath: this.vaultPath }));
   }
 
   async writeBinaryFile(path: string, content: Uint8Array): Promise<void> {
     // Base64 for the same reason the atomic-write IPC uses it: a JSON number
     // array would be roughly four times the bytes on the wire.
-    await this.bus.request("write-binary", { path, base64: bytesToBase64(content) }, { vaultPath: this.vaultPath });
+    await this.afterHeld(path, () => this.bus.request("write-binary", { path, base64: bytesToBase64(content) }, { vaultPath: this.vaultPath }));
   }
 
   async deleteItem(path: string, recursive?: boolean, confirmation?: DeletionConfirmation): Promise<void> {
