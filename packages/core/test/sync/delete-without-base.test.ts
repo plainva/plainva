@@ -1059,6 +1059,225 @@ describe("a move after an upload whose answer never came (umbenennen-nach-gesche
   }
 });
 
+describe("a deletion that waits while the note at its name moves on (abgleich-eigene-notiz-verloren)", () => {
+  /** Every queued operation due now, and cycles enough for all of them. */
+  const drain = async (d: Awaited<ReturnType<typeof device>>) => {
+    for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+  };
+  const values = (files: Record<string, string>) => Object.values(files).sort();
+
+  for (const kind of ["webdav", "drive", "dropbox", "s3"] as const) {
+    describe(kind, () => {
+      it("a move refused for another device's note, the note moved back, on into a folder, the folder renamed: the note stays, here and there (chain 195)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("r1.md", "S1\n");
+        await d.settle();
+        await srv.put("k.md", THEIRS);
+        await d.app.renameItem("r1.md", "k.md");
+        // The move is refused at its destination: the old name is to go, the new name to get this note.
+        await d.cycle();
+        await d.app.renameItem("k.md", "r1.md");
+        await d.app.renameItem("r1.md", "U/r3.md");
+        await d.app.renameItem("U", "U4");
+        await drain(d);
+        expect(values(srv.files())).toContain("S1\n");
+        expect(values(srv.files())).toContain(THEIRS);
+        expect(values(own(await d.files()))).toContain("S1\n");
+        expect(await d.queue.getPendingOperations()).toEqual([]);
+      });
+
+      it("deleted, a new note under the name, moved away and back: the new note replaces the old one there, without a copy (chains 97, 30)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("x.md", "old\n");
+        await d.settle();
+        await d.app.deleteItem("x.md", false, CONFIRMED);
+        await d.app.writeTextFile("x.md", "new\n");
+        await d.app.renameItem("x.md", "y.md");
+        await d.app.renameItem("y.md", "x.md");
+        await drain(d);
+        expect(srv.files()).toEqual({ "x.md": "new\n" });
+        expect(own(await d.files())).toEqual({ "x.md": "new\n" });
+      });
+
+      it("deleted, a new note under the name, moved away; another device then makes the old name: its note stays there, this one at the new name (chain 226)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("k4.md", "old\n");
+        await d.settle();
+        await d.app.deleteItem("k4.md", false, CONFIRMED);
+        await d.app.writeTextFile("k4.md", "new\n");
+        await d.app.renameItem("k4.md", "r1.md");
+        await d.cycle();
+        await srv.put("k4.md", THEIRS);
+        await drain(d);
+        expect(srv.files()).toEqual({ "k4.md": THEIRS, "r1.md": "new\n" });
+        expect(own(await d.files())).toEqual({ "k4.md": THEIRS, "r1.md": "new\n" });
+      });
+
+      it("a folder moved, a note in it deleted, a new note under its name moved on: the old note goes at the remote, though the move gave it a new marker there (chain 28)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("S/r1.md", "old\n");
+        await d.app.writeTextFile("S/keep.md", "keep\n");
+        await d.settle();
+        await d.app.renameItem("S", "S2");
+        await d.app.deleteItem("S2/r1.md", false, CONFIRMED);
+        await d.app.writeTextFile("S2/r1.md", "new\n");
+        await d.app.renameItem("S2/r1.md", "S/r3.md");
+        await drain(d);
+        expect(srv.files()).toEqual({ "S2/keep.md": "keep\n", "S/r3.md": "new\n" });
+        expect(own(await d.files())).toEqual({ "S2/keep.md": "keep\n", "S/r3.md": "new\n" });
+      });
+
+      it("a note never synced, deleted; a new note under its name goes up, another device changes it, this one moves it on: that device's note stays there, this one at the new name", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.settle();
+        await d.app.writeTextFile("n1.md", "first\n");
+        await d.app.deleteItem("n1.md", false, CONFIRMED);
+        await d.app.writeTextFile("n1.md", "new\n");
+        await d.cycle();
+        expect(srv.files()["n1.md"]).toBe("new\n");
+        await d.app.renameItem("n1.md", "r2.md");
+        await srv.put("n1.md", THEIRS);
+        await drain(d);
+        expect(srv.files()).toEqual({ "keep.md": "keep\n", "n1.md": THEIRS, "r2.md": "new\n" });
+        expect(own(await d.files())).toEqual({ "keep.md": "keep\n", "n1.md": THEIRS, "r2.md": "new\n" });
+      });
+
+      it("an edit gone up without answer, the note deleted, a new note under its name moved on: the edit goes at the remote, not back here (chain 833)", async () => {
+        const srv = server(kind);
+        const { target, gate } = failing(srv.target());
+        const d = await device(target);
+        await d.first();
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.app.writeTextFile("x.md", "v0\n");
+        await d.settle();
+        await d.app.writeTextFile("x.md", "v1\n");
+        Object.assign(gate, { pass: 0, pushes: 0, mode: "after" });
+        await d.cycle().catch(() => undefined);
+        gate.pass = Infinity;
+        expect(srv.files()["x.md"]).toBe("v1\n");
+        await d.app.deleteItem("x.md", false, CONFIRMED);
+        await d.app.writeTextFile("x.md", "new\n");
+        await d.app.renameItem("x.md", "y.md");
+        await drain(d);
+        expect(srv.files()).toEqual({ "keep.md": "keep\n", "y.md": "new\n" });
+        expect(own(await d.files())).toEqual({ "keep.md": "keep\n", "y.md": "new\n" });
+      });
+
+      it("a note never synced, deleted; a new note under its name, a cycle, the note moved on: one note, at the new name (chain 113)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.settle();
+        await d.app.writeTextFile("n1.md", "first\n");
+        await d.app.deleteItem("n1.md", false, CONFIRMED);
+        await d.app.writeTextFile("n1.md", "new\n");
+        await d.cycle();
+        await d.app.renameItem("n1.md", "r2.md");
+        await drain(d);
+        expect(srv.files()).toEqual({ "keep.md": "keep\n", "r2.md": "new\n" });
+        expect(own(await d.files())).toEqual({ "keep.md": "keep\n", "r2.md": "new\n" });
+      });
+
+      it("deleted, a new note under the name, moved away, and another device changed the old note meanwhile: its version is not deleted and comes here", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.writeTextFile("x.md", "old\n");
+        await d.settle();
+        await d.app.deleteItem("x.md", false, CONFIRMED);
+        await d.app.writeTextFile("x.md", "new\n");
+        await d.app.renameItem("x.md", "y.md");
+        await srv.put("x.md", THEIRS);
+        await drain(d);
+        expect(srv.files()).toEqual({ "x.md": THEIRS, "y.md": "new\n" });
+        expect(own(await d.files())).toEqual({ "x.md": THEIRS, "y.md": "new\n" });
+      });
+    });
+  }
+
+  it("the mark outlives a restart between queueing and sending, and follows a deletion queued behind its files", async () => {
+    const srv = server("webdav");
+    const d = await device(srv.target());
+    await d.first();
+    await d.app.writeTextFile("r1.md", "S1\n");
+    await d.settle();
+    await srv.put("k.md", THEIRS);
+    await d.app.renameItem("r1.md", "k.md");
+    await d.cycle();
+    await d.app.renameItem("k.md", "r1.md");
+    await d.app.renameItem("r1.md", "U/r3.md");
+    const marked = async () => ({
+      rows: await d.db.query<{ path: string; owed_delete_id: number | null }>(`SELECT path, owed_delete_id FROM sync_state WHERE owed_delete_id IS NOT NULL`),
+      ops: await d.db.query<{ id: number; operation: string; file_path: string; owed_delete_id: number | null }>(`SELECT id, operation, file_path, owed_delete_id FROM offline_queue ORDER BY id`),
+    });
+    const before = await marked();
+    const deletion = before.ops.find((o) => o.operation === "delete" && o.file_path === "r1.md")!;
+    expect(before.rows).toEqual([{ path: "U/r3.md", owed_delete_id: deletion.id }]);
+    expect(before.ops.find((o) => o.operation === "rename" && o.file_path === "r1.md")?.owed_delete_id).toBe(deletion.id);
+    // A restart: the schema opens again on the same database.
+    await initializeSchema(d.db);
+    expect(await marked()).toEqual(before);
+    // The deletion goes behind (F44), with a new id: the marks follow it.
+    await d.queue.requeueDeletionBehind(deletion as unknown as SyncOperation);
+    const after = await marked();
+    const renewed = after.ops.find((o) => o.operation === "delete" && o.file_path === "r1.md")!;
+    expect(renewed.id).toBeGreaterThan(deletion.id);
+    expect(after.rows).toEqual([{ path: "U/r3.md", owed_delete_id: renewed.id }]);
+    expect(after.ops.find((o) => o.operation === "rename" && o.file_path === "r1.md")?.owed_delete_id).toBe(renewed.id);
+    await drain(d);
+    expect(values(srv.files())).toEqual([THEIRS, "S1\n"].sort());
+    expect(values(own(await d.files()))).toContain("S1\n");
+  });
+
+  for (const kind of ["webdav", "drive"] as const) {
+    it(`${kind}: a deletion discarded for a restore leaves its mark behind; a later deletion of the note there marks it anew`, async () => {
+      const srv = server(kind);
+      const d = await device(srv.target());
+      await d.first();
+      await d.app.writeTextFile("x.md", "old\n");
+      await d.settle();
+      await d.app.deleteItem("x.md", false, CONFIRMED);
+      await d.app.writeTextFile("x.md", "n1\n");
+      await d.app.renameItem("x.md", "y.md");
+      const first = (await d.db.query<{ id: number }>(`SELECT id FROM offline_queue WHERE operation = 'delete'`))[0]!;
+      await d.queue.discardPendingDeletes(new Set([first.id]));
+      await d.app.deleteItem("y.md", false, CONFIRMED);
+      await d.app.writeTextFile("y.md", "n2\n");
+      await d.app.renameItem("y.md", "z.md");
+      const second = (await d.db.query<{ id: number }>(`SELECT id FROM offline_queue WHERE operation = 'delete'`))[0]!;
+      expect(await d.db.query(`SELECT path, owed_delete_id FROM sync_state WHERE owed_delete_id IS NOT NULL`)).toEqual([{ path: "z.md", owed_delete_id: second.id }]);
+      await drain(d);
+      expect(srv.files()).toEqual({ "z.md": "n2\n" });
+      expect(own(await d.files())).toEqual({ "z.md": "n2\n" });
+    });
+  }
+
+  it("a database from before the marks gains both columns, empty", async () => {
+    const db = await realSqlite();
+    closers.push(async () => { await db.close(); });
+    await initializeSchema(db);
+    await db.execute(`ALTER TABLE offline_queue DROP COLUMN owed_delete_id`);
+    await db.execute(`ALTER TABLE sync_state DROP COLUMN owed_delete_id`);
+    await db.execute(`INSERT INTO sync_state (path, base_sha256) VALUES ('a.md', 'x')`);
+    await db.execute(`INSERT INTO offline_queue (file_path, operation, queued_at) VALUES ('a.md', 'delete', 1)`);
+    await initializeSchema(db);
+    expect(await db.query(`SELECT owed_delete_id FROM sync_state`)).toEqual([{ owed_delete_id: null }]);
+    expect(await db.query(`SELECT owed_delete_id FROM offline_queue`)).toEqual([{ owed_delete_id: null }]);
+  });
+});
+
 describe("chains of operations on one note before anything went out (oracle)", () => {
   // Where the new notes' uploads arrived and only their answers were lost,
   // and another device then wrote a note under a name one of them held, a

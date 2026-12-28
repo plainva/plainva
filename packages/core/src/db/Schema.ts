@@ -140,7 +140,8 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       delete_confirmed_at INTEGER,
       delete_journaled INTEGER NOT NULL DEFAULT 0,
       remote_known INTEGER,
-      own_uploads TEXT
+      own_uploads TEXT,
+      owed_delete_id INTEGER
     );`,
 
     `CREATE TABLE IF NOT EXISTS audit_log (
@@ -165,7 +166,8 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       recheck INTEGER,
       pulled_sha256 TEXT,
       pulled_mtime INTEGER,
-      not_text_sha256 TEXT
+      not_text_sha256 TEXT,
+      owed_delete_id INTEGER
     );`,
 
     `CREATE TABLE IF NOT EXISTS meta (
@@ -743,6 +745,18 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   // (umbenennen-nach-gescheitertem-hochladen). Additive, like the one above.
   if (!queueColumns.has("own_uploads")) {
     await db.execute(`ALTER TABLE offline_queue ADD COLUMN own_uploads TEXT`);
+  }
+  // A row that moved on with its file while a deletion of the file's old
+  // name waited, and a move that carries such a row: that deletion's id
+  // (abgleich-eigene-notiz-verloren). Whether the row still describes a copy
+  // at the remote is known only once the deletion went or was dropped.
+  // Additive: a row from before carries none and goes as it did.
+  if (!queueColumns.has("owed_delete_id")) {
+    await db.execute(`ALTER TABLE offline_queue ADD COLUMN owed_delete_id INTEGER`);
+  }
+  const stateColumns = new Set((await db.query<{ name: string }>(`PRAGMA table_info(sync_state)`)).map((row) => row.name));
+  if (!stateColumns.has("owed_delete_id")) {
+    await db.execute(`ALTER TABLE sync_state ADD COLUMN owed_delete_id INTEGER`);
   }
   // The encrypted workspace's queue the same (release 0.9.0 A4): a deletion
   // the person confirmed in the app carries when. A row from before has none

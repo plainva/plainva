@@ -552,6 +552,7 @@ export class SyncEngine {
           const presence = await this.localPresence(op.file_path, localListings);
           if (presence === "present") {
             console.warn(`[SyncEngine] not pushing deletion of ${op.file_path}: it exists on this device`);
+            await this.queue.resolveOwedDeletion(op.id, false);
             await this.queue.markSynced(op.id, op.file_path, op.file_path);
             consecutiveFailures = 0;
             continue;
@@ -574,6 +575,7 @@ export class SyncEngine {
           if (op.delete_confirmed_at == null && this.stateRepo && (await this.stateRepo.getSyncState(op.file_path))?.recheck) {
             console.warn(`[SyncEngine] not pushing deletion of ${op.file_path}: it was never compared with the remote copy`);
             await this.stateRepo.deleteSyncState(op.file_path);
+            await this.queue.resolveOwedDeletion(op.id, false);
             await this.queue.markSynced(op.id, op.file_path, op.file_path);
             consecutiveFailures = 0;
             continue;
@@ -730,7 +732,12 @@ export class SyncEngine {
             }
          }
         if (op.operation === "delete" && this.stateRepo) {
-          op.expectedRemote = expectedDeletionOf(op, await this.stateRepo.getSyncState(op.file_path));
+          // No row left at the path: the one row marked with this deletion
+          // moved on with the file, and still names the version the deletion
+          // is meant for (abgleich-eigene-notiz-verloren). Another device's
+          // change there is then refused rather than deleted.
+          const state = await this.stateRepo.getSyncState(op.file_path);
+          op.expectedRemote = expectedDeletionOf(op, state ?? await this.queue.owedRowOf(op.id));
         }
         let knownBeforeMove: string | null = null;
         if (op.operation === "rename" && this.stateRepo) {
@@ -787,6 +794,9 @@ export class SyncEngine {
           } else if (op.operation === "delete" && isRemoteChanged(err)) {
             console.warn(`[SyncEngine] not deleting ${op.file_path}: ${(err as Error).message}; it comes back here instead`);
             if (this.stateRepo) await this.stateRepo.deleteSyncState(op.file_path);
+            // The copy the rows that moved on from under it described is
+            // replaced by another device's version: a marked move would move that one.
+            await this.queue.resolveOwedDeletion(op.id, true);
             await this.queue.markSynced(op.id, op.file_path, op.file_path);
             this.reconcileAgain.add(op.file_path);
             this.fullListingWished = true;
@@ -948,6 +958,8 @@ export class SyncEngine {
         // sync_state here (the indexer no longer purges it eagerly, to avoid resurrection).
         if (this.stateRepo && op.operation === "delete") {
           await this.stateRepo.deleteSyncState(op.file_path);
+          // The rows that moved on from under it described the copy it removed.
+          await this.queue.resolveOwedDeletion(op.id, true);
         }
 
         // A folder has no sync row (F60): the listing never carries one, and a
@@ -1125,13 +1137,21 @@ export class SyncEngine {
     // The bytes this device saw last: its base, or — for a file whose upload
     // went out but whose answer never came (the push journal) — those of that
     // upload: the remote copy is then this device's own.
+    //
+    // Where the row moved on with the file, the one it took along, with
+    // either of the two (abgleich-eigene-notiz-verloren): a move of its folder
+    // gives the copy a new marker on some services (S3 copies), and an upload
+    // whose answer never came leaves the base on the version before it.
     const state = this.stateRepo ? await this.stateRepo.getSyncState(op.file_path) : null;
-    const base = state?.base_sha256 ?? state?.pending_push_sha ?? null;
-    if (!base || !this.target.stat) return false;
+    const owed = state ? null : await this.queue.owedRowOf(op.id);
+    const ours = state
+      ? [state.base_sha256 ?? state.pending_push_sha]
+      : [owed?.base_sha256, owed?.pending_push_sha];
+    if (!ours.some(Boolean) || !this.target.stat) return false;
     const found = await this.target.stat(op.file_path);
     if (!found?.etag) return false;
     const bytes = await this.target.download(op.file_path);
-    if (!bytes || (await sha256Bytes(bytes)) !== base) return false;
+    if (!bytes || !ours.includes(await sha256Bytes(bytes))) return false;
     try {
       await this.target.push({ ...op, expectedRemote: { kind: "marker", marker: found.etag } });
       return true;

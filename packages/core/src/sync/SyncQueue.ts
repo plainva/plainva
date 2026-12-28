@@ -70,6 +70,48 @@ async function knownAtRemote(sql: SqlStatements, path: string, withUpload: boole
   return { known: REMOTE_KNOWN_IF_OWN_UPLOAD, uploads: JSON.stringify(uploads) };
 }
 
+/**
+ * The rows that move on with a move (`queueRename`) and describe the remote
+ * copy at a name whose deletion still waits in the queue: each is marked
+ * with that deletion (the youngest covering it; a mark set earlier stays),
+ * in the same transaction (abgleich-eigene-notiz-verloren). Whether the row
+ * still describes a copy at the remote is decided only when the deletion
+ * goes or is dropped (`resolveOwedDeletion`): dropped, the moves carry that
+ * copy as before; gone, the copy is gone too. Returns the mark of the row at
+ * the moved path itself, for a move of a file; a folder's move carries none,
+ * its rows keep theirs.
+ */
+async function markOwedRows(sql: SqlStatements, path: string): Promise<number | null> {
+  // Also a deletion queued without knowing the path at the remote
+  // (`remote_known` 0): a row there since is this device's own upload, which
+  // that deletion removes where the remote still holds its bytes
+  // (`SyncEngine.deleteWhereOnlyTheMarkerMoved`), or another device's
+  // version replaced.
+  const deletes = await sql.query<{ id: number; file_path: string }>(
+    `SELECT id, file_path FROM offline_queue WHERE operation = 'delete' ORDER BY id DESC`
+  );
+  if (deletes.length === 0) return null;
+  const prefix = `${path}/`;
+  const rows = await sql.query<{ path: string; owed_delete_id: number | null }>(
+    `SELECT path, owed_delete_id FROM sync_state
+     WHERE (path = ? COLLATE BINARY OR substr(path, 1, length(?)) = ? COLLATE BINARY)
+       AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL)`,
+    [path, prefix, prefix]
+  );
+  let owed: number | null = null;
+  for (const row of rows) {
+    // A mark whose deletion left the queue unresolved (discarded for a
+    // restore, the queue cleared) marks nothing any more.
+    let mark = deletes.some((d) => d.id === row.owed_delete_id) ? row.owed_delete_id : null;
+    if (mark == null) {
+      mark = deletes.find((d) => containsPath(d.file_path, row.path))?.id ?? null;
+      if (mark != null) await sql.execute(`UPDATE sync_state SET owed_delete_id = ? WHERE path = ? COLLATE BINARY`, [mark, row.path]);
+    }
+    if (row.path === path) owed = mark;
+  }
+  return owed;
+}
+
 /** The most uploads a move records to prove (`knownAtRemote`); each costs a download when it goes. */
 export const MAX_OWN_UPLOADS = 100;
 
@@ -246,9 +288,10 @@ export class SyncQueue {
       // local content now living at its destination.
       // Asked before step 4 moves the rows (`knownAtRemote`).
       const { known, uploads } = await knownAtRemote(tx, oldPath, true);
+      const owed = await markOwedRows(tx, oldPath);
       await tx.execute(
-        `INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known, own_uploads) VALUES (?, ?, ?, ?, ?, ?)`,
-        [oldPath, "rename", newPath, Date.now(), known, uploads]
+        `INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known, own_uploads, owed_delete_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [oldPath, "rename", newPath, Date.now(), known, uploads, owed]
       );
 
       const writes = await tx.query<{ id: number; file_path: string }>(
@@ -589,7 +632,48 @@ export class SyncQueue {
         `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, 'delete', ?, ?, ?)`,
         [op.file_path, Date.now(), op.delete_confirmed_at ?? null, op.remote_known ?? null]
       );
+      // The rows and moves marked with the deletion follow it to its new id.
+      const renewed = await tx.queryOne<{ id: number }>(`SELECT max(id) AS id FROM offline_queue WHERE operation = 'delete' AND file_path = ? COLLATE BINARY`, [op.file_path]);
+      if (renewed?.id != null) {
+        await tx.execute(`UPDATE sync_state SET owed_delete_id = ? WHERE owed_delete_id = ?`, [renewed.id, op.id]);
+        await tx.execute(`UPDATE offline_queue SET owed_delete_id = ? WHERE owed_delete_id = ?`, [renewed.id, op.id]);
+      }
     });
+  }
+
+  /**
+   * The deletion with this id is done with (abgleich-eigene-notiz-verloren):
+   * whether the remote copy the rows marked with it describe is `gone` — the
+   * deletion removed it, or the remote refused it because another device
+   * replaced that copy — or still there, the deletion dropped unsent. Gone:
+   * those rows go; a move marked with it moves a source that is no longer
+   * this device's at the remote (`remote_known` 0: the move finds the source
+   * missing and uploads the file at its new name). Still there: the moves
+   * carry it as before; only the marks go.
+   */
+  async resolveOwedDeletion(id: number, gone: boolean): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      if (gone) {
+        await tx.execute(`DELETE FROM sync_state WHERE owed_delete_id = ?`, [id]);
+        await tx.execute(`UPDATE offline_queue SET remote_known = 0 WHERE owed_delete_id = ? AND operation = 'rename'`, [id]);
+      } else {
+        await tx.execute(`UPDATE sync_state SET owed_delete_id = NULL WHERE owed_delete_id = ?`, [id]);
+      }
+      await tx.execute(`UPDATE offline_queue SET owed_delete_id = NULL WHERE owed_delete_id = ?`, [id]);
+    });
+  }
+
+  /**
+   * What the deletion with this id is meant to remove where no row is left at
+   * its path: the version the one row marked with it describes (its remote
+   * marker and its bytes), or null where none or several are marked.
+   */
+  async owedRowOf(id: number): Promise<{ base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null } | null> {
+    const rows = await this.db.query<{ base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null }>(
+      `SELECT base_etag, base_sha256, pending_push_sha FROM sync_state WHERE owed_delete_id = ? LIMIT 2`,
+      [id]
+    );
+    return rows.length === 1 ? rows[0]! : null;
   }
 
   async getPendingDeletePaths(): Promise<string[]> {
@@ -801,6 +885,7 @@ export class SyncQueue {
    */
   async clearAll(): Promise<void> {
     await this.db.execute("DELETE FROM offline_queue");
+    await this.db.execute("UPDATE sync_state SET owed_delete_id = NULL WHERE owed_delete_id IS NOT NULL");
   }
 
   async resetStuckOperations(): Promise<void> {
