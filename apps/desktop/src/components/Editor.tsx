@@ -21,7 +21,7 @@ import { MarkdownReader } from "./MarkdownReader";
 import { registerTabDocument, type TransferredDocument } from "../services/tabTransfer";
 import { TabTransferError } from "../services/tabTransferError";
 import { parkEditorSuggestion, clearEditorSuggestion } from "../services/editorSuggestionPark";
-import { AreaBoundary, askDiscard, preloadEditorMenu, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
+import { AreaBoundary, askDiscard, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
 import { DocumentHeaderRead } from "./DocumentHeaderRead";
 import { NoteDatabaseBar } from "./NoteDatabaseBar";
 import { isVirtualPath } from "./graph/virtualPaths";
@@ -3085,8 +3085,6 @@ export const Editor: React.FC<{
     if (isLoading || isReadMode || notText || !activePath || loadedPathRef.current !== activePath) return;
     const parent = editorContainerRef.current;
     if (!parent) return;
-    // The menu's copy, cut and paste run inside their click once the editor stands (review 4 of issue #209).
-    void preloadEditorMenu();
     const session = createEditorSession({
       parent,
       doc: contentRef.current,
