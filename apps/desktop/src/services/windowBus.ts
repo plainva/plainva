@@ -221,6 +221,8 @@ export interface RpcMap {
   "sync-status-now": { args: Record<string, never>; result: BroadcastMap["sync-status"] };
   /** How many path changes the owner told for the vault so far: a window that began to listen late goes on from there (`pathChangeOrder.ts`). */
   "path-change-count": { args: Record<string, never>; result: import("./pathChangeOrder").PathChangeCount };
+  /** Whether no change the owner told since number `n` of load `epoch` touched `path`: a write across a gap in a window's record goes out only then. */
+  "path-untouched-since": { args: { path: string; epoch: string; n: number }; result: boolean };
   /** … and the change made of it, written only if the file still is that. `null`: it is not, read again. */
   "update-write": { args: { path: string; expected: import("@plainva/core").TextFileState; next: import("@plainva/core").TextFileChange }; result: import("@plainva/core").TextFileUpdate | null };
   "conflict-read": { args: { path: string }; result: import("@plainva/core").ConflictEditSession | null };
@@ -564,6 +566,7 @@ export const RPC_SCOPE: Record<RpcKind, "vault" | "app"> = {
   "full-text-damaged": "vault",
   "sync-status-now": "vault",
   "path-change-count": "vault",
+  "path-untouched-since": "vault",
   "update-write": "vault",
   "conflict-read": "vault",
   "conflict-list": "vault",
@@ -711,6 +714,7 @@ export const RPC_EFFECT: Record<RpcKind, "read" | "write" | "once"> = {
   "workspace-status": "read",
   "sync-status-now": "read",
   "path-change-count": "read",
+  "path-untouched-since": "read",
   "workspace-revisions": "read",
   "workspace-revision-read": "read",
   "focus-content": "read",

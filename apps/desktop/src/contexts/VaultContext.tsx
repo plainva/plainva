@@ -9,7 +9,7 @@ import { FILE_MOVED_EVENT, takeChainRelocated, type FileMovedDetail } from "../s
 import { MANUAL_REFRESH_TRIGGER, keptErrorText, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
-import { receivePathChange } from "../services/pathChangeOrder";
+import { listenForPathChanges, pathChangesListening, receivePathChange } from "../services/pathChangeOrder";
 import { desktopChainPorts } from "../services/vaultChainPorts";
 import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo, useRef, ReactNode } from "react";
 import { useApp } from "./AppContext";
@@ -2227,6 +2227,9 @@ export const VaultProvider: React.FC<{
             if (vault) receivePathChange(vault, from, message);
           }),
         );
+        // Listening now: what the owner tells from here on, this window hears;
+        // it asks where the owner's count stands (second review of the follow-up, H1).
+        if (!cancelled) pathChangesListening(true);
         // There is one sync worker, in the owner. This window has no way to
         // observe it, so without the mirror its status bar would say "local"
         // for a vault that syncs — honest-looking and wrong (C3).
@@ -2273,10 +2276,16 @@ export const VaultProvider: React.FC<{
       .catch((e) => console.warn("[VaultContext] no window bus in this window", e));
     return () => {
       cancelled = true;
+      pathChangesListening(false);
       stop?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isClient]);
+  // The vault this window listens for: at its first load and back from another,
+  // it asks where the owner's count stands there.
+  useEffect(() => {
+    if (isClient) listenForPathChanges(state.vaultPath);
+  }, [isClient, state.vaultPath]);
 
   /**
    * Client mode: open the vault read-mostly (services/clientVault.ts) and put

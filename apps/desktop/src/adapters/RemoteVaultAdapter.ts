@@ -2,7 +2,7 @@ import { changeOf, readExactText, TextFileChangedError, VaultFileNotFoundError, 
 import { bytesToBase64 } from "./TauriVaultAdapter";
 import type { WindowBus } from "../services/windowBus";
 import { followNote, heardSeq } from "../services/fileMoved";
-import { pathChangesHeld, pathChangesSettled } from "../services/pathChangeOrder";
+import { pathChangeCoveredMark, pathChangesHeld, pathChangesSettled } from "../services/pathChangeOrder";
 
 /**
  * The vault as an auxiliary window sees it (multi-window P0).
@@ -82,13 +82,22 @@ export class RemoteVaultAdapter implements IVaultAdapter {
    * back (first review of the follow-up, H1): while one is held, the old name
    * may hold another note already. It waits for the change to be told, and a
    * path that change moved or removed is refused as a file that is gone; an
-   * editor carries its text where the change says (`carryAndFollow`).
+   * editor carries its text where the change says (`carryAndFollow`). Across a
+   * gap this window cannot know where the path stands: the owner says whether
+   * a change since the last one its record holds touched it, and the write
+   * goes out only if none did (second review, F-A).
    */
   private async afterHeld<T>(path: string, write: () => Promise<T>): Promise<T> {
     if (pathChangesHeld(this.vaultPath)) {
       const since = heardSeq();
+      const mark = pathChangeCoveredMark(this.vaultPath);
       await pathChangesSettled(this.vaultPath);
-      if (followNote(this.vaultPath, path, { seq: since }) !== path) throw new VaultFileNotFoundError(path);
+      const now = followNote(this.vaultPath, path, { seq: since });
+      // Moved: the editor carries. No trail (a gap, or removed): the owner judges.
+      if (now !== path && (now !== null || !mark
+        || !(await this.bus.request("path-untouched-since", { path, epoch: mark.epoch, n: mark.n }, { vaultPath: this.vaultPath })))) {
+        throw new VaultFileNotFoundError(path);
+      }
     }
     return write();
   }

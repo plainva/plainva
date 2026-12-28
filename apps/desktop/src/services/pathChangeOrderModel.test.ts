@@ -10,7 +10,8 @@ import { createPathChangeReceiver } from "./pathChangeOrder";
  * Its tabs follow what it is told (clean: retarget, dirty: carry by the
  * trail), and autosave writes at the tab's path, waiting while a change is
  * held back (`pathChangesHeld`). A wrong write is text written into another
- * note. Compared: the receiver, asking a late sender for its count, against
+ * note. Compared: the receiver, asking for the owner's count when it begins
+ * to listen, against
  * the changes told as they are delivered. `PV_MODEL_RUNS` sets the runs per
  * profile (300 by default).
  */
@@ -142,6 +143,7 @@ async function simulate(seed: number, profile: Profile, mode: "head" | "delivere
       const tm = { at: clock + 2 + Math.floor(random() * 20), run: () => resolve({ epoch: "e", n: toldBy(tm.at) }), live: true };
       timers.push(tm);
     }),
+    now: () => clock,
   });
   const receive = mode === "head" ? receiver : (_v: string, _f: string, m: { change: PathChange }) => onTell(m.change);
   const held = () => mode === "head" && receiver.holding("/v");
@@ -168,6 +170,8 @@ async function simulate(seed: number, profile: Profile, mode: "head" | "delivere
   const events: Ev[] = [
     ...deliveries.map((d, i) => ({ at: d.at, kind: 0, i, run: () => { receive("/v", "main", { change: d.change, n: d.n, epoch: "e" }); } })),
     ...saves.map((s) => ({ at: s, kind: 1, run: save })),
+    // It asks where the owner's count stands the moment it begins to listen.
+    ...(mode === "head" ? [{ at: Math.max(0, listenAt), kind: -1, run: () => receiver.begin("/v") }] : []),
   ];
   events.sort((a, b) => a.at - b.at || a.kind - b.kind);
   const toldBefore = () => stats.told;
