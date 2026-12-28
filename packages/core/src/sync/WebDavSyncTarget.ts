@@ -100,6 +100,8 @@ const SLIM_FAILED_500 = Symbol("slim listing failed with 500");
 /** A listing by name that got a 404: believed only where the same question without a body gets one too. */
 const SLIM_NOT_FOUND = Symbol("slim listing not found");
 type SlimMiss = typeof SLIM_INCOMPLETE | typeof SLIM_FAILED_500 | typeof SLIM_NOT_FOUND;
+/** The vault folder answered a walk's first question with 404: what the deep question's 404 means (`vaultFolderGone`). */
+const VAULT_FOLDER_GONE = Symbol("vault folder gone");
 const isSlimMiss = (value: unknown): value is SlimMiss => value === SLIM_INCOMPLETE || value === SLIM_FAILED_500 || value === SLIM_NOT_FOUND;
 
 /**
@@ -869,10 +871,23 @@ export class WebDavSyncTarget implements ISyncTarget {
     this.rememberEffectiveBase(res);
 
     let responses: WebDavResponse[];
+    // A server that refuses the infinite depth gets the walk with Depth: 1
+    // (`listByDepthOne`): with 403 (RFC 4918; Apache mod_dav,
+    // webdav-server) or with 400 (OpenCloud and oCIS answer
+    // `Sabre\DAV\Exception\BadRequest`, "Invalid Depth header value:
+    // infinity", before they read the body or look for the folder; Discussion
+    // #224). Whether a 400 was about the depth is what the walk's first
+    // question proves: the same question with Depth: 1 on the vault folder.
+    if (res.status === 403 || res.status === 400) {
+      discardResponse(res);
+      const walked = await this.listByDepthOne(slim);
+      if (isSlimMiss(walked)) return walked;
+      if (walked === VAULT_FOLDER_GONE) return this.vaultFolderGone();
+      responses = walked;
     // A listing by name refused for what may be its body is asked again
     // without one (`BODY_DEPENDENT_STATUSES`, a 500, a 404 that only the
     // question with a body gets); any other failure fails as it always did.
-    if (slim && BODY_DEPENDENT_STATUSES.has(res.status)) {
+    } else if (slim && BODY_DEPENDENT_STATUSES.has(res.status)) {
       discardResponse(res);
       return SLIM_INCOMPLETE;
     } else if (slim && res.status === 500) {
@@ -890,24 +905,7 @@ export class WebDavSyncTarget implements ISyncTarget {
         responses = this.parseListing(await res.text());
       }
     } else if (res.status === 404) {
-      this.allpropFoundNoFolder = true;
-      // A vault that has synced before and a folder that is gone: say so
-      // instead of reporting an empty remote (finding 2026-09-20).
-      if (!this.allowRootCreation) {
-        // The path only: never the host, never anything a credential could sit in.
-        let folder = "/";
-        try { folder = decodeURIComponent(new URL(this.creds.url).pathname) || "/"; } catch { /* keep "/" */ }
-        throw new SyncRootMissingError(folder, "The WebDAV server");
-      }
-      return { etagMap: new Map() };
-    } else if (res.status === 403) {
-      // RFC 4918 allows servers to refuse infinite-depth PROPFIND (Apache
-      // mod_dav, webdav-server, ...; Nextcloud permits it). Fall back to a
-      // breadth-first walk with Depth: 1 — same listing, one request per
-      // collection.
-      const walked = await this.listByDepthOne(slim);
-      if (isSlimMiss(walked)) return walked;
-      responses = walked;
+      return this.vaultFolderGone();
     } else {
       throw syncHttpError(`WebDAV PROPFIND failed: ${res.status} ${res.statusText}`, res);
     }
@@ -1061,7 +1059,34 @@ export class WebDavSyncTarget implements ISyncTarget {
   /** Device-local folders never worth walking (the worker skips their files anyway). */
   private static readonly SKIPPED_COLLECTIONS = new Set([".plainva", ".git", ".trash", ".obsidian", "node_modules"]);
 
-  private async listByDepthOne(slim: boolean): Promise<WebDavResponse[] | SlimMiss> {
+  /**
+   * The vault folder answered 404: a vault that has synced before and a
+   * folder that is gone says so instead of reporting an empty remote
+   * (finding 2026-09-20); one that may still be made lists empty.
+   */
+  private vaultFolderGone(): PullResult {
+    this.allpropFoundNoFolder = true;
+    if (!this.allowRootCreation) {
+      // The path only: never the host, never anything a credential could sit in.
+      let folder = "/";
+      try { folder = decodeURIComponent(new URL(this.creds.url).pathname) || "/"; } catch { /* keep "/" */ }
+      throw new SyncRootMissingError(folder, "The WebDAV server");
+    }
+    return { etagMap: new Map() };
+  }
+
+  /**
+   * RFC 4918 allows servers to refuse an infinite-depth PROPFIND (403:
+   * Apache mod_dav, webdav-server; 400: OpenCloud, oCIS; Nextcloud permits
+   * it): a breadth-first walk with Depth: 1, the same listing with one
+   * request per collection. Every level must answer, or the pull fails (a
+   * miss with a body asks again without one): a walk is never a half
+   * listing. The vault folder's own 404 is the vault folder's, as on the
+   * deep question, never an empty level (`VAULT_FOLDER_GONE`); a refusal
+   * with 400 whose Depth: 1 question gets a 400 too was not about the depth
+   * and fails as it always did.
+   */
+  private async listByDepthOne(slim: boolean): Promise<WebDavResponse[] | SlimMiss | typeof VAULT_FOLDER_GONE> {
     const out: WebDavResponse[] = [];
     const queue: string[] = [""];
     while (queue.length > 0) {
@@ -1074,6 +1099,13 @@ export class WebDavSyncTarget implements ISyncTarget {
       if (slim && BODY_DEPENDENT_STATUSES.has(res.status)) { discardResponse(res); return SLIM_INCOMPLETE; }
       if (slim && res.status === 500) { discardResponse(res); return SLIM_FAILED_500; }
       if (!res.ok) {
+        if (res.status === 404 && rel === "") {
+          discardResponse(res);
+          // As the deep question's 404: with a body only believed where the question without one gets it too.
+          return slim ? SLIM_NOT_FOUND : VAULT_FOLDER_GONE;
+        }
+        // A folder the level above listed and that is gone by now (moved or
+        // deleted between the two questions); unchanged since the walk came in.
         if (res.status === 404) continue;
         throw syncHttpError(`WebDAV PROPFIND failed: ${res.status} ${res.statusText}`, res);
       }

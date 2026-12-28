@@ -4,7 +4,7 @@ import { UndoSendQueue, secondsLeft, UNDO_SEND_MS } from "../mail/undoSend";
 import { toast } from "../services/toastStore";
 import { readProviderTaskAnchor, type ProviderTaskAnchor } from "./providerTask";
 import i18n from "../i18n";
-import { markTaskDeletionSessionStart } from "./taskDeletionSession";
+import { __stopKeptDeletionCountingForTest, markTaskDeletionSessionStart } from "./taskDeletionSession";
 import type { TaskDeletionDetail } from "./taskSync";
 
 /**
@@ -288,7 +288,9 @@ export function resolveTaskDeletion(order: TaskDeletionOrder, outcome: "done" | 
   const message =
     detail.why === "changed"
       ? i18n.t("tasks.deleteNotDoneChanged", { name })
-      : i18n.t("tasks.deleteNotDoneOtherNote", { name, other: otherNoteName(detail.path, name) });
+      : detail.why === "lapsed"
+        ? i18n.t("tasks.deleteNotDoneLapsed", { name })
+        : i18n.t("tasks.deleteNotDoneOtherNote", { name, other: otherNoteName(detail.path, name) });
   reportVisible("tasks:delete-not-done", new Error(`task deletion not carried out: ${detail.why}`), message);
 }
 
@@ -308,6 +310,7 @@ export function __resetTaskDeletionsForTest(): void {
   const entry = queue.current();
   if (entry) queue.cancel(entry.id);
   toastId = null;
+  __stopKeptDeletionCountingForTest();
 }
 
 export { UNDO_SEND_MS };

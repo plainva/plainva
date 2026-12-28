@@ -33,6 +33,12 @@
     ],
     "scripts/perf/startFiles.*": [
       "desktop"
+    ],
+    "scripts/perf/mustNotStart.*": [
+      "desktop"
+    ],
+    "scripts/perf/bundle-baseline.json": [
+      "desktop"
     ]
   }
 }

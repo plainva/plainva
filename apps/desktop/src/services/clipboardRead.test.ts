@@ -2,8 +2,9 @@ import { describe, it, expect, vi, afterEach } from "vitest";
 import { readFileSync } from "node:fs";
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
 vi.mock("@tauri-apps/api/core", async (importOriginal) => ({ ...(await importOriginal<object>()), invoke }));
-import { readClipboardOnAction } from "@plainva/ui";
-import { isLinuxDesktop, readClipboardText } from "./clipboardRead";
+import { forgetCopyInThisWindowForTests, readClipboardOnAction } from "@plainva/ui";
+import { remember } from "../../../../packages/ui/src/lib/editorCopyStore";
+import { isLinuxDesktop, readClipboardFormats, readClipboardText, readClipboardTextForMenu } from "./clipboardRead";
 
 /** WebKitGTK's answer to every script read while `javascript-can-access-clipboard` is off (measured, 2.52.6). */
 const webKitGtkRefusal = () => Object.assign(new Error("The request is not allowed by the user agent or the platform in the current context, possibly because the user denied permission."), { name: "NotAllowedError" });
@@ -15,7 +16,7 @@ const UA = {
   android: "Linux armv8l Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
 };
 
-function onSystem(ua: string, clipboard: { readText?: () => Promise<string> } | undefined) {
+function onSystem(ua: string, clipboard: { readText?: () => Promise<string>; read?: () => Promise<unknown> } | undefined) {
   vi.spyOn(navigator, "userAgent", "get").mockReturnValue(ua);
   vi.spyOn(navigator, "platform", "get").mockReturnValue("");
   Object.defineProperty(navigator, "clipboard", { value: clipboard, configurable: true });
@@ -90,11 +91,71 @@ describe("reading the clipboard's text on a person's action (issue #214)", () =>
     });
   });
 
+  describe("the menu under Linux: an empty text pastes nothing and says so", () => {
+    it("an empty text from read_clipboard_text is a refusal for the menu's paste into a field", async () => {
+      const refusal = webKitGtkRefusal();
+      onSystem(UA.webKitGtk, { readText: () => Promise.reject(refusal) });
+      invoke.mockResolvedValue("");
+      await expect(readClipboardTextForMenu()).rejects.toBe(refusal);
+      invoke.mockResolvedValue(" ");
+      await expect(readClipboardTextForMenu()).resolves.toBe(" ");
+    });
+
+    it("the editor's paste reads text and HTML through read_clipboard_formats: a Plainva copy at its id, an empty text that is none refused (review 3 of #209)", async () => {
+      const refusal = webKitGtkRefusal();
+      Object.defineProperty(navigator, "userActivation", { value: { isActive: true }, configurable: true });
+      onSystem(UA.webKitGtk, { readText: () => Promise.reject(refusal), read: () => Promise.reject(refusal) } as never);
+      const answer = (data: { plain: string; html: string }) => invoke.mockImplementation(async (cmd: string) => (cmd === "read_clipboard_formats" ? data : "must not be read"));
+      const ID = "0f6c2a1e-7b3d-4c55-9a10-2e4f6b7c8d90";
+      const html = `<div data-plainva-copy="${ID}"><p></p></div>`;
+      try {
+        answer({ plain: "Hello", html: "<b>Hello</b>" });
+        await expect(readClipboardFormats()).resolves.toEqual({ plain: "Hello", html: "<b>Hello</b>" });
+        expect(invoke).toHaveBeenLastCalledWith("read_clipboard_formats");
+        for (const data of [{ plain: "", html: "" }, { plain: "", html: "<img src=x>" }, { plain: "", html }]) {
+          answer(data);
+          await expect(readClipboardFormats(), data.html).rejects.toBe(refusal);
+        }
+        // A copy of an empty line this window made: known at its id, it pastes.
+        remember({ id: ID, markdown: "---", plain: "", linewise: true, vault: "/v", at: Date.now() });
+        answer({ plain: "", html });
+        await expect(readClipboardFormats()).resolves.toEqual({ plain: "", html });
+        // A reader that fails gives the web view's refusal; without a person's action it is never asked.
+        invoke.mockRejectedValue("no text on the clipboard");
+        await expect(readClipboardFormats()).rejects.toBe(refusal);
+        invoke.mockClear();
+        Object.defineProperty(navigator, "userActivation", { value: { isActive: false }, configurable: true });
+        await expect(readClipboardFormats()).rejects.toBe(refusal);
+        expect(invoke).not.toHaveBeenCalled();
+      } finally {
+        forgetCopyInThisWindowForTests();
+        localStorage.clear();
+        delete (navigator as unknown as { userActivation?: unknown }).userActivation;
+      }
+    });
+
+    it("a template's {{clipboard}} keeps the empty text, as on every other system", async () => {
+      onSystem(UA.webKitGtk, { readText: () => Promise.reject(webKitGtkRefusal()) });
+      invoke.mockResolvedValue("");
+      await expect(readClipboardText()).resolves.toBe("");
+    });
+
+    it.each([["the Mac", UA.mac], ["Windows", UA.windows]])("on %s the menu reads an empty clipboard as before", async (_name, ua) => {
+      onSystem(ua, { readText: () => Promise.resolve("") });
+      await expect(readClipboardTextForMenu()).resolves.toBe("");
+      const declined = Object.assign(new Error("declined"), { name: "NotAllowedError" });
+      onSystem(ua, { readText: () => Promise.reject(declined) });
+      invoke.mockResolvedValue("must not be read");
+      await expect(readClipboardTextForMenu()).rejects.toBe(declined);
+      expect(invoke).not.toHaveBeenCalled();
+    });
+  });
+
   it("every place that reads on a person's action, in both shells, reads through it", () => {
     const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
     for (const file of ["../components/ContextMenuHost.tsx", "./templateInteractive.ts", "../../../mobile/src/services/templateInteractive.ts"]) {
       const text = read(file);
-      expect(text, file).toMatch(/readClipboardText\(\)|readClipboardOnAction\(\)/);
+      expect(text, file).toMatch(/readClipboardText\(\)|readClipboardTextForMenu\(\)|readClipboardOnAction\(\)/);
       expect(text, file).not.toMatch(/clipboard\.readText\(|clipboard\.read\(/);
     }
   });

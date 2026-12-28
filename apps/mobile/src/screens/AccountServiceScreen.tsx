@@ -15,6 +15,7 @@ import { AreaBoundary,
   calendarKey,
   InfoTip,
   travelsWithVault,
+  webDavAddressNeedsFolder,
   defaultCloudFolderName,
   shownCloudFolder,
   taskListState,
@@ -182,6 +183,8 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
   const [folder, setFolder] = useState("");
   /** Whose folder `folder` is: an empty one of Drive, OneDrive or Dropbox is shown as the default folder. */
   const [storedProvider, setStoredProvider] = useState<string | null>(null);
+  /** The stored WebDAV address: one at a Nextcloud files root is the whole drive (issue 231). */
+  const [davUrl, setDavUrl] = useState("");
   const [paused, setPaused] = useState(false);
   const [interval, setIntervalSeconds] = useState(() => getMobileSettings().syncIntervalSeconds);
   // The pick remembers the vault it was opened for: its handler binds only
@@ -194,6 +197,7 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
     const stored = await getStoredProvider(vaultId).catch(() => null);
     setFolder(stored ? await readSyncRootFolder(vaultId, stored.provider, stored).catch(() => "") : "");
     setStoredProvider(stored?.provider ?? null);
+    setDavUrl(stored?.provider === "webdav" ? stored.creds.url : "");
     const entry = await getVaultEntry(vaultId);
     setPaused(!!entry?.pausedHere);
   }, [vaultId]);
@@ -289,6 +293,13 @@ export function FilesPart({ vaultId, vault, on }: { vaultId: string; vault: Mobi
           />
         </RowList>
       </GroupCard>
+      {/* Bound to a whole Nextcloud drive (issue 231): said here, never changed by itself. */}
+      {davUrl && webDavAddressNeedsFolder(davUrl) && (
+        <p className="m-hint">
+          <span data-testid="account-files-drive-root">{t("cloudAccounts.driveRootLine")}</span>{" "}
+          <InfoTip label={t("cloudAccounts.cloudFolder")} info={t("cloudAccounts.driveRootHint")} testId="account-files-drive-root-info" />
+        </p>
+      )}
       {/* What "off" means for the other devices, said where it is switched (review finding 4). */}
       <p className="m-hint">
         <span data-testid="account-files-limit">{t("cloudAccounts.filesOffLimitLine")}</span>{" "}
