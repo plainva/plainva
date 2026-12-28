@@ -170,6 +170,31 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       owed_delete_id INTEGER
     );`,
 
+    // What a deletion still waiting expects of the copy it means, where that
+    // copy's row gave way at its path to the row of another file moved there
+    // (abgleich-eigene-notiz-verloren; `SyncQueue.giveWay`). By the
+    // deletion's id; gone with the deletion. `moved_onto`: the row gave way to
+    // a file this device moved onto the name.
+    `CREATE TABLE IF NOT EXISTS owed_rows (
+      delete_id INTEGER PRIMARY KEY,
+      base_etag TEXT,
+      base_sha256 TEXT,
+      pending_push_sha TEXT,
+      moved_onto INTEGER NOT NULL DEFAULT 0
+    );`,
+
+    // The version of the remote at a name that this device deleted while it
+    // moved another file onto that name: the deletion settled as "the name
+    // is still here" (the moved file holds it), and what it expected of the
+    // copy it meant stays for that move and for a later deletion at the name
+    // (`SyncQueue.markSynced`), until a push changes the remote there.
+    `CREATE TABLE IF NOT EXISTS moved_over (
+      path TEXT PRIMARY KEY COLLATE BINARY,
+      base_etag TEXT,
+      base_sha256 TEXT,
+      pending_push_sha TEXT
+    );`,
+
     `CREATE TABLE IF NOT EXISTS meta (
       key TEXT PRIMARY KEY,
       value TEXT
@@ -746,8 +771,8 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   if (!queueColumns.has("own_uploads")) {
     await db.execute(`ALTER TABLE offline_queue ADD COLUMN own_uploads TEXT`);
   }
-  // A row that moved on with its file while a deletion of the file's old
-  // name waited, and a move that carries such a row: that deletion's id
+  // The row a deletion meant when it was queued, and a move or a later
+  // deletion that carries such a row: that deletion's id
   // (abgleich-eigene-notiz-verloren). Whether the row still describes a copy
   // at the remote is known only once the deletion went or was dropped.
   // Additive: a row from before carries none and goes as it did.
@@ -758,6 +783,9 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   if (!stateColumns.has("owed_delete_id")) {
     await db.execute(`ALTER TABLE sync_state ADD COLUMN owed_delete_id INTEGER`);
   }
+  // Each deletion settles its marks by id (`resolveOwedIn`); only marked rows are indexed.
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_sync_state_owed_delete ON sync_state(owed_delete_id) WHERE owed_delete_id IS NOT NULL`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_offline_queue_owed_delete ON offline_queue(owed_delete_id) WHERE owed_delete_id IS NOT NULL`);
   // The encrypted workspace's queue the same (release 0.9.0 A4): a deletion
   // the person confirmed in the app carries when. A row from before has none
   // and counts as unconfirmed — the guard may ask about it, never the reverse.

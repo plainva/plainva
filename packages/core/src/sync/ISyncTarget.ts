@@ -86,11 +86,11 @@ export interface SyncOperation {
    */
   own_uploads?: string | null;
   /**
-   * A move of a file whose row was this device's knowledge of the remote
-   * copy at a name it had queued a deletion of: that deletion's id
+   * A move of a file, or a deletion of a name, whose row a deletion still
+   * waiting had marked as the note it means: that deletion's id
    * (abgleich-eigene-notiz-verloren). Once that deletion removed the copy,
-   * or the remote refused it because another device replaced the copy, the
-   * move's source is no longer this device's at the remote (`remote_known` 0).
+   * or the remote refused it because another device replaced the copy, this
+   * operation no longer knows its source at the remote (`remote_known` 0).
    */
   owed_delete_id?: number | null;
   /**
