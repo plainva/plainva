@@ -1,5 +1,5 @@
 import type { HttpRequestSpec, ProviderEndpoint, ModelRequest } from "./providers.js";
-import { buildRequest } from "./providers.js";
+import { buildRequest, OPTIONAL_BODY_FIELDS, withoutBodyFields } from "./providers.js";
 import { createSseParser, createStreamDecoder, type StreamEvent, type StopReason } from "./streams.js";
 import { parseRetryAfterMs } from "../sync/httpRetry.js";
 import { connectionFailureCode } from "../sync/connectionFailure.js";
@@ -267,9 +267,39 @@ export function failureFromChunk(code: string, message: string): ModelFailure {
 }
 
 /**
+ * The optional field a provider's refusal names (`OPTIONAL_BODY_FIELDS`), or null. Only a 400 or 422 counts, and only
+ * when its error names a field the request carried: as `error.param`, or in the error's message. Any other refusal
+ * stays the failure it is.
+ */
+export function refusedOptionalField(status: number, body: string, candidates: readonly string[]): string | null {
+  if (status !== 400 && status !== 422) return null;
+  let param: unknown;
+  try {
+    const parsed = JSON.parse(body.slice(0, 4000)) as { error?: { param?: unknown } };
+    param = parsed.error?.param;
+  } catch {
+    // not JSON: only the message can name it
+  }
+  const message = providerErrorMessage(body);
+  return candidates.find((field) => param === field || message.includes(field)) ?? null;
+}
+
+/** Optional fields a provider refused, per endpoint and model, for this app session: they are not offered again. */
+const refusedFields = new Map<string, Set<string>>();
+const refusalKey = (endpoint: ProviderEndpoint, model: string) => `${endpoint.id}\u0000${endpoint.baseUrl}\u0000${model}`;
+
+/** Test seam: forget what providers refused. */
+export function forgetRefusedFields(): void {
+  refusedFields.clear();
+}
+
+/**
  * One model call: build the request, stream it through the egress, decode the
  * provider's events into Plainva's. `onEvent` sees every text delta, complete
  * tool call and reasoning part in order; the result says how it ended.
+ *
+ * A request refused for an optional field (`refusedOptionalField`) goes once more without it, before anything of
+ * the answer was heard; the field stays out for that endpoint and model. Every other failure is returned as it is.
  */
 export async function runModelCall(
   egress: AiEgress,
@@ -278,7 +308,32 @@ export async function runModelCall(
   onEvent: (event: StreamEvent) => void,
   options: { requestId: string; signal?: AbortSignal },
 ): Promise<ModelCallResult> {
-  const spec = buildRequest(endpoint, request);
+  const key = refusalKey(endpoint, request.model);
+  const optional = OPTIONAL_BODY_FIELDS[endpoint.api];
+  let spec = withoutBodyFields(buildRequest(endpoint, request), refusedFields.get(key) ?? []);
+  for (;;) {
+    const sent = spec;
+    const candidates = optional.filter((field) => sent.body !== undefined && field in sent.body);
+    const { result, refused } = await sendModelCall(egress, endpoint, sent, onEvent, options, candidates);
+    // A call cancelled meanwhile is not sent again: `sendModelCall` checks the signal before it sends.
+    if (refused === null) return result;
+    const fields = refusedFields.get(key) ?? new Set<string>();
+    fields.add(refused);
+    refusedFields.set(key, fields);
+    spec = withoutBodyFields(sent, [refused]);
+  }
+}
+
+async function sendModelCall(
+  egress: AiEgress,
+  endpoint: ProviderEndpoint,
+  spec: HttpRequestSpec,
+  onEvent: (event: StreamEvent) => void,
+  options: { requestId: string; signal?: AbortSignal },
+  optional: readonly string[],
+): Promise<{ result: ModelCallResult; refused: string | null }> {
+  let refused: string | null = null;
+  let heard = false;
   const parser = createSseParser();
   const decoder = createStreamDecoder(endpoint.api);
   const result: ModelCallResult = { stop: null, usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 } };
@@ -293,9 +348,10 @@ export async function runModelCall(
     } else if (event.type === "error") {
       result.failure = { kind: "provider_error", message: event.message, code: event.code };
     }
+    heard = true;
     onEvent(event);
   };
-  if (options.signal?.aborted) return { ...result, stop: "cancelled" };
+  if (options.signal?.aborted) return { result: { ...result, stop: "cancelled" }, refused: null };
   const abort = () => void egress.cancel(options.requestId);
   options.signal?.addEventListener("abort", abort, { once: true });
   try {
@@ -308,6 +364,7 @@ export async function runModelCall(
           for (const message of parser.finish()) for (const event of decoder.push(message)) handle(event);
           return;
         case "httpError":
+          if (!heard) refused = refusedOptionalField(chunk.status, chunk.body, optional);
           result.failure = failureFromHttp(chunk.status, chunk.body, chunk.retryAfter);
           return;
         case "failed":
@@ -323,7 +380,7 @@ export async function runModelCall(
   } finally {
     options.signal?.removeEventListener("abort", abort);
   }
-  return result;
+  return { result, refused: result.stop === null && !heard ? refused : null };
 }
 
 /**
