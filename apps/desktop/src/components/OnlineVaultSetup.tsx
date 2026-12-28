@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Cloud, FolderOpen } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { open } from "@tauri-apps/plugin-dialog";
-import { assertEmptyRemoteVault, trimEndChars } from "@plainva/core";
+import { assertEmptyRemoteVault } from "@plainva/core";
 import { useVault } from "../contexts/VaultContext";
 import { credentialManager } from "../services/CredentialManager";
 import { authorizeDrive } from "../services/driveAuth";
@@ -19,6 +19,7 @@ import {
 } from "../services/syncTargets";
 import { SyncFolderPickerModal } from "./SyncFolderPickerModal";
 import { TauriVaultAdapter } from "../adapters/TauriVaultAdapter";
+import { confirmRebindFromDriveRoot } from "../services/driveRootRebind";
 import { defaultCloudFolderName, planVaultScaffold, shownCloudFolder, writeNewVault } from "@plainva/ui";
 import { newVaultFolderPorts } from "../services/newVaultFolderDisk";
 import {
@@ -38,6 +39,8 @@ import {
   connectFieldsComplete,
   foldMachineText,
   nextcloudEndpoints,
+  webDavAddressNeedsFolder,
+  webDavFolderAddress,
   plainvaGoogleClient,
   searchConnectProviders,
   shortClientId,
@@ -158,6 +161,8 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
     return (entry ? connectValue(values, entry) : (values[id] ?? "")).trim();
   };
   const address = (id: keyof ConnectValues) => foldMachineText(value(id));
+  /** The connected WebDAV address is a cloud drive's root: the whole drive, never the vault (issue 231). Set with `pickProvider`. */
+  const [rootNeedsFolder, setRootNeedsFolder] = useState(false);
 
   const pick = (def: ConnectProvider | null) => {
     setTile(def);
@@ -167,6 +172,17 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
     setStatus(undefined);
     setError(null);
     credsRef.current = null;
+    setRootNeedsFolder(false);
+    // A folder picked under another tile is never appended to this one's
+    // address (review of 2026-12-28, F11).
+    setCloudFolder(null);
+  };
+
+  /** The WebDAV address the picked folder binds, never the root instead (review of 2026-12-28, F4). */
+  const folderAddress = (url: string, folder: string | undefined): string => {
+    const at = webDavFolderAddress(url, folder ?? "");
+    if (at === null) throw new Error(t("cloudAccounts.folderAddressRefused"));
+    return at;
   };
 
   /** The files address of a provider with credentials: Nextcloud derives it, a suite knows it, WebDAV is asked. */
@@ -221,7 +237,9 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
         credsRef.current = { provider: "webdav", ...creds };
       }
       const c = credsRef.current;
+      setCloudFolder(null);
       setPickProvider(c?.provider ?? null);
+      setRootNeedsFolder(c?.provider === "webdav" && webDavAddressNeedsFolder(c.url));
       setRootLabel(
         c?.provider === "webdav"
           ? (() => { try { return new URL(c.url).host || providerName; } catch { return providerName; } })()
@@ -268,8 +286,13 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
       const bindCredentials = async () => {
         const folder = cloudFolder?.trim() || undefined;
         if (c.provider === "webdav") {
-          const base = trimEndChars(c.url, "/");
-          const url = folder ? `${base}/${folder.split("/").map(encodeURIComponent).join("/")}` : c.url;
+          // A cloud drive's root is the whole drive, never the vault's folder by
+          // itself (issue #231), and the final address must be the folder
+          // picked (review of 2026-12-28, F4: never `.`, `..` or `a/..`).
+          if (!folder && webDavAddressNeedsFolder(c.url)) throw new Error(t("connectRun.chooseFolder"));
+          const url = folderAddress(c.url, folder);
+          // A vault bound to the whole drive is never bound to a folder in it without asking (F1).
+          await confirmRebindFromDriveRoot(localDir, url);
           // Typed here for this new vault: its address counts as confirmed (F57).
           await confirmEndpointsIn(localDir, [confirmationEndpoint(url)]);
           await credentialManager.saveWebDavCredentials(localDir, { url, user: c.user, pass: c.pass });
@@ -300,7 +323,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
         const plan = planVaultScaffold({ template, vaultName: getBasename(localDir), subfoldersHeading: t("indexMd.subfoldersHeading"), recordStarter: false });
         if (!(await isVaultFolderFreeFor(localDir, plan))) throw new Error(t("splash.folderNotEmptyConfirm", { name: getBasename(localDir) }));
         const folder = cloudFolder?.trim() || undefined;
-        const remote = c.provider === "webdav" ? buildWebDavTarget({ ...c, url: folder ? `${trimEndChars(c.url, "/")}/${folder.split("/").map(encodeURIComponent).join("/")}` : c.url })
+        const remote = c.provider === "webdav" ? buildWebDavTarget({ ...c, url: folderAddress(c.url, folder) })
           : c.provider === "drive" ? buildDriveTarget({ ...c, rootFolderName: folder })
           : c.provider === "onedrive" ? buildOneDriveTarget({ ...c, rootFolderName: folder }, token => { c.refreshToken = token; })
           : c.provider === "dropbox" ? buildDropboxTarget({ ...c, rootPath: folder ? `/${folder.replace(/^\/+/, "")}` : undefined }, token => { c.refreshToken = token; })
@@ -465,7 +488,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
         {connected && (
           <>
             <Button variant="ghost" onClick={onBack} disabled={busy}>{t("common.cancel")}</Button>
-            <Button variant="primary" icon={<FolderOpen size={ICON.meta} />} onClick={() => void handlePickLocalAndOpen()} disabled={busy} data-testid="online-pick-local">
+            <Button variant="primary" icon={<FolderOpen size={ICON.meta} />} onClick={() => void handlePickLocalAndOpen()} disabled={busy || (rootNeedsFolder && !cloudFolder?.trim())} data-testid="online-pick-local">
               {t("splash.pickLocalAndOpen")}
             </Button>
           </>
@@ -477,7 +500,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
           listFolders={listFolders}
           createFolder={createFolderAt}
           rootLabel={rootLabel}
-          allowRoot={pickProvider === "s3" || pickProvider === "webdav"}
+          allowRoot={pickProvider === "s3" || (pickProvider === "webdav" && !rootNeedsFolder)}
           rootDefault={defaultCloudFolderName(pickProvider ?? "")}
           onSelect={(picked) => { setCloudFolder(picked); setPickerOpen(false); }}
           onCancel={() => setPickerOpen(false)}
