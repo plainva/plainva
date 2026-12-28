@@ -158,3 +158,48 @@ test("an untyped column reads by its schema as on the desktop: a link stays a te
     sql.close();
   }
 });
+
+const listFiles = (page: Page) =>
+  page.evaluate(async () => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    const out: string[] = [];
+    const walk = async (dir: string) => {
+      for (const f of (await fs.readdir({ path: dir, directory: "DATA" })).files) {
+        const p = `${dir}/${f.name}`;
+        if (f.type === "directory") await walk(p);
+        else out.push(p);
+      }
+    };
+    await walk("vault");
+    return out;
+  });
+
+test("an untyped [[link]] to a missing note creates and opens it, as on the desktop; an empty input reads as no type", async ({ page, context }) => {
+  // Review 2026-12-28 (F1, F3): a text link to a missing note creates it, as a
+  // link in a note does and as the desktop's cell does (e2e/base.spec.ts).
+  // `input: ""` in a hand-written .base is no type, and a `list` column's
+  // single value keeps its links, as on the desktop.
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [
+      ["vault/Leer.base", ["filters:", "  and:", '    - file.folder == "Projekte"', "properties:", "  note.leer:", "    plainva:", '      input: ""', "  note.liste:", "    plainva:", "      input: list", "views:", "  - type: table", "    name: Table", "    order:", "      - file.name", "      - note.ref", "      - note.leer", "      - note.liste", ""].join("\n")],
+      ["vault/Kunden/ACME.md", "# ACME\n"],
+      ["vault/Projekte/Alpha.md", '---\nref: "[[Fehlt]]"\nleer: "[[ACME]]"\nliste: "[[ACME]]"\n---\n# Alpha\n'],
+    ]);
+    await page.getByText(/^Leer$/).first().click();
+    const row = page.locator('tr[data-row-title="Alpha"]');
+    await expect(row).toBeVisible({ timeout: 20000 });
+    await expect(row.locator("td").nth(2).locator(".pv-web-link")).toHaveText("ACME");
+    await expect(row.locator("td").nth(3).locator(".pv-web-link")).toHaveText("ACME");
+    const before = await listFiles(page);
+    expect(before.filter((p) => /Fehlt\.md$/.test(p))).toEqual([]);
+    await row.locator("td").nth(1).locator(".pv-web-link", { hasText: "Fehlt" }).click();
+    await expect.poll(async () => (await listFiles(page)).filter((p) => /Fehlt\.md$/.test(p))).toHaveLength(1);
+    await expect(page.locator(".cm-content")).toBeVisible({ timeout: 15000 });
+    const alpha = await page.evaluate(async () => String((await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.readFile({ path: "vault/Projekte/Alpha.md", directory: "DATA", encoding: "utf8" })).data));
+    expect(alpha).toBe('---\nref: "[[Fehlt]]"\nleer: "[[ACME]]"\nliste: "[[ACME]]"\n---\n# Alpha\n');
+  } finally {
+    sql.close();
+  }
+});

@@ -35,7 +35,7 @@ Una base de datos puede tener cualquier número de vistas; cada una tiene un **T
 | Vista | Para qué sirve |
 |---|---|
 | **Tabla** | Cuadrícula clásica, ordenable, con edición en línea y subelementos opcionales |
-| **Lista** | Lista compacta de filas |
+| **Lista** | Un bloque por entrada: el título y, debajo, cada columna visible con su etiqueta y su valor, con saltos de línea, en el ordenador y en el teléfono |
 | **Galería** | Tarjetas con una **Imagen de portada** opcional |
 | **Tablero** | Columnas al estilo Kanban agrupadas por una propiedad (**Agrupar por**) — arrastrar tarjetas entre columnas cambia el valor; arrastrar un **encabezado de columna** reordena las columnas |
 | **Calendario** | Entradas por **Campo de fecha** en **Mes**, **Semana** o **Día**, arrastrables |
@@ -79,7 +79,7 @@ Las relaciones enlazan notas entre sí — como en Notion, pero guardadas como `
 
 - **Crearlas**: añade una propiedad de tipo de campo **Relación**. Opcionalmente elige una **Base de datos de destino (.base)** — entonces el selector solo sugiere notas de esa base de datos (vacío = **Cualquier nota**; **Esta base de datos** permite auto-relaciones). La **Cardinalidad** limita a **Exactamente 1** o permite **Sin límite**.
 - **Establecer valores**: el selector busca notas, excluye la entrada actual y puede crear un destino al vuelo mediante **Crear nueva nota**. Un chip que dice "La nota enlazada no existe" marca un enlace roto (destino eliminado o renombrado fuera de Plainva).
-- **Abrir una nota enlazada**: un clic en un chip abre su nota; un clic junto a los chips abre el selector. En el teléfono, un toque hace lo mismo, en la tabla y en una tarjeta. Un valor en una columna de tipo correo electrónico o teléfono también se abre con un clic o un toque, y una URL también; en el ordenador, la URL tiene que empezar por `https://`.
+- **Abrir una nota enlazada**: un clic en un chip abre su nota; un clic junto a los chips abre el selector. En el teléfono, un toque hace lo mismo, en la tabla y en una tarjeta. Un valor en una columna de tipo correo electrónico o teléfono también se abre con un clic o un toque, y una URL también; en el ordenador, la URL tiene que empezar por `http://` o `https://`.
 - **Relación inversa**: la opción **Mostrar en "X"** crea una columna calculada en la base de datos de destino que muestra los enlaces en sentido inverso — es directamente editable (las ediciones se escriben en las notas que enlazan). Eliminar la relación también elimina su columna inversa. En el teléfono, un toque junto a los chips de una celda así abre el selector con las notas de la base de datos que enlaza; elegir una escribe el enlace en esa nota.
 - **Subelementos**: para las auto-relaciones puedes **Activar subelementos** — las entradas con una relación padre aparecen plegables bajo su entrada padre en la tabla (los ciclos se gestionan; desactivado, la lista permanece plana y los valores se conservan).
 - **Tablero por relación**: los tableros pueden agruparse por una relación; arrastrar tarjetas entre columnas reescribe el enlace.

@@ -141,6 +141,13 @@ const MORE_SCALES = "more-scales";
 const NO_PROPOSED_CELLS: ReadonlyMap<string, ReadonlyMap<string, ProposedCell>> = new Map();
 /** How many properties a card of the gallery names. */
 const CARD_PROPERTIES = 3;
+/**
+ * Column types whose single value the desktop does not draw as text with live
+ * links (useBaseCells: renderTypedDisplay, then the contact and date branches
+ * of formatValueForDisplay); every other type, `list` and `url` included,
+ * falls through to its text links there, and here.
+ */
+const TYPES_WITHOUT_TEXT_LINKS = new Set(["rating", "select", "status", "multiselect", "relation", "link", "email", "phone", "date", "datetime"]);
 
 /**
  * Full .base experience on mobile (R4, E5 "all views"): table/list/cards/
@@ -690,13 +697,13 @@ export function BaseScreen({
   // KI-Harness P5-4), read from the same comments — the desktop's twin: per
   // entry and column, the open suggestion that proposes this column's
   // property. Only where this view shows a CELL for it (`proposalColumns`):
-  // the phone's list names one property per entry and its cards three, a
+  // the phone's list names every shown property, as the desktop's, its cards three, a
   // calendar none — and what the line above the rows counts is what the
   // reader sees.
   const proposedColumns = useMemo(() => {
     const kind = String(view.plainva?.render ?? view.type ?? "table");
     const render = kind === "cards" || kind === "card" ? "gallery" : kind;
-    const shown = render === "list" ? orderedColumns.slice(0, 1) : render === "gallery" ? orderedColumns.slice(0, CARD_PROPERTIES) : orderedColumns;
+    const shown = render === "gallery" ? orderedColumns.slice(0, CARD_PROPERTIES) : orderedColumns;
     const laneBy = typeof view.boardLaneBy === "string" && view.boardLaneBy ? view.boardLaneBy : null;
     return proposalColumns(render, shown, config?.columns, { groupBy: boardGroupBy, laneBy });
   }, [view, orderedColumns, config, boardGroupBy]);
@@ -875,13 +882,14 @@ export function BaseScreen({
    * (contactHrefOf), and the cell around it opens the sheet for editing.
    */
   const inlineLinkText = (col: string, v: unknown): string | null => {
-    if (rowSel.active || isReverse(col)) return null;
+    if (rowSel.active || isReverse(col) || config?.columns?.[col]?.rollup) return null;
     // By the column's schema alone, as the desktop reads it (useBaseCells,
-    // formatValueForDisplay): an untyped single value is text whose links are
-    // alive; a list is links only in a column typed as text.
-    const schema = config?.columns?.[col]?.input;
-    if (schema !== undefined && String(schema) !== "text") return null;
-    const raw = typeof v === "string" ? v : Array.isArray(v) && schema !== undefined ? v.map(String).join(", ") : null;
+    // formatValueForDisplay): a single value is text whose links are alive
+    // unless its type draws it otherwise (TYPES_WITHOUT_TEXT_LINKS); a list is
+    // links only in a column typed as text. An empty `input` is no type, as
+    // columnInput reads it (review 2026-12-28, F3).
+    const schema = config?.columns?.[col]?.input ? String(config.columns[col].input) : "";
+    const raw = typeof v === "string" ? (TYPES_WITHOUT_TEXT_LINKS.has(schema) ? null : v) : Array.isArray(v) && schema === "text" ? v.map(String).join(", ") : null;
     return raw && hasInlineLinks(raw) ? raw : null;
   };
 
@@ -1734,38 +1742,59 @@ export function BaseScreen({
     );
   };
 
+  /**
+   * The list view: per entry its title and, below it, EVERY shown column as a
+   * label over its value, wrapping, as the desktop's list (BaseListView)
+   * draws them (issue 243: the phone named only the first column). A tap on a
+   * field opens that cell's editor; a link or chip inside follows itself.
+   */
+  const listField = (r: Row, c: string) => {
+    const empty = !displayCell(c, r[c]) && !proposedCells.get(rowPath(r))?.has(c);
+    const body = (
+      <>
+        <span className="m-baselist-label">{columnLabel(c)}</span>
+        <span className="m-baselist-value">
+          {empty ? "—" : isDueCell(c, r) ? <span className="m-taskdue m-taskdue--due">{displayCell(c, r[c])}</span> : cellContent(r, c)}
+          {proposedChip(r, c)}
+          {commentDot(rowPath(r), c)}
+        </span>
+      </>
+    );
+    const tap = () => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, c));
+    // A cell with its own links is a span, never a button around them.
+    return cellHasLinks(c, r[c]) ? (
+      <div
+        className="m-baselist-field"
+        key={c}
+        data-col={c}
+        role="button"
+        tabIndex={0}
+        onClick={tap}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            tap();
+          }
+        }}
+      >
+        {body}
+      </div>
+    ) : (
+      <button className="m-baselist-field" key={c} data-col={c} onClick={tap}>
+        {body}
+      </button>
+    );
+  };
+
   const renderList = () => (
     <>
       {rows!.map((r) => (
-        <div className="m-row m-row--split" data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
+        <div className="m-baselist-row" data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
           <button className="m-row-main" onClick={() => openOrSelect(rowPath(r))}>
             {rowSel.active && <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />}
             <span>{rowTitle(r)}</span>
           </button>
-          {orderedColumns[0] && (cellHasLinks(orderedColumns[0], r[orderedColumns[0]]) ? (
-            <span
-              className="pv-chip"
-              role="button"
-              tabIndex={0}
-              onClick={() => openCellEditor(r, orderedColumns[0])}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  openCellEditor(r, orderedColumns[0]);
-                }
-              }}
-            >
-              {cellContent(r, orderedColumns[0])}
-              {proposedChip(r, orderedColumns[0])}
-              {commentDot(rowPath(r), orderedColumns[0])}
-            </span>
-          ) : (
-            <Chip onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, orderedColumns[0]))}>
-              {displayCell(orderedColumns[0], r[orderedColumns[0]]) || (proposedCells.get(rowPath(r))?.has(orderedColumns[0]) ? "" : "—")}
-              {proposedChip(r, orderedColumns[0])}
-              {commentDot(rowPath(r), orderedColumns[0])}
-            </Chip>
-          ))}
+          {orderedColumns.length > 0 && <div className="m-baselist-fields">{orderedColumns.map((c) => listField(r, c))}</div>}
         </div>
       ))}
     </>

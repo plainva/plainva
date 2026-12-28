@@ -536,6 +536,25 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-08-19",
   },
   {
+    id: "base-url-cell-one-tap",
+    title: "A value of a URL column opens as a whole with one tap or click",
+    area: "database",
+    kind: "gap",
+    desktop: "partial",
+    mobile: "yes",
+    desktopReason:
+      "The phone opens a URL cell's whole value with one tap through " +
+      "contactPropertyHref, the shared rule of the property panel: a value " +
+      "without a scheme becomes https:// (plainva.com opens " +
+      "https://plainva.com), and only web, mail and phone addresses pass the " +
+      "guarded opener. The desktop draws the same cell as text whose " +
+      "http:// or https:// address is a live link and leaves a value " +
+      "without a scheme as text. What shall hold in both: the phone's way, " +
+      "with the same check of the column's schema. Inherited from main, " +
+      "found in review 2026-12-28; the desktop follows for 0.9.6.",
+    verified: "2026-12-28",
+  },
+  {
     id: "board-card-color-entry",
     title: "Setting a note's colour from its board card",
     area: "database",

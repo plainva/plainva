@@ -4018,3 +4018,28 @@ test('An unreadable filter is marked as not applied; deleting a view leaves the 
   expect(written).toContain('type: cards');
   expect(written).not.toContain('limit: 7');
 });
+
+test('Base table: an untyped [[link]] to a missing note is a text link, and a click creates and opens the note (review 2026-12-28)', async ({ page }) => {
+  // A column without a type draws its value as text with live links; a link
+  // to a note that does not exist creates it, as a link in a note does. The
+  // phone does the same (apps/mobile/e2e-prod/base-reference-chips.spec.ts).
+  await page.addInitScript(() => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Lose.base'] = [
+      'filters:', '  and:', '    - file.folder == "Projekte"',
+      'views:', '  - type: table', '    name: Lose', '    order:', '      - file.name', '      - note.kunde', '',
+    ].join('\n');
+  });
+  await page.goto('/');
+  await openBase(page, 'Lose');
+  const row = page.locator('tr', { hasText: 'Gamma' });
+  const link = row.locator('.pv-web-link', { hasText: 'Nirgendwo' });
+  await expect(link).toBeVisible({ timeout: 10000 });
+  await expect(row.locator('.pv-chip')).toHaveCount(0);
+  await link.click();
+  await expect
+    .poll(async () => await page.evaluate(() => Object.keys((window as any).mockFs).filter((p) => /\/Nirgendwo\.md$/.test(p))))
+    .toHaveLength(1);
+  // Nothing was written into the row's own note.
+  expect(await page.evaluate(() => (window as any).mockFs['/test-vault/Projekte/Gamma.md'])).toBe('---\nstatus: active\nprio: 3\nkunde: "[[Nirgendwo]]"\n---\n# Gamma\n\n- [ ] Eins\n- [x] Zwei\n');
+});

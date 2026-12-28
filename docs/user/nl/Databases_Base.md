@@ -35,7 +35,7 @@ Een database kan willekeurig veel weergaven hebben; elke heeft een **Weergavetyp
 | Weergave | Waarvoor |
 |---|---|
 | **Tabel** | Klassiek raster, sorteerbaar, met inline-editing en optionele subitems |
-| **Lijst** | Compacte rijenlijst |
+| **Lijst** | Eén blok per item: de titel, daaronder elke getoonde kolom met label en waarde, doorlopend over regels, op de computer en op de telefoon |
 | **Galerij** | Kaarten met optionele **Omslagafbeelding** |
 | **Bord** | Kanban-kolommen, gegroepeerd op een eigenschap (**Groeperen op**) — kaarten tussen kolommen slepen wijzigt de waarde; een **kolomkop** slepen herschikt de kolommen |
 | **Kalender** | Items op **Datumveld** in **Maand**, **Week** of **Dag**, versleepbaar |
@@ -79,7 +79,7 @@ Relaties koppelen notities aan elkaar — zoals in Notion, maar opgeslagen als h
 
 - **Aanmaken**: voeg een eigenschap toe van veldtype **Relatie**. Optioneel kies je een **Doeldatabase (.base)** — de kiezer stelt dan alleen notities uit die database voor (leeg = **Elke notitie**; **Deze database** maakt zelf-relaties mogelijk). De **Kardinaliteit** beperkt tot **Precies 1** of laat **Geen limiet** toe.
 - **Waarden instellen**: de kiezer zoekt notities, sluit het huidige item uit en kan direct een doel aanmaken via **Nieuwe notitie aanmaken**. Een chip met "Gelinkte notitie bestaat niet" markeert een verweesde link (doel verwijderd/hernoemd buiten Plainva om).
-- **Gekoppelde notitie openen**: een klik op een chip opent zijn notitie; een klik naast de chips opent de kiezer. Op de telefoon doet een tik hetzelfde, in de tabel en op een kaart. Een waarde in een kolom van het type e-mail of telefoon opent ook met één klik of tik, en een URL ook; op de computer moet de URL dan met `https://` beginnen.
+- **Gekoppelde notitie openen**: een klik op een chip opent zijn notitie; een klik naast de chips opent de kiezer. Op de telefoon doet een tik hetzelfde, in de tabel en op een kaart. Een waarde in een kolom van het type e-mail of telefoon opent ook met één klik of tik, en een URL ook; op de computer moet de URL dan met `http://` of `https://` beginnen.
 - **Omgekeerde relatie**: de optie **Tonen op "X"** maakt in de doeldatabase een berekende kolom aan die de koppelingen omgekeerd toont — die is direct bewerkbaar (bewerkingen schrijven in de linkende notities). Het verwijderen van de relatie verwijdert ook de omgekeerde kolom. Op de telefoon opent een tik naast de chips van zo'n cel de kiezer met de notities van de koppelende database; een keuze schrijft de koppeling in die notitie.
 - **Subitems**: bij zelf-relaties kun je **Subitems inschakelen** — items met een bovenliggende relatie verschijnen uitklapbaar onder hun bovenliggende item in de tabel (cycli worden opgevangen; uitgeschakeld blijft de lijst plat en de waarden blijven behouden).
 - **Bord op relatie**: borden kunnen groeperen op een relatie; kaarten tussen kolommen slepen herschrijft de link.

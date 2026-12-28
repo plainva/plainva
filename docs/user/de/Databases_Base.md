@@ -35,7 +35,7 @@ Eine Datenbank kann beliebig viele Ansichten haben; jede hat einen **Ansichtstyp
 | Ansicht | Wofür |
 |---|---|
 | **Tabelle** | Klassisches Raster, sortierbar, mit Inline-Editing und optionalen Unterelementen |
-| **Liste** | Kompakte Zeilenliste |
+| **Liste** | Ein Eintrag je Block: der Titel, darunter jede sichtbare Spalte mit Beschriftung und Wert, umbrechend, am Computer und am Telefon |
 | **Galerie** | Karten mit optionalem **Titelbild** |
 | **Board** | Kanban-Spalten, gruppiert nach einer Eigenschaft (**Gruppieren nach**) — Karten per Drag verschieben ändert den Wert; eine **Spaltenüberschrift** per Drag ordnet die Spalten um |
 | **Kalender** | Einträge nach **Datumsfeld** in **Monat**, **Woche** oder **Tag**, Einträge per Drag verschiebbar |
@@ -79,7 +79,7 @@ Relationen verknüpfen Notizen miteinander — wie in Notion, aber gespeichert a
 
 - **Anlegen**: Neue Eigenschaft vom Feldtyp **Relation**. Optional wählst Du eine **Ziel-Datenbank (.base)** — dann schlägt der Picker nur Notizen aus dieser Datenbank vor (leer = **Beliebige Notiz**; **Diese Datenbank** erlaubt Selbst-Relationen). Die **Kardinalität** begrenzt auf **Genau 1** oder lässt **Keine Begrenzung**.
 - **Werte setzen**: Der Picker sucht Notizen, schließt den aktuellen Eintrag aus und kann per **Neue Notiz anlegen** direkt ein Ziel erstellen. Zeigt ein Chip „Verlinkte Notiz existiert nicht", ist der Link verwaist (Ziel gelöscht/umbenannt außerhalb von Plainva).
-- **Verlinkte Notiz öffnen**: Ein Klick auf einen Chip öffnet seine Notiz; ein Klick neben die Chips öffnet die Auswahl. Am Telefon tut ein Tipp dasselbe, in der Tabelle und auf einer Karte. Ein Wert in einer Spalte vom Typ E-Mail oder Telefon öffnet sich ebenfalls mit einem Klick oder Tipp, eine URL auch; am Computer muss sie dafür mit `https://` beginnen.
+- **Verlinkte Notiz öffnen**: Ein Klick auf einen Chip öffnet seine Notiz; ein Klick neben die Chips öffnet die Auswahl. Am Telefon tut ein Tipp dasselbe, in der Tabelle und auf einer Karte. Ein Wert in einer Spalte vom Typ E-Mail oder Telefon öffnet sich ebenfalls mit einem Klick oder Tipp, eine URL auch; am Computer muss sie dafür mit `http://` oder `https://` beginnen.
 - **Rückrelation**: Die Option **Auf „X" anzeigen** legt in der Ziel-Datenbank eine berechnete Spalte an, die die Verknüpfungen rückwärts zeigt — sie ist direkt editierbar (Änderungen schreiben in die verlinkenden Notizen). Löschen der Relation nimmt ihre Rückspalte mit. Am Telefon öffnet ein Tipp neben die Chips einer solchen Zelle die Auswahl über die Notizen der verlinkenden Datenbank; eine Wahl schreibt den Link in die gewählte Notiz.
 - **Unterelemente**: Bei Selbst-Relationen kannst Du **Unterelemente aktivieren** — Einträge mit Eltern-Relation erscheinen in der Tabelle aufklappbar unter ihrem Eltern-Eintrag (Zyklen werden abgefangen; ausgeschaltet bleibt die Liste flach, die Werte bleiben erhalten).
 - **Board nach Relation**: Boards können nach einer Relation gruppieren; Karten-Drag zwischen Spalten setzt den Link um.
