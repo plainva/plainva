@@ -359,6 +359,30 @@ as well, never through a path the web view built (guard
 of the crate (2026-12-13; the upstream repository `Byron/trash-rs` was
 archived after it, read on 2026-12-18); a replacement is a follow-up.
 
+## zbus: 5.19.1, and 4.4.0 is only in the lock
+
+RUSTSEC-2026-0724: zbus stops reading from a connection at a message whose
+header carries a field code or flag it does not know. Fixed in 6.9.0 and,
+for the 5.x line, in 5.19.1 (z-galaxy/zbus#2267, released 2026-12-28;
+advisory-db#3841 adds `^5.19.1` to the patched versions). The 5.x copy is
+the one the desktop builds, on Linux only, for `tauri-plugin-single-instance`
+(the one long-lived session-bus connection: it raises the window and hands
+over deep links), `tauri-plugin-opener` and `notify-rust`. All three still
+require zbus 5 in their latest 2.x releases, so the copy moves within 5.x;
+the lock diff is only the zbus family (`zbus`, `zbus_macros`, `zbus_names`,
+`zvariant`, `zvariant_derive`, `zvariant_utils`, the new `zcheapstr`) and the
+three edges to it, checksums compared with crates.io.
+
+zbus 4.4.0 (with `zvariant` 4, `zbus_names` 3 and the async
+`secret-service` 4) is in `Cargo.lock` but never built: keyring 3 talks to
+the Secret Service through `dbus-secret-service` (libdbus) under
+`sync-secret-service`, and its `crypto-rust` feature names the weak edge
+`secret-service?/crypto-rust`, which Cargo records in the lock although the
+dependency stays off (`cargo tree --target all -i zbus@4.4.0` prints
+nothing). Dropping keyring's `crypto-rust` would remove it, but keyring
+reads that feature itself and would then open a `Plain` session instead of
+`Dh`, so the secret would cross the bus unencrypted; it stays.
+
 ## Nix inputs: moved by hand before a release
 
 `flake.lock` pins the nixpkgs revision that the flake in `flake.nix` builds
