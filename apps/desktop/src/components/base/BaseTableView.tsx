@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Settings2, Sparkles, Trash2, GripVertical, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import type { BaseCells } from "./useBaseCells";
 
-import { buildSubItemsTree, ICON, IconButton, type SubItemNode } from "@plainva/ui";
+import { buildSubItemsTree, ICON, IconButton, MIN_COLUMN_WIDTH, tableColumnLayout, type SubItemNode, type TableColumnLayout } from "@plainva/ui";
 import { ColumnSummaryRow } from "@plainva/ui";
 
 // Table view of the BaseViewer (structural split, plan C3), including the
@@ -126,7 +126,28 @@ export function BaseTableView({
   };
   const cancelColDrag = () => { colDragRef.current = null; setColDragId(null); setColOverId(null); };
 
-  // --- Column width resize (point 2); widths persist per view under views[i].widths. ---
+  // --- Column widths: drawn from views[i].plainva.widths through the shared
+  // layout (tableColumnLayout — the phone table calls the same), so a column
+  // with a width is exactly that wide, also when several carry one. ---
+  const layout = tableColumnLayout(visibleColumns, colWidths);
+  const tableEl = useRef<HTMLTableElement | null>(null);
+  // While a resize runs the table draws the width under the pointer through
+  // the same layout, applied to the DOM (no re-render per pointer move).
+  const applyLayoutToDom = (l: TableColumnLayout) => {
+    const table = tableEl.current;
+    if (table) {
+      table.style.tableLayout = l.fixed ? "fixed" : "auto";
+      table.style.minWidth = tableMinWidth(l) ?? "";
+      table.style.width = tableWidth(l);
+    }
+    for (const col of visibleColumns) {
+      const el = thEls.current[col];
+      if (el) el.style.width = l.widths[col] !== undefined ? `${l.widths[col]}px` : "";
+    }
+  };
+  const tableMinWidth = (l: TableColumnLayout): string | undefined =>
+    l.minWidth === undefined ? undefined : selection ? `calc(${l.minWidth}px + var(--control-md))` : `${l.minWidth}px`;
+  const tableWidth = (l: TableColumnLayout): string => (l.fillsPane ? "100%" : tableMinWidth(l) ?? "100%");
   const colResizeRef = useRef<{ col: string; startX: number; startW: number } | null>(null);
   const beginColResize = (col: string, e: React.PointerEvent) => {
     e.preventDefault();
@@ -140,17 +161,22 @@ export function BaseTableView({
     const d = colResizeRef.current;
     if (!d) return;
     const el = thEls.current[d.col];
-    if (el) el.style.width = `${Math.max(60, Math.round(d.startW + (e.clientX - d.startX)))}px`;
+    if (!el) return;
+    const w = Math.max(MIN_COLUMN_WIDTH, Math.round(d.startW + (e.clientX - d.startX)));
+    applyLayoutToDom(tableColumnLayout(visibleColumns, { ...colWidths, [d.col]: w }));
   };
   const endColResize = (e: React.PointerEvent) => {
     const d = colResizeRef.current;
     colResizeRef.current = null;
     try { (e.currentTarget as Element).releasePointerCapture(e.pointerId); } catch { /* unsupported */ }
     if (!d) return;
-    const finalW = Math.max(60, Math.round(d.startW + (e.clientX - d.startX)));
+    const finalW = Math.max(MIN_COLUMN_WIDTH, Math.round(d.startW + (e.clientX - d.startX)));
     onPersistColumnWidth(d.col, finalW);
   };
-  const cancelColResize = () => { colResizeRef.current = null; };
+  const cancelColResize = () => {
+    if (colResizeRef.current) applyLayoutToDom(layout);
+    colResizeRef.current = null;
+  };
 
   if (visibleColumns.length === 0) {
     return <div style={{ padding: '1rem', color: 'var(--text-muted)' }}>{t("database.noColumns", "No columns selected.")}</div>;
@@ -163,7 +189,12 @@ export function BaseTableView({
     // per-cell max width). The former 100px bottom padding was a workaround for
     // the absolute-positioned date popover, which is fixed-positioned now.
     <div className="custom-scrollbar" style={{ overflowX: 'auto' }}>
-      <table className={selection && selection.selected.size > 0 ? "is-selecting" : undefined} style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--text-md)' }}>
+      <table
+        ref={tableEl}
+        data-testid="base-table"
+        className={selection && selection.selected.size > 0 ? "is-selecting" : undefined}
+        style={{ width: tableWidth(layout), tableLayout: layout.fixed ? 'fixed' : 'auto', minWidth: tableMinWidth(layout), borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--text-md)' }}
+      >
         <thead>
           <tr>
             {selection && (
@@ -190,7 +221,8 @@ export function BaseTableView({
                 key={col}
                 ref={(el) => { if (el) thEls.current[col] = el; }}
                 className={colOverId === col && colDragId && colDragId !== col ? "base-col-drop" : undefined}
-                style={{ borderBottom: '2px solid var(--border-color)', padding: 'var(--pad-cell)', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: "var(--z-popover)" as unknown as number, opacity: colDragId === col ? 0.5 : 1, width: colWidths[col] }}
+                style={{ borderBottom: '2px solid var(--border-color)', padding: 'var(--pad-cell)', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: "var(--z-popover)" as unknown as number, opacity: colDragId === col ? 0.5 : 1, width: layout.widths[col], overflow: layout.fixed ? 'hidden' : undefined }}
+                data-col={col}
               >
                 <div
                   onClick={() => onToggleHeaderSort(col)}
@@ -291,7 +323,7 @@ export function BaseTableView({
                 return (
                   <td
                     key={col}
-                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', maxWidth: 420 }}
+                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', ...(layout.fixed ? { overflow: 'hidden', overflowWrap: 'anywhere' } : { maxWidth: 420 }) }}
                   >
                     {nested ? (
                       <div style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: depth * 18 }}>

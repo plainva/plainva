@@ -48,7 +48,7 @@ import { BaseExportDialog } from "@plainva/ui";
 import { shareVaultText } from "../../services/shareFile";
 import { applyNewItemFolder, newItemFolderMode, resolveNewItemTarget, suggestNewItemFolder } from "@plainva/ui";
 import { getLastActiveView, resolveViewIndex, setLastActiveView, viewStateName } from "@plainva/ui";
-import { errorText, isFileNotFound, pinboardLabelProperty, useStableHandler } from "@plainva/ui";
+import { errorText, isFileNotFound, pinboardLabelProperty, tableColumnLayout, useStableHandler } from "@plainva/ui";
 import {
   commitBulkValue,
   commitCellValue,
@@ -1594,15 +1594,21 @@ export function BaseScreen({
           resolveRef: linkLookup ? (fromPath, target) => wikiTargetPath(target, linkLookup, fromPath) : undefined,
         })
       : rows!.map((row) => ({ row, depth: 0, hasChildren: false, childCount: 0, isExpanded: false }));
+    // The widths the view stores (views[i].plainva.widths), drawn through the
+    // SAME layout the desktop table uses: a column with a width is exactly
+    // that wide; without any, the table keeps its automatic layout.
+    const layout = tableColumnLayout(["file.name", ...orderedColumns], view.widths);
+    const minWidth = layout.minWidth === undefined ? undefined : rowSel.active ? `calc(${layout.minWidth}px + var(--touch-sm))` : `${layout.minWidth}px`;
+    const widthOf = (c: string) => (layout.widths[c] !== undefined ? { width: layout.widths[c] } : undefined);
     return (
     <div className="m-basetable-wrap">
-      <table className="m-basetable">
+      <table className={layout.fixed ? "m-basetable m-basetable--fixed" : "m-basetable"} style={minWidth ? { minWidth, width: layout.fillsPane ? undefined : minWidth } : undefined} data-testid="m-basetable">
         <thead>
           <tr>
             {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
-            <th>{t("mobile.baseName")}</th>
+            <th style={widthOf("file.name")} data-col="file.name">{t("mobile.baseName")}</th>
             {orderedColumns.map((c) => (
-              <th key={c}>{columnLabel(c)}</th>
+              <th key={c} style={widthOf(c)} data-col={c}>{columnLabel(c)}</th>
             ))}
           </tr>
         </thead>
