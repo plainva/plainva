@@ -965,9 +965,19 @@ test('Fastmail: one form for all three services, the step to create the app pass
   await evidence(page, testInfo, 'fastmail-signin');
   await connect.click();
 
-  await expect(dialog.getByTestId('cloudacct-status-files')).toHaveAttribute('data-state', 'ok', { timeout: 15_000 });
+  // Fastmail's catalog address is the root of the whole drive: signed in,
+  // bound nowhere until the vault's folder is picked (review of 2026-12-28, F5, F6).
+  await expect(dialog.getByTestId('cloudacct-status-files')).toHaveAttribute('data-state', 'awaitsFolder', { timeout: 15_000 });
   await expect(dialog.getByTestId('cloudacct-status-mail')).toHaveAttribute('data-state', 'ok', { timeout: 15_000 });
   await expect(dialog.getByTestId('cloudacct-status-calendar')).toHaveAttribute('data-state', 'error');
+  // The picker opens at the drive's root and does not take the root itself.
+  const useFolder = page.getByRole('button', { name: /^(Diesen Ordner verwenden|Use this folder)$/ });
+  await expect(useFolder).toBeDisabled();
+  await page.getByPlaceholder(/^(Neuer Ordner|New folder)$/).fill('Plainva');
+  await page.getByRole('button', { name: /^(Anlegen|Erstellen|Create)$/ }).click();
+  await expect(useFolder).toBeEnabled();
+  await useFolder.click();
+  await expect(dialog.getByTestId('cloudacct-status-files')).toHaveAttribute('data-state', 'ok', { timeout: 15_000 });
   // The failure names its sender.
   await expect(dialog.getByTestId('cloudacct-status-calendar').locator('strong')).toBeVisible();
   await expect(connect).toHaveText(/Erneut versuchen|Try again/);

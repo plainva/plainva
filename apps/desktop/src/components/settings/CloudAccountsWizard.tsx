@@ -63,6 +63,7 @@ import type { PimRuntime } from "../../services/pim/pimRuntime";
 import { AccessUnavailableError, readDeviceAccess, saveDeviceAccess, deviceAccess, signInCloudAccount } from "../../services/accountSignIn";
 import { loadCloudAccounts } from "../../services/cloudAccounts";
 import { SyncFolderPickerModal } from "../SyncFolderPickerModal";
+import { appConfirm } from "../../services/appDialogs";
 import { AccountMark, SERVICE_ICONS, accountDisplayName, familyLabel, serviceLabel } from "./cloudAccountsShared";
 import { ConnectFieldsCard, ConnectOtherCard, ConnectSummaryCard, ServiceStatusCard, connectValue, failedServiceStatus, type ConnectValues } from "./ConnectSignInStep";
 
@@ -342,7 +343,21 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
     setRunning(false);
   };
 
-  const finish = () => {
+  const finish = async () => {
+    // Files signed in but bound nowhere: "Done" never closes over it in
+    // silence (review of 2026-12-28, F6) - it asks, and picking is the yes.
+    if (awaitingFolder) {
+      const pick = await appConfirm({
+        title: t("cloudAccounts.filesNotBoundTitle"),
+        message: t("cloudAccounts.filesNotBoundMsg"),
+        confirmLabel: t("connectRun.chooseFolder"),
+        cancelLabel: t("cloudAccounts.filesNotBoundFinish"),
+      });
+      if (pick) {
+        setShowFolderPicker(true);
+        return;
+      }
+    }
     if (bound) onDone(bound);
     else onCancel();
   };
@@ -570,7 +585,7 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
           </Button>
         )}
         {allDone && (
-          <Button variant="primary" onClick={finish} data-testid="cloudacct-finish">
+          <Button variant="primary" onClick={() => void finish()} data-testid="cloudacct-finish">
             {t("cloudAccounts.finish")}
           </Button>
         )}
@@ -593,6 +608,7 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
               boundIdRef.current = accountId;
               pendingFilesRef.current = null;
               setResult(merged);
+              setStatus((prev) => ({ ...prev, files: { state: "ok" } }));
               setBound(next);
               setRootFolder(url);
             })().catch((error: unknown) => toast.error(serviceConnectionMessage(error, t)));

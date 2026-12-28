@@ -581,6 +581,15 @@ function stopStarts(): void {
   startsSignal = startsAbort.signal;
 }
 
+/**
+ * Bound to a whole cloud drive (issue 231): said once per vault and session,
+ * never changed by itself. Both starts say it - the file sync and the
+ * settings-only one (review of 2026-12-28, F3: the file sync did not).
+ */
+function sayDriveRootOf(v: MobileVault, p: MobileSyncProvider): void {
+  if (p.provider === "webdav") sayDriveRootBound(v.vaultId, p.creds.url, () => window.dispatchEvent(new CustomEvent("m-open-settings")));
+}
+
 async function startSettingsOnly(v: MobileVault, p: MobileSyncProvider, generation: number): Promise<void> {
   // The sync's modules load first (review of L5, 2026-11-25): between a check of the generation and what it guards
   // no load of a module may wait — a stop in that wait would let a stale start build its service.
@@ -592,8 +601,7 @@ async function startSettingsOnly(v: MobileVault, p: MobileSyncProvider, generati
   if (p.provider === "webdav") void allowHttpOrigin(p.creds.url);
   else if (p.provider === "s3") void allowHttpOrigin(p.creds.endpoint);
   const rawTarget = await buildTarget(p, credKeyFor(v.vaultId), v.vaultId, undefined, v.countRequest);
-  // Bound to a whole Nextcloud drive (issue 231): said once, never changed by itself.
-  if (p.provider === "webdav") sayDriveRootBound(v.vaultId, p.creds.url, () => window.dispatchEvent(new CustomEvent("m-open-settings")));
+  sayDriveRootOf(v, p);
   // The profile is plain text: it never goes next to a workspace this device
   // has not joined (R8) - the same gate as the file worker's, before the
   // target is used for anything.
@@ -1819,6 +1827,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   if (p.provider === "webdav") void allowHttpOrigin(p.creds.url);
   else if (p.provider === "s3") void allowHttpOrigin(p.creds.endpoint);
   const rawTarget = await buildTarget(p, credKeyFor(v.vaultId), v.vaultId, undefined, v.countRequest);
+  sayDriveRootOf(v, p);
   // A vault that has synced before never gets a freshly created remote folder
   // (finding 2026-09-20): not finding it is then an error with a way out, not
   // a reason to compare every known file against an empty one. Probes and

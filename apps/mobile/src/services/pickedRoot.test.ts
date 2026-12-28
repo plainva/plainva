@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { nextcloudEndpoints, nextcloudFilesFolder } from "@plainva/ui";
-import { rootIsPickable, typedFolder, withPickedRoot } from "./pickedRoot";
+import { SUITE_PROVIDERS, nextcloudEndpoints, nextcloudFilesFolder } from "@plainva/ui";
+import { folderNameOf } from "../components/CloudFolderPickerSheet";
+import { createdVaultName, folderIsBindable, rootIsPickable, typedFolder, withPickedRoot } from "./pickedRoot";
 import type { MobileSyncProvider } from "./syncSlot";
 
 const s3 = (prefix?: string): MobileSyncProvider =>
@@ -84,5 +85,49 @@ describe("the Nextcloud form's files address (issue #231)", () => {
     expect(nextcloudFilesFolder("https://h/remote.php/dav/calendars/u/")).toBeNull();
     expect(nextcloudFilesFolder("https://dav.example/files/")).toBeNull();
     expect(nextcloudFilesFolder("not a url")).toBeNull();
+  });
+});
+
+describe("every cloud drive's root and every dot folder, on the phone (review of 2026-12-28, F4, F5, F10)", () => {
+  const dav = (url: string) => ({ provider: "webdav", creds: { url, user: "u", pass: "p" } }) as MobileSyncProvider;
+  const catalog = SUITE_PROVIDERS.flatMap((suite) => (suite.endpoints.webdavUrl ? [suite.endpoints.webdavUrl] : []));
+
+  it("asks for the folder at each catalog drive's root and never offers the root", () => {
+    expect(catalog).toHaveLength(6);
+    for (const root of catalog) {
+      expect(typedFolder(dav(root)), root).toBeNull();
+      expect(rootIsPickable(dav(root)), root).toBe(false);
+      expect(folderIsBindable(dav(root), ""), root).toBe(false);
+      expect(folderIsBindable(dav(root), "Plainva/vault"), root).toBe(true);
+    }
+    // A catalog address that names a folder connects there, as typed.
+    const typed = dav("https://webdav.yandex.ru/Plainva/vault");
+    expect(typedFolder(typed)).toBe("");
+    expect(folderIsBindable(typed, "")).toBe(true);
+  });
+
+  it("never binds the root through \".\", \"..\" or \"a/..\"", () => {
+    const root = dav("https://cloud.example.com/remote.php/dav/files/u/");
+    for (const folder of [".", "..", "a/..", "a/./b", "a//b"]) {
+      expect(folderIsBindable(root, folder), folder).toBe(false);
+      expect(() => withPickedRoot(root, folder), folder).toThrow();
+    }
+    expect(folderIsBindable(dav("https://cloud.example.com/remote.php/dav/files/u/./"), "")).toBe(false);
+    expect(folderIsBindable(dav("https://cloud.example.com/remote.php/dav/files/u/x/.."), "")).toBe(false);
+    expect(folderNameOf(" .. ")).toBe("");
+    expect(folderNameOf(".")).toBe("");
+    expect(folderNameOf("a/..")).toBe("a..");
+  });
+
+  it("names a vault made at a typed folder after that folder (F10)", () => {
+    expect(createdVaultName(dav("https://cloud.example.com/remote.php/dav/files/u/Plainva/Work%20Notes/"), "")).toBe("Work Notes");
+    expect(createdVaultName(dav("https://cloud.example.com/remote.php/dav/files/u/"), "Plainva/vault")).toBe("vault");
+    expect(createdVaultName(dav("https://dav.example/"), "")).toBe("Plainva");
+  });
+
+  it("is the one check of the connect form before it binds (F4)", () => {
+    const form = readFileSync(join(__dirname, "..", "AddVaultScreen.tsx"), "utf8");
+    expect(form).toMatch(/const connectAt = \(p: MobileSyncProvider, folder: string\) => \{\s*(?:\/\/[^\n]*\n\s*)*if \(!folderIsBindable\(p, folder\)\) return;/);
+    expect(form).toMatch(/vaultName: createdVaultName\(p, folder\),/);
   });
 });

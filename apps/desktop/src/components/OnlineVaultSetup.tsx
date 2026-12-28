@@ -19,6 +19,7 @@ import {
 } from "../services/syncTargets";
 import { SyncFolderPickerModal } from "./SyncFolderPickerModal";
 import { TauriVaultAdapter } from "../adapters/TauriVaultAdapter";
+import { confirmRebindFromDriveRoot } from "../services/driveRootRebind";
 import { defaultCloudFolderName, planVaultScaffold, shownCloudFolder, writeNewVault } from "@plainva/ui";
 import { newVaultFolderPorts } from "../services/newVaultFolderDisk";
 import {
@@ -39,7 +40,7 @@ import {
   foldMachineText,
   nextcloudEndpoints,
   webDavAddressNeedsFolder,
-  webDavFolderUrl,
+  webDavFolderAddress,
   plainvaGoogleClient,
   searchConnectProviders,
   shortClientId,
@@ -160,8 +161,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
     return (entry ? connectValue(values, entry) : (values[id] ?? "")).trim();
   };
   const address = (id: keyof ConnectValues) => foldMachineText(value(id));
-  /** The connected address is a Nextcloud files root: the whole drive, so a folder below it must be picked (issue #231). */
-  /** The connected WebDAV address is a Nextcloud files root: the whole drive, never the vault (issue 231). Set with `pickProvider`. */
+  /** The connected WebDAV address is a cloud drive's root: the whole drive, never the vault (issue 231). Set with `pickProvider`. */
   const [rootNeedsFolder, setRootNeedsFolder] = useState(false);
 
   const pick = (def: ConnectProvider | null) => {
@@ -173,6 +173,16 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
     setError(null);
     credsRef.current = null;
     setRootNeedsFolder(false);
+    // A folder picked under another tile is never appended to this one's
+    // address (review of 2026-12-28, F11).
+    setCloudFolder(null);
+  };
+
+  /** The WebDAV address the picked folder binds, never the root instead (review of 2026-12-28, F4). */
+  const folderAddress = (url: string, folder: string | undefined): string => {
+    const at = webDavFolderAddress(url, folder ?? "");
+    if (at === null) throw new Error(t("cloudAccounts.folderAddressRefused"));
+    return at;
   };
 
   /** The files address of a provider with credentials: Nextcloud derives it, a suite knows it, WebDAV is asked. */
@@ -227,6 +237,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
         credsRef.current = { provider: "webdav", ...creds };
       }
       const c = credsRef.current;
+      setCloudFolder(null);
       setPickProvider(c?.provider ?? null);
       setRootNeedsFolder(c?.provider === "webdav" && webDavAddressNeedsFolder(c.url));
       setRootLabel(
@@ -275,9 +286,13 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
       const bindCredentials = async () => {
         const folder = cloudFolder?.trim() || undefined;
         if (c.provider === "webdav") {
-          // A Nextcloud files root is the whole drive, never the vault's folder by itself (issue #231).
+          // A cloud drive's root is the whole drive, never the vault's folder by
+          // itself (issue #231), and the final address must be the folder
+          // picked (review of 2026-12-28, F4: never `.`, `..` or `a/..`).
           if (!folder && webDavAddressNeedsFolder(c.url)) throw new Error(t("connectRun.chooseFolder"));
-          const url = webDavFolderUrl(c.url, folder ?? "");
+          const url = folderAddress(c.url, folder);
+          // A vault bound to the whole drive is never bound to a folder in it without asking (F1).
+          await confirmRebindFromDriveRoot(localDir, url);
           // Typed here for this new vault: its address counts as confirmed (F57).
           await confirmEndpointsIn(localDir, [confirmationEndpoint(url)]);
           await credentialManager.saveWebDavCredentials(localDir, { url, user: c.user, pass: c.pass });
@@ -308,7 +323,7 @@ export const OnlineVaultSetup: React.FC<Props> = ({ mode = "open", template = nu
         const plan = planVaultScaffold({ template, vaultName: getBasename(localDir), subfoldersHeading: t("indexMd.subfoldersHeading"), recordStarter: false });
         if (!(await isVaultFolderFreeFor(localDir, plan))) throw new Error(t("splash.folderNotEmptyConfirm", { name: getBasename(localDir) }));
         const folder = cloudFolder?.trim() || undefined;
-        const remote = c.provider === "webdav" ? buildWebDavTarget({ ...c, url: webDavFolderUrl(c.url, folder ?? "") })
+        const remote = c.provider === "webdav" ? buildWebDavTarget({ ...c, url: folderAddress(c.url, folder) })
           : c.provider === "drive" ? buildDriveTarget({ ...c, rootFolderName: folder })
           : c.provider === "onedrive" ? buildOneDriveTarget({ ...c, rootFolderName: folder }, token => { c.refreshToken = token; })
           : c.provider === "dropbox" ? buildDropboxTarget({ ...c, rootPath: folder ? `/${folder.replace(/^\/+/, "")}` : undefined }, token => { c.refreshToken = token; })
