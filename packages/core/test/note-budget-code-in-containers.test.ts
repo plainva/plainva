@@ -62,6 +62,31 @@ describe("a line of fenced code weighs the containers it stands in", () => {
     expect(yaml).toBe(plain);
     expect(quotes).toBe(plain);
   });
+
+  it("in a container too: code beginning with markers weighs the container's levels, not its own markers", () => {
+    expect.hasAssertions();
+    // Each line of code is read behind the markers of its container; what follows them is code. The levels a line
+    // reads at its start are capped at those of the line its fence opens: `> > > c` two quotes deep is two levels.
+    const containers: [string, string][] = [
+      ["- ", "  "],
+      ["> > ", "> > "],
+      ["> - ", ">   "],
+    ];
+    const codes: [string, string][] = [
+      ["- a: 1", "x a: 1"],
+      ["> a: 1", "x a: 1"],
+      ["- - - b", "x x x b"],
+      ["> > > c", "x x x c"],
+      ["1. a 2", "xx a 2"],
+    ];
+    for (const [open, cont] of containers) {
+      for (const [marked, plain] of codes) {
+        expect(weightOf(fences(open, cont, n, () => marked)), `${JSON.stringify(open)} ${JSON.stringify(marked)}`).toBe(
+          weightOf(fences(open, cont, n, () => plain)),
+        );
+      }
+    }
+  });
 });
 
 describe("the upper bound holds the weight of code in containers", () => {
@@ -72,6 +97,14 @@ describe("the upper bound holds the weight of code in containers", () => {
     "an item": (n) => fences("- ", "  ", n),
     "an item in a quote": (n) => fences("> - ", ">   ", n),
     "four quotes, a tilde fence": (n) => fences("> > > > ", "> > > > ", n).replaceAll("```", "~~~"),
+    // Lines of code of blanks alone weigh nothing but the line and their containers: the bound must weigh those too,
+    // all of them (six levels a line weigh more than the block each line of the bound holds besides).
+    "blank lines of code six items deep": (n) => {
+      const pad = " ".repeat(12);
+      const unit = (i: number) =>
+        `- a${i}\n  - b\n    - c\n      - d\n        - e\n          - \`\`\`\n${pad}x${i}\n${`${pad}\n`.repeat(200)}${pad}y\n${pad}\`\`\``;
+      return `# Note\n\n${Array.from({ length: n }, (_, i) => unit(i)).join("\n\n")}\n`;
+    },
   };
   for (const [name, form] of Object.entries(forms)) {
     it(`${name}: where the scan reads a block as text, the bound says the note may reach the budget`, () => {
