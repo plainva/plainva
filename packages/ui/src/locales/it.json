@@ -6204,7 +6204,8 @@
     "renameDone": "#{{old}} rinominato in #{{new}} in {{notes}} note",
     "renameHint": "Clic destro: rinomina tag",
     "renamePartial": "#{{old}} rinominato in #{{new}} in {{notes}} note; {{failed}} non è stato possibile scriverle.",
-    "renameInvalid": "#{{name}} non può essere un tag, quindi non è stato rinominato nulla. Un tag è fatto di lettere, cifre, _, - e /, e non solo di cifre."
+    "renameInvalid": "#{{old}} compare nel testo di una nota, e lì #{{name}} non verrebbe letto come tag, quindi non è stato rinominato nulla. Nel testo, un tag è fatto di lettere, cifre, _, - e /, e non solo di cifre.",
+    "renameInvalidProperties": "Nelle proprietà di una nota, #{{name}} non verrebbe letto come questo unico tag, quindi non è stato rinominato nulla."
   },
   "pinboard": {
     "pinned": "Fissate",

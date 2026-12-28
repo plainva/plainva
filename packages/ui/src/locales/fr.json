@@ -6204,7 +6204,8 @@
     "renameDone": "#{{old}} renommée en #{{new}} dans {{notes}} notes",
     "renameHint": "Clic droit : renommer l’étiquette",
     "renamePartial": "#{{old}} renommée en #{{new}} dans {{notes}} notes ; {{failed}} n’ont pas pu être écrites.",
-    "renameInvalid": "#{{name}} ne peut pas être une étiquette : rien n'a été renommé. Une étiquette se compose de lettres, de chiffres, de _, de - et de /, et pas uniquement de chiffres."
+    "renameInvalid": "#{{old}} figure dans le texte d’une note, et là #{{name}} ne serait pas lu comme une étiquette : rien n’a été renommé. Dans le texte, une étiquette se compose de lettres, de chiffres, de _, de - et de /, et pas uniquement de chiffres.",
+    "renameInvalidProperties": "Dans les propriétés d’une note, #{{name}} ne serait pas lu comme cette seule étiquette : rien n’a été renommé."
   },
   "pinboard": {
     "pinned": "Épinglées",

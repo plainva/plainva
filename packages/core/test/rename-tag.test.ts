@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renameTagInText, isValidTagName, contentHasTag } from "../src/vault/renameTag.ts";
+import { renameTagInText, isValidTagName, contentHasTag, tagRenameRefusal } from "../src/vault/renameTag.ts";
 
 describe("renameTagInText", () => {
   it("renames inline body tags and their subtags", () => {
@@ -73,6 +73,28 @@ describe("renameTagInText", () => {
     for (const name of ["job", "Job", "a/b", "a/b/c", "y1984", "x_y", "work-2", "über", "日本", "#job"]) expect(isValidTagName(name), name).toBe(true);
     // `#a.b` reads as the tag `a` and text, `#📚` and `#1984` as no tag: a rename to them lost the tag (finding 2026-12-28).
     for (const name of ["📚", "books📚", "❤️", "a.b", "c++", "x©", "1984", "a#b", "##", "a,b", "a b", "\tjob\nx"]) expect(isValidTagName(name), name).toBe(false);
+  });
+
+  it("tagRenameRefusal asks the place the tag stands: the text by the rule, the properties by their own reading", () => {
+    expect.hasAssertions();
+    const inText = "---\ntags: [work]\n---\nSee #work.\n";
+    const childInText = "See #work/sub.\n";
+    const onlyProperties = "---\ntags: [work, home]\n---\nNo tag here.\n";
+    const lineForm = "---\ntags: work\n---\nNo tag here.\n";
+    // In the text, only what the rule reads as one whole tag.
+    for (const name of ["📚buecher", "2024", "a.b", "c++"]) {
+      expect(tagRenameRefusal(inText, "work", name), name).toBe("text");
+      expect(tagRenameRefusal(childInText, "work", name), name).toBe("text");
+      // Only in the properties: they read the name as the tag, as they did before 2026-12-28 (review C-F2).
+      expect(tagRenameRefusal(onlyProperties, "work", name), name).toBeNull();
+    }
+    for (const name of ["job", "Work", "a/b", "über"]) expect(tagRenameRefusal(inText, "work", name), name).toBeNull();
+    // A comma in a line of properties makes two tags: not this one tag.
+    expect(tagRenameRefusal(lineForm, "work", "a,b")).toBe("properties");
+    expect(tagRenameRefusal(lineForm, "work", "a.b")).toBeNull();
+    // A note that does not carry the tag, and the unchanged name, refuse nothing.
+    expect(tagRenameRefusal("Plain #other.\n", "work", "a.b")).toBeNull();
+    expect(tagRenameRefusal(inText, "work", "work")).toBeNull();
   });
 });
 

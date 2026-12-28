@@ -16,7 +16,7 @@
  *    is an index lookup and the index can be a moment stale; a note that no
  *    longer carries the tag must not inflate the number the user is told.
  */
-import { updateVaultText, type TextUpdateFiles } from "@plainva/core";
+import { tagRenameRefusal, updateVaultText, type TextUpdateFiles } from "@plainva/core";
 
 /** The notes' files — a vault's chain, or a storage with nothing above it (`updateVaultText`) — and what the rename asks. */
 export interface RenameTagDeps extends TextUpdateFiles {
@@ -31,6 +31,12 @@ export interface RenameTagResult {
   notes: number;
   /** Notes that could not be read or written; the rest still applied. */
   failed: number;
+  /**
+   * Set when a note would not read the tag with the new name where it read the
+   * old one (core's `tagRenameRefusal`): then no note is renamed, and the person
+   * is told why — the tag stands in a note's text, or in its properties.
+   */
+  refused?: "text" | "properties";
 }
 
 export async function renameTagAcrossVault(
@@ -39,14 +45,30 @@ export async function renameTagAcrossVault(
   newName: string,
 ): Promise<RenameTagResult> {
   const candidates = await deps.findNotesWithTag(fullTag);
+  // First every note is asked whether it takes the name; one that does not
+  // stops the rename before anything is written, so no vault is left half on
+  // a name it does not read. A note that cannot be read here is left to the
+  // writing step, which counts it.
+  for (const path of candidates) {
+    let text: string;
+    try {
+      text = await deps.readTextFile(path);
+    } catch {
+      continue;
+    }
+    const refused = tagRenameRefusal(text, fullTag, newName);
+    if (refused) return { notes: 0, failed: 0, refused };
+  }
   let notes = 0;
   let failed = 0;
   for (const path of candidates) {
     try {
       // The note is read where it is written, in one step: the rename writes
       // the file back whole, so a text from the index — or from a moment ago —
-      // would silently revert what was changed since.
+      // would silently revert what was changed since. A note changed in
+      // between so that it no longer takes the name is not written, and counted.
       const update = await updateVaultText(deps, path, (fresh) => {
+        if (tagRenameRefusal(fresh, fullTag, newName)) throw new Error("The note no longer takes the new name");
         const res = deps.rename(fresh, fullTag, newName);
         return res.changed ? res.content : null;
       });
@@ -59,25 +81,19 @@ export async function renameTagAcrossVault(
 }
 
 /** What a rename is asked to do: a name to rename to, or why there is nothing to do. */
-export type RenameTarget =
-  | { name: string }
-  /** `invalid`: the reading rule would not read `#name` as this one tag — the person is told, nothing is renamed. */
-  | { refused: "empty" | "unchanged" | "invalid"; name: string };
+export type RenameTarget = { name: string } | { refused: "empty" | "unchanged"; name: string };
 
 /**
- * Is this a rename worth doing at all? Same answer on both shells: strip a
- * leading `#` the user may have typed, refuse the empty and the unchanged
- * quietly — the person asked for nothing — and say when the name could not
- * be a tag. The name's own validity is core's `isValidTagName`, passed in.
+ * Is this a rename worth doing at all? Same answer on both shells: strip the
+ * `#` the user may have typed in front (`##job` is `job`, the name that is
+ * written and reported) and refuse the empty and the unchanged quietly — the
+ * person asked for nothing. Whether the notes take the name is
+ * `renameTagAcrossVault`'s to say: a tag only in properties can take names a
+ * tag in the text cannot.
  */
-export function normalizeRenameTarget(
-  input: string,
-  fullTag: string,
-  isValid: (name: string) => boolean,
-): RenameTarget {
-  const name = input.replace(/^#/, "").trim();
+export function normalizeRenameTarget(input: string, fullTag: string): RenameTarget {
+  const name = input.trim().replace(/^#+/, "").trim();
   if (!name) return { refused: "empty", name };
   if (name === fullTag) return { refused: "unchanged", name };
-  if (!isValid(name)) return { refused: "invalid", name };
   return { name };
 }

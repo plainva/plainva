@@ -5926,7 +5926,8 @@
     "renameDone": "已在 {{notes}} 个笔记中将 #{{old}} 重命名为 #{{new}}",
     "renameHint": "右键：重命名标签",
     "renamePartial": "已在 {{notes}} 条笔记中将 #{{old}} 重命名为 #{{new}}；{{failed}} 条无法写入。",
-    "renameInvalid": "#{{name}} 不能作为标签，因此没有重命名任何内容。标签由字母、数字、_、- 和 / 组成，且不能只有数字。"
+    "renameInvalid": "#{{old}} 出现在某条笔记的正文中，而在正文中 #{{name}} 不会被识别为标签，因此没有重命名任何内容。在正文中，标签由字母、数字、_、- 和 / 组成，且不能只有数字。",
+    "renameInvalidProperties": "在某条笔记的属性中，#{{name}} 不会被识别为这一个标签，因此没有重命名任何内容。"
   },
   "pinboard": {
     "pinned": "已固定",

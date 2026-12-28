@@ -1,4 +1,6 @@
 import { frontmatterSpan, renameFrontmatterTag } from "../frontmatter-surgical.js";
+import type { MarkdownAst } from "../markdown-ast.js";
+import { extractFrontmatter } from "../metadata-extractor.js";
 import { findInlineTags, findInlineTagsInSource } from "../tagRule.js";
 
 const SENTINEL = "\u0000pv-tag-probe";
@@ -27,6 +29,55 @@ export function isValidTagName(name: string): boolean {
   if (n.length === 0) return false;
   const read = findInlineTags(`#${n}`);
   return read.length === 1 && read[0].name === n;
+}
+
+/**
+ * Why a note refuses a rename to `to`, or null where it takes it: renamed, the
+ * note must read the tag where it read the old one — `text` where the old tag
+ * (or a `from/sub` child) stands in the body and the reading rule would not read
+ * `#to` there as one whole tag (`isValidTagName`); `properties` where the
+ * properties, renamed, would no longer read their tags as the old ones with the
+ * new name (a comma in `tags: work` makes two).
+ *
+ * The two places read differently, and each is asked by its own reading: the
+ * properties read any text as a tag (`metadata-extractor.ts`), the text only what
+ * the rule reads. A tag that stands only in the properties can therefore take
+ * `📚buecher`, `2024` or `a.b`, as it could before 2026-12-28; a tag that also
+ * stands in the text cannot (review tags-und-slash 1, C-F2).
+ */
+export function tagRenameRefusal(content: string, from: string, to: string): "text" | "properties" | null {
+  const o = from.replace(/^#/, "").trim();
+  const n = to.replace(/^#/, "").trim();
+  if (!o || !n || o === n) return null;
+  const bodyStart = frontmatterSpan(content)?.end ?? 0;
+  const inText = findInlineTagsInSource(content.slice(bodyStart)).some((tag) => tag.name === o || tag.name.startsWith(o + "/"));
+  if (inText && !isValidTagName(n)) return "text";
+  const before = propertyTags(content);
+  if (before.length === 0) return null;
+  let renamed: string;
+  try {
+    renamed = renameFrontmatterTag(content, o, n).content;
+  } catch {
+    // A tag the properties cannot rename where it stands (`tags: &t …`): the
+    // writing step refuses that note and counts it; it holds back no other.
+    return null;
+  }
+  const after = new Set(propertyTags(renamed));
+  const expected = new Set(before.map((tag) => (tag === o ? n : tag.startsWith(o + "/") ? n + tag.slice(o.length) : tag)));
+  return after.size === expected.size && [...expected].every((tag) => after.has(tag)) ? null : "properties";
+}
+
+/**
+ * The tags the index reads from a note's properties: its block, handed to the
+ * index's own reader of properties (`extractFrontmatter`) as the parser hands
+ * it on. The body is not parsed for it, so nothing here reads through the note
+ * budget.
+ */
+function propertyTags(content: string): string[] {
+  const span = frontmatterSpan(content);
+  if (!span) return [];
+  const read = extractFrontmatter({ type: "root", children: [{ type: "yaml", value: span.yaml }] } as unknown as MarkdownAst);
+  return read.success && read.data?.tags ? read.data.tags.map(String) : [];
 }
 
 export function renameTagInText(

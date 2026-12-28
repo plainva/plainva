@@ -87,7 +87,7 @@ Am Desktop zeigt ein Tab denselben Tag: [Heute am Desktop](Journal.md#heute-am-d
 
 ## Tags
 
-Die Tag-Liste liegt unter **Notizen**. Ein Tipp öffnet die Notizen eines Tags, das Chevron klappt verschachtelte Tags auf. **Langes Drücken** auf einen Tag bietet **Tag umbenennen** — vault-weit, wie am Desktop: Plainva schreibt jede Notiz um, die den Tag trägt (im Frontmatter und als `#tag` im Text, samt seiner `tag/unter`-Kinder) und nennt Dir danach, in wie vielen Notizen der Tag ersetzt wurde. Eine Notiz, die sich nicht lesen oder schreiben lässt, wird übersprungen — die übrigen werden trotzdem umbenannt. Der neue Name muss einer sein, den Plainva als Tag liest: Buchstaben, Ziffern, `_`, `-` und `/`, und nicht nur Ziffern. Bei jedem anderen Namen sagt Plainva das und benennt nichts um.
+Die Tag-Liste liegt unter **Notizen**. Ein Tipp öffnet die Notizen eines Tags, das Chevron klappt verschachtelte Tags auf. **Langes Drücken** auf einen Tag bietet **Tag umbenennen** — vault-weit, wie am Desktop: Plainva schreibt jede Notiz um, die den Tag trägt (im Frontmatter und als `#tag` im Text, samt seiner `tag/unter`-Kinder) und nennt Dir danach, in wie vielen Notizen der Tag ersetzt wurde. Eine Notiz, die sich nicht lesen oder schreiben lässt, wird übersprungen — die übrigen werden trotzdem umbenannt. Steht der Tag im Text einer Notiz, muss der neue Name einer sein, den Plainva dort als Tag liest: Buchstaben, Ziffern, `_`, `-` und `/`, und nicht nur Ziffern. Ein Tag, der nur in den Eigenschaften steht, nimmt jeden Namen an, den die Eigenschaften als diesen einen Tag lesen. Bei jedem anderen Namen sagt Plainva das und benennt nichts um.
 
 ## Im ganzen Vault suchen & ersetzen
 

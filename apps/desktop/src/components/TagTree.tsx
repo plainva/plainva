@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { useVault } from "../contexts/VaultContext";
 import { ChevronDown, ChevronRight, FileText, Hash } from "lucide-react";
 import { pruneTagTree, type TagNode } from "./tagTreeModel";
-import { renameTagInText, isValidTagName, updateVaultText } from "@plainva/core";
+import { renameTagInText, updateVaultText } from "@plainva/core";
 import { EmptyState, ICON, normalizeRenameTarget, renameTagAcrossVault, tagColorIndex } from "@plainva/ui";
 import { appPrompt, appMessage } from "../services/appDialogs";
 
@@ -144,16 +144,12 @@ export function TagTree({ onSelectPath, filter, focusTag }: TagTreeProps) {
       confirmLabel: t("tags.renameAction", { defaultValue: "Umbenennen" }),
     });
     if (next === null) return;
-    const target = normalizeRenameTarget(next, fullTag, isValidTagName);
-    if ("refused" in target) {
-      // A name the reading rule would not read as this tag is said, never renamed to in silence.
-      if (target.refused === "invalid") await appMessage({ title: t("tags.renameTag"), message: t("tags.renameInvalid", { name: target.name }) });
-      return;
-    }
+    const target = normalizeRenameTarget(next, fullTag);
+    if ("refused" in target) return;
     const newName = target.name;
     // Which notes, what on failure, what to report: one shared rule, so the
     // phone cannot decide any of it differently.
-    const { notes, failed } = await renameTagAcrossVault(
+    const { notes, failed, refused } = await renameTagAcrossVault(
       {
         findNotesWithTag: (tag) => queryService.findNotesWithTag(tag),
         readTextFile: (p) => vaultAdapter.readTextFile(p),
@@ -164,6 +160,11 @@ export function TagTree({ onSelectPath, filter, focusTag }: TagTreeProps) {
       fullTag,
       newName,
     );
+    // A name a note would not read as this tag is said, never renamed to in silence.
+    if (refused) {
+      await appMessage({ title: t("tags.renameTag"), message: t(refused === "text" ? "tags.renameInvalid" : "tags.renameInvalidProperties", { old: fullTag, name: newName }) });
+      return;
+    }
     triggerFileTreeUpdate?.();
     setSelectedTag(null);
     // The helper counts per-note write failures for a reason. Reporting only

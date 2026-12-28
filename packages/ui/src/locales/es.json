@@ -6204,7 +6204,8 @@
     "renameDone": "#{{old}} renombrado a #{{new}} en {{notes}} notas",
     "renameHint": "Clic derecho: renombrar etiqueta",
     "renamePartial": "#{{old}} renombrada a #{{new}} en {{notes}} notas; {{failed}} no se pudieron escribir.",
-    "renameInvalid": "#{{name}} no puede ser una etiqueta, así que no se ha renombrado nada. Una etiqueta se compone de letras, dígitos, _, - y /, y no solo de dígitos."
+    "renameInvalid": "#{{old}} aparece en el texto de una nota, y allí #{{name}} no se leería como etiqueta, así que no se ha renombrado nada. En el texto, una etiqueta se compone de letras, dígitos, _, - y /, y no solo de dígitos.",
+    "renameInvalidProperties": "En las propiedades de una nota, #{{name}} no se leería como esta única etiqueta, así que no se ha renombrado nada."
   },
   "pinboard": {
     "pinned": "Fijadas",

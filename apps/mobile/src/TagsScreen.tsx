@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronDown, ChevronRight, FileText, Hash, Pencil } from "lucide-react";
-import { isValidTagName, renameTagInText } from "@plainva/core";
+import { renameTagInText } from "@plainva/core";
 import { AreaBoundary, DocIcon, EmptyState, GroupCard, ICON, IconButton, normalizeRenameTarget, renameTagAcrossVault, Row, RowList, tagColorIndex, toast } from "@plainva/ui";
 import { usePullToRefresh } from "./lib/usePullToRefresh";
 import { useLongPress } from "./lib/useLongPress";
@@ -102,12 +102,8 @@ export function TagsScreen({
       initial: fullTag,
     });
     if (res.cancelled) return;
-    const target = normalizeRenameTarget(res.value, fullTag, isValidTagName);
-    if ("refused" in target) {
-      // A name the reading rule would not read as this tag is said, never renamed to in silence.
-      if (target.refused === "invalid") toast.warning(t("tags.renameInvalid", { name: target.name }));
-      return;
-    }
+    const target = normalizeRenameTarget(res.value, fullTag);
+    if ("refused" in target) return;
     const newName = target.name;
     if (!vault.queryService) return;
     const service = vault.queryService;
@@ -120,6 +116,11 @@ export function TagsScreen({
       fullTag,
       newName,
     );
+    // A name a note would not read as this tag is said, never renamed to in silence.
+    if (out.refused) {
+      toast.warning(t(out.refused === "text" ? "tags.renameInvalid" : "tags.renameInvalidProperties", { old: fullTag, name: newName }));
+      return;
+    }
     // The helper counts per-note write failures for a reason; reporting only
     // `notes` called a rename in which every write failed a completed rename
     // (S45).

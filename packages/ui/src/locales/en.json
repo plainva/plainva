@@ -6065,7 +6065,8 @@
     "renameDone": "Renamed #{{old}} to #{{new}} in {{notes}} notes",
     "renameHint": "Right-click: rename tag",
     "renamePartial": "Renamed #{{old}} to #{{new}} in {{notes}} notes; {{failed}} could not be written.",
-    "renameInvalid": "#{{name}} cannot be a tag, so nothing was renamed. A tag is made of letters, digits, _, - and /, and not of digits alone."
+    "renameInvalid": "#{{old}} stands in the text of a note, and there #{{name}} would not be read as a tag, so nothing was renamed. In the text, a tag is made of letters, digits, _, - and /, and not of digits alone.",
+    "renameInvalidProperties": "In the properties of a note, #{{name}} would not be read as this one tag, so nothing was renamed."
   },
   "pinboard": {
     "pinned": "Pinned",

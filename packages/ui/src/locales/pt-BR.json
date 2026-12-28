@@ -6204,7 +6204,8 @@
     "renameDone": "#{{old}} renomeada para #{{new}} em {{notes}} notas",
     "renameHint": "Clique com o botão direito: renomear tag",
     "renamePartial": "#{{old}} renomeada para #{{new}} em {{notes}} notas; {{failed}} não puderam ser gravadas.",
-    "renameInvalid": "#{{name}} não pode ser uma tag, então nada foi renomeado. Uma tag é feita de letras, dígitos, _, - e /, e não só de dígitos."
+    "renameInvalid": "#{{old}} aparece no texto de uma nota, e lá #{{name}} não seria lido como tag, então nada foi renomeado. No texto, uma tag é feita de letras, dígitos, _, - e /, e não só de dígitos.",
+    "renameInvalidProperties": "Nas propriedades de uma nota, #{{name}} não seria lido como esta única tag, então nada foi renomeado."
   },
   "pinboard": {
     "pinned": "Fixadas",

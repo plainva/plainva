@@ -87,7 +87,7 @@ El escritorio muestra el mismo día como pestaña: [Hoy en el escritorio](Journa
 
 ## Etiquetas
 
-La lista de etiquetas está bajo **Notas**. Tocar abre las notas de una etiqueta; la flecha despliega las etiquetas anidadas. **Mantener pulsada** una etiqueta ofrece **Renombrar etiqueta** — en todo el vault, como en el escritorio: Plainva reescribe cada nota que la lleva (en el frontmatter y como `#tag` en el texto, incluidas sus `tag/child` hijas) y luego te dice en cuántas notas se reemplazó. Una nota que no se puede leer o escribir se omite — las demás se renombran de todos modos. El nombre nuevo tiene que ser uno que Plainva lea como etiqueta: letras, dígitos, `_`, `-` y `/`, y no solo dígitos. Con cualquier otro nombre, Plainva lo indica y no renombra nada.
+La lista de etiquetas está bajo **Notas**. Tocar abre las notas de una etiqueta; la flecha despliega las etiquetas anidadas. **Mantener pulsada** una etiqueta ofrece **Renombrar etiqueta** — en todo el vault, como en el escritorio: Plainva reescribe cada nota que la lleva (en el frontmatter y como `#tag` en el texto, incluidas sus `tag/child` hijas) y luego te dice en cuántas notas se reemplazó. Una nota que no se puede leer o escribir se omite — las demás se renombran de todos modos. Si la etiqueta aparece en el texto de una nota, el nombre nuevo tiene que ser uno que Plainva lea allí como etiqueta: letras, dígitos, `_`, `-` y `/`, y no solo dígitos. Una etiqueta que solo aparece en las propiedades admite cualquier nombre que las propiedades lean como esa única etiqueta. Con cualquier otro nombre, Plainva lo indica y no renombra nada.
 
 ## Buscar y reemplazar en todo el vault
 

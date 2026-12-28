@@ -6065,7 +6065,8 @@
     "renameDone": "#{{old}} hernoemd naar #{{new}} in {{notes}} notities",
     "renameHint": "Rechtsklik: tag hernoemen",
     "renamePartial": "#{{old}} in {{notes}} notities hernoemd naar #{{new}}; {{failed}} konden niet worden geschreven.",
-    "renameInvalid": "#{{name}} kan geen tag zijn, dus er is niets hernoemd. Een tag bestaat uit letters, cijfers, _, - en /, en niet alleen uit cijfers."
+    "renameInvalid": "#{{old}} staat in de tekst van een notitie, en daar zou #{{name}} niet als tag worden gelezen, dus er is niets hernoemd. In de tekst bestaat een tag uit letters, cijfers, _, - en /, en niet alleen uit cijfers.",
+    "renameInvalidProperties": "In de eigenschappen van een notitie zou #{{name}} niet als deze ene tag worden gelezen, dus er is niets hernoemd."
   },
   "pinboard": {
     "pinned": "Vastgezet",

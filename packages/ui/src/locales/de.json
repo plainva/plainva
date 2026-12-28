@@ -6065,7 +6065,8 @@
     "renameDone": "#{{old}} in {{notes}} Notizen zu #{{new}} umbenannt",
     "renameHint": "Rechtsklick: Tag umbenennen",
     "renamePartial": "#{{old}} in {{notes}} Notizen zu #{{new}} umbenannt; {{failed}} konnten nicht geschrieben werden.",
-    "renameInvalid": "#{{name}} kann kein Tag sein, deshalb wurde nichts umbenannt. Ein Tag besteht aus Buchstaben, Ziffern, _, - und /, und nicht nur aus Ziffern."
+    "renameInvalid": "#{{old}} steht im Text einer Notiz, und dort würde #{{name}} nicht als Tag gelesen, deshalb wurde nichts umbenannt. Im Text besteht ein Tag aus Buchstaben, Ziffern, _, - und /, und nicht nur aus Ziffern.",
+    "renameInvalidProperties": "In den Eigenschaften einer Notiz würde #{{name}} nicht als dieser eine Tag gelesen, deshalb wurde nichts umbenannt."
   },
   "pinboard": {
     "pinned": "Angepinnt",
