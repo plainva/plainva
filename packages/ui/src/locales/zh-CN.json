@@ -433,6 +433,7 @@
     "hint": {
       "anthropicRetention": "Anthropic会在30天后删除API的输入和输出；部分模型强制要求这30天。",
       "openaiStore": "Plainva会关闭OpenAI端的存储（store: false）。出于滥用监测目的，OpenAI最多可保留数据30天。",
+      "openaiCache": "使用GPT-5.5和GPT-5.5 Pro时，OpenAI会将对话开头保留最多24小时，让后续提问更快、更便宜。Plainva无法缩短这一时间。",
       "geminiFreeTier": "面向18岁以上的专业使用场景。在免费访问中，你的输入可能被人工读取，并用于改进Google的产品；在欧洲经济区、瑞士和英国，Google的API项目仅提供付费服务。由你决定。",
       "gateway": "网关本身也是一个接收方：它能看到你发送的内容，并将其转发给你选择的模型。",
       "local": "运行在此电脑上；不会有任何内容离开它。质量和速度取决于设备性能。",
