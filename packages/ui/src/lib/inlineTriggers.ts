@@ -112,12 +112,20 @@ export async function searchLinkTargets(source: TriggerQuerySource, term: string
   });
 }
 
-/** The vault's tags that begin with `term`, in the order the index lists them. */
+/**
+ * The vault's tags whose name contains `term`, whatever case: `#client` finds
+ * `#work/client` and `#newclient` too, as the tag pane's search and a tag field
+ * do. The tags that begin with `term` come first; within each group the order
+ * is the index's, as everywhere else tags are listed.
+ */
 export async function searchTags(source: TriggerQuerySource, term: string, limit = 20): Promise<InlineSuggestion[]> {
   const lower = term.toLowerCase();
   const all = await source.getAllTags();
-  return all
-    .filter((entry) => entry.tag.replace(/^#/, "").toLowerCase().startsWith(lower))
+  const named = all.map((entry) => ({ entry, name: entry.tag.replace(/^#/, "").toLowerCase() }));
+  const starting = named.filter(({ name }) => name.startsWith(lower));
+  const containing = named.filter(({ name }) => !name.startsWith(lower) && name.includes(lower));
+  return [...starting, ...containing]
+    .map(({ entry }) => entry)
     .slice(0, limit)
     .map((entry): InlineSuggestion => {
       const bare = entry.tag.replace(/^#/, "");
