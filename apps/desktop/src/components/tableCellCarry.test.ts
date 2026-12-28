@@ -1389,4 +1389,91 @@ describe("a waiting carrying over comes back while another cell is open (review 
     for (const line of text.split("\n").filter((l) => l.startsWith("|"))) expect(line).toMatch(/^\| [^|]* \| [^|]* \|$/);
     expect(heldTexts()).toEqual([]);
   });
+
+  /**
+   * "Vollkornbrot" typed in "Brot" of table `t1`, carried over and waiting
+   * for the tree; then the tree reaches it and `then` runs in the same tick,
+   * before the waiting one does.
+   */
+  async function waiting(doc: string, t1: number, then: (s: S) => void) {
+    const s = session(doc);
+    type(openCell(s, t1, 0, 0), "Vollkornbrot");
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: "Sync\n" + doc } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getDiagnostics().map((d) => d.message)).toContain("table cell carrying over waits for the tree");
+    clock.mockRestore();
+    forceFullParse(s.view);
+    then(s);
+    return s;
+  }
+  /** Writes into the note each time a cell field takes the focus, `times` times at most; counts them. */
+  function writesOnFocus(s: S, times: number) {
+    const wrote = { n: 0 };
+    s.view.contentDOM.addEventListener("focusin", (e) => {
+      if (wrote.n >= times || !(e.target instanceof HTMLTextAreaElement)) return;
+      wrote.n++;
+      s.view.dispatch({ changes: { from: s.view.state.doc.length, insert: "x" } });
+    });
+    return wrote;
+  }
+  /** Where "Vollkornbrot" stands once nothing more runs: in the note, in an open field, in a held notice. */
+  function whereItStands(s: S) {
+    const inNote = s.view.state.doc.toString().split("Vollkornbrot").length - 1;
+    const inFields = [...s.view.dom.querySelectorAll<HTMLTextAreaElement>("textarea.cm-md-table-input")].filter((f) => f.value === "Vollkornbrot").length;
+    const held = heldTexts().filter((m) => m.includes("Vollkornbrot")).length;
+    return { inNote, inFields, held };
+  }
+
+  it("G5 outside changes the waiting cell while a cell of another table is open: the value from outside stays, what waited is held (review of 28.12., M7c)", async () => {
+    const doc = `${prose}\n\n${T0}\n\nMitte\n\n${T1}\n\nEnde\n`;
+    const s = await waiting(doc, 1, (s) => {
+      type(openCell(s, 0, 0, 1), "einhundert");
+      s.applyExternalText(s.view.state.doc.toString().replace("| Brot | 3 |", "| Weissbrot | 3 |"));
+    });
+    for (let i = 0; i < 10 && outcome() === null; i++) await sleep(60);
+    expect(outcome()).toBe("kept-elsewhere");
+    const f = field(s);
+    expect(f?.value).toBe("einhundert");
+    f!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await sleep(60);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(text).toContain("| Weissbrot | 3 |");
+    expect(text).toContain("| a | einhundert |");
+    expect(text).not.toContain("Vollkornbrot");
+    expect(heldTexts().filter((m) => m.includes("Vollkornbrot"))).toHaveLength(1);
+  });
+
+  it("something writes on the first two focuses of the carried field: it is read again and opens, nothing held (review of 28.12., M4, M14)", async () => {
+    let wrote = { n: 0 };
+    const s = await waiting(`${prose}\n\n${T1}\n\nEnde\n`, 0, (s) => { wrote = writesOnFocus(s, 2); });
+    for (let i = 0; i < 10 && outcome() === null && !field(s); i++) await sleep(60);
+    await sleep(60);
+    expect(wrote.n).toBe(2);
+    expect(whereItStands(s)).toEqual({ inNote: 0, inFields: 1, held: 0 });
+    expect(s.view.dom.querySelectorAll("textarea.cm-md-table-input")).toHaveLength(1);
+    const f = field(s)!;
+    expect(document.activeElement).toBe(f);
+    f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await sleep(60);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(text).toContain("| Vollkornbrot | 3 |\n| Milch | 2 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("something writes on every focus of the carried field: read again a bounded number of times, then held, never lost nor doubled (review of 28.12., M5, M8b, M14)", async () => {
+    let wrote = { n: 0 };
+    const s = await waiting(`${prose}\n\n${T1}\n\nEnde\n`, 0, (s) => { wrote = writesOnFocus(s, 1000); });
+    for (let i = 0; i < 10 && outcome() === null && heldTexts().length === 0; i++) await sleep(60);
+    await sleep(60);
+    expect(wrote.n).toBeLessThanOrEqual(4);
+    const where = whereItStands(s);
+    s.destroy();
+    expect(where.inNote + where.inFields + where.held).toBe(1);
+    expect(where.inNote).toBe(0);
+  });
 });
