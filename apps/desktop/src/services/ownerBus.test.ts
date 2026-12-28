@@ -968,6 +968,15 @@ describe("the sync status the other windows see", () => {
     dispose();
   });
 
+  it("says whether a path changes told since a number touched it, for a write across a gap (third review of the follow-up, O1)", async () => {
+    const { aux, dispose } = await setup();
+    const { epoch, n } = await aux.request("path-change-count", {}, { vaultPath: "/vault" });
+    stampPathChange("/vault", { kind: "moved", from: "Doc.md", to: "Archiv.md" });
+    const ask = (path: string) => aux.request("path-untouched-since", { path, epoch, n }, { vaultPath: "/vault" });
+    expect([await ask("Other.md"), await ask("Doc.md")]).toEqual([true, false]);
+    dispose();
+  });
+
   it("a window opened during the first pull asks once and says \"being loaded\" (third review of O8)", async () => {
     // The owner reached its state before the window opened: no change follows to carry it.
     syncStatusStore.set("/vault", { status: "syncing", message: null, provider: "drive", firstPullDone: false });

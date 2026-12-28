@@ -126,11 +126,13 @@ export interface PathChangeReceiverDeps {
  * `next: null`: where this sender's count stands is not known yet. `covered`:
  * every number up to it is in this window's record or came before it listened;
  * it never passes a gap (null: not known). `openUntil`: until then a number
- * below `next` may still be on its way, so nothing of this sender is told.
+ * below `next` may still be on its way, so nothing of this sender is told;
+ * `answered`: the answer it waits past, any number up to it still missing then
+ * was told while the window did not listen.
  */
 type Sender = {
   vaultPath: string; epoch: string; next: number | null; held: Map<number, PathChange>; timer: unknown; told: Set<number>;
-  covered: number | null; broken: boolean; openUntil: number | null; heardAt: number;
+  covered: number | null; broken: boolean; openUntil: number | null; answered: number; heardAt: number;
 };
 /** What the owner answered when this window began to listen for a vault; "asking" while the question is open. */
 type Base = { epoch: string; n: number; at: number } | "asking";
@@ -167,9 +169,8 @@ export function createPathChangeReceiver(deps: PathChangeReceiverDeps) {
     deps.gap(sender.vaultPath);
   };
 
-  const release = (sender: Sender) => {
-    if (sender.next === null || (sender.openUntil !== null && now() < sender.openUntil)) return;
-    sender.openUntil = null;
+  /** Tells what is held from `next` on, in order: how many it told. */
+  const tellRun = (sender: Sender & { next: number }): number => {
     const run: PathChange[] = [];
     for (let change = sender.held.get(sender.next); change !== undefined; change = sender.held.get(sender.next)) {
       sender.held.delete(sender.next);
@@ -181,29 +182,56 @@ export function createPathChangeReceiver(deps: PathChangeReceiverDeps) {
     if (!sender.broken && sender.covered !== null) sender.covered = sender.next - 1;
     if (run.length > 1 && deps.tellAll) deps.tellAll(sender.vaultPath, run);
     else for (const change of run) deps.tell(sender.vaultPath, change);
+    return run.length;
+  };
+
+  // Each hole waits on its own (third review of the follow-up, H2): once
+  // something is told and something is still held, the hole now first begins
+  // its wait, as if it came then. Counted from the first hole of a stretch, the
+  // wait of an earlier hole gave up a change only milliseconds on its way.
+  const release = (sender: Sender) => {
+    if (sender.next === null) return;
+    let answered: number | null = null;
+    if (sender.openUntil !== null) {
+      if (now() < sender.openUntil) return;
+      sender.openUntil = null;
+      answered = sender.answered;
+    }
+    let moved = tellRun(sender as Sender & { next: number }) > 0;
+    // The wait after the answer is over: a number up to it still missing was
+    // told while this window did not listen and is not coming. A gap at once,
+    // on from the next held, never past a number after the answer.
+    while (answered !== null && sender.held.size > 0 && sender.next <= answered) {
+      gap(sender);
+      sender.next = Math.min(Math.min(...sender.held.keys()), answered + 1);
+      tellRun(sender as Sender & { next: number });
+      moved = true;
+    }
     if (sender.held.size === 0) stopTimer(sender);
+    else if (moved) {
+      stopTimer(sender);
+      sender.timer = deps.schedule(() => giveUp(sender), waitMs);
+    }
     settledNow();
   };
 
-  // Held still when the wait ends: the ones before the earliest held change
-  // are not coming. A gap, then on with what is there, in order, a gap before
-  // each further hole. A sender whose count was never known starts there.
+  // Held still when the wait of the first hole ends: the ones in it are not
+  // coming. A gap, then on with what is there; a further hole waits on its own.
+  // A sender whose count was never known starts there.
   const giveUp = (sender: Sender) => {
     sender.timer = null;
-    sender.openUntil = null;
-    while (sender.held.size > 0) {
-      gap(sender);
-      sender.next = Math.min(...sender.held.keys());
-      release(sender);
-    }
+    if (sender.held.size === 0) return;
+    gap(sender);
+    sender.next = Math.min(...sender.held.keys());
+    release(sender);
+    hold(sender);
   };
   // The wait after the answer ended: whatever was told before it has come.
   // From the lowest heard, or from the answer on, nothing to wait for below.
   const opened = (sender: Sender) => {
     sender.timer = null;
-    sender.openUntil = null;
     release(sender);
-    if (sender.held.size > 0) sender.timer = deps.schedule(() => giveUp(sender), waitMs);
+    hold(sender);
   };
   const hold = (sender: Sender) => {
     if (sender.held.size === 0 || sender.timer !== null) return;
@@ -221,6 +249,7 @@ export function createPathChangeReceiver(deps: PathChangeReceiverDeps) {
       // Nothing can be on its way below the first number, nor after the wait.
       if (base.n > 0 && now() < until) {
         sender.openUntil = until;
+        sender.answered = base.n;
         const below = [...sender.held.keys(), n].filter((k) => k <= base.n);
         if (below.length > 0) sender.next = Math.min(...below);
       }
@@ -272,7 +301,7 @@ export function createPathChangeReceiver(deps: PathChangeReceiverDeps) {
     const key = `${from}\u0000${message.epoch}\u0000${vaultPath}`;
     let sender = senders.get(key);
     if (!sender) {
-      sender = { vaultPath, epoch: message.epoch, next: null, held: new Map(), timer: null, told: new Set(), covered: null, broken: false, openUntil: null, heardAt: 0 };
+      sender = { vaultPath, epoch: message.epoch, next: null, held: new Map(), timer: null, told: new Set(), covered: null, broken: false, openUntil: null, answered: 0, heardAt: 0 };
       senders.set(key, sender);
       startFrom(sender, bases.get(vaultPath), message.n);
     }

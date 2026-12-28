@@ -305,6 +305,9 @@ describe("the owner's changes are told in the order they landed (second review, 
     for (let i = 0; i < 600; i++) stampPathChange(vault, moved(`T${i}.md`, `U${i}.md`));
     expect(untouched("Other.md")).toBe(false);
     expect(untouched("Other.md", before + 500)).toBe(true);
+    // It keeps the last 512: from the one before the oldest kept it knows, below that not (third review of the follow-up, P6).
+    const count = pathChangeCount(vault).n;
+    expect([untouched("Other.md", count - 512), untouched("Other.md", count - 513)]).toEqual([true, false]);
   });
 
   it("counts each vault and each load of the sender on its own", () => {

@@ -654,3 +654,38 @@ test('a save across a gap of a note no change touched goes out, once the owner s
   await expect(page.getByText(/Save failed!|Speichern fehlgeschlagen/)).toHaveCount(0);
   expect(failedSaves).toEqual([]);
 });
+
+/**
+ * The wait of a hole counts from when it is the first hole (third review of
+ * the follow-up, H2). n=2 never comes, or comes at 1.4 s; 1.48 s after n=3 the
+ * owner renames Doc away (n=4), makes a new Doc and tells an unrelated n=5;
+ * the bus hands 5 over before 4, 4 comes 30 ms (or 300 ms) later. The wait
+ * that began with n=3 must not give up n=4 too.
+ */
+for (const [name, lag] of [['4 comes 30 ms after 5, 2 never', 30], ['4 comes 300 ms after 5, 2 filled late at 1.4 s', 300]] as const) {
+  test(`a change on its way is not given up when the wait of an earlier hole ends: ${name}: the typed text stays with its note (third review of the follow-up, H2)`, async ({ page }) => {
+    await openAuxNote(page);
+    await typeAtEnd(page, ' getippt');
+    await page.waitForTimeout(1200);
+    const before = (await rpc(page)).length;
+    await page.evaluate((l) => new Promise<void>((done) => {
+      const w = window as any;
+      w.__sendN(1, { kind: 'moved', from: 'X1.md', to: 'Y1.md' });
+      w.__sendN(3, { kind: 'moved', from: 'X3.md', to: 'Y3.md' });
+      const start = l === 30 ? 1480 : 1200;
+      if (l !== 30) setTimeout(() => w.__sendN(2, { kind: 'moved', from: 'X2.md', to: 'Y2.md' }), 1400);
+      setTimeout(() => {
+        const fs = w.mockFs;
+        fs['/test-vault/Archiv.md'] = fs['/test-vault/Doc.md'];
+        fs['/test-vault/Doc.md'] = '# Doc\n\nneue Notiz';
+        w.__sendN(5, { kind: 'moved', from: 'X5.md', to: 'Y5.md' });
+        setTimeout(() => { w.__sendN(4, { kind: 'moved', from: 'Doc.md', to: 'Archiv.md' }); done(); }, l);
+      }, start);
+    }), lag);
+    await typeAtEnd(page, ' mehr');
+    await page.waitForTimeout(4000);
+    expect(await file(page, 'Doc.md')).toBe('# Doc\n\nneue Notiz');
+    expect(await file(page, 'Archiv.md')).toContain('getippt');
+    expect((await rpc(page)).slice(before).filter((r) => r.kind === 'editor-write' && r.args.path === 'Doc.md')).toEqual([]);
+  });
+}
