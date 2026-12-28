@@ -55,7 +55,22 @@ export interface PathChangeDetail {
 
 /** Says `change` to this window's editors, then to its tab strips. */
 export function tellPathChange(vaultPath: string, change: PathChange): void {
-  const seq = hear(vaultPath, change);
+  say(vaultPath, change, hear(vaultPath, change));
+}
+
+/**
+ * Several changes told at once, in the order they landed (`pathChangeOrder.ts`
+ * releases what it held): all are in the record before the first is said, so
+ * an editor carrying its text for one follows the note through the ones after
+ * it, and never into a name another note took meanwhile (first review of the
+ * follow-up, after H1).
+ */
+export function tellPathChanges(vaultPath: string, changes: readonly PathChange[]): void {
+  const seqs = changes.map((change) => hear(vaultPath, change));
+  changes.forEach((change, i) => say(vaultPath, change, seqs[i]));
+}
+
+function say(vaultPath: string, change: PathChange, seq: number): void {
   const detail: PathChangeDetail = { vaultPath, change, claimed: new Set(), seq };
   window.dispatchEvent(new CustomEvent(PATH_CHANGE_EDITORS_EVENT, { detail }));
   window.dispatchEvent(new CustomEvent(PATH_CHANGE_TABS_EVENT, { detail }));

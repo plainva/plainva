@@ -1,4 +1,5 @@
-import { hearGap, tellPathChange, type PathChange } from "./fileMoved";
+import { hearGap, tellPathChange, tellPathChanges, type PathChange } from "./fileMoved";
+import { getWindowBus } from "./windowBus";
 
 /**
  * The changes the owner's chain tells over the bus, heard in the order they
@@ -21,9 +22,23 @@ import { hearGap, tellPathChange, type PathChange } from "./fileMoved";
  * nothing new and is dropped; only a number never told counts as late.
  *
  * Every sender's count starts at 1, so the first two a window hears may come
- * swapped too. Named limit: a window that began to listen after a sender had
- * told changes (opened later) waits for those once, `ORDER_WAIT_MS`, before
- * the first change it hears is told, and a gap stands before it.
+ * swapped too. A window that began to listen after the sender had told
+ * changes (opened later, the usual case: the owner counts from its own start)
+ * asks the sender for its count when it first hears it with a number above 1
+ * (`askCount`), and goes on from there at once: waiting out `ORDER_WAIT_MS`
+ * for changes it was never going to hear held its first change back, and a
+ * tab with unsaved text stood on the old name all that while (first review of
+ * the follow-up, H1). Changes it heard at or below that count came while it
+ * began to listen; whether one before them is still on its way is not proven,
+ * so a gap stands before them. Without an answer (an older owner, a lost
+ * message) the wait ends as for a change that never comes.
+ *
+ * Every change held is a moment in which this window's record is behind the
+ * vault: an old name may already hold another note. So no write of this
+ * window goes out while one is held (`pathChangesSettled`, waited for by
+ * `RemoteVaultAdapter` and the editor's autosave), and a write whose path a
+ * change told meanwhile moved or removed is refused, as for a file that is
+ * gone; the editor carries its text where the change says.
  */
 export interface PathChangeMessage {
   change: PathChange;
@@ -36,6 +51,12 @@ export interface PathChangeMessage {
 const EPOCH = typeof crypto !== "undefined" && "randomUUID" in crypto ? crypto.randomUUID() : `${Date.now()}-${Math.random()}`;
 const told = new Map<string, number>();
 
+/** The sender's side: how many changes it told for `vaultPath` so far, asked by a window that began to listen late. */
+export interface PathChangeCount { epoch: string; n: number }
+export function pathChangeCount(vaultPath: string): PathChangeCount {
+  return { epoch: EPOCH, n: told.get(vaultPath) ?? 0 };
+}
+
 /** The sender's side: the next number for a change told for `vaultPath`. Taken in landing order, before anything is awaited. */
 export function stampPathChange(vaultPath: string, change: PathChange): Required<PathChangeMessage> {
   const n = (told.get(vaultPath) ?? 0) + 1;
@@ -47,13 +68,18 @@ export const ORDER_WAIT_MS = 1500;
 
 export interface PathChangeReceiverDeps {
   tell(vaultPath: string, change: PathChange): void;
+  /** A run of changes released together: all in the record before the first is said (`tellPathChanges`). */
+  tellAll?(vaultPath: string, changes: readonly PathChange[]): void;
   gap(vaultPath: string): void;
   schedule(run: () => void, ms: number): unknown;
   cancel(handle: unknown): void;
+  /** The sender's count now, for a window that began to listen after it had told changes. */
+  askCount?(vaultPath: string): Promise<PathChangeCount>;
   waitMs?: number;
 }
 
-type Sender = { vaultPath: string; next: number; held: Map<number, PathChange>; timer: unknown; told: Set<number> };
+/** `next: null`: where this sender's count stands is not known yet (its count was asked). */
+type Sender = { vaultPath: string; epoch: string; next: number | null; held: Map<number, PathChange>; timer: unknown; told: Set<number> };
 
 /** How many told numbers a sender keeps, to know a change delivered again from one that came late. */
 const TOLD_KEPT = 512;
@@ -62,19 +88,37 @@ const TOLD_KEPT = 512;
 export function createPathChangeReceiver(deps: PathChangeReceiverDeps) {
   const senders = new Map<string, Sender>();
   const waitMs = deps.waitMs ?? ORDER_WAIT_MS;
+  const waiting: Array<{ vaultPath: string; resolve: () => void }> = [];
+
+  const holding = (vaultPath: string): boolean => {
+    for (const sender of senders.values()) if (sender.vaultPath === vaultPath && sender.held.size > 0) return true;
+    return false;
+  };
+  const settledNow = () => {
+    for (let i = waiting.length - 1; i >= 0; i--) {
+      if (holding(waiting[i].vaultPath)) continue;
+      const [done] = waiting.splice(i, 1);
+      done.resolve();
+    }
+  };
 
   const release = (sender: Sender) => {
+    if (sender.next === null) return;
+    const run: PathChange[] = [];
     for (let change = sender.held.get(sender.next); change !== undefined; change = sender.held.get(sender.next)) {
       sender.held.delete(sender.next);
       sender.told.add(sender.next);
       if (sender.told.size > TOLD_KEPT) sender.told.delete(sender.told.values().next().value as number);
       sender.next += 1;
-      deps.tell(sender.vaultPath, change);
+      run.push(change);
     }
+    if (run.length > 1 && deps.tellAll) deps.tellAll(sender.vaultPath, run);
+    else for (const change of run) deps.tell(sender.vaultPath, change);
     if (sender.held.size === 0 && sender.timer !== null) {
       deps.cancel(sender.timer);
       sender.timer = null;
     }
+    settledNow();
   };
 
   // The ones before the earliest held change are not coming in time: a gap,
@@ -88,7 +132,23 @@ export function createPathChangeReceiver(deps: PathChangeReceiverDeps) {
     }
   };
 
-  return (vaultPath: string, from: string, message: PathChangeMessage): void => {
+  // The sender's count as it stood when it answered: what it tells after
+  // that, this window hears. What it heard at or below it came while it began
+  // to listen, a gap before it (see the file's head).
+  const counted = (sender: Sender, count: PathChangeCount) => {
+    if (sender.next !== null || count.epoch !== sender.epoch || !Number.isInteger(count.n)) return;
+    const early = [...sender.held.keys()].filter((n) => n <= count.n);
+    if (early.length > 0) {
+      // From its first change on, nothing can be missing before them.
+      sender.next = Math.min(...early);
+      if (sender.next > 1) deps.gap(sender.vaultPath);
+    } else {
+      sender.next = count.n + 1;
+    }
+    release(sender);
+  };
+
+  const receive = (vaultPath: string, from: string, message: PathChangeMessage): void => {
     if (message.n === undefined || message.epoch === undefined || !Number.isInteger(message.n)) {
       // Nothing to order by: a gap first, so no trail rests on where it stands.
       deps.gap(vaultPath);
@@ -98,10 +158,15 @@ export function createPathChangeReceiver(deps: PathChangeReceiverDeps) {
     const key = `${from}\u0000${message.epoch}\u0000${vaultPath}`;
     let sender = senders.get(key);
     if (!sender) {
-      sender = { vaultPath, next: 1, held: new Map(), timer: null, told: new Set() };
-      senders.set(key, sender);
+      // Heard from its first change on, or asked where its count stands.
+      const fresh: Sender = { vaultPath, epoch: message.epoch, next: message.n === 1 || !deps.askCount ? 1 : null, held: new Map(), timer: null, told: new Set() };
+      sender = fresh;
+      senders.set(key, fresh);
+      if (fresh.next === null) {
+        deps.askCount!(vaultPath).then((count) => counted(fresh, count), () => { /* no answer: the wait ends it */ });
+      }
     }
-    if (message.n < sender.next) {
+    if (sender.next !== null && message.n < sender.next) {
       // Told already: the same change delivered again, nothing new.
       if (sender.told.has(message.n)) return;
       // After its successors: its place in the record is lost.
@@ -112,16 +177,32 @@ export function createPathChangeReceiver(deps: PathChangeReceiverDeps) {
     sender.held.set(message.n, message.change);
     release(sender);
     if (sender.held.size > 0 && sender.timer === null) {
-      const waiting = sender;
-      sender.timer = deps.schedule(() => giveUp(waiting), waitMs);
+      const pending = sender;
+      sender.timer = deps.schedule(() => giveUp(pending), waitMs);
     }
   };
+  return Object.assign(receive, {
+    /** Whether a change of `vaultPath` waits here to be told. */
+    holding,
+    /** Resolves once no change of `vaultPath` waits to be told. */
+    settled(vaultPath: string): Promise<void> {
+      if (!holding(vaultPath)) return Promise.resolve();
+      return new Promise<void>((resolve) => { waiting.push({ vaultPath, resolve }); });
+    },
+  });
 }
 
 /** This window's receiver, telling its tabs and editors (`tellPathChange`). */
 export const receivePathChange = createPathChangeReceiver({
   tell: tellPathChange,
+  tellAll: tellPathChanges,
   gap: hearGap,
   schedule: (run, ms) => window.setTimeout(run, ms),
   cancel: (handle) => window.clearTimeout(handle as number),
+  askCount: (vaultPath) => getWindowBus().then((bus) => bus.request("path-change-count", {}, { vaultPath })),
 });
+
+/** Whether this window holds a change of `vaultPath` back: its record is behind the vault. */
+export const pathChangesHeld = (vaultPath: string): boolean => receivePathChange.holding(vaultPath);
+/** Resolves once this window holds no change of `vaultPath` back. */
+export const pathChangesSettled = (vaultPath: string): Promise<void> => receivePathChange.settled(vaultPath);

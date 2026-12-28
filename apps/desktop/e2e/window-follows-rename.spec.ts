@@ -35,6 +35,9 @@ test.beforeEach(async ({ page }) => {
     // Numbered as the real owner numbers what it tells (`stampPathChange`): the
     // window tells the changes in this order (second review, F8).
     let told = 0;
+    /** As a window opened after the owner had told `k` changes (first review of the follow-up, H1). */
+    (window as any).__skipTold = (k: number) => { told += k; };
+    (window as any).__countAsked = 0;
     const broadcast = (channel: string, payload: any) => {
       if (channel === 'path-changed') payload = { ...payload, n: ++told, epoch: 'stub-owner' };
       for (const id of broadcastHandlers) callbacks.get(id)?.({ event: 'pv:broadcast', id: 0, payload: { from: 'main', channel, vaultPath: '/test-vault', payload } });
@@ -92,6 +95,12 @@ test.beforeEach(async ({ page }) => {
       if (kind === 'rename') {
         (window as any).__move(args.from, args.to, (window as any).__tellOwnRenames);
         return null;
+      }
+      // Where the owner's count stands; an owner that does not answer (`__noCount`) leaves the window to wait.
+      if (kind === 'path-change-count') {
+        (window as any).__countAsked += 1;
+        if ((window as any).__noCount) throw new Error('unknown request: path-change-count');
+        return { epoch: 'stub-owner', n: told };
       }
       if (kind === 'reveal-in-tree') return { where: 'owner' };
       if (kind === 'open-content') return { where: 'caller' };
@@ -427,4 +436,59 @@ test('a kept tab of a note deleted in another window carries nothing into a new 
   expect((await rpc(page)).filter((r) => r.kind === 'editor-write')).toEqual([]);
   await expect(page.getByTestId('editor-vanished')).toBeVisible();
   await expect(page.locator('.cm-content').first()).toContainText('behalten');
+});
+
+/**
+ * A window opened after the owner had told changes (first review of the
+ * follow-up, H1): its count starts where the owner's stands, not at 1. Its
+ * first change used to wait 1.5 s for changes it was never going to hear, and
+ * meanwhile its autosave wrote at the old name, where another note lay now.
+ */
+async function renameAndRecreate(page: Page, skip: number) {
+  await page.evaluate((k) => (window as any).__skipTold(k), skip);
+  await typeAtEnd(page, ' getippt');
+  await page.evaluate(() => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Archiv.md'] = fs['/test-vault/Doc.md'];
+    fs['/test-vault/Doc.md'] = '# Doc\n\nneue Notiz';
+    (window as any).__tell('Doc.md', 'Archiv.md');
+  });
+  await page.waitForTimeout(3000);
+}
+
+for (const [name, skip, answers] of [
+  ['opened after the owner told changes', 4, true],
+  ['opened after the owner told changes, and the owner does not say its count', 4, false],
+  ['opened before any change', 0, true],
+] as const) {
+  test(`renamed away and a new note made under the old name, window ${name}: the typed text stays with its note`, async ({ page }) => {
+    const failedSaves: string[] = [];
+    page.on('console', (m) => { if (m.text().includes('Failed to save file')) failedSaves.push(m.text()); });
+    await openAuxNote(page);
+    if (!answers) await page.evaluate(() => { (window as any).__noCount = true; });
+    await renameAndRecreate(page, skip);
+    expect(await file(page, 'Doc.md')).toBe('# Doc\n\nneue Notiz');
+    expect(await file(page, 'Archiv.md')).toContain('getippt');
+    expect((await rpc(page)).filter((r) => r.kind === 'editor-write' && r.args.path === 'Doc.md')).toEqual([]);
+    // The save waited for the change instead of failing at the old name.
+    await expect(page.getByText(/Save failed!|Speichern fehlgeschlagen/)).toHaveCount(0);
+    expect(failedSaves).toEqual([]);
+    // Asked only where the first change it heard was not the owner's first.
+    expect(await page.evaluate(() => (window as any).__countAsked)).toBe(skip > 0 ? 1 : 0);
+  });
+}
+
+test('renamed away with nothing new under the old name, in a window opened after the owner told changes: the typed text is carried to the new name by itself', async ({ page }) => {
+  await openAuxNote(page);
+  await page.evaluate(() => (window as any).__skipTold(4));
+  await typeAtEnd(page, ' getippt');
+  await page.evaluate(() => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Archiv.md'] = fs['/test-vault/Doc.md'];
+    delete fs['/test-vault/Doc.md'];
+    (window as any).__tell('Doc.md', 'Archiv.md');
+  });
+  await expect.poll(() => file(page, 'Archiv.md'), { timeout: 10000 }).toContain('getippt');
+  expect(await file(page, 'Doc.md')).toBeUndefined();
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Archiv');
 });

@@ -90,6 +90,7 @@ import { createWindowBus, OWNER_LABEL, type BusTransport } from "./windowBus";
 import { readFullTextDamage } from "@plainva/core";
 import { isFirstPullPending, syncStatusStore } from "./syncStatusStore";
 import { applyMirroredSyncStatus, askSyncStatus, installOwnerAppBus, installOwnerBus, installSyncStatusMirror } from "./ownerBus";
+import { stampPathChange } from "./pathChangeOrder";
 import { resetVaultRuntimes, setHolderVault } from "./vaultRuntimes";
 import { noteChainRelocated } from "./fileMoved";
 import { consumePendingTreeReveal } from "@plainva/ui";
@@ -954,6 +955,16 @@ describe("the sync status the other windows see", () => {
     expect(isFirstPullPending(syncStatusStore.get("/client"))).toBe(false);
     stop();
     off();
+    dispose();
+  });
+
+  it("says how many path changes it told for the vault, for a window that began to listen late (first review of the follow-up, H1)", async () => {
+    const { aux, dispose } = await setup();
+    const before = await aux.request("path-change-count", {}, { vaultPath: "/vault" });
+    stampPathChange("/vault", { kind: "moved", from: "A.md", to: "B.md" });
+    stampPathChange("/vault", { kind: "moved", from: "B.md", to: "C.md" });
+    const after = await aux.request("path-change-count", {}, { vaultPath: "/vault" });
+    expect(after).toEqual({ epoch: before.epoch, n: before.n + 2 });
     dispose();
   });
 

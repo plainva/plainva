@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 import { followNoteIn, type HeardChange, type PathChange } from "./fileMoved";
-import { createPathChangeReceiver, type PathChangeMessage } from "./pathChangeOrder";
+import { createPathChangeReceiver, pathChangeCount, stampPathChange, type PathChangeCount, type PathChangeMessage } from "./pathChangeOrder";
 
 /**
  * The owner's changes over the bus, told in the order they landed (second
@@ -10,7 +10,7 @@ import { createPathChangeReceiver, type PathChangeMessage } from "./pathChangeOr
  */
 
 /** A receiver on a hand-driven clock: `heard` is what the window was told, a gap as `null`. */
-function receiver(waitMs = 1500) {
+function receiver(waitMs = 1500, askCount?: (vaultPath: string) => Promise<PathChangeCount>) {
   const heard: Array<{ vaultPath: string; change: PathChange | null }> = [];
   let now = 0;
   const timers: Array<{ at: number; run: () => void; live: boolean }> = [];
@@ -19,6 +19,7 @@ function receiver(waitMs = 1500) {
     gap: (vaultPath) => void heard.push({ vaultPath, change: null }),
     schedule: (run, ms) => { const timer = { at: now + ms, run, live: true }; timers.push(timer); return timer; },
     cancel: (handle) => { (handle as { live: boolean }).live = false; },
+    askCount,
     waitMs,
   });
   const advance = (ms: number) => {
@@ -84,7 +85,7 @@ describe("the owner's changes are told in the order they landed (second review, 
     expect(heard.map((h) => h.change)).toEqual([moved("A.md", "B.md"), moved("B.md", "C.md")]);
   });
 
-  it("a window that began to listen after the sender told changes waits for them once, then goes on after a gap (named limit)", () => {
+  it("a window that began to listen after the sender told changes and gets no answer to its question waits for them once, then goes on after a gap", () => {
     expect.hasAssertions();
     const { heard, receive, advance } = receiver();
     receive("/v", "main", msg(5, moved("E.md", "F.md")));
@@ -92,6 +93,115 @@ describe("the owner's changes are told in the order they landed (second review, 
     expect(heard.map((h) => h.change)).toEqual([null, moved("E.md", "F.md")]);
     receive("/v", "main", msg(6, moved("F.md", "G.md")));
     expect(heard[heard.length - 1]?.change).toEqual(moved("F.md", "G.md"));
+  });
+
+  it("a window that began to listen late asks the sender for its count and tells its first change at once (first review of the follow-up, H1)", async () => {
+    expect.hasAssertions();
+    const asked: string[] = [];
+    const { heard, receive } = receiver(1500, async (vaultPath) => { asked.push(vaultPath); return { epoch: "e1", n: 4 }; });
+    receive("/v", "main", msg(5, moved("E.md", "F.md")));
+    await Promise.resolve();
+    expect(asked).toEqual(["/v"]);
+    expect(heard.map((h) => h.change)).toEqual([moved("E.md", "F.md")]);
+    receive("/v", "main", msg(7, moved("G.md", "H.md")));
+    receive("/v", "main", msg(6, moved("F.md", "G.md")));
+    expect(heard.map((h) => h.change)).toEqual([moved("E.md", "F.md"), moved("F.md", "G.md"), moved("G.md", "H.md")]);
+  });
+
+  it("changes heard at or below the sender's count came while the window began to listen: a gap before them, then in order", async () => {
+    expect.hasAssertions();
+    let answer!: (count: PathChangeCount) => void;
+    const { heard, receive } = receiver(1500, () => new Promise((resolve) => { answer = resolve; }));
+    receive("/v", "main", msg(6, moved("F.md", "G.md")));
+    receive("/v", "main", msg(5, moved("E.md", "F.md")));
+    answer({ epoch: "e1", n: 6 });
+    await Promise.resolve();
+    expect(heard.map((h) => h.change)).toEqual([null, moved("E.md", "F.md"), moved("F.md", "G.md")]);
+  });
+
+  it("the very first changes, held while it asked, need no gap before them", async () => {
+    expect.hasAssertions();
+    let answer!: (count: PathChangeCount) => void;
+    const { heard, receive } = receiver(1500, () => new Promise((resolve) => { answer = resolve; }));
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    answer({ epoch: "e1", n: 2 });
+    await Promise.resolve();
+    expect(heard.map((h) => h.change)).toEqual([moved("A.md", "B.md"), moved("B.md", "C.md")]);
+  });
+
+  it("takes no count of another load of the sender, nor one that comes after the wait ended", async () => {
+    expect.hasAssertions();
+    let answer!: (count: PathChangeCount) => void;
+    const { heard, receive, advance } = receiver(1500, () => new Promise((resolve) => { answer = resolve; }));
+    receive("/v", "main", msg(5, moved("E.md", "F.md")));
+    answer({ epoch: "e0", n: 4 });
+    await Promise.resolve();
+    expect(heard).toEqual([]);
+    advance(1500);
+    expect(heard.map((h) => h.change)).toEqual([null, moved("E.md", "F.md")]);
+    const late = receiver(1500, () => new Promise((resolve) => { answer = resolve; }));
+    late.receive("/v", "main", msg(5, moved("E.md", "F.md")));
+    late.advance(1500);
+    answer({ epoch: "e1", n: 2 });
+    await Promise.resolve();
+    late.receive("/v", "main", msg(6, moved("F.md", "G.md")));
+    expect(late.heard.map((h) => h.change)).toEqual([null, moved("E.md", "F.md"), moved("F.md", "G.md")]);
+  });
+
+  it("says while it holds a change of a vault back, and when none waits any more", async () => {
+    expect.hasAssertions();
+    const { receive, advance } = receiver();
+    const r = receive as ReturnType<typeof createPathChangeReceiver>;
+    expect(r.holding("/v")).toBe(false);
+    await r.settled("/v");
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    receive("/v", "main", msg(3, moved("C.md", "D.md")));
+    expect(r.holding("/v")).toBe(true);
+    expect(r.holding("/w")).toBe(false);
+    let settled = false;
+    void r.settled("/v").then(() => { settled = true; });
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    await Promise.resolve();
+    expect(settled).toBe(true);
+    expect(r.holding("/v")).toBe(false);
+    receive("/v", "main", msg(5, moved("E.md", "F.md")));
+    let afterGap = false;
+    void r.settled("/v").then(() => { afterGap = true; });
+    advance(1500);
+    await Promise.resolve();
+    expect(afterGap).toBe(true);
+  });
+
+  it("tells a run of changes it held back as one, in order (all in the record before the first is said)", () => {
+    expect.hasAssertions();
+    const runs: PathChange[][] = [];
+    const single: PathChange[] = [];
+    const receive = createPathChangeReceiver({
+      tell: (_v, change) => void single.push(change),
+      tellAll: (_v, changes) => void runs.push([...changes]),
+      gap: () => {},
+      schedule: () => null,
+      cancel: () => {},
+    });
+    receive("/v", "main", msg(1, moved("A.md", "B.md")));
+    receive("/v", "main", msg(3, moved("C.md", "D.md")));
+    receive("/v", "main", msg(4, moved("D.md", "E.md")));
+    receive("/v", "main", msg(2, moved("B.md", "C.md")));
+    expect(single).toEqual([moved("A.md", "B.md")]);
+    expect(runs).toEqual([[moved("B.md", "C.md"), moved("C.md", "D.md"), moved("D.md", "E.md")]]);
+  });
+
+  it("the sender says its count per vault, under the epoch it stamps", () => {
+    expect.hasAssertions();
+    const first = stampPathChange("/count-a", moved("A.md", "B.md"));
+    stampPathChange("/count-a", moved("B.md", "C.md"));
+    stampPathChange("/count-b", moved("P.md", "Q.md"));
+    expect(pathChangeCount("/count-a")).toEqual({ epoch: first.epoch, n: 2 });
+    expect(pathChangeCount("/count-b")).toEqual({ epoch: first.epoch, n: 1 });
+    expect(pathChangeCount("/count-none")).toEqual({ epoch: first.epoch, n: 0 });
   });
 
   it("counts each vault and each load of the sender on its own", () => {
