@@ -35,6 +35,16 @@ export function folderIsBindable(p: MobileSyncProvider, folder: string): boolean
 }
 
 /**
+ * What the connect form says when `folder` is not bindable: the desktop's
+ * message for the same refusal (`cloudAccounts.folderAddressRefused`, thrown
+ * by `OnlineVaultSetup` and `cloudAccountsActions`), never a silent stop
+ * (second review of 2026-12-28, follow-up 10). Null: bindable.
+ */
+export function folderRefusal(p: MobileSyncProvider, folder: string): "cloudAccounts.folderAddressRefused" | null {
+  return folderIsBindable(p, folder) ? null : "cloudAccounts.folderAddressRefused";
+}
+
+/**
  * The name a vault created at `folder` gets: the folder's last segment, for
  * a folder typed into the address (`typedFolder` hands on "") the one the
  * address names (review of 2026-12-28, F10), "Plainva" for a root.

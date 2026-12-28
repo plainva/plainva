@@ -136,7 +136,7 @@ describe("every cloud drive's root and every dot folder, on the phone (review of
 
   it("is the one check of the connect form before it binds (F4)", () => {
     const form = readFileSync(join(__dirname, "..", "AddVaultScreen.tsx"), "utf8");
-    expect(form).toMatch(/const connectAt = \(p: MobileSyncProvider, folder: string\) => \{\s*(?:\/\/[^\n]*\n\s*)*if \(!folderIsBindable\(p, folder\)\) return;/);
+    expect(form).toMatch(/const connectAt = \(p: MobileSyncProvider, folder: string\) => \{\s*(?:\/\/[^\n]*\n\s*)*const refused = folderRefusal\(p, folder\);/);
     expect(form).toMatch(/vaultName: createdVaultName\(p, folder\),/);
   });
 });

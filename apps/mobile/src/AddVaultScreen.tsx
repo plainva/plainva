@@ -27,7 +27,7 @@ import { TransferReviewStep, useInlineTransferReview } from "./components/Transf
 import { getConnectSecrets, rememberConnectSecrets } from "./services/connectSecrets";
 import { loadConnectQueue, runServices } from "./services/connectQueue";
 import { runConsentScope } from "./services/connectConsent";
-import { createdVaultName, folderIsBindable, rootIsPickable, typedFolder, withPickedRoot } from "./services/pickedRoot";
+import { createdVaultName, folderRefusal, rootIsPickable, typedFolder, withPickedRoot } from "./services/pickedRoot";
 import { loadPart } from "@plainva/ui/partLoad";
 
 type ProviderId = MobileSyncProvider["provider"];
@@ -206,8 +206,14 @@ export function AddVaultScreen({
   const connectAt = (p: MobileSyncProvider, folder: string) => {
     // The whole drive is never bound as the vault's folder (issue 231); the
     // sheet does not offer its root, and the final address must be the
-    // folder (never `.`, `..`, `a/..`; review of 2026-12-28, F4).
-    if (!folderIsBindable(p, folder)) return;
+    // folder (never `.`, `..`, `a/..`; review of 2026-12-28, F4). A refusal
+    // says so, as the desktop's does (second review of 2026-12-28, follow-up 10).
+    const refused = folderRefusal(p, folder);
+    if (refused !== null) {
+      setPickFor(null);
+      setError(new Error(t(refused)));
+      return;
+    }
     setPickFor(null);
     setBusy(true);
     // The later screens of the run reuse the credential - in memory only (E4).
