@@ -43,7 +43,7 @@ import { openLink } from "../../services/openLink";
 import { createTemplateForBase } from "../../services/templateAssignment";
 import { BaseTemplatesSheet } from "./BaseTemplatesSheet";
 import { isValidNewPropertyName, notesMissingProperty, sayReverseRelationOutcome, sayRewriteOutcome, toast } from "@plainva/ui";
-import { buildWikiTargetSet, wikiTargetPath, type WikiTargetSet } from "@plainva/ui";
+import { buildWikiTargetSet, contactPropertyHref, isWikiTargetResolved, wikiTargetPath, type WikiTargetSet } from "@plainva/ui";
 import { BaseExportDialog } from "@plainva/ui";
 import { shareVaultText } from "../../services/shareFile";
 import { applyNewItemFolder, newItemFolderMode, resolveNewItemTarget, suggestNewItemFolder } from "@plainva/ui";
@@ -871,8 +871,8 @@ export function BaseScreen({
    * Free text of a cell when it carries a link (parity `base-cell-text-links`):
    * `[[wiki|alias]]`, `[label](target)` or a bare `https://…`. Absent while
    * rows are being selected (taps toggle selection) and for dedicated `url`
-   * columns, whose entire value is the address and whose tap opens the cell
-   * sheet (for editing and its guarded "Open" action).
+   * columns, whose entire value is the address: those open with one tap
+   * (contactHrefOf), and the cell around it opens the sheet for editing.
    */
   const inlineLinkText = (col: string, v: unknown): string | null => {
     if (rowSel.active || isReverse(col)) return null;
@@ -883,11 +883,88 @@ export function BaseScreen({
   };
 
   /**
-   * A free-text cell with its links alive (parity `base-cell-text-links`): a tap
-   * on a wiki link, a Markdown link or a web address follows it; a tap on any
-   * other word is the cell's and opens its editor, as before.
+   * The notes a relation, link or reverse-relation cell leads to, as the
+   * desktop's chips read them (useBaseCells, renderTypedDisplay): one entry per
+   * value, its target and the text it shows. Absent while rows are being
+   * selected (taps toggle selection) and for every other column.
+   */
+  const linkChipsOf = (col: string, v: unknown): { target: string; display: string }[] | null => {
+    if (rowSel.active || col.startsWith("file.")) return null;
+    const input = columnInput(col, v);
+    if (input !== "relation" && input !== "link" && !isReverse(col)) return null;
+    const values = Array.isArray(v) ? v.map(String) : v == null || v === "" ? [] : [String(v)];
+    const chips = values.filter((x) => x.trim() !== "").map((x) => {
+      const parsed = parseWikiLinkValue(x);
+      const target = parsed?.target ?? x.replace(/^\[\[/, "").replace(/\]\]$/, "");
+      return { target, display: parsed?.display ?? target };
+    });
+    return chips.length > 0 ? chips : null;
+  };
+
+  /** The address a url, e-mail or phone cell opens with one tap, or null (the shared rule, contactPropertyHref). */
+  const contactHrefOf = (col: string, v: unknown): string | null => {
+    if (rowSel.active) return null;
+    const input = columnInput(col, v);
+    if (input !== "url" && input !== "email" && input !== "phone") return null;
+    return contactPropertyHref(input, v);
+  };
+
+  /** Whether a tap inside the cell can follow something of its own, so the cell's own tap target must not be a button. */
+  const cellHasLinks = (col: string, v: unknown): boolean =>
+    inlineLinkText(col, v) !== null || linkChipsOf(col, v) !== null || contactHrefOf(col, v) !== null;
+
+  /** A tappable span (never a button: cells sit inside card buttons, issue #34) that keeps its tap from the cell. */
+  const tapSpan = (key: string | number, className: string, label: ReactNode, onTap: () => void, testId?: string) => (
+    <span
+      key={key}
+      className={className}
+      role="button"
+      tabIndex={0}
+      data-testid={testId}
+      onClick={(e) => {
+        e.stopPropagation();
+        onTap();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          onTap();
+        }
+      }}
+    >
+      {label}
+    </span>
+  );
+
+  /**
+   * A cell with its links alive, as on the desktop:
+   * - free text (parity `base-cell-text-links`): a tap on a wiki link, a
+   *   Markdown link or a web address follows it;
+   * - a relation, link or reverse-relation value: one chip per note, a tap
+   *   opens that note; a chip whose note does not exist is drawn broken and
+   *   leads nowhere, like the desktop's (Rückmeldung 2026-12-28 no. 6);
+   * - a url, e-mail or phone value opens with one tap.
+   * A tap anywhere else in the cell is the cell's and opens its editor (the
+   * picker of a relation), as before — the desktop's click beside a chip.
    */
   const cellContent = (r: Row, col: string): ReactNode => {
+    const chips = linkChipsOf(col, r[col]);
+    if (chips) {
+      return (
+        <span className="pv-chips">
+          {chips.map((c, i) =>
+            !isWikiTargetResolved(c.target, linkLookup, rowPath(r))
+              ? <span key={i} className="pv-chip pv-chip-broken" data-testid="cell-link-chip-broken"><span className="pv-chip-text">{c.display}</span></span>
+              : tapSpan(i, chipClass(c.display), <span className="pv-chip-text">{c.display}</span>, () => void openLink({ text: c.target, kind: "wiki", sourcePath: rowPath(r) }, { vault, onOpenNote, createMissing: false }), "cell-link-chip"),
+          )}
+        </span>
+      );
+    }
+    const href = contactHrefOf(col, r[col]);
+    if (href) {
+      return tapSpan("contact", "pv-web-link", String(r[col]).trim(), () => void getPlatformServices().openExternal(href).catch(() => undefined), "cell-contact-link");
+    }
     const raw = inlineLinkText(col, r[col]);
     if (raw) {
       return (
@@ -1376,7 +1453,10 @@ export function BaseScreen({
   // reads of the index's file list. It is kept with the rows it was read for:
   // `undefined` until the read for the rows on screen has answered, `null`
   // where there is none (no index, or the read failed).
-  const needsLinkLookup = !!subItemsProperty || !!coverCol;
+  // A relation column shown in the table needs it too: a chip whose note does
+  // not exist is drawn broken (cellContent), as the desktop draws it.
+  const showsRelation = orderedColumns.some((c) => isReverse(c) || ["relation", "link"].includes(columnInput(c)));
+  const needsLinkLookup = !!subItemsProperty || !!coverCol || showsRelation;
   const [linkState, setLinkState] = useState<{ rows: Row[]; lookup: WikiTargetSet | null } | null>(null);
   useEffect(() => {
     const qs = vault.queryService;
@@ -1487,7 +1567,7 @@ export function BaseScreen({
           {commentDot(rowPath(r), c)}
         </>
       );
-      if (inlineLinkText(c, r[c])) {
+      if (cellHasLinks(c, r[c])) {
         return (
           <div
             className="pv-card pv-card--flat m-basecard-prop"
@@ -1655,7 +1735,7 @@ export function BaseScreen({
             {rowSel.active && <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />}
             <span>{rowTitle(r)}</span>
           </button>
-          {orderedColumns[0] && (inlineLinkText(orderedColumns[0], r[orderedColumns[0]]) ? (
+          {orderedColumns[0] && (cellHasLinks(orderedColumns[0], r[orderedColumns[0]]) ? (
             <span
               className="pv-chip"
               role="button"
