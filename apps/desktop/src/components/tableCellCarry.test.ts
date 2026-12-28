@@ -12,7 +12,7 @@ import { buildNoteEmbedCoreExtension, createEditorSession, toast, toastStore, To
 import { getDiagnostics, clearDiagnosticsForTests } from "../../../../packages/ui/src/services/diagnosticsLog";
 import { findCellLines, sharedLines } from "../../../../packages/ui/src/components/tableCellCarry";
 import { carriedCellNow, tellCarryOver, type CarryReading } from "../../../../packages/ui/src/components/LivePreviewPlugin";
-import { leaveAllTableCells } from "../../../../packages/ui/src/components/tableCellsOwed";
+import { leaveAllTableCells, tableCellViewsOwingForTests } from "../../../../packages/ui/src/components/tableCellsOwed";
 import { language } from "@codemirror/language";
 import { Text } from "@codemirror/state";
 import { forceFullParse } from "../test-parse";
@@ -1665,6 +1665,65 @@ describe("a cell's field or its carrying over never stays behind when the note i
     s.destroy();
     expect(count(text, "Vollkornbrot")).toBe(0);
     expect(held("Vollkornbrot")).toBe(1);
+  });
+
+  it("F3 a long note that takes more than one parse step: settling reads the tree within its deadline and writes", async () => {
+    // Long enough that the tree is not read in one step (the deadline of
+    // settling counts, review 1, F4: with no time at all it was held).
+    const long = Array.from({ length: 6000 }, (_, i) => `Absatz ${i} mit etwas mehr Text, damit die Notiz lang wird.`).join("\n\n");
+    // The note grows by the change from outside: the table now stands behind it.
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    try {
+      s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: `${long}\n\n${DOC}` } });
+      await Promise.resolve();
+      await Promise.resolve();
+    } finally { clock.mockRestore(); }
+    expect(getDiagnostics().map((d) => d.message)).toContain("table cell carrying over waits for the tree");
+    leaveAllTableCells();
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    await sleep(60);
+    expect(text).toContain("| Vollkornbrot | 3 |\n| Milch | 2 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("F1 an editor that owes nothing more is let go at once, not kept until the window goes", async () => {
+    expect(tableCellViewsOwingForTests()).toBe(0);
+    // Five notes, a cell opened in each and closed with Escape, then left.
+    for (let i = 0; i < 5; i++) {
+      const s = session(DOC);
+      const f = openCell(s, 0, 0, 0);
+      expect(tableCellViewsOwingForTests()).toBe(1);
+      f.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      expect(tableCellViewsOwingForTests()).toBe(0);
+      s.destroy();
+    }
+    // A typed field taken down: held, and the editor goes with it.
+    const typed = session(DOC);
+    type(openCell(typed, 0, 0, 0), "Vollkornbrot");
+    typed.destroy();
+    await sleep(60);
+    expect(held("Vollkornbrot")).toBe(1);
+    expect(tableCellViewsOwingForTests()).toBe(0);
+  });
+
+  it("F1 an editor whose carrying over waits stays owing until it ends, and its text is never lost", async () => {
+    const s = await waitingCarry();
+    expect(tableCellViewsOwingForTests()).toBe(1);
+    leaveAllTableCells();
+    expect(tableCellViewsOwingForTests()).toBe(0);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(text).toContain("| Vollkornbrot | 3 |");
+    // One waiting, then taken down: held, and let go.
+    const t = await waitingCarry();
+    t.destroy();
+    await sleep(200);
+    expect(held("Vollkornbrot")).toBe(1);
+    expect(tableCellViewsOwingForTests()).toBe(0);
   });
 
   it("one that waited and is then taken down without being left: held once", async () => {

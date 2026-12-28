@@ -15,13 +15,37 @@ import type { EditorView } from "@codemirror/view";
  */
 const openFieldsOf = new WeakMap<EditorView, Set<() => void>>();
 const pendingCarriesOf = new WeakMap<EditorView, Set<() => void>>();
-/** The editors that may owe something (`leaveAllTableCells`); one taken down leaves at its next look. */
+/**
+ * The editors that owe something now (`leaveAllTableCells`). An editor is in it
+ * only while one of its lists holds an entry: it goes when the last field
+ * closes or the last carrying over ends, never later, so an editor taken down
+ * is not kept alive here until the window goes (review 1 of
+ * zelle-offen-beim-zerstoeren, F1; it stayed until the next
+ * `leaveAllTableCells`, on the desktop the window's closing).
+ */
 const viewsOwing = new Set<EditorView>();
 
+const owesNothing = (view: EditorView) => !openFieldsOf.get(view)?.size && !pendingCarriesOf.get(view)?.size;
+
+/** One list of what `view` owes; adding to it enters the editor, emptying it lets the editor go. */
+class Owed extends Set<() => void> {
+  constructor(private readonly view: EditorView) {
+    super();
+  }
+  override add(entry: () => void): this {
+    viewsOwing.add(this.view);
+    return super.add(entry);
+  }
+  override delete(entry: () => void): boolean {
+    const had = super.delete(entry);
+    if (owesNothing(this.view)) viewsOwing.delete(this.view);
+    return had;
+  }
+}
+
 function owedOf(map: WeakMap<EditorView, Set<() => void>>, view: EditorView): Set<() => void> {
-  viewsOwing.add(view);
   let set = map.get(view);
-  if (!set) map.set(view, (set = new Set()));
+  if (!set) map.set(view, (set = new Owed(view)));
   return set;
 }
 
@@ -54,6 +78,10 @@ export function leaveAllTableCells(): void {
   for (const view of [...viewsOwing]) {
     if (!view.dom.isConnected) { viewsOwing.delete(view); continue; }
     leaveTableCells(view);
-    if (!openFieldsOf.get(view)?.size && !pendingCarriesOf.get(view)?.size) viewsOwing.delete(view);
   }
+}
+
+/** How many editors owe something now; for the tests that hold F1 (nothing kept once all is owed no more). */
+export function tableCellViewsOwingForTests(): number {
+  return viewsOwing.size;
 }

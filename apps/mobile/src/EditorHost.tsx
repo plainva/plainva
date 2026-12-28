@@ -419,6 +419,16 @@ export function EditorHost({
   }, [path, jumpAnchor]);
 
   const depsRef = useRef<EditorSessionDeps>(null as unknown as EditorSessionDeps);
+  // What a table cell still holds is written before the editor leaves its
+  // note (strand zelle-offen-beim-zerstoeren, review of 28.12., F1; the
+  // desktop's editor does the same). In a LAYOUT cleanup, with the session
+  // effect's keys: React runs every layout cleanup before any layout effect
+  // sets up, so the write reaches `onDocChanged` while `depsRef` still holds
+  // this note's vault and path. The session's own cleanup below is a passive
+  // effect and runs after the next render's deps are in (review 1, F5).
+  useLayoutEffect(() => function leaveCellsBeforeNextDeps() {
+    sessionRef.current?.leaveTableCells();
+  }, [vault.vaultId, path, t]);
   // The ```tasks blocks of this note (plan Tasks-Abfragen, T6): one host for
   // all of them, drawn again when the mode or the note changes.
   const [tasksQueryHost] = useState(() => createPhoneTasksQueryHost());
@@ -930,10 +940,9 @@ export function EditorHost({
       window.removeEventListener("m-editor-save-confirmed", onSaveConfirmed);
       unregisterCommentEditor();
       stopObservingRounds();
-      // What a table cell still holds is written first, so the snapshot and the
-      // save below carry it (strand zelle-offen-beim-zerstoeren, review of 28.12.,
-      // F1; the desktop's editor does the same).
-      session.leaveTableCells();
+      // What a table cell still held was written already, in the layout
+      // cleanup below (`leaveCellsBeforeNextDeps`), so the snapshot and the save
+      // here carry it.
       // The newest snapshot into the journal at once, then the save: leaving
       // never waits for the journal's interval (maintainer 17.11.).
       flushDraftOf(vault, path);
