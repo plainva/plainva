@@ -32,8 +32,47 @@ test.beforeEach(async ({ page }) => {
     const broadcastHandlers: number[] = [];
     let nextId = 0;
     /** The stub owner's broadcast to this window, as the real owner's chain sends it (`path-changed`). */
-    const broadcast = (channel: string, payload: unknown) => {
+    // Numbered as the real owner numbers what it tells (`stampPathChange`): the
+    // window tells the changes in this order (second review, F8).
+    let told = 0;
+    /** As a window opened after the owner had told `k` changes (first review of the follow-up, H1). */
+    (window as any).__skipTold = (k: number) => { told += k; };
+    (window as any).__countAsked = 0;
+    /** What the stub owner told, by number: it judges a write across a gap in a window's record as the owner does (`pathUntouchedSince`). */
+    const toldLog: Array<{ n: number; change: any }> = [];
+    (window as any).__toldLog = toldLog;
+    /** Second review of the follow-up: sends a change under an explicit number, as a swapped or late delivery would come. */
+    (window as any).__sendN = (n: number, change: unknown) => {
+      told = Math.max(told, n);
+      toldLog.push({ n, change });
+      for (const id of broadcastHandlers) callbacks.get(id)?.({ event: 'pv:broadcast', id: 0, payload: { from: 'main', channel: 'path-changed', vaultPath: '/test-vault', payload: { change, n, epoch: 'stub-owner' } } });
+    };
+    /** The stub owner's count says `told` when it handles the question; its reply waits `__countDelay` ms. */
+    (window as any).__countDelay = 0;
+    (window as any).__countEpoch = 'stub-owner';
+    (window as any).__countLog = [] as number[];
+    const broadcast = (channel: string, payload: any) => {
+      if (channel === 'path-changed') {
+        payload = { ...payload, n: ++told, epoch: 'stub-owner' };
+        toldLog.push({ n: payload.n, change: payload.change });
+      }
       for (const id of broadcastHandlers) callbacks.get(id)?.({ event: 'pv:broadcast', id: 0, payload: { from: 'main', channel, vaultPath: '/test-vault', payload } });
+    };
+    /**
+     * Moves a file twice as the owner's chain would, and says both - the
+     * second first, as the bus may deliver two broadcasts of one window
+     * (Tauri runs every emit as its own task; second review, F8).
+     */
+    (window as any).__moveTwiceToldSwapped = (from: string, between: string, to: string) => {
+      const fs = (window as any).mockFs;
+      fs['/test-vault/' + to] = fs['/test-vault/' + from];
+      delete fs['/test-vault/' + from];
+      const first = ++told, second = ++told;
+      const send = (n: number, change: unknown) => {
+        for (const id of broadcastHandlers) callbacks.get(id)?.({ event: 'pv:broadcast', id: 0, payload: { from: 'main', channel: 'path-changed', vaultPath: '/test-vault', payload: { change, n, epoch: 'stub-owner' } } });
+      };
+      send(second, { kind: 'moved', from: between, to });
+      send(first, { kind: 'moved', from, to: between });
     };
     /** Says a move the stub already made (late word from the owner). */
     (window as any).__tell = (from: string, to: string) => broadcast('path-changed', { change: { kind: 'moved', from, to } });
@@ -73,6 +112,21 @@ test.beforeEach(async ({ page }) => {
         (window as any).__move(args.from, args.to, (window as any).__tellOwnRenames);
         return null;
       }
+      // Where the owner's count stands; an owner that does not answer (`__noCount`) leaves the window to wait.
+      if (kind === 'path-change-count') {
+        (window as any).__countAsked += 1;
+        if ((window as any).__noCount) throw new Error('unknown request: path-change-count');
+        (window as any).__countLog.push(told);
+        return { epoch: (window as any).__countEpoch, n: told };
+      }
+      if (kind === 'path-untouched-since') {
+        (window as any).__untouchedAsked = ((window as any).__untouchedAsked ?? 0) + 1;
+        if (args.epoch !== 'stub-owner' || args.n > told) return false;
+        const touches = (c: any) => c.kind === 'removed'
+          ? args.path === c.path || args.path.startsWith(c.path + '/')
+          : args.path === c.from || args.path.startsWith(c.from + '/') || args.path === c.to || args.path.startsWith(c.to + '/');
+        return !toldLog.some((e) => e.n > args.n && touches(e.change));
+      }
       if (kind === 'reveal-in-tree') return { where: 'owner' };
       if (kind === 'open-content') return { where: 'caller' };
       if (kind === 'focus-content') return false;
@@ -107,7 +161,8 @@ test.beforeEach(async ({ page }) => {
             const env = args.payload;
             (window as any).__rpc.push({ kind: env.kind, args: env.args });
             // An editor save can be held at the owner (`__holdSaves`): the move then lands while it is on its way.
-            const held = env.kind === 'editor-write' && (window as any).__holdSaves ? new Promise<void>((resolve) => { (window as any).__releaseSaves.push(resolve); }) : Promise.resolve();
+            const held = env.kind === 'editor-write' && (window as any).__holdSaves ? new Promise<void>((resolve) => { (window as any).__releaseSaves.push(resolve); })
+              : env.kind === 'path-change-count' && (window as any).__countDelay > 0 ? new Promise<void>((resolve) => setTimeout(resolve, (window as any).__countDelay)) : Promise.resolve();
             void held.then(() => {
               let reply: any;
               try { reply = { id: env.id, ok: true, value: answer(env.kind, env.args) }; }
@@ -204,7 +259,11 @@ test.beforeEach(async ({ page }) => {
 
 const AUX_URL = '/?win=aux&vault=%2Ftest-vault&content=Doc.md&label=aux-1';
 
-async function openAuxNote(page: Page) {
+/** Opens the auxiliary window; `toldBefore`: the owner told that many changes before it, a window opened late (first review of the follow-up, H1). */
+async function openAuxNote(page: Page, toldBefore = 0, countDelay = 0) {
+  if (toldBefore || countDelay) {
+    await page.addInitScript(([k, d]) => { (window as any).__skipTold(k); (window as any).__countDelay = d; }, [toldBefore, countDelay] as const);
+  }
   await page.goto(AUX_URL);
   await expect(page.getByTestId('aux-titlebar')).toBeVisible({ timeout: 15000 });
   await expect(page.locator('.cm-content').first()).toContainText('aktuelle Fassung', { timeout: 15000 });
@@ -323,6 +382,16 @@ test('two renames in a row, and back again, carry the text to where the note is 
   expect(clears).toEqual(expect.arrayContaining(['Doc.md', 'C.md']));
 });
 
+test('two renames told swapped: the tab and its text follow them in the order they landed (second review, F8)', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' vertauscht');
+  // Doc to Zwischen, then Zwischen to Ende; the second word arrives first.
+  await page.evaluate(() => (window as any).__moveTwiceToldSwapped('Doc.md', 'Zwischen.md', 'Ende.md'));
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Ende', { timeout: 10000 });
+  await expect.poll(() => file(page, 'Ende.md'), { timeout: 10000 }).toContain('vertauscht');
+  for (const gone of ['Doc.md', 'Zwischen.md']) expect(await file(page, gone)).toBeUndefined();
+});
+
 test('a note deleted in another window keeps the text typed here and says the file is gone, recreating nothing', async ({ page }) => {
   await openAuxNote(page);
   await typeAtEnd(page, ' behalten');
@@ -338,7 +407,7 @@ test('a note deleted in another window keeps the text typed here and says the fi
 test('another vault\'s move is nothing to this window', async ({ page }) => {
   await openAuxNote(page);
   // The same name moves in another vault; this vault's file stays.
-  await page.evaluate(() => (window as any).__broadcastOther('path-changed', { change: { kind: 'moved', from: 'Doc.md', to: 'Elsewhere.md' } }));
+  await page.evaluate(() => (window as any).__broadcastOther('path-changed', { change: { kind: 'moved', from: 'Doc.md', to: 'Elsewhere.md' }, n: 1, epoch: 'stub-owner' }));
   await page.waitForTimeout(1500);
   await expect(page.getByTestId('aux-titlebar')).toContainText('Doc');
   await expect(page.getByTestId('aux-titlebar')).not.toContainText('Elsewhere');
@@ -398,3 +467,225 @@ test('a kept tab of a note deleted in another window carries nothing into a new 
   await expect(page.getByTestId('editor-vanished')).toBeVisible();
   await expect(page.locator('.cm-content').first()).toContainText('behalten');
 });
+
+/**
+ * A window opened after the owner had told changes (first review of the
+ * follow-up, H1): its count starts where the owner's stands, not at 1. Its
+ * first change used to wait 1.5 s for changes it was never going to hear, and
+ * meanwhile its autosave wrote at the old name, where another note lay now.
+ */
+async function renameAndRecreate(page: Page) {
+  await typeAtEnd(page, ' getippt');
+  await page.evaluate(() => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Archiv.md'] = fs['/test-vault/Doc.md'];
+    fs['/test-vault/Doc.md'] = '# Doc\n\nneue Notiz';
+    (window as any).__tell('Doc.md', 'Archiv.md');
+  });
+  await page.waitForTimeout(3000);
+}
+
+for (const [name, skip, answers] of [
+  ['opened after the owner told changes', 4, true],
+  ['opened after the owner told changes, and the owner does not say its count', 4, false],
+  ['opened before any change', 0, true],
+] as const) {
+  test(`renamed away and a new note made under the old name, window ${name}: the typed text stays with its note`, async ({ page }) => {
+    const failedSaves: string[] = [];
+    page.on('console', (m) => { if (m.text().includes('Failed to save file')) failedSaves.push(m.text()); });
+    if (!answers) await page.addInitScript(() => { (window as any).__noCount = true; });
+    await openAuxNote(page, skip);
+    await renameAndRecreate(page);
+    expect(await file(page, 'Doc.md')).toBe('# Doc\n\nneue Notiz');
+    expect(await file(page, 'Archiv.md')).toContain('getippt');
+    expect((await rpc(page)).filter((r) => r.kind === 'editor-write' && r.args.path === 'Doc.md')).toEqual([]);
+    // The save waited for the change instead of failing at the old name.
+    await expect(page.getByText(/Save failed!|Speichern fehlgeschlagen/)).toHaveCount(0);
+    expect(failedSaves).toEqual([]);
+    // Asked once, when it began to listen (second review of the follow-up, H1).
+    expect(await page.evaluate(() => (window as any).__countAsked)).toBe(1);
+  });
+}
+
+test('renamed away with nothing new under the old name, in a window opened after the owner told changes: the typed text is carried to the new name by itself', async ({ page }) => {
+  await openAuxNote(page, 4);
+  await typeAtEnd(page, ' getippt');
+  await page.evaluate(() => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Archiv.md'] = fs['/test-vault/Doc.md'];
+    delete fs['/test-vault/Doc.md'];
+    (window as any).__tell('Doc.md', 'Archiv.md');
+  });
+  await expect.poll(() => file(page, 'Archiv.md'), { timeout: 10000 }).toContain('getippt');
+  expect(await file(page, 'Doc.md')).toBeUndefined();
+  await expect(page.getByTestId('aux-titlebar')).toContainText('Archiv');
+});
+
+// ---------------------------------------------------------------------------
+// Second review of the follow-up: the reviewer's cases, taken over.
+
+/** Doc goes to Archiv in the owner, a new note takes the name Doc. */
+const moveAwayAndRecreate = (page: Page) => page.evaluate(() => {
+  const fs = (window as any).mockFs;
+  fs['/test-vault/Archiv.md'] = fs['/test-vault/Doc.md'];
+  fs['/test-vault/Doc.md'] = '# Doc\n\nneue Notiz';
+});
+
+async function expectWithItsNote(page: Page) {
+  expect(await file(page, 'Doc.md')).toBe('# Doc\n\nneue Notiz');
+  expect(await file(page, 'Archiv.md')).toContain('getippt');
+  expect((await rpc(page)).filter((r) => r.kind === 'editor-write' && r.args.path === 'Doc.md')).toEqual([]);
+}
+
+for (const [name, delay, epoch] of [
+  ['the count answered after 800 ms', 800, 'stub-owner'],
+  ['the count answered after 2500 ms, past the wait', 2500, 'stub-owner'],
+  ['the count answered under another epoch (owner changed meanwhile)', 0, 'other-owner'],
+] as const) {
+  test(`changes the window never hears, ${name}: the typed text stays with its note`, async ({ page }) => {
+    await openAuxNote(page);
+    await page.evaluate(([d, e]) => { (window as any).__countDelay = d; (window as any).__countEpoch = e; }, [delay, epoch] as const);
+    await page.evaluate(() => (window as any).__skipTold(4));
+    await typeAtEnd(page, ' getippt');
+    await moveAwayAndRecreate(page);
+    await page.evaluate(() => (window as any).__sendN(5, { kind: 'moved', from: 'Doc.md', to: 'Archiv.md' }));
+    await page.waitForTimeout(4000);
+    await expectWithItsNote(page);
+  });
+}
+
+test('more changes between question and answer: the typed text stays with its note', async ({ page }) => {
+  await openAuxNote(page);
+  await page.evaluate(() => { (window as any).__countDelay = 400; (window as any).__skipTold(4); });
+  await typeAtEnd(page, ' getippt');
+  await page.evaluate(() => (window as any).__sendN(5, { kind: 'moved', from: 'X.md', to: 'Y.md' }));
+  await page.waitForTimeout(100);
+  await moveAwayAndRecreate(page);
+  await page.evaluate(() => (window as any).__sendN(6, { kind: 'moved', from: 'Doc.md', to: 'Archiv.md' }));
+  await page.waitForTimeout(4000);
+  await expectWithItsNote(page);
+});
+
+/**
+ * The first change a window hears came before an earlier one (swapped on the
+ * bus), and the earlier one comes after the count's answer: told, in order,
+ * never dropped as late (second review of the follow-up, H1).
+ */
+for (const [name, skip, first, second] of [
+  ['changes it never hears (n=6 first, n=5 after it)', 4, 6, 5],
+  ['window listening from the start (n=2 first, n=1 after it)', 0, 2, 1],
+] as const) {
+  test(`a change below the first one heard, coming after the answer, ${name}: the typed text stays with its note`, async ({ page }) => {
+    await openAuxNote(page);
+    await page.evaluate((k) => (window as any).__skipTold(k), skip);
+    await typeAtEnd(page, ' getippt');
+    await page.evaluate((n) => (window as any).__sendN(n, { kind: 'moved', from: 'X.md', to: 'Y.md' }), first);
+    await page.waitForTimeout(150);
+    await moveAwayAndRecreate(page);
+    await page.evaluate((n) => (window as any).__sendN(n, { kind: 'moved', from: 'Doc.md', to: 'Archiv.md' }), second);
+    await page.waitForTimeout(4000);
+    await expectWithItsNote(page);
+  });
+}
+
+test('opened late, the owner answers 6 while n=6 is heard, n=5 comes after the answer: told, the typed text stays with its note (second review of the follow-up, H1)', async ({ page }) => {
+  await openAuxNote(page, 4, 2500);
+  await typeAtEnd(page, ' getippt');
+  await page.evaluate(() => (window as any).__sendN(6, { kind: 'moved', from: 'X.md', to: 'Y.md' }));
+  // The answer counts n=6 already.
+  await expect.poll(() => page.evaluate(() => (window as any).__countLog as number[]), { timeout: 10000 }).toEqual([6]);
+  await page.waitForTimeout(150);
+  // Saved at Doc.md before the move is fine: from the move on, nothing may go there.
+  const before = (await rpc(page)).length;
+  await moveAwayAndRecreate(page);
+  await page.evaluate(() => (window as any).__sendN(5, { kind: 'moved', from: 'Doc.md', to: 'Archiv.md' }));
+  await page.waitForTimeout(4000);
+  expect(await file(page, 'Doc.md')).toBe('# Doc\n\nneue Notiz');
+  expect(await file(page, 'Archiv.md')).toContain('getippt');
+  expect((await rpc(page)).slice(before).filter((r) => r.kind === 'editor-write' && r.args.path === 'Doc.md')).toEqual([]);
+});
+
+test('a run released together: Doc -> Archiv -> Final, new notes under Doc and Archiv: the text lands in Final only', async ({ page }) => {
+  await openAuxNote(page);
+  await page.evaluate(() => { (window as any).__countDelay = 200; (window as any).__skipTold(4); });
+  await typeAtEnd(page, ' getippt');
+  await page.evaluate(() => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Final.md'] = fs['/test-vault/Doc.md'];
+    fs['/test-vault/Doc.md'] = '# Doc\n\nneue Notiz';
+    fs['/test-vault/Archiv.md'] = '# Archiv\n\nandere Notiz';
+    (window as any).__sendN(6, { kind: 'moved', from: 'Archiv.md', to: 'Final.md' });
+    (window as any).__sendN(5, { kind: 'moved', from: 'Doc.md', to: 'Archiv.md' });
+  });
+  await page.waitForTimeout(4000);
+  expect(await file(page, 'Doc.md')).toBe('# Doc\n\nneue Notiz');
+  expect(await file(page, 'Archiv.md')).toBe('# Archiv\n\nandere Notiz');
+  expect(await file(page, 'Final.md')).toContain('getippt');
+});
+
+test('a run filling a hole: Doc -> Archiv -> Final, a new note under Archiv: the text lands in Final only', async ({ page }) => {
+  await openAuxNote(page);
+  await typeAtEnd(page, ' getippt');
+  await page.evaluate(() => {
+    (window as any).__sendN(1, { kind: 'moved', from: 'X.md', to: 'Y.md' });
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Final.md'] = fs['/test-vault/Doc.md'];
+    delete fs['/test-vault/Doc.md'];
+    fs['/test-vault/Archiv.md'] = '# Archiv\n\nandere Notiz';
+    (window as any).__sendN(3, { kind: 'moved', from: 'Archiv.md', to: 'Final.md' });
+    (window as any).__sendN(2, { kind: 'moved', from: 'Doc.md', to: 'Archiv.md' });
+  });
+  await page.waitForTimeout(4000);
+  expect(await file(page, 'Archiv.md')).toBe('# Archiv\n\nandere Notiz');
+  expect(await file(page, 'Final.md')).toContain('getippt');
+});
+
+test('a save across a gap of a note no change touched goes out, once the owner says so (second review of the follow-up, F-A)', async ({ page }) => {
+  const failedSaves: string[] = [];
+  page.on('console', (m) => { if (m.text().includes('Failed to save file')) failedSaves.push(m.text()); });
+  await openAuxNote(page);
+  await typeAtEnd(page, ' getippt');
+  // n=1 and n=3 of another note heard, n=2 never comes: a gap after the wait.
+  await page.evaluate(() => {
+    (window as any).__sendN(1, { kind: 'moved', from: 'X.md', to: 'Y.md' });
+    (window as any).__sendN(3, { kind: 'moved', from: 'P.md', to: 'Q.md' });
+  });
+  await expect.poll(() => file(page, 'Doc.md'), { timeout: 10000 }).toContain('getippt');
+  await expect(page.getByText(/Save failed!|Speichern fehlgeschlagen/)).toHaveCount(0);
+  expect(failedSaves).toEqual([]);
+});
+
+/**
+ * The wait of a hole counts from when it is the first hole (third review of
+ * the follow-up, H2). n=2 never comes, or comes at 1.4 s; 1.48 s after n=3 the
+ * owner renames Doc away (n=4), makes a new Doc and tells an unrelated n=5;
+ * the bus hands 5 over before 4, 4 comes 30 ms (or 300 ms) later. The wait
+ * that began with n=3 must not give up n=4 too.
+ */
+for (const [name, lag] of [['4 comes 30 ms after 5, 2 never', 30], ['4 comes 300 ms after 5, 2 filled late at 1.4 s', 300]] as const) {
+  test(`a change on its way is not given up when the wait of an earlier hole ends: ${name}: the typed text stays with its note (third review of the follow-up, H2)`, async ({ page }) => {
+    await openAuxNote(page);
+    await typeAtEnd(page, ' getippt');
+    await page.waitForTimeout(1200);
+    const before = (await rpc(page)).length;
+    await page.evaluate((l) => new Promise<void>((done) => {
+      const w = window as any;
+      w.__sendN(1, { kind: 'moved', from: 'X1.md', to: 'Y1.md' });
+      w.__sendN(3, { kind: 'moved', from: 'X3.md', to: 'Y3.md' });
+      const start = l === 30 ? 1480 : 1200;
+      if (l !== 30) setTimeout(() => w.__sendN(2, { kind: 'moved', from: 'X2.md', to: 'Y2.md' }), 1400);
+      setTimeout(() => {
+        const fs = w.mockFs;
+        fs['/test-vault/Archiv.md'] = fs['/test-vault/Doc.md'];
+        fs['/test-vault/Doc.md'] = '# Doc\n\nneue Notiz';
+        w.__sendN(5, { kind: 'moved', from: 'X5.md', to: 'Y5.md' });
+        setTimeout(() => { w.__sendN(4, { kind: 'moved', from: 'Doc.md', to: 'Archiv.md' }); done(); }, l);
+      }, start);
+    }), lag);
+    await typeAtEnd(page, ' mehr');
+    await page.waitForTimeout(4000);
+    expect(await file(page, 'Doc.md')).toBe('# Doc\n\nneue Notiz');
+    expect(await file(page, 'Archiv.md')).toContain('getippt');
+    expect((await rpc(page)).slice(before).filter((r) => r.kind === 'editor-write' && r.args.path === 'Doc.md')).toEqual([]);
+  });
+}

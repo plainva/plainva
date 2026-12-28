@@ -17,6 +17,15 @@ describe("tab transfer ownership", () => {
     await expect(manager.begin(value, "aux-one")).rejects.toThrow("selection");
     expect(persist).not.toHaveBeenCalled();
   });
+  it("rejects a file stamp that is no size and time, before anything is journaled (first review of the follow-up, F4)", async () => {
+    const persist = vi.fn(async () => {});
+    const manager = new TabTransferManager({ persist, adopt: async () => {} });
+    for (const stamp of [{ size: Number.NaN, mtime: 1 }, { size: 3, mtime: Number.POSITIVE_INFINITY }, {} as { size: number; mtime: number }]) {
+      await expect(manager.begin({ ...snapshot(), id: `stamp-${String(stamp.size)}-${String(stamp.mtime)}`, stamp }, "aux-one")).rejects.toThrow("Invalid tab transfer");
+    }
+    expect(persist).not.toHaveBeenCalled();
+    await expect(manager.begin({ ...snapshot(), stamp: { size: 3, mtime: 1 } }, "aux-one")).resolves.toMatchObject({ status: expect.any(String) });
+  });
   it("acknowledges only a durably journaled and actually adopted document", async () => {
     const disk = gate(), target = gate();
     const persist = vi.fn(() => disk.promise), adopt = vi.fn(() => target.promise);

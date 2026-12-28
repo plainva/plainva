@@ -46,6 +46,8 @@ import { coveredTopMargins } from "./lineJump";
 import { minimalDocChange } from "../lib/textDiff";
 import { countWords } from "../lib/wordCount";
 import { markdownToPlainText } from "../lib/markdownToPlainText";
+import * as editorMenu from "../lib/codeMirrorSelectAll";
+import { provideEditorMenu } from "../lib/editableField";
 import { copyOut, dragEnded, dragOut, dropIn, dropInputFilter, editorCopyVault, pasteIn, prepareCopyHtmlOnSelection } from "./editorClipboard";
 import { spellcheckAttr, spellcheckFor, subscribeSpellcheck, type WritingPurpose } from "../lib/spellcheck";
 import { spellcheckExemptions } from "./spellcheckExemptions";
@@ -312,6 +314,8 @@ export interface EditorSession {
 }
 
 export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
+  // The app's menu copies, cuts and pastes through this editor inside its click (follow-up 2 to issue #209, FP1).
+  provideEditorMenu(editorMenu);
   const deps = cfg.deps;
   const modeComp = new Compartment();
   const editableComp = new Compartment();

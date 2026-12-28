@@ -11,8 +11,9 @@ import type { EditorView } from "@codemirror/view";
 import type { i18n as I18nInstance } from "i18next";
 import { undo } from "@codemirror/commands";
 import { readFileSync } from "node:fs";
+import { forgetCodeMirrorLinewiseCopy } from "./linewiseCopyForTests";
 import { join } from "node:path";
-import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, createEditorSession, dropIn, findEditable, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, pasteWithoutText, planPaste, setCopyClockForTests, setCopyHtmlPartForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
+import { COPY_ATTRIBUTE, COPY_KEPT_MS, COPY_RICH_HTML_MAX_CHARS, COPY_RICH_HTML_MAX_INLINE_DEPTH, COPY_RICH_HTML_MAX_PREFIX, COPY_STORED_MAX_CHARS, copyFromEditable, copyFromView, copyGetsRichHtml, copyStart, createEditorSession, dropIn, findEditable, editorCopyVaultPrefix, forgetCopyInThisWindowForTests, forgetEditorCopies, markdownToHtml, markdownToPlainText, pasteClipboardText, pasteIntoField, pasteWithoutText, planPaste, selectionCopyStart, setCopyClockForTests, setCopyHtmlPartForTests, writeNoteCopy, type EditorSession, type EditorSessionDeps } from "@plainva/ui";
 import { copyMarkdownToHtml } from "@plainva/ui/copyHtml";
 import { EditorView as CMView } from "@codemirror/view";
 import { forceFullParse } from "../test-parse";
@@ -104,6 +105,7 @@ function forgetEditorStyles(): void {
 
 afterEach(() => {
   while (open.length) open.pop()!.destroy();
+  forgetCodeMirrorLinewiseCopy();
   document.body.innerHTML = "";
   forgetEditorStyles();
   localStorage.clear();
@@ -369,6 +371,12 @@ describe("the remembered copy lies outside the vault by the draft journal's rule
     expect(storedKeys()).toEqual([]);
   });
 
+  it("its rules as numbers: the vault's path encoded in the key, a day, a quarter of a million characters (review 4, F-E)", () => {
+    expect(editorCopyVaultPrefix("/v/Notes: A")).toBe("plainva-editor-copy:%2Fv%2FNotes%3A%20A:");
+    expect(COPY_KEPT_MS).toBe(86_400_000);
+    expect(COPY_STORED_MAX_CHARS).toBe(262_144);
+  });
+
   it("a copy larger than the storage's share is known only in the window that made it", () => {
     const big = `# Big\n\n${"word ".repeat(COPY_STORED_MAX_CHARS / 5)}\n`;
     const clipboard = copy(editor(big), 0, big.length);
@@ -534,6 +542,41 @@ describe("a copy, a cut and the start of a drag cost what they cost before, howe
     const line = `${"- ".repeat(800)}x`;
     const html = copy(editor(line), 0, line.length).getData("text/html");
     expect(html).toBe(`<div ${COPY_ATTRIBUTE}="${idOf(html)}">${markdownToHtml(line)}</div>`);
+  });
+
+  it("H5 rest: inline marks opened inside each other count as depth, ordinary marks do not", () => {
+    const deep = (open: string, n: number) => `${`${open}a `.repeat(n)}x`;
+    for (const open of ["*", "_", "**", "~~", "==", "["]) {
+      expect(copyGetsRichHtml(deep(open, COPY_RICH_HTML_MAX_INLINE_DEPTH)), open).toBe(true);
+      expect(copyGetsRichHtml(deep(open, COPY_RICH_HTML_MAX_INLINE_DEPTH + 1)), open).toBe(false);
+    }
+    // Closed before the next opens: no depth, however many.
+    expect(copyGetsRichHtml("**a** *b* ~~c~~ ==d== [e](f) [[g]] ".repeat(200))).toBe(true);
+    // A paragraph's end closes what stood open; a line's end alone does not.
+    expect(copyGetsRichHtml(`${"*a ".repeat(20)}\n\n${"*a ".repeat(20)}`)).toBe(true);
+    expect(copyGetsRichHtml(`${"*a ".repeat(20)}\n${"*a ".repeat(20)}`)).toBe(false);
+    // Inside a word, and a mark with blanks on both sides: no mark.
+    expect(copyGetsRichHtml("a*_b_*c ".repeat(200))).toBe(true);
+    expect(copyGetsRichHtml("a * b ".repeat(200))).toBe(true);
+  });
+
+  it("FP2 (follow-up 2): a mark closed before a punctuation mark closes, one opened after it opens", () => {
+    // The handbook's form: 33 and more bold terms in one list, each closed before its colon (21 windows of the repo's
+    // and the docs' Markdown went flat).
+    const terms = (after: string) => Array.from({ length: 60 }, (_, i) => `- **Name ${i}**${after} text`).join("\n");
+    for (const after of [":", ",", ".", ";", ")", "!", "?"]) expect(copyGetsRichHtml(terms(after)), after).toBe(true);
+    expect(copyGetsRichHtml("Use **this**, **that**: and *one*. ".repeat(60))).toBe(true);
+    expect(copyGetsRichHtml("(**a**) \"_b_\" ".repeat(100))).toBe(true);
+    // Between two punctuation marks a run could open or close: it counts neither way, so many open nothing …
+    expect(copyGetsRichHtml(`${'a "**, '.repeat(COPY_RICH_HTML_MAX_INLINE_DEPTH + 1)}x`)).toBe(true);
+    // … and what stood open stays open.
+    expect(copyGetsRichHtml(`${"*a (*\"b ".repeat(COPY_RICH_HTML_MAX_INLINE_DEPTH + 1)}x`)).toBe(false);
+    // Opened after a punctuation mark and before a letter: it opens, and counts.
+    const deep = (open: string, n: number) => `${`(${open}a `.repeat(n)}x`;
+    for (const open of ["*", "**", "_"]) {
+      expect(copyGetsRichHtml(deep(open, COPY_RICH_HTML_MAX_INLINE_DEPTH)), open).toBe(true);
+      expect(copyGetsRichHtml(deep(open, COPY_RICH_HTML_MAX_INLINE_DEPTH + 1)), open).toBe(false);
+    }
   });
 
   it("over the size: the HTML the editor gave before, with the id; the round trip is whole", () => {
@@ -996,6 +1039,47 @@ describe("where a heading's taken marks are written, a menu cut and the end of a
     }
   });
 
+  it("F5/P6: a dragged passage that took a heading's marks drops them only where they make a heading", () => {
+    const view = reader(text);
+    view.focus();
+    view.dispatch({ selection: EditorSelection.single(at, at + "Steps **now**".length + 1) });
+    const data = new Clipboard();
+    const start = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.defineProperty(start, "dataTransfer", { value: data });
+    view.contentDOM.dispatchEvent(start);
+    const dropAt = (doc: string, pos: number) => {
+      const target = editor(doc);
+      const spy = vi.spyOn(target, "posAtCoords").mockReturnValue(pos);
+      try {
+        dropIn({ dataTransfer: data, clientX: 0, clientY: 0 } as unknown as DragEvent, target);
+      } finally {
+        spy.mockRestore();
+      }
+      return inputFilters(target, data.getData("text/plain"));
+    };
+    expect(dropAt("", 0)).toBe("## Steps **now**\n");
+    expect(dropAt("Para text", 5)).toBe("Steps **now**\n");
+  });
+
+  it("F5/B1/C8: a bar's copy start takes a heading's marks only where the line draws none of them, one or two drawn too", () => {
+    for (const marks of ["# ", "## "]) {
+      const doc = `Intro\n\n${marks}Steps\n`;
+      const from = doc.indexOf("Steps");
+      const select = (view: EditorView) => {
+        view.dispatch({ selection: EditorSelection.single(from, from + "Steps\n".length) });
+        return selectionCopyStart(view);
+      };
+      // The reader hides them: taken.
+      expect(select(editor(doc, "live", true, "/vaults/A", { editable: false })), marks).toBe(doc.indexOf(marks));
+      // The source mode draws them (one or two characters): not taken.
+      expect(select(editor(doc, "source", true, "/vaults/A", { editable: false })), marks).toBe(from);
+      // A caret, no passage: where it is.
+      const view = editor(doc, "live", true, "/vaults/A", { editable: false });
+      view.dispatch({ selection: EditorSelection.cursor(from) });
+      expect(selectionCopyStart(view)).toBe(from);
+    }
+  });
+
   it("F11: the end of a drag, dropped or not, leaves no passage behind", () => {
     const view = editor(text);
     view.focus();
@@ -1217,7 +1301,8 @@ describe("a line without readable text, cut or copied without a selection, paste
 
   it("HTML without text from another program still pastes its text: only a copy out of Plainva goes past it", async () => {
     const read: string[] = [];
-    const view = editor("a\n", "live", false, "/vaults/A", { deps: { handlePaste: (event, v) => pasteWithoutText(event, v, () => Promise.resolve({ pastedHtmlText: (html: string) => (read.push(html), "late") })) } });
+    const TEXT_OF: Record<string, string> = { "<p>late</p>": "late" };
+    const view = editor("a\n", "live", false, "/vaults/A", { deps: { handlePaste: (event, v) => pasteWithoutText(event, v, () => Promise.resolve({ pastedHtmlText: (html: string) => (read.push(html), TEXT_OF[html] ?? "") })) } });
     view.dispatch({ selection: EditorSelection.cursor(0) });
     const foreign = new Clipboard();
     foreign.setData("text/plain", "");
@@ -1225,15 +1310,40 @@ describe("a line without readable text, cut or copied without a selection, paste
     fire(view, "paste", foreign);
     await settle();
     expect(view.state.doc.toString()).toBe("latea\n");
-    // A copy's mark the device does not know (another device, expired): still not "HTML without text"; CodeMirror's paste, as before.
+    // A copy's mark the device does not know (another device, expired) is HTML like any other: its readable text
+    // (review 4, F-B), here none, so nothing; only a copy this device knows with an empty text stays the editor's (H6).
     const unknown = new Clipboard();
     unknown.setData("text/plain", "");
-    unknown.setData("text/html", `<div ${COPY_ATTRIBUTE}="00000000-0000-4000-8000-000000000000"></div>`);
+    const html = `<div ${COPY_ATTRIBUTE}="00000000-0000-4000-8000-000000000000"></div>`;
+    unknown.setData("text/html", html);
     view.dispatch({ selection: EditorSelection.cursor(0) });
     fire(view, "paste", unknown);
     await settle();
-    expect(read).toEqual(["<p>late</p>"]);
-    expect(view.state.doc.toString()).not.toContain("latelate");
+    expect(read).toEqual(["<p>late</p>", html]);
+    expect(view.state.doc.toString()).toBe("latea\n");
+  });
+});
+
+describe("the tests forget CodeMirror's last line-wise copy between views (review 4 of #209, F-F)", () => {
+  it("a line-wise copy in one view decides no paste of another view once forgotten", () => {
+    const source = editor("one\ntwo\n", "source");
+    source.focus();
+    source.dispatch({ selection: EditorSelection.cursor(1) });
+    const clipboard = new Clipboard();
+    fire(source, "copy", clipboard);
+    expect(clipboard.getData("text/plain")).toBe("one");
+    const into = (doc: string, at: number, plain: Clipboard) => {
+      const view = editor(doc, "source");
+      view.dispatch({ selection: EditorSelection.cursor(at) });
+      fire(view, "paste", plain);
+      return view.state.doc.toString();
+    };
+    const text = new Clipboard();
+    text.setData("text/plain", "one");
+    // Remembered: the text goes in above the caret's line, as a line-wise copy.
+    expect(into("ab", 1, text)).toBe("one\nab");
+    forgetCodeMirrorLinewiseCopy();
+    expect(into("ab", 1, text)).toBe("aoneb");
   });
 });
 
@@ -1280,6 +1390,80 @@ describe("a copy never fails on its HTML (review 3 of #209, F1)", () => {
       else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
     }
   });
+
+  /** The clipboard API with formats (`ClipboardItem`), which jsdom has not: what went to `write`, what to `writeText`. */
+  async function withFormatsApi(run: (writes: Array<Record<string, string>>, texts: string[]) => Promise<void>): Promise<void> {
+    const writes: Array<Record<string, string>> = [];
+    const texts: string[] = [];
+    const original = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+    const g = globalThis as unknown as { ClipboardItem?: unknown };
+    const hadItem = "ClipboardItem" in g;
+    const realItem = g.ClipboardItem;
+    g.ClipboardItem = class { constructor(readonly parts: Record<string, Blob>) {} };
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: {
+        write: async (items: Array<{ parts: Record<string, Blob> }>) => {
+          const seen: Record<string, string> = {};
+          for (const [type, blob] of Object.entries(items[0].parts)) seen[type] = await blob.text();
+          writes.push(seen);
+        },
+        writeText: async (t: string) => { texts.push(t); },
+      },
+    });
+    const exec = (document as unknown as { execCommand?: unknown }).execCommand;
+    (document as unknown as { execCommand: () => boolean }).execCommand = () => false;
+    try {
+      await run(writes, texts);
+    } finally {
+      (document as unknown as { execCommand?: unknown }).execCommand = exec;
+      if (hadItem) g.ClipboardItem = realItem;
+      else delete g.ClipboardItem;
+      if (original) Object.defineProperty(navigator, "clipboard", original);
+      else delete (navigator as unknown as { clipboard?: unknown }).clipboard;
+    }
+  }
+
+  it("without HTML the menu and the selection bar write through writeText alone, never a write with HTML (review 4, F-E)", async () => {
+    // With HTML they write both formats at once: the way that is left out below is there.
+    await withFormatsApi(async (writes, texts) => {
+      await writeNoteCopy(text, "/vaults/A");
+      expect(writes).toHaveLength(1);
+      expect(Object.keys(writes[0])).toEqual(["text/plain", "text/html"]);
+      expect(texts).toEqual([]);
+    });
+    await throwing();
+    await withFormatsApi(async (writes, texts) => {
+      await writeNoteCopy(text, "/vaults/A");
+      const view = editor(`a\n${text}b\n`);
+      view.dispatch({ selection: EditorSelection.single(2, 2 + text.length - 1) });
+      await expect(copyFromView(view, false)).resolves.toBe(true);
+      expect(writes).toEqual([]);
+      expect(texts).toEqual([markdownToPlainText(text), markdownToPlainText(text.trimEnd())]);
+    });
+  });
+
+  it("the source mode's copy through the menu writes the Markdown as written, and no HTML (review 4, F-E)", async () => {
+    await withFormatsApi(async (writes, texts) => {
+      const view = editor(`a\n${text}b\n`, "source");
+      view.dispatch({ selection: EditorSelection.single(2, 2 + text.length - 1) });
+      await expect(copyFromView(view, false)).resolves.toBe(true);
+      expect(writes).toEqual([]);
+      expect(texts).toEqual([text.trimEnd()]);
+    });
+  });
+
+  it("a drag whose HTML throws gives the drag no HTML at all, not an empty one (review 4, F-E)", async () => {
+    await throwing();
+    const view = editor(`a\n${text}b\n`);
+    view.focus();
+    view.dispatch({ selection: EditorSelection.single(2, 2 + text.length - 1) });
+    const data = new Clipboard();
+    const start = new Event("dragstart", { bubbles: true, cancelable: true });
+    Object.defineProperty(start, "dataTransfer", { value: data });
+    view.contentDOM.dispatchEvent(start);
+    expect(data.types).not.toContain("text/html");
+  });
 });
 
 describe("a reader's copy of a heading writes its marks only where the line is the heading's own (review 3 of #209, F2)", () => {
@@ -1317,6 +1501,32 @@ describe("a reader's copy of a heading writes its marks only where the line is t
     };
     expect(over("Para text\nnext\n", 0, 9)).toBe("## Title here\n\nnext\n");
     expect(over("Para text\nnext\n", 0, 4)).toBe("Title here\n text\nnext\n");
+  });
+
+  it("not on a line an HTML block above takes in, nor in indented code, HTML, a comment or front matter (review 4, F-C and F-E)", () => {
+    const heading = () => copy(reader(), title, title + "Title here".length + 1);
+    // `<div>` runs until a blank line: what is written on that line joins the HTML (F-C).
+    expect(into(heading(), "<div>\n\n</div>\n", 6)).toBe("<div>\nTitle here\n\n</div>\n");
+    expect(into(heading(), "<div>\n\n\n</div>\n", 7)).toBe("<div>\n\n## Title here\n\n</div>\n");
+    expect(into(heading(), "Para\n\n", 5)).toBe("Para\n## Title here\n\n");
+    // Inside a block the parser reads as literal, on a line with nothing above it in the block.
+    expect(into(heading(), "    code\n    \n    more\n", 13)).toBe("    code\n    Title here\n\n    more\n");
+    expect(into(heading(), "<pre>\na\n\n\n</pre>\n", 9)).toBe("<pre>\na\n\nTitle here\n\n</pre>\n");
+    expect(into(heading(), "<!--\na\n\n\n-->\n", 8)).toBe("<!--\na\n\nTitle here\n\n-->\n");
+    // Front matter in the source mode (the live preview draws it as the note's properties and keeps the caret out).
+    const source = editor("---\na: 1\n\n\nb: 2\n---\n", "source");
+    source.dispatch({ selection: EditorSelection.cursor(10) });
+    fire(source, "paste", heading());
+    expect(source.state.doc.toString()).toBe("---\na: 1\n\nTitle here\n\nb: 2\n---\n");
+    // A block that ends at the place counts (its node ends there), and one that begins there.
+    expect(into(heading(), "```\n  ", 6)).toBe("```\n  Title here\n");
+    const over = (doc: string, from: number, to: number) => {
+      const view = editor(doc);
+      view.dispatch({ selection: EditorSelection.single(from, to) });
+      fire(view, "paste", heading());
+      return view.state.doc.toString();
+    };
+    expect(over("intro\n```\ncode\n```", 6, 18)).toBe("intro\nTitle here\n");
   });
 });
 

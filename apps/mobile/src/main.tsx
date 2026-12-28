@@ -13,7 +13,7 @@ import "@plainva/ui/styles/ui.css";
 import "@plainva/ui/themes/index.css";
 import "./mobile.css";
 import { withoutParseExcerpt } from "@plainva/core";
-import { describeAreaError, installCompositionEnterGuard, installFieldHtmlOnlyPaste, installSystemMenuFocusGuard, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
+import { describeAreaError, installPageGuards, logDiagnostic, removeRetiredStorage, sealSecretsAtStart, setPlatformServices, ToastHost } from "@plainva/ui";
 import { initMobileSettings } from "./services/mobileSettings";
 import { initWindowClass } from "./services/windowClass";
 import { initDeviceClock } from "./platform/deviceClock";
@@ -188,15 +188,9 @@ async function boot(): Promise<void> {
   // see a phone layout for one frame on a tablet.
   initWindowClass();
   initDeviceClock();
-  // The Enter that confirms a Japanese/Chinese/Korean composition is the input
-  // method's, not a "submit" (lib/compositionEnter.ts).
-  installCompositionEnterGuard();
-  // A field keeps its edit while the system's own text menu stands over it
-  // (lib/systemMenuFocus.ts); the desktop installs the same guard.
-  installSystemMenuFocusGuard();
-  // A paste with HTML and no text into an input or a text area inserts its text (issue 214, lib/smartPaste.ts);
-  // the desktop installs the same at start.
-  installFieldHtmlOnlyPaste();
+  // The page's guards both shells install (lib/pageGuards.ts): an input method's Enter, a field under the system's
+  // text menu keeping its edit, an HTML-only paste into a field (issue 214). The desktop installs the same.
+  installPageGuards();
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <FatalBoundary>

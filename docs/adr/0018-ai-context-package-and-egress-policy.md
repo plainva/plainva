@@ -67,7 +67,18 @@ thinking blocks are involved).
 8. **Provider defaults, not limits.** Every adapter sends `store:false` where
    the API offers it; OpenAI prompt caching uses
    `prompt_cache_retention: "in_memory"` where the model supports it; the
-   Gemini adapter stays on `generateContent`. A gateway (OpenRouter, Vercel)
+   Gemini adapter stays on `generateContent`. Such a wish is optional
+   (`OPTIONAL_BODY_FIELDS` in `providers.ts`): it never costs an answer.
+   OpenAI's prompt-caching guide (read December 2026) lists `"24h"` only for
+   GPT-5.5 and GPT-5.5 Pro and names no error for another value; that such a
+   model refuses `"in_memory"` is known from the report in Discussion #219.
+   A 400 or 422 whose error names the field sends the same request once more
+   without it, before anything of the answer is heard, and the field stays out
+   for that endpoint and model for the app session. Where the error carries a
+   named parameter (`error.param`), only that decides; the message counts only
+   without one. Those
+   models then cache with the provider's own retention. `store:false` is never
+   optional, and any other refusal stays the failure it is. A gateway (OpenRouter, Vercel)
    is a recipient only if the user chose it, and then it is named. Retention
    per model is data shown in the send overview.
 9. **"Today" is the app's today.** Dates come from `today.ts`

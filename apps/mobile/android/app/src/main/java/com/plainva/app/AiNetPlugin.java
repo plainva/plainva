@@ -272,7 +272,7 @@ public class AiNetPlugin extends Plugin {
         http.enqueue(new Callback() {
             @Override
             public void onFailure(Call c, IOException e) {
-                running.remove(requestId);
+                running.remove(requestId, c);
                 JSObject out = chunk(c.isCanceled() ? "cancelled" : "failed");
                 if (!c.isCanceled()) {
                     out.put("code", AiNetRules.failureCode(e, written.get()));
@@ -339,7 +339,9 @@ public class AiNetPlugin extends Plugin {
                     }
                     call.resolve(out);
                 } finally {
-                    running.remove(requestId);
+                    // Only this call's own entry: the web view may already have sent the same request id again (a
+                    // request refused for an optional field goes once more, `runModelCall`), and STOP must reach that one.
+                    running.remove(requestId, c);
                     call.release(getBridge());
                 }
             }
