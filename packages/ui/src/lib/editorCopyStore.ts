@@ -6,6 +6,7 @@
  * Nothing here imports CodeMirror, the reader's text or the HTML of a copy (`mustNotStart` in
  * `scripts/perf/bundle-baseline.json`).
  */
+import { copyIdInHtml } from "./editorCopyMark";
 
 /** A copy out of a Plainva editor, as it is remembered. */
 export interface PlainvaCopy {
@@ -149,4 +150,23 @@ export function forgetCopyInThisWindowForTests(): void {
 /** Tests: the clock the age of a copy is read with (`null`: the real one). */
 export function setCopyClockForTests(now: (() => number) | null): void {
   clock = now ?? (() => Date.now());
+}
+
+/** The clipboard's formats, as a paste, a drop or the clipboard API hands them over. */
+export interface ClipboardText {
+  plain: string;
+  html: string;
+}
+
+/**
+ * The copy the clipboard carries, or null. Only a copy this device remembers, whose id the HTML
+ * names and whose plain text is the clipboard's plain text: then the clipboard was not changed
+ * since, and the Markdown is what the person copied. Here and not in the editor's clipboard: the
+ * desktop's menu, part of its start, asks it before any editor loads.
+ */
+export function copyOnClipboard(data: ClipboardText): PlainvaCopy | null {
+  const id = data.html ? copyIdInHtml(data.html) : null;
+  const copy = id ? recall(id) : null;
+  if (!copy) return null;
+  return data.plain.replace(/\r\n?/g, "\n") === copy.plain.replace(/\r\n?/g, "\n") ? copy : null;
 }

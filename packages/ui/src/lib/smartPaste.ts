@@ -1,7 +1,9 @@
 import type { EditorView } from "@codemirror/view";
 import { loadPart } from "./partLoad";
 import { copyIdInHtml } from "./editorCopyMark";
+import { recall } from "./editorCopyStore";
 import { pasteTextIntoView } from "./pasteText";
+import { announceWrittenValue, cutToRoom } from "./fieldPaste";
 import i18n from "../i18n";
 import { toast } from "../services/toastStore";
 
@@ -63,11 +65,13 @@ export interface PasteData {
  * empty `text/plain` and an empty `text/uri-list`, and a `text/html` that is not
  * empty. `null` for every other paste, which goes on exactly as before.
  *
- * Never a copy out of a Plainva editor (issue #209): a cut of a line without
- * readable text (a blank line, `===`, a table's divider, a fence, `>`) leaves an
- * empty `text/plain` and HTML that names the copy. That paste is the editor's
- * (`pasteIn` inserts the line as copied; a copy it no longer remembers goes to
- * CodeMirror, as before #209), never "HTML without text" (review 3, H6).
+ * Never a copy out of a Plainva editor this window still knows (issue #209): a cut
+ * of a line without readable text (a blank line, `===`, a table's divider, a fence,
+ * `>`) leaves an empty `text/plain` and HTML that names the copy. That paste is the
+ * editor's (`pasteIn` inserts the line as copied), never "HTML without text"
+ * (review 3, H6). HTML that names a copy no one here remembers, or one that had a
+ * text which the clipboard lost on its way (an app between that keeps HTML alone),
+ * is HTML like any other and pastes its text (review 4, F-B), as before #209.
  *
  * CodeMirror pastes `text/plain`, else `text/uri-list`, and takes the event in
  * any case: a paste with HTML alone inserted nothing, and said nothing.
@@ -76,7 +80,13 @@ export function htmlOnlyPaste(data: PasteData): string | null {
   if ((data.files?.length ?? 0) > 0) return null;
   if (data.getData("text/plain") !== "" || data.getData("text/uri-list") !== "") return null;
   const html = data.getData("text/html");
-  return html.trim() === "" || copyIdInHtml(html) !== null ? null : html;
+  return html.trim() === "" || isKnownCopyWithoutText(html) ? null : html;
+}
+
+/** Whether the HTML names a copy this window remembers whose text was empty: the editor gives that copy back. */
+function isKnownCopyWithoutText(html: string): boolean {
+  const id = copyIdInHtml(html);
+  return id !== null && recall(id)?.plain === "";
 }
 
 type HtmlTextPart = { pastedHtmlText: (html: string) => string };
@@ -123,7 +133,9 @@ export function pasteWithoutText(event: ClipboardEvent, view: EditorView, load: 
       }
       pasteTextIntoView(view, text);
     },
-    pasteFailed,
+    () => {
+      if (view.dom.isConnected) pasteFailed();
+    },
   );
   return true;
 }
@@ -169,7 +181,7 @@ export function pasteWithoutTextIntoField(event: ClipboardEvent, load: () => Pro
       const value = field.value;
       const start = field.selectionStart ?? value.length;
       const end = field.selectionEnd ?? value.length;
-      if (field.maxLength >= 0) text = text.slice(0, Math.max(0, field.maxLength - (value.length - (end - start))));
+      if (field.maxLength >= 0) text = cutToRoom(text, field.maxLength - (value.length - (end - start)));
       if (text === "") return;
       const proto = area ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
       const next = value.slice(0, start) + text + value.slice(end);
@@ -177,9 +189,12 @@ export function pasteWithoutTextIntoField(event: ClipboardEvent, load: () => Pro
       if (setter) setter.call(field, next);
       else field.value = next;
       field.setSelectionRange(start + text.length, start + text.length);
-      field.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: text }));
+      announceWrittenValue(field, new InputEvent("input", { bubbles: true, inputType: "insertFromPaste", data: text }));
     },
-    pasteFailed,
+    // A field that left the page meanwhile lost nothing a person still sees: nothing to say (F6).
+    () => {
+      if (field.isConnected) pasteFailed();
+    },
   );
   return true;
 }
