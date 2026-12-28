@@ -73,7 +73,7 @@ const ALLOWED: ReadonlyArray<readonly [file: string, calls: number, reason: stri
   ["apps/desktop/src/contexts/VaultContext.tsx", 2, `${STORED_GATED} (\`unconfirmedSyncSlots\` into \`resolveFileSyncAccess\`)`, FROM_SLOT],
   ["apps/desktop/src/services/accountPassword.ts", 4, NEW_PASSWORD_GATED, `${FROM_SLOT}, for mail the mailbox row on this device; only the password is typed here`],
   ["apps/desktop/src/services/accountSignIn.ts", 1, "Gmail app password: imap.gmail.com, a public name over TLS, needs no confirmation", FROM_CODE],
-  ["apps/desktop/src/services/cloudAccountsActions.ts", 5, `\`runConnectSequence\` confirms a typed password's addresses or refuses a reused one's; \`syncTargetFromSlots\`: ${STORED_GATED}`, `\`runConnectSequence\`: ${FROM_FORM}; \`syncTargetFromSlots\`: ${FROM_SLOT}`],
+  ["apps/desktop/src/services/cloudAccountsActions.ts", 7, `\`runConnectSequence\` confirms a typed password's addresses or refuses a reused one's; \`syncTargetFromSlots\`: ${STORED_GATED}; \`webDavFolderLister\` lists below the files root \`runConnectSequence\` just confirmed (issue #231), and \`bindWebDavFolder\` asks \`assertEndpointConfirmedIn\` first`, `\`runConnectSequence\`, \`webDavFolderLister\`, \`bindWebDavFolder\`: ${FROM_FORM}; \`syncTargetFromSlots\`: ${FROM_SLOT}`],
   ["apps/desktop/src/services/pim/pimAccounts.ts", 3, "reached only through `runConnectSequence` and the password change, which confirm first", FROM_CALLER],
   ["apps/desktop/src/services/pim/pimRuntime.ts", 1, STORED_GATED, FROM_SLOT],
   ["apps/desktop/src/services/syncTargets.ts", 4, DEFINITION, FROM_CALLER],

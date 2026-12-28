@@ -464,13 +464,21 @@ class DownloadPrefetcher {
     private readonly download: (path: string) => Promise<Uint8Array | null>,
     private readonly order: string[],
     private readonly concurrency: number,
-    private readonly maxBufferedBytes: number
+    private readonly maxBufferedBytes: number,
+    /**
+     * Whether the cycle still runs. A stopped cycle (paused, signed out, the
+     * vault closed) starts no further download (issue #231: on a vault bound
+     * to a whole drive the window kept pulling the drive into memory after
+     * the stop, file after file, though nothing was written any more).
+     */
+    private readonly live: () => boolean = () => true
   ) {
     this.pump();
   }
 
   private pump(): void {
     while (
+      this.live() &&
       this.queueIdx < this.order.length &&
       this.inFlight.size < this.concurrency &&
       this.bufferedBytes < this.maxBufferedBytes
@@ -2742,7 +2750,8 @@ export class SyncWorker {
         (p) => this.target.download(p),
         reconcileOrder,
         Math.max(1, this.options.downloadConcurrency ?? DEFAULT_DOWNLOAD_CONCURRENCY),
-        Math.max(1024 * 1024, this.options.downloadBufferBytes ?? DEFAULT_DOWNLOAD_BUFFER_BYTES)
+        Math.max(1024 * 1024, this.options.downloadBufferBytes ?? DEFAULT_DOWNLOAD_BUFFER_BYTES),
+        alive
       );
       // Reconcile in the same newest-first order as the prefetch above.
       const pullMtime = pullResult.mtimeMap;

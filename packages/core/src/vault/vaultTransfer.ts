@@ -41,6 +41,28 @@ export async function readTransferFiles(adapter: VaultStorageReader): Promise<Tr
 }
 
 /**
+ * How many files a vault folder holds that a sync would upload as its own -
+ * the files `readTransferFiles` takes, counted by their listing alone (no
+ * file is read). For the question before a vault bound to a whole drive is
+ * bound to a folder in it (review of 2026-12-28, F1). Unreadable directories
+ * are counted as far as they list.
+ */
+export async function countTransferableFiles(adapter: VaultStorageReader): Promise<number> {
+  let count = 0;
+  const walk = async (path: string): Promise<void> => {
+    const report = adapter.listDirReport ? await adapter.listDirReport(path, false) : null;
+    const entries = report ? report.files : await adapter.listDir(path, false);
+    for (const entry of entries) {
+      if (!transferable(entry.path)) continue;
+      if (entry.isDirectory) await walk(entry.path);
+      else count += 1;
+    }
+  };
+  await walk("");
+  return count;
+}
+
+/**
  * Read-only preview. The caller must review every collision before commit.
  *
  * With a `remote`, every file of the cloud folder is read here, one after the
