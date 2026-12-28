@@ -374,14 +374,41 @@ the lock diff is only the zbus family (`zbus`, `zbus_macros`, `zbus_names`,
 three edges to it, checksums compared with crates.io.
 
 zbus 4.4.0 (with `zvariant` 4, `zbus_names` 3 and the async
-`secret-service` 4) is in `Cargo.lock` but never built: keyring 3 talks to
+`secret-service` 4) was in `Cargo.lock` but never built: keyring 3 talks to
 the Secret Service through `dbus-secret-service` (libdbus) under
 `sync-secret-service`, and its `crypto-rust` feature names the weak edge
 `secret-service?/crypto-rust`, which Cargo records in the lock although the
-dependency stays off (`cargo tree --target all -i zbus@4.4.0` prints
-nothing). Dropping keyring's `crypto-rust` would remove it, but keyring
-reads that feature itself and would then open a `Plain` session instead of
-`Dh`, so the secret would cross the bus unencrypted; it stays.
+dependency stays off (`cargo tree --target all -i zbus@4.4.0` printed
+nothing). Dropping keyring's `crypto-rust` is no way out: keyring reads that
+feature itself and would then open a `Plain` session instead of `Dh`, so the
+secret would cross the bus unencrypted. The edge goes through a patched
+manifest instead (next section).
+
+## keyring: patched manifest
+
+`apps/desktop/src-tauri/patches/keyring-3.6.3/` is keyring 3.6.3 from
+crates.io (archive `keyring-3.6.3.crate`, SHA-256
+`eebcc3aff044e5944a8fbaf69eb277d11986064cba30c468730e8b9909fb551c`, the
+checksum Cargo.lock carried for it), unpacked, with one line of its
+`Cargo.toml` deleted and every other byte as published: the line
+`"secret-service?/crypto-rust",` in the `crypto-rust` feature. The source
+is untouched, so keyring still sees its own `crypto-rust` and opens a `Dh`
+session; `dbus-secret-service` still gets its `crypto-rust`.
+`[patch.crates-io]` in `apps/desktop/src-tauri/Cargo.toml` points at it.
+What it changes: Cargo.lock loses `secret-service` 4.0.0, `zbus` 4.4.0,
+`zbus_macros` 4.4.0, `zbus_names` 3.0.0, `zvariant` 4.2.0,
+`zvariant_derive` 4.2.0, `zvariant_utils` 2.1.0, `nix` 0.29.0 and
+`xdg-home` 1.3.0, none of which was ever built; `cargo tree -e
+features,normal,build` for x86_64 Linux, x86_64 and aarch64 macOS, and
+x86_64 and aarch64 Windows lists the same packages and features before and
+after. As a path package keyring has no checksum in the lock and is not
+looked up by `cargo audit`; it has no advisory of its own (2026-12-28).
+
+To check the copy: download the archive, compare its SHA-256 with the one
+above, unpack it, and `diff -r` against the folder; the one deleted line is
+the only difference. The patch goes, folder and `[patch.crates-io]` entry
+together, when keyring moves past 3.x (4.x splits the Secret Service
+backend into its own crate) or a 3.x release drops the edge.
 
 ## Nix inputs: moved by hand before a release
 
