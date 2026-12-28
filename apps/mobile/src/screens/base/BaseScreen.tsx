@@ -1596,19 +1596,21 @@ export function BaseScreen({
       : rows!.map((row) => ({ row, depth: 0, hasChildren: false, childCount: 0, isExpanded: false }));
     // The widths the view stores (views[i].plainva.widths), drawn through the
     // SAME layout the desktop table uses: a column with a width is exactly
-    // that wide; without any, the table keeps its automatic layout.
+    // that wide (its head's width and minimum, its cells' cap); the others
+    // keep sizing by their content.
     const layout = tableColumnLayout(["file.name", ...orderedColumns], view.widths);
-    const minWidth = layout.minWidth === undefined ? undefined : rowSel.active ? `calc(${layout.minWidth}px + var(--touch-sm))` : `${layout.minWidth}px`;
-    const widthOf = (c: string) => (layout.widths[c] !== undefined ? { width: layout.widths[c] } : undefined);
+    const exactWidth = layout.exactWidth === undefined ? undefined : rowSel.active ? `calc(${layout.exactWidth}px + var(--touch-sm))` : `${layout.exactWidth}px`;
+    const headWidth = (c: string) => (layout.widths[c] !== undefined ? { width: layout.widths[c], minWidth: layout.widths[c], maxWidth: layout.widths[c] } : undefined);
+    const cellWidth = (c: string) => (layout.widths[c] !== undefined ? { maxWidth: layout.widths[c] } : undefined);
     return (
     <div className="m-basetable-wrap">
-      <table className={layout.fixed ? "m-basetable m-basetable--fixed" : "m-basetable"} style={minWidth ? { minWidth, width: layout.fillsPane ? undefined : minWidth } : undefined} data-testid="m-basetable">
+      <table className="m-basetable" style={exactWidth ? { width: exactWidth } : undefined} data-testid="m-basetable">
         <thead>
           <tr>
             {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
-            <th style={widthOf("file.name")} data-col="file.name">{t("mobile.baseName")}</th>
+            <th style={headWidth("file.name")} data-col="file.name">{t("mobile.baseName")}</th>
             {orderedColumns.map((c) => (
-              <th key={c} style={widthOf(c)} data-col={c}>{columnLabel(c)}</th>
+              <th key={c} style={headWidth(c)} data-col={c}>{columnLabel(c)}</th>
             ))}
           </tr>
         </thead>
@@ -1622,7 +1624,7 @@ export function BaseScreen({
                   <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />
                 </td>
               )}
-              <td onClick={() => openOrSelect(rowPath(r))} style={n.depth > 0 ? { paddingLeft: `calc(var(--pad-cell) + ${n.depth} * var(--space-4))` } : undefined}>
+              <td onClick={() => openOrSelect(rowPath(r))} style={{ ...cellWidth("file.name"), ...(n.depth > 0 ? { paddingLeft: `calc(var(--pad-cell) + ${n.depth} * var(--space-4))` } : {}) }}>
                 {n.hasChildren && (
                   <IconButton
                     label={t("database.subItemsCountTooltip", { count: n.childCount })}
@@ -1637,7 +1639,7 @@ export function BaseScreen({
                 {rowTitle(r)}
               </td>
               {orderedColumns.map((c) => (
-                <td key={c} onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, c))}>
+                <td key={c} style={cellWidth(c)} onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, c))}>
                   {cellContent(r, c)}
                   {proposedChip(r, c)}
                   {commentDot(rowPath(r), c)}

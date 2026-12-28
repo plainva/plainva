@@ -522,6 +522,23 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-08-20",
   },
   {
+    id: "base-column-width-set",
+    title: "Setting the width of a database table column",
+    area: "database",
+    kind: "gap",
+    desktop: "yes",
+    mobile: null,
+    mobileReason:
+      "Both tables DRAW the widths a view stores (views[i].plainva.widths) " +
+      "through the same layout, tableColumnLayout. Only the desktop can SET " +
+      "one, by pulling the edge of a column head; the phone has no gesture or " +
+      "menu for it. How the phone sets a width is the maintainer's open " +
+      "decision (a contributor's pull request 227 brings a column menu). " +
+      "Found in review 2026-12-28; in the implementation plan as " +
+      "paritaet-nebenbefunde-1228, point 1.",
+    verified: "2026-12-28",
+  },
+  {
     id: "base-peek-depth",
     title: "Peek preview of a database entry",
     area: "database",

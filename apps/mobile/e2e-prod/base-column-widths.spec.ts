@@ -6,8 +6,9 @@ import { waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
  * The phone's database table draws the column widths a view stores
  * (views[i].plainva.widths) — the same layout the desktop table uses
  * (tableColumnLayout): each column with a width is exactly that wide, also
- * when several carry one, and a table wider than the screen scrolls.
- * Before (Rückmeldung 2026-12-28 no. 4) the phone did not read them at all.
+ * when several carry one, and a table wider than the screen scrolls; the
+ * columns without one keep sizing by their content. Before (Rückmeldung
+ * 2026-12-28 no. 4) the phone did not read them at all.
  */
 
 const settings = () => localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
@@ -80,8 +81,31 @@ test("without stored widths the phone table keeps its automatic layout", async (
     ]);
     await page.getByText(/^Ohne$/).first().click();
     await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
-    await expect(page.getByTestId("m-basetable")).not.toHaveClass(/m-basetable--fixed/);
     expect(await page.getByTestId("m-basetable").evaluate((el) => getComputedStyle(el).tableLayout)).toBe("auto");
+  } finally {
+    sql.close();
+  }
+});
+
+test("with one stored width the other columns keep sizing by their content and the table fits the screen", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [
+      ["vault/Eine.base", base(["owner: 120"])],
+      ["vault/Projekte/Alpha.md", "---\nstatus: active\nowner: Ada with a rather long name that would widen the column\n---\n# Alpha\n"],
+      ["vault/Projekte/Beta.md", "---\nstatus: paused\nowner: Grace\n---\n# Beta\n"],
+    ]);
+    await page.getByText(/^Eine$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    // The stored width holds against the long owner; it is not spread over the screen.
+    await expect.poll(async () => (await drawn(page)).owner).toBe(120);
+    const d = await drawn(page);
+    const wrap = page.locator(".m-basetable-wrap");
+    expect(await wrap.evaluate((el) => el.scrollWidth > el.clientWidth), "no sideways scroll").toBe(false);
+    expect(Math.round((await page.getByTestId("m-basetable").boundingBox())!.width)).toBe(await wrap.evaluate((el) => el.clientWidth));
+    // The other columns take the rest of the screen between them.
+    expect(d["file.name"] + d.status + d.owner).toBe(Math.round((await page.getByTestId("m-basetable").boundingBox())!.width));
   } finally {
     sql.close();
   }

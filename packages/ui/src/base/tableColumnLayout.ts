@@ -4,21 +4,28 @@
  * both shells: the desktop table and the phone table call this and only
  * apply the answer.
  *
- * Why a fixed layout: with `table-layout: auto` and `width: 100%` the browser
- * treats a column width as a hint and spreads the free space over every
- * column in proportion, so as soon as two columns carry a width neither shows
- * its value (measured in Chromium and WebKit, 2026-12-28). With
- * `table-layout: fixed` a column with a width is exactly that wide.
+ * The table keeps the automatic layout (`table-layout: auto`) in every case,
+ * so a column without a width is sized by its content as before. A column
+ * with a width gets that width as its head's `width` AND `min-width`, and its
+ * body cells get it as `max-width` (measured in Chromium and WebKit,
+ * 2026-12-28):
  *
- * - No stored width among the shown columns: nothing changes, the table keeps
- *   the automatic layout that sizes columns by their content.
- * - Any stored width: fixed layout. A column with a width gets it; the others
- *   share what is left, never less than {@link UNSET_COLUMN_FLOOR}. The table's
- *   minimum width is the sum, so a table wider than its pane scrolls instead of
- *   squeezing columns to nothing.
- * - Every shown column has a width: the table is exactly as wide as its
- *   columns ({@link TableColumnLayout.fillsPane} is false). A fixed table that
- *   is asked to fill its pane would stretch every column in proportion again.
+ * - the automatic layout gives the free space of a pane to the columns
+ *   without a width first, so a column with one keeps exactly its value, also
+ *   when several carry one;
+ * - `min-width` keeps it when the columns do not fit the pane: the table then
+ *   scrolls instead of squeezing it;
+ * - `max-width` keeps a cell's long text or chip from widening it.
+ *
+ * A column is never narrower than what its head needs for its buttons, nor
+ * than an open cell editor (a shell leaves the edited cell without the cap):
+ * the automatic layout widens it for that, rather than cutting either off
+ * (review 2026-12-28, A-H1: with `table-layout: fixed` a cell editor of 170 px
+ * was clipped in every narrower column).
+ *
+ * When every shown column has a width, the table is exactly as wide as they
+ * are ({@link TableColumnLayout.exactWidth}); asked to fill its pane it would
+ * spread the free space over them.
  *
  * Reading only: nothing here writes to the `.base`.
  */
@@ -27,27 +34,16 @@
 export const MIN_COLUMN_WIDTH = 60;
 /** The widest a stored width is drawn with; a larger value in a hand-edited file is capped. */
 export const MAX_COLUMN_WIDTH = 4000;
-/** What a column without a stored width keeps at least, once the table is fixed. */
-export const UNSET_COLUMN_FLOOR = 120;
 
 export interface TableColumnLayout {
-  /** True when the table draws with `table-layout: fixed`. */
-  fixed: boolean;
   /** The drawn width per shown column that has one (px). Columns without one are absent. */
   widths: Record<string, number>;
   /**
-   * The table's minimum width in px for the shown columns (stored widths plus
-   * the floor of every other column), or `undefined` for the automatic layout.
-   * A shell adds its own fixed columns (the selection column) on top.
+   * When every shown column has a width: the table's width in px (their sum;
+   * a shell adds its own fixed columns, the selection column, on top).
+   * Otherwise `undefined`: the table fills its pane.
    */
-  minWidth: number | undefined;
-  /**
-   * True when the table fills its pane (`width: 100%`): the automatic layout,
-   * or a fixed one with at least one column without a width to take the rest.
-   * False when every shown column has a width: the table is then exactly
-   * {@link minWidth} wide.
-   */
-  fillsPane: boolean;
+  exactWidth: number | undefined;
 }
 
 /** A stored width as it is drawn, or `undefined` when the value is not a usable width. */
@@ -71,6 +67,5 @@ export function tableColumnLayout(columns: readonly string[], stored: unknown): 
       sum += w;
     }
   }
-  if (Object.keys(widths).length === 0) return { fixed: false, widths, minWidth: undefined, fillsPane: true };
-  return { fixed: true, widths, minWidth: sum + unset * UNSET_COLUMN_FLOOR, fillsPane: unset > 0 };
+  return { widths, exactWidth: unset === 0 && columns.length > 0 ? sum : undefined };
 }

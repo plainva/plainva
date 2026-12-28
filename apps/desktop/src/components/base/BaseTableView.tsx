@@ -9,6 +9,23 @@ import { ColumnSummaryRow } from "@plainva/ui";
 // Table view of the BaseViewer (structural split, plan C3), including the
 // pointer-driven column reorder and column resize. Persistence stays in the
 // BaseViewer: the view reports the final column order / width upward.
+
+/** The cap of a body cell in a column without a width (as before stored widths were drawn). */
+const UNSET_CELL_MAX = 420;
+
+/**
+ * A body cell's width rules (tableColumnLayout): in a column with a width its
+ * content wraps anywhere and is capped at the width, so long text or a chip
+ * never widens the column; the cell being edited has no cap and does not
+ * clip, so its editor widens the column instead of being cut off (review
+ * 2026-12-28, A-H1).
+ */
+function cellWidthStyle(width: number | undefined, editing: boolean): React.CSSProperties {
+  if (width === undefined) return { maxWidth: UNSET_CELL_MAX };
+  if (editing) return {};
+  return { maxWidth: width, overflow: "hidden", overflowWrap: "anywhere" };
+}
+
 export function BaseTableView({
   dbData,
   visibleColumns,
@@ -127,27 +144,33 @@ export function BaseTableView({
   const cancelColDrag = () => { colDragRef.current = null; setColDragId(null); setColOverId(null); };
 
   // --- Column widths: drawn from views[i].plainva.widths through the shared
-  // layout (tableColumnLayout — the phone table calls the same), so a column
-  // with a width is exactly that wide, also when several carry one. ---
+  // layout (tableColumnLayout — the phone table calls the same): a column with
+  // a width is exactly that wide, also when several carry one; the others keep
+  // sizing by their content. ---
   const layout = tableColumnLayout(visibleColumns, colWidths);
   const tableEl = useRef<HTMLTableElement | null>(null);
   // While a resize runs the table draws the width under the pointer through
-  // the same layout, applied to the DOM (no re-render per pointer move).
+  // the same layout, applied to the DOM (no re-render per pointer move): the
+  // head of each column and the cap of its body cells.
   const applyLayoutToDom = (l: TableColumnLayout) => {
     const table = tableEl.current;
-    if (table) {
-      table.style.tableLayout = l.fixed ? "fixed" : "auto";
-      table.style.minWidth = tableMinWidth(l) ?? "";
-      table.style.width = tableWidth(l);
-    }
+    if (!table) return;
+    table.style.width = tableWidth(l);
     for (const col of visibleColumns) {
+      const w = l.widths[col];
       const el = thEls.current[col];
-      if (el) el.style.width = l.widths[col] !== undefined ? `${l.widths[col]}px` : "";
+      if (el) {
+        el.style.width = w !== undefined ? `${w}px` : "";
+        el.style.minWidth = w !== undefined ? `${w}px` : "";
+      }
+      for (const td of Array.from(table.querySelectorAll<HTMLElement>("td[data-col]"))) {
+        if (td.dataset.col !== col || td.dataset.editing === "true") continue;
+        td.style.maxWidth = `${w ?? UNSET_CELL_MAX}px`;
+      }
     }
   };
-  const tableMinWidth = (l: TableColumnLayout): string | undefined =>
-    l.minWidth === undefined ? undefined : selection ? `calc(${l.minWidth}px + var(--control-md))` : `${l.minWidth}px`;
-  const tableWidth = (l: TableColumnLayout): string => (l.fillsPane ? "100%" : tableMinWidth(l) ?? "100%");
+  const tableWidth = (l: TableColumnLayout): string =>
+    l.exactWidth === undefined ? "100%" : selection ? `calc(${l.exactWidth}px + var(--control-md))` : `${l.exactWidth}px`;
   const colResizeRef = useRef<{ col: string; startX: number; startW: number } | null>(null);
   const beginColResize = (col: string, e: React.PointerEvent) => {
     e.preventDefault();
@@ -171,7 +194,12 @@ export function BaseTableView({
     try { (e.currentTarget as Element).releasePointerCapture(e.pointerId); } catch { /* unsupported */ }
     if (!d) return;
     const finalW = Math.max(MIN_COLUMN_WIDTH, Math.round(d.startW + (e.clientX - d.startX)));
-    onPersistColumnWidth(d.col, finalW);
+    // Persist what is drawn: a column is never narrower than its head's
+    // buttons, so a pull below that keeps the width the head needs.
+    applyLayoutToDom(tableColumnLayout(visibleColumns, { ...colWidths, [d.col]: finalW }));
+    const el = thEls.current[d.col];
+    const drawn = el ? Math.round(el.getBoundingClientRect().width) : finalW;
+    onPersistColumnWidth(d.col, Math.max(finalW, drawn));
   };
   const cancelColResize = () => {
     if (colResizeRef.current) applyLayoutToDom(layout);
@@ -193,7 +221,7 @@ export function BaseTableView({
         ref={tableEl}
         data-testid="base-table"
         className={selection && selection.selected.size > 0 ? "is-selecting" : undefined}
-        style={{ width: tableWidth(layout), tableLayout: layout.fixed ? 'fixed' : 'auto', minWidth: tableMinWidth(layout), borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--text-md)' }}
+        style={{ width: tableWidth(layout), borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--text-md)' }}
       >
         <thead>
           <tr>
@@ -221,7 +249,7 @@ export function BaseTableView({
                 key={col}
                 ref={(el) => { if (el) thEls.current[col] = el; }}
                 className={colOverId === col && colDragId && colDragId !== col ? "base-col-drop" : undefined}
-                style={{ borderBottom: '2px solid var(--border-color)', padding: 'var(--pad-cell)', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: "var(--z-popover)" as unknown as number, opacity: colDragId === col ? 0.5 : 1, width: layout.widths[col], overflow: layout.fixed ? 'hidden' : undefined }}
+                style={{ borderBottom: '2px solid var(--border-color)', padding: 'var(--pad-cell)', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: "var(--z-popover)" as unknown as number, opacity: colDragId === col ? 0.5 : 1, width: layout.widths[col], minWidth: layout.widths[col] }}
                 data-col={col}
               >
                 <div
@@ -229,7 +257,9 @@ export function BaseTableView({
                   data-tip={t("database.sortByColumn", "Nach dieser Spalte sortieren")}
                   style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", cursor: "pointer" }}
                 >
-                  <span style={{ display: "flex", alignItems: "center", gap: "4px", minWidth: 0 }}>
+                  {/* With a width, the label never widens the column: it takes
+                      what the head's buttons leave and ends in an ellipsis. */}
+                  <span style={{ display: "flex", alignItems: "center", gap: "4px", minWidth: 0, ...(layout.widths[col] !== undefined ? { flex: "1 1 0", width: 0 } : {}) }}>
                     <span
                       className="base-col-grip"
                       onPointerDown={(e) => { if (e.button === 0) beginColDrag(col, e); }}
@@ -323,7 +353,9 @@ export function BaseTableView({
                 return (
                   <td
                     key={col}
-                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', ...(layout.fixed ? { overflow: 'hidden', overflowWrap: 'anywhere' } : { maxWidth: 420 }) }}
+                    data-col={col}
+                    data-editing={isEditing ? "true" : undefined}
+                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', ...cellWidthStyle(layout.widths[col], isEditing) }}
                   >
                     {nested ? (
                       <div style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: depth * 18 }}>

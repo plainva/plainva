@@ -2024,15 +2024,6 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A view with stored column widths draws them exactly (tableColumnLayout);
-   the 40vw cap of the automatic layout would cut them. */
-.m-basetable--fixed {
-  table-layout: fixed;
-}
-.m-basetable--fixed th,
-.m-basetable--fixed td {
-  max-width: none;
-}
 .m-basetable th {
   color: var(--text-muted);
   font-weight: 600;
