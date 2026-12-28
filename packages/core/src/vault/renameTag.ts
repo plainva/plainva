@@ -49,11 +49,13 @@ export function tagRenameRefusal(content: string, from: string, to: string): "te
   const o = from.replace(/^#/, "").trim();
   const n = to.replace(/^#/, "").trim();
   if (!o || !n || o === n) return null;
-  const bodyStart = frontmatterSpan(content)?.end ?? 0;
-  const inText = findInlineTagsInSource(content.slice(bodyStart)).some((tag) => tag.name === o || tag.name.startsWith(o + "/"));
-  if (inText && !isValidTagName(n)) return "text";
+  if (textRenameRefusal(content, o, n)) return "text";
   const before = propertyTags(content);
-  if (before.length === 0) return null;
+  if (!before.some((tag) => tag === o || tag.startsWith(o + "/"))) return null;
+  // Blank space (a tab, U+00A0, U+3000 too) is never a tag's name, in the properties either: the
+  // rule reads none, and the line form `tags: my books` is two tags to other readers (review
+  // tags-und-slash 2, C-F10).
+  if (/\s/u.test(n)) return "properties";
   let renamed: string;
   try {
     renamed = renameFrontmatterTag(content, o, n).content;
@@ -65,6 +67,25 @@ export function tagRenameRefusal(content: string, from: string, to: string): "te
   const after = new Set(propertyTags(renamed));
   const expected = new Set(before.map((tag) => (tag === o ? n : tag.startsWith(o + "/") ? n + tag.slice(o.length) : tag)));
   return after.size === expected.size && [...expected].every((tag) => after.has(tag)) ? null : "properties";
+}
+
+/**
+ * Where the text of a note would no longer read a rename to `to` as its tag: the first place
+ * the old tag or one of its children stands, with the name it would be written as there (`old`,
+ * `name`, without `#`), or null. Each place is asked for what it would become: `#work/sub` to
+ * `2024` becomes `#2024/sub`, which the text reads (review tags-und-slash 2, C-F5).
+ */
+export function textRenameRefusal(content: string, from: string, to: string): { old: string; name: string } | null {
+  const o = from.replace(/^#/, "").trim();
+  const n = to.replace(/^#/, "").trim();
+  if (!o || !n || o === n) return null;
+  const bodyStart = frontmatterSpan(content)?.end ?? 0;
+  for (const tag of findInlineTagsInSource(content.slice(bodyStart))) {
+    if (tag.name !== o && !tag.name.startsWith(o + "/")) continue;
+    const name = n + tag.name.slice(o.length);
+    if (!isValidTagName(name)) return { old: tag.name, name };
+  }
+  return null;
 }
 
 /**

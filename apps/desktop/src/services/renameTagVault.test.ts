@@ -105,13 +105,13 @@ describe("rename, then read (finding 2026-12-28)", () => {
       // What a rename to it would do: the body's tag is no longer read as `name` — it would leave the pane.
       expect(indexed(renameTagInText(IN_TEXT["b.md"], "work", name).content).has(name), name).toBe(false);
       const v = vault(IN_TEXT);
-      expect(await renameTagAcrossVault(v.deps, "work", name), name).toEqual({ notes: 0, failed: 0, refused: "text" });
+      expect(await renameTagAcrossVault(v.deps, "work", name), name).toMatchObject({ notes: 0, failed: 0, refused: "text" });
       expect(Object.fromEntries(v.files), name).toEqual(IN_TEXT);
     }
     // One note with the tag in the text holds back the notes that carry it only in their properties.
     const mixed = { ...ONLY_PROPERTIES, "c.md": "Plain #work.\n" };
     const v = vault(mixed);
-    expect(await renameTagAcrossVault(v.deps, "work", "a.b")).toEqual({ notes: 0, failed: 0, refused: "text" });
+    expect(await renameTagAcrossVault(v.deps, "work", "a.b")).toMatchObject({ notes: 0, failed: 0, refused: "text" });
     expect(Object.fromEntries(v.files)).toEqual(mixed);
   });
 
@@ -134,5 +134,33 @@ describe("rename, then read (finding 2026-12-28)", () => {
     const v = vault(lineForm);
     expect(await renameTagAcrossVault(v.deps, "work", "a,b")).toEqual({ notes: 0, failed: 0, refused: "properties" });
     expect(Object.fromEntries(v.files)).toEqual(lineForm);
+  });
+
+  it("a note that changes between the check and the write is not written, and counted (review tags-und-slash 2, C-F6)", async () => {
+    expect.hasAssertions();
+    const files = new Map<string, string>([["a.md", "---\ntags: [work]\n---\nx\n"], ["b.md", "---\ntags: [work]\n---\ny\n"]]);
+    let reads = 0;
+    const deps = {
+      findNotesWithTag: async () => [...files.keys()],
+      readTextFile: async (p: string) => {
+        reads += 1;
+        // After the two reads of the check, b.md gains the tag in its text.
+        if (reads === 3) files.set("b.md", "---\ntags: [work]\n---\ny #work\n");
+        return files.get(p) ?? "";
+      },
+      writeTextFile: async (p: string, c: string) => { files.set(p, c); },
+      rename: renameTagInText,
+    };
+    expect(await renameTagAcrossVault(deps, "work", "a.b")).toEqual({ notes: 1, failed: 1 });
+    expect(files.get("b.md")).toBe("---\ntags: [work]\n---\ny #work\n");
+  });
+
+  it("a refusal in the text names the place, a child too, with the name it would have become (C-F7)", async () => {
+    expect.hasAssertions();
+    const v = vault({ "a.md": "---\ntags: [work]\n---\nNo tag.\n", "b.md": "See #work/sub.\n" });
+    expect(await renameTagAcrossVault(v.deps, "work", "a.b")).toEqual({ notes: 0, failed: 0, refused: "text", refusedAt: { old: "work/sub", name: "a.b/sub" } });
+    // `#2024/sub` is read: the child takes a name of digits (C-F5).
+    expect(await renameTagAcrossVault(v.deps, "work", "2024")).toEqual({ notes: 2, failed: 0 });
+    expect(v.files.get("b.md")).toBe("See #2024/sub.\n");
   });
 });

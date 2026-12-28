@@ -149,7 +149,7 @@ export function TagTree({ onSelectPath, filter, focusTag }: TagTreeProps) {
     const newName = target.name;
     // Which notes, what on failure, what to report: one shared rule, so the
     // phone cannot decide any of it differently.
-    const { notes, failed, refused } = await renameTagAcrossVault(
+    const { notes, failed, refused, refusedAt } = await renameTagAcrossVault(
       {
         findNotesWithTag: (tag) => queryService.findNotesWithTag(tag),
         readTextFile: (p) => vaultAdapter.readTextFile(p),
@@ -162,7 +162,7 @@ export function TagTree({ onSelectPath, filter, focusTag }: TagTreeProps) {
     );
     // A name a note would not read as this tag is said, never renamed to in silence.
     if (refused) {
-      await appMessage({ title: t("tags.renameTag"), message: t(refused === "text" ? "tags.renameInvalid" : "tags.renameInvalidProperties", { old: fullTag, name: newName }) });
+      await appMessage({ title: t("tags.renameTag"), message: t(refused === "text" ? "tags.renameInvalid" : "tags.renameInvalidProperties", refusedAt ?? { old: fullTag, name: newName }) });
       return;
     }
     triggerFileTreeUpdate?.();

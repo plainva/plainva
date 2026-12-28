@@ -87,7 +87,7 @@ O computador mostra o mesmo dia como aba: [Hoje no computador](Journal.md#hoje-n
 
 ## Tags
 
-A lista de tags fica em **Notas**. Tocar abre as notas de uma tag; a seta expande as tags aninhadas. **Pressionar e segurar** uma tag oferece **Renomear tag** — em todo o vault, como no desktop: o Plainva reescreve toda nota que a carrega (no frontmatter e como `#tag` no texto, incluindo suas `tag/child` filhas) e depois te diz em quantas notas ela foi substituída. Uma nota que não pode ser lida ou gravada é ignorada — as demais são renomeadas de qualquer forma. Se a tag aparece no texto de uma nota, o novo nome precisa ser um que o Plainva leia ali como tag: letras, dígitos, `_`, `-` e `/`, e não só dígitos. Uma tag que aparece só nas propriedades aceita qualquer nome que as propriedades leiam como essa única tag. Com qualquer outro nome, o Plainva avisa e não renomeia nada.
+A lista de tags fica em **Notas**. Tocar abre as notas de uma tag; a seta expande as tags aninhadas. **Pressionar e segurar** uma tag oferece **Renomear tag** — em todo o vault, como no desktop: o Plainva reescreve toda nota que a carrega (no frontmatter e como `#tag` no texto, incluindo suas `tag/child` filhas) e depois te diz em quantas notas ela foi substituída. Uma nota que não pode ser lida ou gravada é ignorada — as demais são renomeadas de qualquer forma. Se a tag aparece no texto de uma nota, o novo nome precisa ser um que o Plainva leia ali como tag: letras, dígitos, `_`, `-` e `/`, e não só dígitos. Uma tag que aparece só nas propriedades aceita qualquer nome sem espaços que as propriedades leiam como essa única tag. Com qualquer outro nome, o Plainva avisa e não renomeia nada.
 
 ## Localizar e substituir em todo o vault
 

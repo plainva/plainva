@@ -16,7 +16,7 @@
  *    is an index lookup and the index can be a moment stale; a note that no
  *    longer carries the tag must not inflate the number the user is told.
  */
-import { tagRenameRefusal, updateVaultText, type TextUpdateFiles } from "@plainva/core";
+import { tagRenameRefusal, textRenameRefusal, updateVaultText, type TextUpdateFiles } from "@plainva/core";
 
 /** The notes' files — a vault's chain, or a storage with nothing above it (`updateVaultText`) — and what the rename asks. */
 export interface RenameTagDeps extends TextUpdateFiles {
@@ -37,6 +37,11 @@ export interface RenameTagResult {
    * is told why — the tag stands in a note's text, or in its properties.
    */
   refused?: "text" | "properties";
+  /**
+   * With `refused: "text"`: the tag as it stands in the text (a child such as `work/sub` too) and
+   * the name it would have been written as there, both without `#` (review tags-und-slash 2, C-F7).
+   */
+  refusedAt?: { old: string; name: string };
 }
 
 export async function renameTagAcrossVault(
@@ -57,6 +62,7 @@ export async function renameTagAcrossVault(
       continue;
     }
     const refused = tagRenameRefusal(text, fullTag, newName);
+    if (refused === "text") return { notes: 0, failed: 0, refused, refusedAt: textRenameRefusal(text, fullTag, newName) ?? { old: fullTag, name: newName } };
     if (refused) return { notes: 0, failed: 0, refused };
   }
   let notes = 0;

@@ -77,6 +77,20 @@ describe("renaming a tag on the tags screen", () => {
     expect(shown).toContain(i18n.t("tags.renameInvalidProperties", { old: "work", name: "a,b" }));
     expect(writes).toEqual([]);
   });
+  it("refuses blank space in a tag that stands only in the properties, and writes nothing (C-F10)", async () => {
+    expect.hasAssertions();
+    notes.set("a.md", "---\ntags: [work]\n---\nNo tag in the text.\n");
+    const shown = await renameTo("my books");
+    expect(shown).toContain(i18n.t("tags.renameInvalidProperties", { old: "work", name: "my books" }));
+    expect(writes).toEqual([]);
+  });
+  it("names the child that stands in the text when it refuses (C-F7)", async () => {
+    expect.hasAssertions();
+    notes.set("a.md", "See #work/sub.\n");
+    const shown = await renameTo("a.b");
+    expect(shown).toContain(i18n.t("tags.renameInvalid", { old: "work/sub", name: "a.b/sub" }));
+    expect(writes).toEqual([]);
+  });
   it("renames a tag that stands only in the properties to a name they read", async () => {
     expect.hasAssertions();
     notes.set("a.md", "---\ntags: [work]\n---\nNo tag in the text.\n");

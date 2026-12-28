@@ -118,7 +118,7 @@ export function TagsScreen({
     );
     // A name a note would not read as this tag is said, never renamed to in silence.
     if (out.refused) {
-      toast.warning(t(out.refused === "text" ? "tags.renameInvalid" : "tags.renameInvalidProperties", { old: fullTag, name: newName }));
+      toast.warning(t(out.refused === "text" ? "tags.renameInvalid" : "tags.renameInvalidProperties", out.refusedAt ?? { old: fullTag, name: newName }));
       return;
     }
     // The helper counts per-note write failures for a reason; reporting only

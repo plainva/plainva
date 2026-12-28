@@ -43,7 +43,7 @@ describe("renaming a tag on the phone", () => {
     for (const name of ["📚", "books📚", "a.b", "c++", "1984"]) {
       expect(indexed(renameTagInText(IN_TEXT["b.md"], "work", name).content).has(name), name).toBe(false);
       const v = vault(IN_TEXT);
-      expect(await renameTagAcrossVault(v.deps, "work", name), name).toEqual({ notes: 0, failed: 0, refused: "text" });
+      expect(await renameTagAcrossVault(v.deps, "work", name), name).toMatchObject({ notes: 0, failed: 0, refused: "text" });
       expect(Object.fromEntries(v.files), name).toEqual(IN_TEXT);
     }
   });

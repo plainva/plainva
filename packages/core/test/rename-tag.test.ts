@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renameTagInText, isValidTagName, contentHasTag, tagRenameRefusal } from "../src/vault/renameTag.ts";
+import { renameTagInText, isValidTagName, contentHasTag, tagRenameRefusal, textRenameRefusal } from "../src/vault/renameTag.ts";
 
 describe("renameTagInText", () => {
   it("renames inline body tags and their subtags", () => {
@@ -84,7 +84,8 @@ describe("renameTagInText", () => {
     // In the text, only what the rule reads as one whole tag.
     for (const name of ["📚buecher", "2024", "a.b", "c++"]) {
       expect(tagRenameRefusal(inText, "work", name), name).toBe("text");
-      expect(tagRenameRefusal(childInText, "work", name), name).toBe("text");
+      // A child is asked for what it becomes: `#2024/sub` is read, `#a.b/sub` is not (review 2, C-F5).
+      expect(tagRenameRefusal(childInText, "work", name), name).toBe(name === "2024" ? null : "text");
       // Only in the properties: they read the name as the tag, as they did before 2026-12-28 (review C-F2).
       expect(tagRenameRefusal(onlyProperties, "work", name), name).toBeNull();
     }
@@ -95,6 +96,35 @@ describe("renameTagInText", () => {
     // A note that does not carry the tag, and the unchanged name, refuse nothing.
     expect(tagRenameRefusal("Plain #other.\n", "work", "a.b")).toBeNull();
     expect(tagRenameRefusal(inText, "work", "work")).toBeNull();
+  });
+
+  it("blank space is refused everywhere, in the properties too (review tags-und-slash 2, C-F10)", () => {
+    expect.hasAssertions();
+    const forms = ["---\ntags: work\n---\nText.\n", "---\ntags:\n  - work\n---\nText.\n", "---\ntags: [work]\n---\nText.\n"];
+    for (const note of forms) {
+      for (const name of ["my books", "my\tbooks", "my\u00a0books", "my\u3000books"]) {
+        expect(tagRenameRefusal(note, "work", name), `${JSON.stringify(note)} → ${JSON.stringify(name)}`).toBe("properties");
+      }
+      expect(tagRenameRefusal(note, "work", "books"), note).toBeNull();
+    }
+    // A note that does not carry the tag is not asked.
+    expect(tagRenameRefusal("---\ntags: [home]\n---\nText.\n", "work", "my books")).toBeNull();
+    expect(tagRenameRefusal("See #work.\n", "work", "my books")).toBe("text");
+  });
+
+  it("the text is the body below the properties: a `#work` in a property's value is not the text (review 2, C-F12)", () => {
+    expect.hasAssertions();
+    const note = "---\ntitle: Notizen zu #work\ntags: [work]\n---\nNo tag here.\n";
+    expect(textRenameRefusal(note, "work", "a.b")).toBeNull();
+    expect(tagRenameRefusal(note, "work", "a.b")).toBeNull();
+  });
+
+  it("textRenameRefusal names the place that refuses, with the name it would be written as (review 2, C-F7)", () => {
+    expect.hasAssertions();
+    expect(textRenameRefusal("See #work/sub.\n", "work", "a.b")).toEqual({ old: "work/sub", name: "a.b/sub" });
+    expect(textRenameRefusal("See #work and #work/sub.\n", "work", "a.b")).toEqual({ old: "work", name: "a.b" });
+    expect(textRenameRefusal("See #work/sub.\n", "work", "2024")).toBeNull();
+    expect(textRenameRefusal("See #2024.\n", "work", "a.b")).toBeNull();
   });
 });
 

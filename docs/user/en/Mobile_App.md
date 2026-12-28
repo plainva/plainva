@@ -87,7 +87,7 @@ The desktop shows the same day as a tab: [Today on the desktop](Journal.md#today
 
 ## Tags
 
-The tag list lives under **Notes**. Tapping opens a tag's notes; the chevron expands nested tags. **Long-pressing** a tag offers **Rename tag** — vault-wide, as on the desktop: Plainva rewrites every note that carries it (in the frontmatter and as `#tag` in the text, including its `tag/child` children) and then tells you in how many notes it was replaced. A note that cannot be read or written is skipped — the rest are renamed anyway. Where the tag stands in the text of a note, the new name has to be one Plainva reads there as a tag: letters, digits, `_`, `-` and `/`, and not digits alone. A tag that stands only in the properties takes any name the properties read as that one tag. For any other name Plainva says so and renames nothing.
+The tag list lives under **Notes**. Tapping opens a tag's notes; the chevron expands nested tags. **Long-pressing** a tag offers **Rename tag** — vault-wide, as on the desktop: Plainva rewrites every note that carries it (in the frontmatter and as `#tag` in the text, including its `tag/child` children) and then tells you in how many notes it was replaced. A note that cannot be read or written is skipped — the rest are renamed anyway. Where the tag stands in the text of a note, the new name has to be one Plainva reads there as a tag: letters, digits, `_`, `-` and `/`, and not digits alone. A tag that stands only in the properties takes any name without blank space that the properties read as that one tag. For any other name Plainva says so and renames nothing.
 
 ## Find & replace across the vault
 
