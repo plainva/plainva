@@ -106,8 +106,12 @@ test("a reverse relation's cell writes the link into the other note, and takes i
     await expect(row("Globex")).toContainText("Beta", { timeout: 10000 });
     if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: testInfo.outputPath("phone-reverse-cell-written.png") });
 
-    // Taken out again: the key goes from Beta, the note is as it was.
-    await row("Globex").locator("td").nth(1).click();
+    // Taken out again: the key goes from Beta, the note is as it was. A tap on
+    // the chip would open Beta (base-reference-chips.spec.ts); the picker is
+    // the cell's, beside the chip.
+    const cell = row("Globex").locator("td").nth(1);
+    const box = (await cell.boundingBox())!;
+    await cell.click({ position: { x: box.width - 3, y: box.height / 2 } });
     await expect(sheet.getByRole("button", { name: "Beta" })).toBeVisible({ timeout: 10000 });
     await sheet.getByRole("button", { name: "Beta" }).click();
     await expect.poll(() => read("vault/Projekte/Beta.md"), { timeout: 10000 }).toBe("---\nstatus: done\n---\n# Beta\n\nBody stays.\n");

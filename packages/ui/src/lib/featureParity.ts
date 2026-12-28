@@ -575,10 +575,11 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     mobileReason:
       "\"Colour tags\" reaches every surface that DRAWS a tag as a chip: the note, the " +
       "properties, the pinboard label and the tag list in both shells, and the desktop's " +
-      "table cell (2026-09-19). The phone's table has no chips to colour: it draws every " +
-      "list value as one line of text, because a row of chips per cell does not fit a " +
-      "44 px row on a 360 px screen.",
-    verified: "2026-09-19",
+      "table cell (2026-09-19). The phone's table draws chips only for the notes a " +
+      "relation, link or reverse-relation cell leads to (2026-12-28), as taps that open " +
+      "them; a tags or option list stays one line of text, because a row of coloured " +
+      "chips per cell does not fit a 44 px row on a 360 px screen.",
+    verified: "2026-12-28",
   },
   {
     id: "image-editor",

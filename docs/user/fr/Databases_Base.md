@@ -1,6 +1,6 @@
 # Bases de données (.base)
 
-Dernière mise à jour : 2026-12-03
+Dernière mise à jour : 2026-12-28
 
 Avec les fichiers `.base`, vous transformez des notes en bases de données : tableaux, boards, calendriers — avec des filtres, des propriétés typées et des relations entre bases de données. Le concept ressemble aux bases de données Notion, avec une différence décisive : **les données ne vivent pas dans la base de données, elles vivent dans vos notes.**
 
@@ -79,7 +79,8 @@ Les relations lient des notes entre elles — comme dans Notion, mais stockées 
 
 - **Créer** : ajoutez une propriété de type de champ **Relation**. Choisissez éventuellement une **Base de données cible (.base)** — le sélecteur ne suggère alors que des notes de cette base de données (vide = **N'importe quelle note** ; **Cette base de données** active les auto-relations). La **Cardinalité** limite à **Exactement 1** ou permet **Sans limite**.
 - **Définir des valeurs** : le sélecteur recherche des notes, exclut l'entrée actuelle, et peut créer une cible à la volée via **Créer une nouvelle note**. Un badge « La note liée n'existe pas » signale un lien rompu (cible supprimée/renommée en dehors de Plainva).
-- **Relation inverse** : l'option **Afficher sur « X »** crée une colonne calculée dans la base de données cible montrant les liens en sens inverse — elle est directement modifiable (les modifications s'écrivent dans les notes qui créent le lien). Supprimer la relation retire aussi sa colonne inverse. Sur le téléphone, un appui sur une telle cellule ouvre le sélecteur des notes de la base de données qui crée le lien ; un choix écrit le lien dans cette note.
+- **Ouvrir une note liée** : un clic sur une puce ouvre sa note ; un clic à côté des puces ouvre le sélecteur. Sur le téléphone, un appui fait de même, dans le tableau et sur une carte. Une valeur dans une colonne de type e-mail ou téléphone s'ouvre elle aussi d'un clic ou d'un appui, une URL également ; sur l'ordinateur, l'URL doit commencer par `https://`.
+- **Relation inverse** : l'option **Afficher sur « X »** crée une colonne calculée dans la base de données cible montrant les liens en sens inverse — elle est directement modifiable (les modifications s'écrivent dans les notes qui créent le lien). Supprimer la relation retire aussi sa colonne inverse. Sur le téléphone, un appui à côté des puces d'une telle cellule ouvre le sélecteur des notes de la base de données qui crée le lien ; un choix écrit le lien dans cette note.
 - **Sous-éléments** : pour les auto-relations, vous pouvez **Activer les sous-éléments** — les entrées avec une relation parent apparaissent repliables sous leur entrée parente dans le tableau (les cycles sont gérés ; désactivé, la liste reste plate et les valeurs sont conservées).
 - **Kanban par relation** : les boards peuvent se regrouper par une relation ; glisser des cartes entre les colonnes réécrit le lien.
 - **Filtrer sur les relations** : contient / ne contient pas / est vide / n'est pas vide, avec un sélecteur de notes.
