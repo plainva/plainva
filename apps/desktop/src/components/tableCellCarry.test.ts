@@ -1281,3 +1281,112 @@ describe("a cell is never read from a tree that has not reached the end of its t
     });
   }
 });
+
+describe("a waiting carrying over comes back while another cell is open (review of 28.12., H2)", () => {
+  const prose = Array.from({ length: 10 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+  const T1 = "| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |";
+  const T0 = "| Name | Wert |\n| --- | --- |\n| a | 1 |\n| b | 2 |";
+  const heldTexts = () => toastStore.get().filter((t) => t.action).map((t) => String(t.message));
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  /**
+   * "Vollkornbrot" typed in "Brot" of `T1` (table `t1` of the drawn ones),
+   * carried over by a change from outside and waiting for the tree; then the
+   * tree reaches the table, and the person opens another cell and types
+   * `otherText` before the waiting one runs.
+   */
+  async function scenario(doc: string, t1: number, other: [number, number, number], otherText: string) {
+    const s = session(doc);
+    type(openCell(s, t1, 0, 0), "Vollkornbrot");
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: "Sync\n" + doc } });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(getDiagnostics().map((d) => d.message)).toContain("table cell carrying over waits for the tree");
+    expect(field(s), "the field is gone while it waits").toBeNull();
+    clock.mockRestore();
+    forceFullParse(s.view);
+    type(openCell(s, ...other), otherText);
+    for (let i = 0; i < 10 && outcome() === null; i++) await sleep(60);
+    const f = field(s);
+    const open = f ? { value: f.value, focused: document.activeElement === f } : null;
+    if (f) f.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await sleep(60);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    const count = (t: string) => text.split(t).length - 1;
+    // Every row of every table as it was drawn: two cells, nothing appended.
+    for (const line of text.split("\n").filter((l) => l.startsWith("|"))) expect(line).toMatch(/^\| [^|]* \| [^|]* \|$/);
+    expect(text.startsWith("Sync\n")).toBe(true);
+    expect(text.endsWith("Ende\n")).toBe(true);
+    return { open, text, count, outcome: outcome() };
+  }
+
+  it("S1 another cell of the same table: both texts in their cells, the other field kept its focus", async () => {
+    const r = await scenario(`${prose}\n\n${T1}\n\nEnde\n`, 0, [0, 1, 0], "Hafermilch");
+    expect(r.outcome).toBe("written");
+    expect(r.open).toEqual({ value: "Hafermilch", focused: true });
+    expect(r.text).toContain("| Vollkornbrot | 3 |\n| Hafermilch | 2 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("S2 the same cell opened again and typed anew: what waited is held, what is typed now is written", async () => {
+    const r = await scenario(`${prose}\n\n${T1}\n\nEnde\n`, 0, [0, 0, 0], "Roggenbrot");
+    expect(r.outcome).toBe("kept-elsewhere");
+    expect(r.open).toEqual({ value: "Roggenbrot", focused: true });
+    expect(r.count("Vollkornbrot")).toBe(0);
+    expect(heldTexts().filter((m) => m.includes("Vollkornbrot"))).toHaveLength(1);
+    expect(r.text).toContain("| Roggenbrot | 3 |\n| Milch | 2 |");
+  });
+
+  it("S3 a cell of another table above: both texts in their cells", async () => {
+    const r = await scenario(`${prose}\n\n${T0}\n\nMitte\n\n${T1}\n\nEnde\n`, 1, [0, 0, 1], "einhundertzwanzig");
+    expect(r.outcome).toBe("written");
+    expect(r.open).toEqual({ value: "einhundertzwanzig", focused: true });
+    expect(r.text).toContain("| a | einhundertzwanzig |");
+    expect(r.text).toContain("| Vollkornbrot | 3 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("S4 a cell of another table below: both texts in their cells", async () => {
+    const r = await scenario(`${prose}\n\n${T1}\n\nMitte\n\n${T0}\n\nEnde\n`, 0, [1, 0, 1], "einhundertzwanzig");
+    expect(r.outcome).toBe("written");
+    expect(r.open).toEqual({ value: "einhundertzwanzig", focused: true });
+    expect(r.text).toContain("| a | einhundertzwanzig |");
+    expect(r.text).toContain("| Vollkornbrot | 3 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("something writes while the carried field is opened: nothing is written from the note read before, it is read again", async () => {
+    const doc = `${prose}\n\n${T1}\n\nEnde\n`;
+    const s = session(doc);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: "Sync\n" + doc } });
+    await Promise.resolve();
+    await Promise.resolve();
+    clock.mockRestore();
+    forceFullParse(s.view);
+    // The first time the carried field takes the focus, something writes into
+    // the table (what lost the focus, the editor's own focus handling).
+    let wrote = false;
+    s.view.contentDOM.addEventListener("focusin", (e) => {
+      if (wrote || !(e.target instanceof HTMLTextAreaElement)) return;
+      wrote = true;
+      const at = s.view.state.doc.toString().indexOf("| Milch | 2 |");
+      s.view.dispatch({ changes: { from: at + 2, to: at + 7, insert: "Hafermilch" } });
+    });
+    for (let i = 0; i < 10 && outcome() === null; i++) await sleep(60);
+    expect(wrote).toBe(true);
+    const f = field(s);
+    expect(f?.value).toBe("Vollkornbrot");
+    f!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await sleep(60);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(text).toContain("| Vollkornbrot | 3 |\n| Hafermilch | 2 |\n\nEnde\n");
+    for (const line of text.split("\n").filter((l) => l.startsWith("|"))) expect(line).toMatch(/^\| [^|]* \| [^|]* \|$/);
+    expect(heldTexts()).toEqual([]);
+  });
+});

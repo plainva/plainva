@@ -474,12 +474,12 @@ const currentUpdateTracker = ViewPlugin.define((view) => {
 
 /**
  * Runs `attempt` again once the editor moved on (`waitingCarry`); `giveUp`
- * where a later one replaces it. One waits per editor: one waiting already
- * (two carried over in one round, review of 25.12., F-B1) is replaced.
+ * where a later one replaces it. One waits per editor: the attempt has
+ * already replaced one waiting before it (two carried over in one round,
+ * review of 25.12., F-B1).
  */
 function waitForTheTree(view: EditorView, attempt: () => void, giveUp: () => void) {
   logDiagnostic("editor", "table cell carrying over waits for the tree");
-  replaceWaitingCarry(view);
   let done = false;
   const entry = {
     run: () => {
@@ -532,10 +532,17 @@ interface CarriedCell {
 interface OpenedCell {
   input: HTMLTextAreaElement;
   finish: (save: boolean) => void;
+  /** Whether the field went with its table drawn anew: a carrying over of its own has what it holds. */
+  handedOver: () => boolean;
 }
 
 /** The way into a cell of a drawn table, by the table's DOM. */
-const tableOpeners = new WeakMap<HTMLElement, { from: number; open: (kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) => OpenedCell | undefined }>();
+const tableOpeners = new WeakMap<HTMLElement, {
+  from: number;
+  open: (kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) => OpenedCell | undefined;
+  /** Whether a field is open on that cell now. */
+  editing: (kind: "header" | "body", rowIndex: number, colIndex: number) => boolean;
+}>();
 
 /** How a field that went with its table was carried over (the diagnostics log names it). */
 export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "gone";
@@ -574,7 +581,11 @@ export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "writ
  * reached the table yet, the carrying over waits for it, at most
  * `CARRY_WAIT_MS`; what ends the waiting otherwise — the editor taken down or
  * given another note, a later carrying over — holds what was typed in the
- * notice, never silently (review of 25.12., H1). When the note is no longer being edited
+ * notice, never silently (review of 25.12., H1). Another cell field open when it
+ * comes back keeps the focus; what was typed is written into its cell as
+ * where the field cannot have the focus, or held where that cell is open
+ * again; nothing is ever written from the note read before something else
+ * wrote (review of 28.12., H2). When the note is no longer being edited
  * (read mode), nothing is opened or written; what was typed is held as where
  * the cell is gone.
  */
@@ -700,6 +711,8 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   // The text before, read across the attempts; when the waiting began.
   const reading: CarryReading = { before: null, budget: CARRY_TREE_BUDGET_MS };
   let waitingSince: number | null = null;
+  // How often the note was read again because something wrote meanwhile.
+  let readAgain = 0;
   const attempt = () => {
     const waited = waitingSince !== null;
     // Every update since — one or several — is in the text now. Another note
@@ -745,6 +758,25 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     for (const candidate of view.contentDOM.querySelectorAll<HTMLElement>(".cm-md-table-wrap")) {
       if (tableOpeners.get(candidate)?.from === table.from) { wrap = candidate; break; }
     }
+    // Another cell field is open in the note: the person opened it while
+    // this one waited (its field had gone), or one carried over before this
+    // one in the same round has it. It keeps the focus and what it holds;
+    // this one is not opened (review of 28.12., H2: opening it took the focus,
+    // the other field wrote on leaving, and this one then wrote with the table
+    // read before that). Its cell opened again on its own is the person
+    // writing it anew: what waited is held (F2). Otherwise what was typed is
+    // written as where the field cannot have the focus, and the open field
+    // goes with its table drawn anew, as with any change from elsewhere.
+    if (view.contentDOM.querySelector("textarea.cm-md-table-input")) {
+      if (!typed) return;
+      if (changedElsewhere || (wrap && tableOpeners.get(wrap)?.editing(kind, row, colIndex))) {
+        tellCarryOver("kept-elsewhere", carried.text);
+        return;
+      }
+      const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
+      tellCarryOver(written ? "written" : "gone", carried.text);
+      return;
+    }
     // Nothing typed: the field opens on the cell as it is now, a new opening.
     const fresh = tableCellToEditText(current);
     const again: CarriedCell = typed ? carried : {
@@ -756,6 +788,19 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       shown: current,
     };
     const opened = wrap ? tableOpeners.get(wrap)?.open(kind, row, colIndex, again) : undefined;
+    // Opening moved the focus, and what lost it may have written (a field
+    // the check above did not see, the editor's own focus handling): the
+    // note read above no longer holds. Nothing is written from it; the field
+    // that went with its table drawn anew is carried over on its own, one
+    // left standing is closed, and the note is read again (review of 28.12.,
+    // H2, the class: nothing dispatches between reading and writing).
+    if (view.state !== state) {
+      if (opened?.handedOver()) return;
+      opened?.finish(false);
+      if (++readAgain > 3) { hold(); return; }
+      attempt();
+      return;
+    }
     if (opened && opened.input.ownerDocument.activeElement === opened.input) {
       // The field opens with the focus but without scrolling (`preventScroll`,
       // the note must not jump where the cell stayed in view). Where the change
@@ -932,6 +977,14 @@ class TableWidget extends WidgetType {
       if (carried) input.setSelectionRange(carried.start, carried.end, carried.direction);
       else input.select();
       let finished = false;
+      let handedOver = false;
+      // A table holds one open field at a time, but for a moment two: one
+      // opened while another still has the focus. The one leaving takes only
+      // its own entry, never the take-down of the one just opened (review of
+      // 28.12., H2: the field opened then went with its table unseen).
+      const leaveOpenCellFields = () => {
+        if (openCellFields.get(wrap) === takeDown) openCellFields.delete(wrap);
+      };
       // The field goes with its table when the table is drawn anew — the same
       // note changed from outside, a comment frame came or went (issue 118
       // follow-up `zelle-neuzeichnen`, 07.12.2026). The field is then carried
@@ -940,7 +993,8 @@ class TableWidget extends WidgetType {
       const takeDown = () => {
         if (finished) return;
         finished = true;
-        openCellFields.delete(wrap);
+        handedOver = true;
+        leaveOpenCellFields();
         carryOver(view, this.from, kind, rowIndex, colIndex, {
           text: input.value,
           start: input.selectionStart,
@@ -959,7 +1013,7 @@ class TableWidget extends WidgetType {
         // progress" and lost the text).
         if (save && !cell.isConnected) { takeDown(); return; }
         finished = true;
-        openCellFields.delete(wrap);
+        leaveOpenCellFields();
         // The field is measured against the value it stands over: the cell's
         // value when this field opened, which every carrying over sets anew.
         // After notice (a) — the cell changed elsewhere, the field still holds
@@ -988,7 +1042,7 @@ class TableWidget extends WidgetType {
         if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finish(true); }
         else if (e.key === "Escape") { e.preventDefault(); finish(false); }
       });
-      return { input, finish };
+      return { input, finish, handedOver: () => handedOver };
     };
 
     const wireCell = (cell: HTMLTableCellElement, kind: "header" | "body", rowIndex: number, colIndex: number) => {
@@ -1133,6 +1187,7 @@ class TableWidget extends WidgetType {
         const cell = cells[kind === "header" ? 0 : rowIndex + 1]?.[colIndex];
         return cell ? openCellEditor(cell, kind, rowIndex, colIndex, carried) : undefined;
       },
+      editing: (kind, rowIndex, colIndex) => !!cells[kind === "header" ? 0 : rowIndex + 1]?.[colIndex]?.querySelector("textarea"),
     });
     return wrap;
   }
