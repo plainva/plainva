@@ -4,6 +4,18 @@ Status: Accepted
 
 Date: 2026-06-25
 
+> Update (2026-12-28, finding of the same day): "no entry" and "the keychain
+> did not answer" are two answers. The store fallback below is narrowed: the
+> credentials file is where secrets live only on a device noted as keeping
+> them there (`settingsSyncSecretsMarkKeyHome` = `file`, a system without a
+> keychain, set by the app process at every vault open). Everywhere else a
+> keychain that does not answer makes a read throw
+> `SecretStoreUnreadableError` (an entry the file still holds is still
+> returned), and a write or removal fail with it — a dropout never puts a
+> secret into the file in plain text. Callers decide by the type
+> (`isUnreadableSecret`), never by a text, and no write follows such a read
+> (guard `apps/desktop/src/secretReadFailures.test.ts`).
+>
 > Sequencing update (2026-06-25): At the request of Phase 8, native OS keychain
 > integration is moved forward to **Phase 5.1 (A6)**. The concrete implementation
 > plan and the native verification prerequisite (maintainer) below remain

@@ -1,5 +1,5 @@
 import { fetch as httpFetch } from "@tauri-apps/plugin-http";
-import { accountRemovedHere, reportingTo } from "@plainva/ui";
+import { accountRemovedHere, isUnreadableSecret, reportingTo } from "@plainva/ui";
 import {
   ONEDRIVE_DEFAULT_SCOPE,
   refreshDriveAccessToken,
@@ -161,7 +161,16 @@ async function pimAccountsHeldAfterRebuild(pimRuntime: PimRuntime): Promise<bool
 
 export async function refreshCloudAccounts(vaultPath: string, pimRuntime: PimRuntime | null): Promise<CloudAccountRecord[]> {
   const stored = await loadCloudAccounts(vaultPath);
-  const observed = await observeState(vaultPath, pimRuntime);
+  // A sign-in nobody could read is no observation (finding 2026-12-28): taken
+  // as "no files service" the reconcile took it off its card and saved that.
+  // The cards stay as stored, nothing is reconciled or written this round.
+  let observed: ObservedCloudState;
+  try {
+    observed = await observeState(vaultPath, pimRuntime);
+  } catch (error) {
+    if (isUnreadableSecret(error)) return stored;
+    throw error;
+  }
   if (!pimRuntime) {
     // No runtime = no pim truth. Feed the stored calendar refs back as
     // observations so reconcile keeps them instead of treating them as gone.

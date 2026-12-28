@@ -409,8 +409,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
   // Derive the shown vault's active provider from the populated slots and
   // load its cloud-account registry + mailbox count (nav gating, slim pages).
   const reloadAccountState = React.useCallback(async (target: string) => {
-    const sync = await observeSyncSlot(target).catch(() => undefined);
-    setActiveProvider(sync?.provider ?? "none");
+    // A slot nobody could read says nothing about the provider (finding
+    // 2026-12-28): the navigation keeps what it showed instead of "none".
+    const sync = await observeSyncSlot(target).then((observed) => ({ observed }), () => null);
+    if (sync) setActiveProvider(sync.observed?.provider ?? "none");
     setCloudRecords(await loadCloudAccounts(target).catch(() => []));
     setMailCount((await listMailAccounts(target).catch(() => [])).length);
     setGatingReady(true);

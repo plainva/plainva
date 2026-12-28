@@ -1,5 +1,5 @@
 import { Preferences } from "@capacitor/preferences";
-import type { ICredentialStore, ISettingsStore } from "@plainva/ui";
+import { parseStoredSecret, type ICredentialStore, type ISettingsStore } from "@plainva/ui";
 
 /**
  * Mobile platform services (M2). Settings map onto @capacitor/preferences
@@ -43,12 +43,8 @@ const secretKey = (key: string) => `secret_${key}`;
 export const capacitorCredentialStore: ICredentialStore = {
   async readSecret<T>(key: string): Promise<T | null> {
     const { value } = await Preferences.get({ key: secretKey(key) });
-    if (value === null) return null;
-    try {
-      return JSON.parse(value) as T;
-    } catch {
-      return null;
-    }
+    // A damaged entry is no "no entry" (finding 2026-12-28).
+    return value === null ? null : parseStoredSecret<T>(value);
   },
   async writeSecret<T>(key: string, value: T): Promise<void> {
     await Preferences.set({ key: secretKey(key), value: JSON.stringify(value) });

@@ -1,6 +1,6 @@
 import { afterTaskSyncResume, clearPinboardCache, confirmationEndpoint, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteFilePorts, filesRunState, heldFolderMessageKey, holdBackStartersAtFirstListing, markEncryptedRemoteDeparted, markEncryptedRemoteJoined, plainWorkspaceListed, sayFirstSyncConflictCopies, settingsOnlyFolderCheck, filesStoppedStatus, InlineSuggestProvider, readStoredSignIn, rootCreationAllowed, syncStateBindingFor, workspaceDeparture, type EncryptedRemoteFact } from "@plainva/ui";
 import { countWrites, uncounted } from "../services/inflightWrites";
-import { errorText, isStepNoticeError, reportBackground, reportingTo, waitForClosingVault, type SyncStateBinding, reportTaskListsBlocked, resetTaskDbHint, taskSyncHasNews, parseFolderTemplateRules, parseTypeTemplateRules, templateNotesOf, followTemplateNotes, type TemplateNoteSettings } from "@plainva/ui";
+import { errorText, isStepNoticeError, isUnreadableSecret, reportBackground, reportingTo, waitForClosingVault, type SyncStateBinding, reportTaskListsBlocked, resetTaskDbHint, taskSyncHasNews, parseFolderTemplateRules, parseTypeTemplateRules, templateNotesOf, followTemplateNotes, type TemplateNoteSettings } from "@plainva/ui";
 import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeaturesRelay";
 import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseRebuildOffered, indexDatabaseWorkspace, type IndexDatabaseFailureKind, type IndexDatabaseWorkspace } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
@@ -958,7 +958,17 @@ export const VaultProvider: React.FC<{
       if (workspaceSecurityStatus) void scrubWorkspaceSecurityStatus(path).catch(reportingTo("workspace:status-cut"));
       // "Locked" and "no key bundle here" are different answers and need different offers
       // (finding 2026-08-25, B6). They used to arrive as the same null.
-      const workspaceAccess = workspaceSecurityStatus ? await readWorkspaceRuntime(path) : null;
+      // A key bundle nobody could read is neither missing nor locked (finding
+      // 2026-12-28): the vault says the keychain could not be read, and the
+      // saved status stays as it was.
+      let workspaceKeyUnreadable = false;
+      const workspaceAccess = workspaceSecurityStatus
+        ? await readWorkspaceRuntime(path).catch((error: unknown) => {
+            if (!isUnreadableSecret(error)) throw error;
+            workspaceKeyUnreadable = true;
+            return null;
+          })
+        : null;
       const workspaceRuntime = workspaceAccess?.state === "unlocked" ? workspaceAccess.runtime : null;
       // The module before the runtime: whatever reads the runtime from here on finds the module loaded.
       if (workspaceSecurityStatus) await workspaceModule();
@@ -1678,16 +1688,21 @@ export const VaultProvider: React.FC<{
               // bundle cannot, and offering "enter your passphrase" for a bundle that is not
               // there sends the user looking for the wrong thing (finding 2026-08-25, B6).
               const missing = workspaceAccess?.state === "absent";
-              const nextStatus: WorkspaceSecurityPublicStatus = missing
-                ? { ...workspaceSecurityStatus, phase: "error", lastError: WORKSPACE_KEY_BUNDLE_MISSING }
-                : { ...workspaceSecurityStatus, phase: "locked" };
-              resolvedWorkspaceSecurityStatus = nextStatus;
-              await saveWorkspaceSecurityStatus(path, nextStatus);
-              syncStatusStore.set(path, {
-                status: "error",
-                message: i18n.t(missing ? "workspaceSecurity.keyBundleMissingMessage" : "workspaceSecurity.lockedMessage"),
-                provider: syncProvider,
-              });
+              if (workspaceKeyUnreadable) {
+                resolvedWorkspaceSecurityStatus = workspaceSecurityStatus;
+                syncStatusStore.set(path, { status: "error", message: i18n.t("settings.storedAccessFailed"), provider: syncProvider });
+              } else {
+                const nextStatus: WorkspaceSecurityPublicStatus = missing
+                  ? { ...workspaceSecurityStatus, phase: "error", lastError: WORKSPACE_KEY_BUNDLE_MISSING }
+                  : { ...workspaceSecurityStatus, phase: "locked" };
+                resolvedWorkspaceSecurityStatus = nextStatus;
+                await saveWorkspaceSecurityStatus(path, nextStatus);
+                syncStatusStore.set(path, {
+                  status: "error",
+                  message: i18n.t(missing ? "workspaceSecurity.keyBundleMissingMessage" : "workspaceSecurity.lockedMessage"),
+                  provider: syncProvider,
+                });
+              }
             } else {
               if (runtime.workspaceId !== workspaceSecurityStatus.workspaceId) {
                 throw new Error("The stored workspace key bundle does not match this vault.");
