@@ -207,6 +207,26 @@ describe("a carried text lands only in its own note", () => {
     expect(followNoteIn(whole, "/v", "B.md", { seq: 1 })).toBeNull();
   });
 
+  it("a record trimmed within one millisecond is not complete at that millisecond (second review, F9)", () => {
+    expect.hasAssertions();
+    // A tab handed over at T (another window's clock). At T, this window
+    // heard the note removed - and then 512 more changes in the same
+    // millisecond (a sync's burst), so the removal was trimmed away. What is
+    // left starts at T as well and never touches the note.
+    const T = 1000;
+    const log: HeardChange[] = [];
+    let seq = 1; // 1: the removal at T, trimmed
+    for (let i = 0; i < 512; i++) log.push({ seq: ++seq, at: T, vaultPath: "/v", change: { kind: "moved", from: `Other/${i}.md`, to: `Other/${i + 1}.md` } });
+    expect(log).toHaveLength(512);
+    expect(followNoteIn(log, "/v", "Notiz.md", { at: T })).toBeNull();
+    // A record that kept a change from before T reaches back far enough.
+    const reaching = [{ seq: 1, at: T - 1, vaultPath: "/v", change: { kind: "moved", from: "Elsewhere.md", to: "Far.md" } } as HeardChange, ...log.slice(1)];
+    expect(reaching).toHaveLength(512);
+    expect(followNoteIn(reaching, "/v", "Notiz.md", { at: T })).toBe("Notiz.md");
+    // A record that was never trimmed proves the point whatever its first entry says.
+    expect(followNoteIn(log.slice(0, 10), "/v", "Notiz.md", { at: T })).toBe("Notiz.md");
+  });
+
   it("a window that loaded again knows nothing from before: a point before its record proves nothing (first review, H1 notes)", () => {
     expect.hasAssertions();
     let before = 0, followed = 0;

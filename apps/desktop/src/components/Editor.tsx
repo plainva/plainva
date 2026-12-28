@@ -21,7 +21,7 @@ import { MarkdownReader } from "./MarkdownReader";
 import { registerTabDocument, type TransferredDocument } from "../services/tabTransfer";
 import { TabTransferError } from "../services/tabTransferError";
 import { parkEditorSuggestion, clearEditorSuggestion } from "../services/editorSuggestionPark";
-import { AreaBoundary, askDiscard, preloadEditorMenu, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
+import { AreaBoundary, askDiscard, ReadAsTextNotice, readSourceSelection, type ReadAsTextState } from "@plainva/ui";
 import { DocumentHeaderRead } from "./DocumentHeaderRead";
 import { NoteDatabaseBar } from "./NoteDatabaseBar";
 import { isVirtualPath } from "./graph/virtualPaths";
@@ -66,6 +66,7 @@ import { MenuSurface, MenuItem, MenuSeparator, MenuLabel } from "@plainva/ui";
 import { isOwnerWindow } from "../services/windowContext";
 import { applyIndexChanges, duplicateFile, promptRenameFile } from "../services/fileActions";
 import { retargetDesktopBookmarks } from "../services/bookmarks";
+import { pathChangesHeld } from "../services/pathChangeOrder";
 import { FILE_MOVED_EVENT, PATH_CHANGE_EDITORS_EVENT, followNote, holdWhileCarrying, isCarrying, pathAfter, type FileMovedDetail, type PathChangeDetail } from "../services/fileMoved";
 import { sendTaskToProviderList } from "../services/pim/taskToProvider";
 import { getTemplateFolder } from "../services/newItemFlow";
@@ -115,6 +116,9 @@ function propertyValueText(value: unknown): string {
 
 /** A carry that writes nothing: where the note went, or that it is the note there, is not proven (issue #209). */
 class CarryRefused extends Error {}
+
+/** How often a save that waits for a held path change looks again (`pathChangesHeld`). */
+const HELD_SAVE_RECHECK_MS = 100;
 
 export const Editor: React.FC<{
   activePath: string | null;
@@ -1115,10 +1119,15 @@ export const Editor: React.FC<{
     if (saveTimeoutRef.current) window.clearTimeout(saveTimeoutRef.current);
     if (!activePath || !vaultAdapter) return;
     const rev = saveState.nextRevision();
-    saveTimeoutRef.current = window.setTimeout(() => {
+    const due = () => {
+      // A path change of the vault is held back in this window (first review
+      // of the follow-up, H1): the save waits until it is told; a move then
+      // carries the text and clears this timer (`carryAndFollow`).
+      if (vaultPath && pathChangesHeld(vaultPath)) { saveTimeoutRef.current = window.setTimeout(due, HELD_SAVE_RECHECK_MS); return; }
       saveTimeoutRef.current = null;
       void persistText(getText()).catch(() => {});
-    }, 1000); // 1s debounce
+    };
+    saveTimeoutRef.current = window.setTimeout(due, 1000); // 1s debounce
     // Draft journal (P2.4, R6): the dirty buffer is snapshotted while the
     // typing goes on — at most every 400 ms, also when it never pauses (the
     // shared writer, `draftJournal.ts` in @plainva/ui) — so a hard crash
@@ -3076,8 +3085,6 @@ export const Editor: React.FC<{
     if (isLoading || isReadMode || notText || !activePath || loadedPathRef.current !== activePath) return;
     const parent = editorContainerRef.current;
     if (!parent) return;
-    // The menu's copy, cut and paste run inside their click once the editor stands (review 4 of issue #209).
-    void preloadEditorMenu();
     const session = createEditorSession({
       parent,
       doc: contentRef.current,

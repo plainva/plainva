@@ -48,18 +48,16 @@ export function transferFailureOf(error: unknown): TransferFailure {
 }
 
 /**
- * The line the diagnosis keeps of a failed hand-over: its reason, never the
- * note's path (first review, F1). A reason of its own (`gone`, …) carries a
- * fixed text; for `other` the error's text stays only when it names no path —
- * a vault error names the file ("File not found: <path>") — and otherwise only
- * what kind of error it was.
+ * The line the diagnosis keeps of a failed hand-over: its reason, never a
+ * name from the vault (first review, F1). A reason of its own (`gone`, …)
+ * carries a fixed text; for `other` only what kind of error it was. Its text
+ * stays out (second review, F12): a vault error names a file or a folder,
+ * this one or another, with a slash or without ("missing Diary"), and no
+ * filter can tell a name from a word. The dialog, the person's own surface,
+ * shows the text.
  */
-export function transferDiagnosis(failure: TransferFailure, paths: readonly string[]): string {
+export function transferDiagnosis(failure: TransferFailure): string {
   if (failure.reason !== "other") return failure.error ? `${failure.reason} (${failure.error})` : failure.reason;
-  const text = failure.error ?? "";
-  const names = paths.flatMap((path) => [path, path.split("/").pop() ?? path, (path.split("/").pop() ?? path).replace(/\.[^.]+$/, "")]).filter((name) => name.length > 0);
-  const namesAPath = text.includes("/") || names.some((name) => text.includes(name));
-  const what = failure.name ?? "Error";
-  return namesAPath || !text ? `other (${what})` : `other (${what}: ${text})`;
+  return `other (${failure.name ?? "Error"})`;
 }
 
