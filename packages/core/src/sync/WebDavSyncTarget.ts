@@ -112,6 +112,28 @@ const isSlimMiss = (value: unknown): value is SlimMiss => value === SLIM_INCOMPL
  */
 const BODY_DEPENDENT_STATUSES = new Set([400, 415, 422, 501]);
 
+/** How deep the walk with Depth: 1 (`listByDepthOne`) goes below the vault folder; see also `maxWalkLevels`. */
+const MAX_WALK_DEPTH = 64;
+/** Two vault paths as one folder, whatever the composition or case a server answers in. */
+const foldPath = (p: string) => p.normalize("NFC").toLowerCase();
+const sameFolder = (a: string, b: string) => foldPath(a) === foldPath(b);
+const parentOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
+
+/**
+ * Whether a 400 says it is about the `Depth` header: Sabre's error body, as
+ * OpenCloud and oCIS send it ("Invalid Depth header value: infinity"). Read
+ * as text and capped; an answer that says nothing of the kind proves nothing.
+ */
+async function answerNamesTheDepth(res: Response): Promise<boolean> {
+  let text: string;
+  try {
+    text = (await res.text()).slice(0, 4096);
+  } catch {
+    return false;
+  }
+  return /<(?:[\w-]+:)?message>[^<]*\bdepth\b/i.test(text);
+}
+
 /**
  * Whether a slim listing says all that `allprop` would for `pull`: every
  * entry names its resource type in a 2xx propstat, and every file its entity
@@ -818,9 +840,22 @@ export class WebDavSyncTarget implements ISyncTarget {
   private slimFailedWith500 = false;
   /** The last `allprop` listing found no vault folder (404). */
   private allpropFoundNoFolder = false;
+  /**
+   * The server refused `Depth: infinity` and the walk with `Depth: 1` that
+   * followed went through: every full listing walks from then on, for as long
+   * as this target lives, without asking deep first (that question cost one
+   * request per cycle, with a body, and never an answer).
+   */
+  private depthRefused = false;
+  /** In this pull: the deep question by name got a 400 that did not name the depth; the one without a body got a 400 too. */
+  private slimDeep400 = false;
+  private fullDeep400 = false;
 
   private async listFully(): Promise<PullResult> {
+    this.slimDeep400 = false;
+    this.fullDeep400 = false;
     const slim = this.slimListing ? await this.listVault(true) : SLIM_INCOMPLETE;
+    const refusedBeforeFull = this.depthRefused;
     if (!isSlimMiss(slim)) {
       this.slimFailedWith500 = false;
       return slim;
@@ -833,6 +868,12 @@ export class WebDavSyncTarget implements ISyncTarget {
     const full = await this.listVault(false);
     if (isSlimMiss(full)) throw new Error("unreachable: an allprop listing is never a miss");
     if (!this.slimListing) return full;
+    // A 400 on the deep question by name that the question without a body
+    // got as well, and that the walk then answered, was the depth's, not the
+    // body's: the listing by name stays, and the next pull walks by name
+    // (where its first level refuses the body after all, that pull asks
+    // without one and stops listings by name, as for any body refusal).
+    if (slim === SLIM_INCOMPLETE && this.slimDeep400 && this.fullDeep400 && !refusedBeforeFull && this.depthRefused) return full;
     const stop =
       slim === SLIM_INCOMPLETE ||
       (slim === SLIM_NOT_FOUND && !this.allpropFoundNoFolder) ||
@@ -865,6 +906,15 @@ export class WebDavSyncTarget implements ISyncTarget {
 
   private async listVault(slim: boolean): Promise<PullResult | SlimMiss> {
     const init = this.propfindInit("infinity", slim);
+    if (this.depthRefused) {
+      // Refused before by this server: the walk straight away, without the
+      // deep question every full listing would otherwise lose (one request
+      // per cycle, with a body).
+      const walked = await this.listByDepthOne(slim);
+      if (isSlimMiss(walked)) return walked;
+      if (walked === VAULT_FOLDER_GONE) return this.vaultFolderGone();
+      return this.listingOf(walked, init);
+    }
     const res = await this.request("PROPFIND", this.creds.url, init);
     // Before the first href is resolved: a redirect moves the base path, and
     // resolving against the typed URL would put every entry outside the vault.
@@ -876,19 +926,27 @@ export class WebDavSyncTarget implements ISyncTarget {
     // webdav-server) or with 400 (OpenCloud and oCIS answer
     // `Sabre\DAV\Exception\BadRequest`, "Invalid Depth header value:
     // infinity", before they read the body or look for the folder; Discussion
-    // #224). Whether a 400 was about the depth is what the walk's first
-    // question proves: the same question with Depth: 1 on the vault folder.
-    if (res.status === 403 || res.status === 400) {
+    // #224). A 400 to a question with a body is only taken for the depth
+    // where the answer names the depth; any other is asked again without the
+    // body first (`BODY_DEPENDENT_STATUSES` below, `listFully`), so a server
+    // that refuses only the body keeps its deep listing. Whether a 400 was
+    // about the depth at all is what the walk's first question proves: the
+    // same question with Depth: 1 on the vault folder. The refusal is kept
+    // for as long as this target lives (`depthRefused`).
+    if (res.status === 403 || (res.status === 400 && (!slim || await answerNamesTheDepth(res)))) {
       discardResponse(res);
+      if (!slim && res.status === 400) this.fullDeep400 = true;
       const walked = await this.listByDepthOne(slim);
       if (isSlimMiss(walked)) return walked;
       if (walked === VAULT_FOLDER_GONE) return this.vaultFolderGone();
+      this.depthRefused = true;
       responses = walked;
     // A listing by name refused for what may be its body is asked again
     // without one (`BODY_DEPENDENT_STATUSES`, a 500, a 404 that only the
     // question with a body gets); any other failure fails as it always did.
     } else if (slim && BODY_DEPENDENT_STATUSES.has(res.status)) {
       discardResponse(res);
+      if (res.status === 400) this.slimDeep400 = true;
       return SLIM_INCOMPLETE;
     } else if (slim && res.status === 500) {
       discardResponse(res);
@@ -909,7 +967,11 @@ export class WebDavSyncTarget implements ISyncTarget {
     } else {
       throw syncHttpError(`WebDAV PROPFIND failed: ${res.status} ${res.statusText}`, res);
     }
+    return this.listingOf(responses, init);
+  }
 
+  /** What a full listing hands the worker, and what the folder-tag ledger keeps of it. */
+  private listingOf(responses: WebDavResponse[], init: RequestInit): PullResult {
     const etagMap = new Map<string, string>();
     // When each file last changed on the server (`getlastmodified`): what the
     // index shows as "edited" for a file this device only downloaded.
@@ -1056,6 +1118,14 @@ export class WebDavSyncTarget implements ISyncTarget {
     }
   }
 
+  /**
+   * How many folders one walk with Depth: 1 asks at most (`listByDepthOne`):
+   * a link that leads back up from several places branches, and the depth
+   * bound alone would let it ask some 2^64 folders. Static so a test can
+   * lower it.
+   */
+  static maxWalkLevels = 50_000;
+
   /** Device-local folders never worth walking (the worker skips their files anyway). */
   private static readonly SKIPPED_COLLECTIONS = new Set([".plainva", ".git", ".trash", ".obsidian", "node_modules"]);
 
@@ -1089,8 +1159,13 @@ export class WebDavSyncTarget implements ISyncTarget {
   private async listByDepthOne(slim: boolean): Promise<WebDavResponse[] | SlimMiss | typeof VAULT_FOLDER_GONE> {
     const out: WebDavResponse[] = [];
     const queue: string[] = [""];
+    let asked = 0;
     while (queue.length > 0) {
       const rel = queue.shift()!;
+      // A link that leads back up (`Notes/loop` is `Notes` again) never ends
+      // a walk on its own: past either bound the pull fails, never a half
+      // listing (`MAX_WALK_DEPTH`, `maxWalkLevels`).
+      if (++asked > WebDavSyncTarget.maxWalkLevels) throw new Error(`WebDAV listing stopped: more than ${WebDavSyncTarget.maxWalkLevels} folders asked one by one`);
       const url = rel ? this.urlForPath(rel) : this.creds.url;
       const res = await this.request("PROPFIND", url, this.propfindInit("1", slim));
       // As on the vault folder: only what may be about the body is asked
@@ -1119,6 +1194,14 @@ export class WebDavSyncTarget implements ISyncTarget {
       }
       for (const resp of level) {
         if (!resp.href) continue;
+        // A Depth: 1 answer names the folder asked and what lies directly in
+        // it. An entry anywhere else is the answer for another folder (a
+        // level redirected elsewhere in the vault): its files would stand in
+        // for this folder's, and this folder's would be missing.
+        const entryRel = trimEndChars(this.relativeHref(resp.href), "/");
+        if (!sameFolder(entryRel, rel) && !sameFolder(parentOf(entryRel), rel)) {
+          throw new Error("WebDAV listing stopped: a folder answered with entries outside it");
+        }
         if (!resp.isCollection) {
           out.push(resp);
           continue;
@@ -1131,6 +1214,7 @@ export class WebDavSyncTarget implements ISyncTarget {
         const name = childRel.split("/").pop() ?? childRel;
         if (WebDavSyncTarget.SKIPPED_COLLECTIONS.has(name)) continue;
         out.push(resp);
+        if (childRel.split("/").length > MAX_WALK_DEPTH) throw new Error(`WebDAV listing stopped: folders nest more than ${MAX_WALK_DEPTH} levels below the vault folder (a link that leads back up?)`);
         queue.push(childRel);
       }
     }
