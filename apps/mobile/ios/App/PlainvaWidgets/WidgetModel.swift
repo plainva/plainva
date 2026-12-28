@@ -125,7 +125,7 @@ struct WidgetSnapshot {
     }
 
     /// The next task with a day, for the lock screen's one line.
-    func nextTask(from day: String) -> Row? {
-        rows.first { $0.isTask && $0.day >= day }
+    func nextTask(from day: String, pending: Set<Int> = []) -> Row? {
+        rows.first { $0.isTask && $0.day >= day && !pending.contains($0.index) }
     }
 }

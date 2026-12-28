@@ -2973,19 +2973,27 @@ export function BaseViewer({
       )}
 
       <div style={{ flex: 1, display: 'flex', overflow: 'hidden', position: 'relative' }}>
-        <div style={{ flex: 1, padding: '1rem', overflowY: 'auto', position: 'relative' }}>
-          {isLoading ? (
-            <div style={{ color: 'var(--text-muted)' }}>{t("common.loading", "Loading...")}</div>
-          ) : error ? (
-            <div style={{ color: 'var(--error-text)' }}>{error}</div>
-          ) : (
-            <div style={{ background: 'var(--bg-primary)', borderRadius: "var(--radius-sm)", border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-1)', overflow: 'hidden' }}>
-              {/* The view is an area of its own (stability plan R3): the head with its
-                  view tabs stays, and another view can be picked. */}
-              {content ? <AreaBoundary area={`base:${currentViewType || "table"}`} resetKey={`${activeViewIndex}:${currentViewType}`}>{() => renderViewContent()}</AreaBoundary> : <div style={{ padding: '1rem', color: 'var(--text-muted)' }}>{t("database.emptyConfig", "Empty database configuration.")}</div>}
+        {(() => {
+          // Table view delegates both vertical and horizontal scroll to BaseTableView
+          // so `position: sticky; top: 0` on <th> sticks reliably without an outer
+          // overflow:hidden/auto ancestor breaking it.
+          const isTableView = !currentViewType || currentViewType === "table";
+          return (
+            <div style={{ flex: 1, minHeight: 0, padding: '1rem', display: isTableView ? 'flex' : 'block', flexDirection: isTableView ? 'column' : undefined, overflow: isTableView ? 'hidden' : undefined, overflowY: isTableView ? undefined : 'auto', position: 'relative' }}>
+              {isLoading ? (
+                <div style={{ color: 'var(--text-muted)' }}>{t("common.loading", "Loading...")}</div>
+              ) : error ? (
+                <div style={{ color: 'var(--error-text)' }}>{error}</div>
+              ) : (
+                <div style={{ background: 'var(--bg-primary)', borderRadius: "var(--radius-sm)", border: '1px solid var(--border-color)', boxShadow: 'var(--shadow-1)', overflow: 'hidden', ...(isTableView ? { display: 'flex', flexDirection: 'column', minHeight: 0, maxHeight: '100%' } : {}) }}>
+                  {/* The view is an area of its own (stability plan R3): the head with its
+                      view tabs stays, and another view can be picked. */}
+                  {content ? <AreaBoundary area={`base:${currentViewType || "table"}`} resetKey={`${activeViewIndex}:${currentViewType}`}>{() => renderViewContent()}</AreaBoundary> : <div style={{ padding: '1rem', color: 'var(--text-muted)' }}>{t("database.emptyConfig", "Empty database configuration.")}</div>}
+                </div>
+              )}
             </div>
-          )}
-        </div>
+          );
+        })()}
         {showExport && dbConfig && <BaseExportDialog config={dbConfig} viewIndex={activeViewIndex} rows={scopedData}
           onExport={file => saveBaseExport(activePath, file)} onClose={() => setShowExport(false)} />}
         {showConfigPanel && !isLoading && !error && (

@@ -695,13 +695,13 @@ export function BaseScreen({
   // KI-Harness P5-4), read from the same comments — the desktop's twin: per
   // entry and column, the open suggestion that proposes this column's
   // property. Only where this view shows a CELL for it (`proposalColumns`):
-  // the phone's list names one property per entry and its cards three, a
+  // the phone's list shows all visible columns per entry and its cards three, a
   // calendar none — and what the line above the rows counts is what the
   // reader sees.
   const proposedColumns = useMemo(() => {
     const kind = String(view.plainva?.render ?? view.type ?? "table");
     const render = kind === "cards" || kind === "card" ? "gallery" : kind;
-    const shown = render === "list" ? orderedColumns.slice(0, 1) : render === "gallery" ? orderedColumns.slice(0, CARD_PROPERTIES) : orderedColumns;
+    const shown = render === "gallery" ? orderedColumns.slice(0, CARD_PROPERTIES) : orderedColumns;
     const laneBy = typeof view.boardLaneBy === "string" && view.boardLaneBy ? view.boardLaneBy : null;
     return proposalColumns(render, shown, config?.columns, { groupBy: boardGroupBy, laneBy });
   }, [view, orderedColumns, config, boardGroupBy]);
@@ -1944,38 +1944,49 @@ export function BaseScreen({
 
   const renderList = () => (
     <>
-      {rows!.map((r) => (
-        <div className="m-row m-row--split" data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
-          <button className="m-row-main" onClick={() => openOrSelect(rowPath(r))}>
-            {rowSel.active && <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />}
-            <span>{rowTitle(r)}</span>
-          </button>
-          {orderedColumns[0] && (inlineLinkText(orderedColumns[0], r[orderedColumns[0]]) ? (
-            <span
-              className="pv-chip"
-              role="button"
-              tabIndex={0}
-              onClick={() => openCellEditor(r, orderedColumns[0])}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  openCellEditor(r, orderedColumns[0]);
-                }
-              }}
-            >
-              {cellContent(r, orderedColumns[0])}
-              {proposedChip(r, orderedColumns[0])}
-              {commentDot(rowPath(r), orderedColumns[0])}
-            </span>
-          ) : (
-            <Chip onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, orderedColumns[0]))}>
-              {displayCell(orderedColumns[0], r[orderedColumns[0]]) || (proposedCells.get(rowPath(r))?.has(orderedColumns[0]) ? "" : "—")}
-              {proposedChip(r, orderedColumns[0])}
-              {commentDot(rowPath(r), orderedColumns[0])}
-            </Chip>
-          ))}
-        </div>
-      ))}
+      {rows!.map((r) => {
+        const extraCols = orderedColumns.slice(1);
+        const hasExtras = extraCols.some((c) => Boolean(displayCell(c, r[c])) || Boolean(proposedCells.get(rowPath(r))?.has(c)));
+        return (
+          <div className="m-baselist-item" data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
+            <div className="m-row m-row--split">
+              <button className="m-row-main" onClick={() => openOrSelect(rowPath(r))}>
+                {rowSel.active && <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />}
+                <span>{rowTitle(r)}</span>
+              </button>
+              {orderedColumns[0] && (inlineLinkText(orderedColumns[0], r[orderedColumns[0]]) ? (
+                <span
+                  className="pv-chip"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => openCellEditor(r, orderedColumns[0])}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      openCellEditor(r, orderedColumns[0]);
+                    }
+                  }}
+                >
+                  {cellContent(r, orderedColumns[0])}
+                  {proposedChip(r, orderedColumns[0])}
+                  {commentDot(rowPath(r), orderedColumns[0])}
+                </span>
+              ) : (
+                <Chip onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, orderedColumns[0]))}>
+                  {displayCell(orderedColumns[0], r[orderedColumns[0]]) || (proposedCells.get(rowPath(r))?.has(orderedColumns[0]) ? "" : "—")}
+                  {proposedChip(r, orderedColumns[0])}
+                  {commentDot(rowPath(r), orderedColumns[0])}
+                </Chip>
+              ))}
+            </div>
+            {hasExtras && (
+              <div className="m-baselist-props">
+                {propLine(r, extraCols, extraCols.length)}
+              </div>
+            )}
+          </div>
+        );
+      })}
     </>
   );
 

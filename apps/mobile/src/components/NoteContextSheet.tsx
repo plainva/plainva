@@ -179,6 +179,15 @@ export function NoteContextSheet({
       return next;
     });
   };
+  useEffect(() => {
+    const onViewChanged = (event: Event) => {
+      const detail = (event as CustomEvent<BacklinkViewMode>).detail;
+      if (detail === "compact" || detail === "section") setBacklinkView(detail);
+      else setBacklinkView(readStoredBacklinkView());
+    };
+    window.addEventListener("plainva-backlink-view-changed", onViewChanged);
+    return () => window.removeEventListener("plainva-backlink-view-changed", onViewChanged);
+  }, []);
   // The reader's order (finding 2026-09-19): the list had none — the query
   // carried no ORDER BY. Title A–Z unless chosen otherwise; the same
   // device-local memory the desktop panel reads.

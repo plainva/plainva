@@ -55,6 +55,16 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
     });
   };
 
+  useEffect(() => {
+    const onViewChanged = (event: Event) => {
+      const detail = (event as CustomEvent<BacklinkViewMode>).detail;
+      if (detail === "compact" || detail === "section") setViewMode(detail);
+      else setViewMode(readStoredBacklinkView());
+    };
+    window.addEventListener("plainva-backlink-view-changed", onViewChanged);
+    return () => window.removeEventListener("plainva-backlink-view-changed", onViewChanged);
+  }, []);
+
   // One row per linking file — repeated links inside the same note collapse
   // into a single entry with an occurrence badge (maintainer request 2026-07-04).
   // …in the reader's order (finding 2026-09-19). The list had none at all: the

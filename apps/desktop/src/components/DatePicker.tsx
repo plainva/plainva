@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect } from "react";
+import { createPortal } from "react-dom";
 import { format } from "date-fns";
 import { useTranslation } from "react-i18next";
 import { DateJumpPicker, calendarDay, dateTimeEditorValue, dateValueHasTime, formatDateValue, parseLocalDate, useOutsidePress, useWeekStartDay } from "@plainva/ui";
@@ -107,16 +108,19 @@ export function CustomDatePicker({ value, onChange, includeTime, autoOpen, onClo
         {value ? formatDateValue(value, !!includeTime, i18n.language || "de", "default") : t("properties.value")}
       </div>
 
-      {isOpen && pos && (
+      {isOpen && pos && createPortal(
         <div
           ref={popoverRef}
-          className="pv-popover pv-popover--fixed pv-datejump-pop"
+          className="pv-popover pv-datejump-pop"
           data-testid="date-field-picker"
           style={{
+            position: "fixed",
             left: pos.left,
             top: pos.top,
             bottom: pos.bottom,
+            zIndex: "var(--z-menu)" as unknown as number,
             color: "var(--text-main)",
+            background: "var(--bg-primary)",
             visibility: "visible",
           }}
         >
@@ -155,7 +159,8 @@ export function CustomDatePicker({ value, onChange, includeTime, autoOpen, onClo
               </button>
             </div>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );

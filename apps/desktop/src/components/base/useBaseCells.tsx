@@ -150,6 +150,13 @@ export function useBaseCells({
   // config panel so headers, card labels and pickers all agree.
   const columnLabel = (col: string): string => sharedColumnLabel(col, t, dbConfig);
 
+  const lookupColumn = (col: string): ColumnSchema | undefined => {
+    const cols = dbConfig?.columns;
+    if (!cols || Array.isArray(cols)) return undefined;
+    const bare = col.replace(/^note\./, "");
+    return cols[col] ?? cols[bare] ?? cols[`note.${bare}`];
+  };
+
   // The configured input type of a property column ("date" | "datetime" | "select" |
   // "number" | "checkbox" | ...), or undefined for file.* / untyped columns.
   const getColumnInput = (col: string): string | undefined => {
@@ -157,9 +164,8 @@ export function useBaseCells({
     // the day its file NAME stands for (plan Journal-Erweiterungen, X8).
     if (col === FILE_DAY) return "date";
     if (col.startsWith('file.')) return undefined;
-    const cols = dbConfig?.columns;
-    if (cols && !Array.isArray(cols)) return cols[col]?.input;
-    return undefined;
+    const schema = lookupColumn(col) as (ColumnSchema & { type?: string }) | undefined;
+    return schema?.input ?? schema?.type;
   };
 
   const getColumnOptions = (col: string): any[] => {
@@ -167,11 +173,7 @@ export function useBaseCells({
     return Array.isArray(opts) ? opts : [];
   };
 
-  const getColumnSchema = (col: string): ColumnSchema | undefined => {
-    const cols = dbConfig?.columns;
-    if (cols && !Array.isArray(cols)) return cols[col];
-    return undefined;
-  };
+  const getColumnSchema = (col: string): ColumnSchema | undefined => lookupColumn(col);
 
   /** Relation cardinality of the column: "one" = single link, else unlimited. */
   const getRelationLimit = (col: string): "one" | undefined =>

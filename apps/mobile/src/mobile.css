@@ -5470,6 +5470,16 @@ textarea {
 .m-col.is-nav-push-1 { animation: m-nav-push-1 var(--dur-nav-open) var(--ease-spatial); }
 .m-col.is-nav-pop-0 { animation: m-nav-pop-0 var(--dur-nav-pop) var(--ease-spatial); }
 .m-col.is-nav-pop-1 { animation: m-nav-pop-1 var(--dur-nav-pop) var(--ease-spatial); }
+@keyframes m-nav-tab-0 {
+  from { opacity: 0.72; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@keyframes m-nav-tab-1 {
+  from { opacity: 0.72; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.m-col.is-nav-tab-0 { animation: m-nav-tab-0 var(--dur-2) var(--ease-effects); }
+.m-col.is-nav-tab-1 { animation: m-nav-tab-1 var(--dur-2) var(--ease-effects); }
 /* The app comes up with a short fade instead of appearing at once (F5). */
 @keyframes m-app-in {
   from {
@@ -5604,4 +5614,37 @@ textarea {
   content: "";
   position: absolute;
   inset: 0 calc(var(--space-1) / -2) calc(var(--space-1) * -2);
+}
+
+/* Mobile Bases list view: show additional visible properties cleanly below the title row. */
+.m-baselist-item {
+  border-bottom: 1px solid var(--border-color-light);
+}
+.m-baselist-item > .m-row {
+  border-bottom: 0;
+}
+.m-baselist-props {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+  padding: 0 var(--space-3) var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+/* Subtle entrance animation for mobile recents, bookmarks, and folder rows. */
+@keyframes m-item-appear {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.m-band > .m-chips > *,
+.m-band > .m-recent-list > *,
+.m-tree .m-row {
+  animation: m-item-appear var(--dur-2) var(--ease-effects) both;
 }

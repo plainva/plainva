@@ -28,6 +28,9 @@ export function readStoredBacklinkView(): BacklinkViewMode {
 export function writeStoredBacklinkView(mode: BacklinkViewMode): void {
   try {
     if (typeof localStorage !== "undefined") localStorage.setItem(BACKLINK_VIEW_KEY, mode);
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("plainva-backlink-view-changed", { detail: mode }));
+    }
   } catch {
     /* ignore storage errors */
   }

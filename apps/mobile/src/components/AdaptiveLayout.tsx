@@ -44,7 +44,13 @@ export function AdaptiveLayout({
   const key = top ? `${top.kind}:${top.path}` : `root:${activeTab}`;
   const [step, setStep] = useState({ key, depth, motion: "none" as NavMotion, seq: 0 });
   if (step.key !== key) setStep({ key, depth, motion: navMotion(step.depth, depth), seq: step.seq + 1 });
-  const motionClass = step.motion === "none" ? "" : ` is-nav-${step.motion}-${step.seq % 2}`;
+  // Tab switches keep the same stack depth (`motion === "none"`), so animate
+  // them with a subtle fade/lift using the shared duration tokens.
+  const motionClass = step.seq === 0
+    ? ""
+    : step.motion === "none"
+      ? ` is-nav-tab-${step.seq % 2}`
+      : ` is-nav-${step.motion}-${step.seq % 2}`;
   const { t } = useTranslation();
   return (
     <div className={`m-screen${twoColumn ? " m-screen--split" : ""}`}>

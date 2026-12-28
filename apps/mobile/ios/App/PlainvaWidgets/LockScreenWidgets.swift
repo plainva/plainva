@@ -55,34 +55,57 @@ struct NextTaskView: View {
     let entry: PlainvaEntry
 
     var body: some View {
-        Link(destination: destination) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(entry.snapshot?.labels.today ?? "Plainva")
-                    .font(.caption2)
-                    .widgetAccentable()
-                Text(line)
-                    .font(.caption)
-                    .lineLimit(2)
+        let task = currentTask
+        VStack(alignment: .leading, spacing: 2) {
+            Text(entry.snapshot?.labels.today ?? "Plainva")
+                .font(.caption2)
+                .widgetAccentable()
+            if #available(iOS 17.0, *), let task {
+                HStack(alignment: .center, spacing: 6) {
+                    Button(intent: TickTaskIntent(index: task.index)) {
+                        Image(systemName: "circle")
+                            .font(.system(size: 14, weight: .regular))
+                    }
+                    .buttonStyle(.plain)
+                    Link(destination: destination(for: task)) {
+                        Text(task.title.isEmpty ? (entry.snapshot?.labels.today ?? "Plainva") : task.title)
+                            .font(.caption)
+                            .lineLimit(2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }
+            } else {
+                Link(destination: destination(for: task)) {
+                    Text(line(for: task))
+                        .font(.caption)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var line: String {
+    private var currentTask: WidgetSnapshot.Row? {
+        guard let snapshot = entry.snapshot, !snapshot.locked else { return nil }
+        return snapshot.nextTask(from: entry.day, pending: entry.pending)
+    }
+
+    private func line(for task: WidgetSnapshot.Row?) -> String {
         guard let snapshot = entry.snapshot else { return "Plainva" }
         // A sealed vault says it is sealed; it does not go quiet, which would
         // look like "nothing to do".
         if snapshot.locked { return snapshot.labels.locked }
-        guard let next = snapshot.nextTask(from: entry.day) else { return snapshot.labels.empty }
+        guard let task else { return snapshot.labels.empty }
         // Titles off means titles off here too - the lock screen is not an
         // exception to the switch, it is the reason for it.
-        return next.title.isEmpty ? snapshot.labels.today : next.title
+        return task.title.isEmpty ? snapshot.labels.today : task.title
     }
 
-    private var destination: URL {
+    private func destination(for task: WidgetSnapshot.Row?) -> URL {
         if let snapshot = entry.snapshot, !snapshot.locked,
-           let next = snapshot.nextTask(from: entry.day),
-           let url = widgetOpenURL(next, writtenAt: snapshot.writtenAt) {
+           let task,
+           let url = widgetOpenURL(task, writtenAt: snapshot.writtenAt) {
             return url
         }
         return widgetShortcutURL("today") ?? widgetAppURL()

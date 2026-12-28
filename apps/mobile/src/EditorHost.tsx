@@ -108,6 +108,7 @@ export function EditorHost({
   onPassageSuggest,
   onAskAi,
   onEditAt,
+  onExitEdit,
   anchorHighlights,
   onAnchorActivate,
   onSuggestionApply,
@@ -139,6 +140,11 @@ export function EditorHost({
    * note cannot be written.
    */
   onEditAt?: (range: { from: number; to: number }) => void;
+  /**
+   * Hiding the keyboard via the toolbar button switches back to reading view
+   * so the user leaves editing in one tap.
+   */
+  onExitEdit?: () => void;
   /**
    * Stufe E (E4): resolved comment ranges to tint and frame.
    *
@@ -190,6 +196,8 @@ export function EditorHost({
   const [readAsTextState, setReadAsTextState] = useState<ReadAsTextState | null>(null);
   const highlightsRef = useRef<readonly AnchorHighlight[]>([]);
   const editableRef = useRef(editable);
+  const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
+  const lastTapRef = useRef<{ time: number; x: number; y: number } | null>(null);
   const onVanishedRef = useRef(onVanished);
   useEffect(() => { onVanishedRef.current = onVanished; }, [onVanished]);
   /** True while the view holds the suggestion mode's copy (V5): no saving. */
@@ -1561,6 +1569,50 @@ export function EditorHost({
         ref={containerRef}
         onFocusCapture={() => setEditorFocused(true)}
         onBlurCapture={() => { queueMicrotask(() => setEditorFocused(!!containerRef.current?.contains(document.activeElement))); }}
+        onPointerDown={(event) => {
+          if (editable || !onEditAt || !event.isPrimary) {
+            pointerDownRef.current = null;
+            return;
+          }
+          pointerDownRef.current = { x: event.clientX, y: event.clientY };
+        }}
+        onPointerUp={(event) => {
+          if (editable || !onEditAt || !event.isPrimary) return;
+          const down = pointerDownRef.current;
+          pointerDownRef.current = null;
+          if (!down) return;
+          // Ignore drags/scroll gestures.
+          if (Math.hypot(event.clientX - down.x, event.clientY - down.y) > 12) {
+            lastTapRef.current = null;
+            return;
+          }
+          // Ignore interactive elements and embedded blocks so taps there keep their own behavior.
+          const target = event.target instanceof Element ? event.target : null;
+          if (target?.closest("a, button, input, textarea, select, [role='button'], .pv-query-block, .pv-inline-base, .cm-link, .pv-wiki-link, .pv-tag-pill")) {
+            lastTapRef.current = null;
+            return;
+          }
+          const sel = window.getSelection();
+          if (sel && !sel.isCollapsed) {
+            lastTapRef.current = null;
+            return;
+          }
+          // Track two pointerup taps manually because iOS WKWebView often suppresses or delays dblclick.
+          const now = Date.now();
+          const prev = lastTapRef.current;
+          if (prev && now - prev.time <= 320 && Math.hypot(event.clientX - prev.x, event.clientY - prev.y) <= 28) {
+            lastTapRef.current = null;
+            const view = sessionRef.current?.view;
+            if (!view) return;
+            const coordsPos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+            const pos = coordsPos ?? view.state.doc.length;
+            // Set caret before flipping editable, since NoteScreen's onEditAt preserves the current selection.
+            view.dispatch({ selection: { anchor: pos } });
+            onEditAt({ from: pos, to: pos });
+          } else {
+            lastTapRef.current = { time: now, x: event.clientX, y: event.clientY };
+          }
+        }}
         onContextMenu={(event) => {
           if (editable) return;
           const selection = window.getSelection();
@@ -1822,9 +1874,8 @@ export function EditorHost({
           <button aria-label={t("common.redo")} onClick={() => run(redo)}>
             <Redo2 size={ICON.head} />
           </button>
-          {/* Fixed at the end, outside the scrolling run (W1, S1): the
-              keyboard goes, the note stays in writing mode and the caret
-              where it was; a second tap brings the keyboard back there. */}
+          {/* Fixed at the end, outside the scrolling run (W1, S1): hiding the
+              keyboard returns directly to reading view. */}
           <button
             aria-label={editorFocused ? t("mobile.keyboardHide") : t("mobile.keyboardShow")}
             className="m-edit-toolbar-end"
@@ -1833,8 +1884,12 @@ export function EditorHost({
             onClick={() => {
               const view = sessionRef.current?.view;
               if (!view) return;
-              if (editorFocused) view.contentDOM.blur();
-              else view.focus();
+              if (editorFocused) {
+                view.contentDOM.blur();
+                onExitEdit?.();
+              } else {
+                view.focus();
+              }
             }}
           >
             {editorFocused ? <KeyboardOff size={ICON.head} /> : <Keyboard size={ICON.head} />}

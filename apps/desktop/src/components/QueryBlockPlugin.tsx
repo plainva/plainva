@@ -9,9 +9,13 @@ function cleanSnippet(raw: string | null | undefined): string | null {
   return raw.split(VaultQueryService.SNIPPET_MARK_START).join("").split(VaultQueryService.SNIPPET_MARK_END).join("");
 }
 
+const searcherCache = new WeakMap<VaultQueryService, QueryBlockSearchPort>();
+
 export function createVaultQuerySearcher(queryService: VaultQueryService | null | undefined): QueryBlockSearchPort | null {
   if (!queryService) return null;
-  return {
+  const existing = searcherCache.get(queryService);
+  if (existing) return existing;
+  const created: QueryBlockSearchPort = {
     async search(query, limit = 200) {
       const results = await queryService.searchFullText(query, limit);
       return results.map((r) => ({
@@ -22,6 +26,8 @@ export function createVaultQuerySearcher(queryService: VaultQueryService | null 
       }));
     },
   };
+  searcherCache.set(queryService, created);
+  return created;
 }
 
 export interface QueryBlockHostProps {

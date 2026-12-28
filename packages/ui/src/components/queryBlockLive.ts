@@ -7,6 +7,12 @@ import { changeEditorNote, type TasksQueryHost } from "./tasksQueryLive";
 
 type HeightObserverHost = HTMLElement & { __pvHeightObs?: ResizeObserver; __pvUnmount?: () => void };
 
+const HEIGHT_CACHE = new Map<string, number>();
+
+function heightKey(lang: string, source: string): string {
+  return `${lang}:${source}`;
+}
+
 class QueryBlockWidget extends WidgetType {
   constructor(
     readonly source: string,
@@ -15,6 +21,10 @@ class QueryBlockWidget extends WidgetType {
     readonly host: () => TasksQueryHost | null | undefined,
   ) {
     super();
+  }
+
+  get estimatedHeight(): number {
+    return HEIGHT_CACHE.get(heightKey(this.lang, this.source)) ?? -1;
   }
 
   eq(other: QueryBlockWidget) {
@@ -26,8 +36,17 @@ class QueryBlockWidget extends WidgetType {
     el.className = this.quoteClass ? `pv-query-block-live ${this.quoteClass}` : "pv-query-block-live";
     el.dataset.testid = "query-block-live";
     el.dataset.queryLang = this.lang;
+    const hKey = heightKey(this.lang, this.source);
     if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(() => view.requestMeasure());
+      let lastHeight = -1;
+      const ro = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const nextHeight = entry ? Math.round(entry.contentRect.height) : Math.round(el.getBoundingClientRect().height);
+        if (nextHeight === lastHeight) return;
+        lastHeight = nextHeight;
+        if (nextHeight > 0) HEIGHT_CACHE.set(hKey, nextHeight);
+        view.requestMeasure();
+      });
       ro.observe(el);
       el.__pvHeightObs = ro;
     }

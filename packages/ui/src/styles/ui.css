@@ -5895,6 +5895,7 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 /* ---- Inline ```base blocks ---- */
 .pv-inline-base-live {
   margin: 0.75rem 0;
+  overflow-anchor: none;
 }
 .pv-inline-base {
   border: 1px solid var(--border-color);
@@ -6311,6 +6312,9 @@ button.pv-inline-base-chip {
 .pv-bl-truncated { color: var(--text-faint); font-size: var(--text-xs); }
 
 /* Embedded ```query block (Desktop + Mobile) */
+.pv-query-block-live {
+  overflow-anchor: none;
+}
 .pv-query-block {
   border: 1px solid var(--border-color-light);
   border-radius: var(--radius-md);
@@ -6322,6 +6326,7 @@ button.pv-inline-base-chip {
   min-width: 0;
   box-sizing: border-box;
   overflow-x: hidden;
+  overflow-anchor: none;
 }
 .pv-query-block-head {
   display: flex;

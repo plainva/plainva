@@ -13,6 +13,8 @@ import { changeEditorNote, type TasksQueryHost } from "./tasksQueryLive";
 
 type HeightObserverHost = HTMLElement & { __pvHeightObs?: ResizeObserver; __pvUnmount?: () => void };
 
+const BASE_HEIGHT_CACHE = new Map<string, number>();
+
 class InlineBaseWidget extends WidgetType {
   constructor(
     readonly source: string,
@@ -20,6 +22,10 @@ class InlineBaseWidget extends WidgetType {
     readonly host: () => TasksQueryHost | null | undefined,
   ) {
     super();
+  }
+
+  get estimatedHeight(): number {
+    return BASE_HEIGHT_CACHE.get(this.source) ?? -1;
   }
 
   eq(other: InlineBaseWidget) {
@@ -30,8 +36,17 @@ class InlineBaseWidget extends WidgetType {
     const el = document.createElement("div") as HeightObserverHost;
     el.className = this.quoteClass ? `pv-inline-base-live ${this.quoteClass}` : "pv-inline-base-live";
     el.dataset.testid = "inline-base-live";
+    const hKey = this.source;
     if (typeof ResizeObserver !== "undefined") {
-      const ro = new ResizeObserver(() => view.requestMeasure());
+      let lastHeight = -1;
+      const ro = new ResizeObserver((entries) => {
+        const entry = entries[0];
+        const nextHeight = entry ? Math.round(entry.contentRect.height) : Math.round(el.getBoundingClientRect().height);
+        if (nextHeight === lastHeight) return;
+        lastHeight = nextHeight;
+        if (nextHeight > 0) BASE_HEIGHT_CACHE.set(hKey, nextHeight);
+        view.requestMeasure();
+      });
       ro.observe(el);
       el.__pvHeightObs = ro;
     }

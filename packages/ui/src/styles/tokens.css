@@ -400,3 +400,30 @@
   --dur-nav-pop: 0.01ms;
   --ease-spatial: linear;
 }
+
+/* Explicit in-app animation speed (Settings -> Appearance): fast / slow / off. */
+:root[data-motion-speed="fast"] {
+  --dur-1: 70ms;
+  --dur-2: 100ms;
+  --dur-3: 140ms;
+  --dur-swipe: 170ms;
+  --dur-nav-open: 280ms;
+  --dur-nav-pop: 230ms;
+}
+:root[data-motion-speed="slow"] {
+  --dur-1: 160ms;
+  --dur-2: 230ms;
+  --dur-3: 320ms;
+  --dur-swipe: 380ms;
+  --dur-nav-open: 580ms;
+  --dur-nav-pop: 460ms;
+}
+:root[data-motion-speed="off"] {
+  --dur-1: 0.01ms;
+  --dur-2: 0.01ms;
+  --dur-3: 0.01ms;
+  --dur-swipe: 0.01ms;
+  --dur-nav-open: 0.01ms;
+  --dur-nav-pop: 0.01ms;
+  --ease-spatial: linear;
+}

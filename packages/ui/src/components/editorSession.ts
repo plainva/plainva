@@ -36,7 +36,7 @@ import { anchorMarkerHidePlugin } from "./anchorMarkerHide";
 import { createSuggestMode, suggestionBase, suggestionChunksReady, type SuggestionChunk } from "./suggestMode";
 import { editorCompletion } from "./editorCompletion";
 import { documentHeaderExtension, type DocumentHeaderTexts } from "./documentHeader";
-import { listKeymap, runListEnter } from "./listKeymap";
+import { listKeymap, mobileListEnterFilter, runListEnter } from "./listKeymap";
 import { listIndentPlugin } from "./listIndent";
 import { caretInListItem } from "./editorTouchCommands";
 import { textDirectionExtension } from "./textDirectionExtension";
@@ -603,20 +603,34 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // Prec.highest ensures listKeymap runs before @codemirror/lang-markdown's
     // Prec.high keymap (insertNewlineContinueMarkup / deleteMarkupBackward).
     Prec.highest(keymap.of(listKeymap)),
-    // On mobile soft keyboards, trailing double spaces can be trimmed/autocorrected
-    // before CodeMirror synthesizes Enter; intercept insertParagraph/insertLineBreak first.
+    // On mobile soft keyboards (iOS WKWebView / Android IME), Enter may arrive as
+    // insertParagraph/insertLineBreak, insertText("\n"), or a bare DOM newline mutation
+    // that bypasses keydown/beforeinput completely. Handle all three paths.
     cfg.touchInput
-      ? EditorView.domEventHandlers({
-          beforeinput: (event, view) => {
-            if (event.inputType === "insertParagraph" || event.inputType === "insertLineBreak") {
-              if (runListEnter(view)) {
-                event.preventDefault();
-                return true;
-              }
+      ? [
+          mobileListEnterFilter,
+          Prec.highest(EditorView.inputHandler.of((view, from, to, text) => {
+            if (from === to && (text === "\n" || text === "\r\n" || text === "\u2028")) {
+              return runListEnter(view);
             }
             return false;
-          },
-        })
+          })),
+          Prec.highest(EditorView.domEventHandlers({
+            beforeinput: (event, view) => {
+              if (
+                event.inputType === "insertParagraph" ||
+                event.inputType === "insertLineBreak" ||
+                (event.inputType === "insertText" && (event.data === "\n" || event.data === "\r\n" || event.data === "\u2028"))
+              ) {
+                if (runListEnter(view)) {
+                  event.preventDefault();
+                  return true;
+                }
+              }
+              return false;
+            },
+          })),
+        ]
       : [],
     // Selection formatting shortcuts (bold/italic/strike/highlight/link/task).
     keymap.of(formattingKeymap),

@@ -1353,7 +1353,7 @@ export function markdownDecorationPlugin(isLive: boolean) {
                   if (checked && textFrom < taskLine.to) {
                     decos.push(Decoration.mark({ class: "cm-md-task-done" }).range(textFrom, taskLine.to));
                   }
-                  if (lineActive) return;
+                  if (cursorInRange(node.from, node.to)) return;
                   // Toggle character sits between the brackets: "[ ]" -> index +1.
                   decos.push(
                     Decoration.replace({ widget: new TaskWidget(checked, node.from + 1) }).range(node.from, node.to)
@@ -1361,7 +1361,7 @@ export function markdownDecorationPlugin(isLive: boolean) {
                   return;
                 }
                 if (name === "ListMark") {
-                  if (lineActive) return;
+                  if (cursorInRange(node.from, node.to)) return;
                   const text = state.doc.sliceString(node.from, node.to);
                   // The whitespace after the marker (one to four spaces, and
                   // many generators write three: `*   item`, `4.  item`) and a
@@ -1405,7 +1405,14 @@ export function markdownDecorationPlugin(isLive: boolean) {
                   return;
                 }
                 if (name === "HeaderMark" || name === "QuoteMark" || name === "CodeMark") {
-                  if (lineActive) return;
+                  if (name === "CodeMark") {
+                    const parent = node.node.parent;
+                    const sf = parent ? parent.from : node.from;
+                    const st = parent ? parent.to : node.to;
+                    if (cursorInRange(sf, st)) return;
+                  } else {
+                    if (cursorInRange(node.from, Math.min(node.to + 1, state.doc.length))) return;
+                  }
                   // "# " and "> " marks: hide the single following space too —
                   // otherwise headings/quotes sit visibly indented by one
                   // character compared to body text (maintainer report

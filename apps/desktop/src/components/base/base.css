@@ -12,15 +12,26 @@
 @media (hover: hover) {
   .table-row-hover:hover td { background-color: var(--bg-hover); }
 }
-.base-col-grip { opacity: 0; transition: opacity var(--dur-1) var(--ease-1); }
-.base-th-actions { opacity: 0; transition: opacity var(--dur-1) var(--ease-1); }
-.base-th-actions:focus-within { opacity: 1; }
+.base-col-grip { opacity: 0; width: 0; overflow: hidden; transition: opacity var(--dur-1) var(--ease-1), width var(--dur-1) var(--ease-1); }
+.base-th-actions {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  opacity: 0;
+  pointer-events: none;
+  background: var(--bg-secondary);
+  padding-left: 6px;
+  box-shadow: -10px 0 10px -2px var(--bg-secondary);
+  transition: opacity var(--dur-1) var(--ease-1);
+}
+.base-th-actions:focus-within { opacity: 1; pointer-events: auto; }
 .base-col-grip:active { cursor: grabbing; }
 th.base-col-drop { box-shadow: inset 2px 0 0 var(--accent-color); }
 .base-col-resize { opacity: 0; }
 @media (hover: hover) {
-  th:hover .base-col-grip { opacity: 0.55; }
-  th:hover .base-th-actions { opacity: 1; }
+  th:hover .base-col-grip { opacity: 0.55; width: auto; }
+  th:hover .base-th-actions { opacity: 1; pointer-events: auto; }
   th:hover .base-col-resize { opacity: 1; background: linear-gradient(to right, transparent, var(--border-color)); }
   .base-col-resize:hover { background: var(--accent-color) !important; opacity: 0.5; }
 }

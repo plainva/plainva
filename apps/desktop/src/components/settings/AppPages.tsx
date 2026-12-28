@@ -7,8 +7,14 @@ import {
   SettingCardNote,
   SettingRow,
   SettingsPageHead,
+  readStoredAnimationSpeed,
+  readStoredBacklinkView,
   settingsArea,
   useMemoryProbe,
+  writeStoredAnimationSpeed,
+  writeStoredBacklinkView,
+  type AnimationSpeed,
+  type BacklinkViewMode,
 } from "@plainva/ui";
 import { ThemePickerCards } from "../ThemePickerCards";
 import { CustomThemeEditor } from "./CustomThemeEditor";
@@ -83,6 +89,81 @@ const FontSlotRow: React.FC<{ slot: FontSlot; label: string; info: string; choic
             data-testid={`${idBase}-custom`}
           />
         )}
+      </div>
+    </SettingRow>
+  );
+};
+
+const AnimationSpeedSettingRow: React.FC = () => {
+  const { t } = useTranslation();
+  const [speed, setSpeed] = React.useState<AnimationSpeed>(() => readStoredAnimationSpeed());
+  React.useEffect(() => {
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<AnimationSpeed>).detail;
+      if (detail === "fast" || detail === "slow" || detail === "off") setSpeed(detail);
+      else setSpeed(readStoredAnimationSpeed());
+    };
+    window.addEventListener("plainva-animation-speed-changed", onChanged);
+    return () => window.removeEventListener("plainva-animation-speed-changed", onChanged);
+  }, []);
+  return (
+    <SettingRow
+      label={t("settings.animationSpeed", { defaultValue: "Animationsgeschwindigkeit" })}
+      info={t("settings.animationSpeedDesc", { defaultValue: "Steuert das Tempo aller Übergänge und Animationen in der Oberfläche." })}
+    >
+      <div style={{ width: "100%" }}>
+        <Select
+          ariaLabel={t("settings.animationSpeed", { defaultValue: "Animationsgeschwindigkeit" })}
+          value={speed}
+          onChange={(value) => {
+            const next: AnimationSpeed = value === "slow" || value === "off" ? value : "fast";
+            setSpeed(next);
+            writeStoredAnimationSpeed(next);
+          }}
+          data-testid="animation-speed"
+          options={[
+            { value: "fast", label: t("settings.animationSpeedFast", { defaultValue: "Schnell" }) },
+            { value: "slow", label: t("settings.animationSpeedSlow", { defaultValue: "Langsam" }) },
+            { value: "off", label: t("settings.animationSpeedOff", { defaultValue: "Aus" }) },
+          ]}
+        />
+      </div>
+    </SettingRow>
+  );
+};
+
+const BacklinkViewSettingRow: React.FC = () => {
+  const { t } = useTranslation();
+  const [mode, setMode] = React.useState<BacklinkViewMode>(() => readStoredBacklinkView());
+  React.useEffect(() => {
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<BacklinkViewMode>).detail;
+      if (detail === "compact" || detail === "section") setMode(detail);
+      else setMode(readStoredBacklinkView());
+    };
+    window.addEventListener("plainva-backlink-view-changed", onChanged);
+    return () => window.removeEventListener("plainva-backlink-view-changed", onChanged);
+  }, []);
+  return (
+    <SettingRow
+      label={t("settings.backlinkView", { defaultValue: "Rückverweis-Darstellung" })}
+      info={t("settings.backlinkViewDesc", { defaultValue: "Wähle zwischen kompakter Zeilen-Vorschau und vollständiger Abschnitts-Vorschau für Rückverweise." })}
+    >
+      <div style={{ width: "100%" }}>
+        <Select
+          ariaLabel={t("settings.backlinkView", { defaultValue: "Rückverweis-Darstellung" })}
+          value={mode}
+          onChange={(value) => {
+            const next: BacklinkViewMode = value === "section" ? "section" : "compact";
+            setMode(next);
+            writeStoredBacklinkView(next);
+          }}
+          data-testid="backlink-view-style"
+          options={[
+            { value: "compact", label: t("settings.backlinkViewCompact", { defaultValue: "Kompakt" }) },
+            { value: "section", label: t("settings.backlinkViewSection", { defaultValue: "Abschnitt (Vorschau)" }) },
+          ]}
+        />
       </div>
     </SettingRow>
   );
@@ -256,6 +337,7 @@ export const AppearancePage: React.FC<AppearancePageProps> = (p) => {
             />
           </div>
         </SettingRow>
+        <AnimationSpeedSettingRow />
       </SettingCard>
 
       <SettingCard label={t("settings.groupLinksTags")} testId="appearance-links-tags">
@@ -263,6 +345,7 @@ export const AppearancePage: React.FC<AppearancePageProps> = (p) => {
         <SettingRow label={t("settings.tagColors")} info={t("settings.tagColorsDesc")}>
           <Switch checked={p.tagColors} label={t("settings.tagColors")} onChange={p.onTagColors} />
         </SettingRow>
+        <BacklinkViewSettingRow />
       </SettingCard>
     </div>
   );

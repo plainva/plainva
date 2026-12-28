@@ -5,6 +5,7 @@ import * as yaml from "yaml";
 import { resolveInlineBaseFilters, updateFrontmatterString } from "@plainva/core";
 import {
   BASE_COL_WIDTH_DEFAULT,
+  chipClass,
   clampBaseColWidth,
   combineFilters,
   FloatingWindow,
@@ -12,12 +13,45 @@ import {
   noteDisplayName,
   parseBaseConfig,
   parseWikiLinkValue,
+  PropertyTypeIcon,
   serializeBaseConfig,
   setViewWidth,
   toPropId,
   type BaseConfig,
 } from "@plainva/ui";
 import { useVault } from "../../contexts/VaultContext";
+import { CustomDatePicker } from "../DatePicker";
+
+type InlineColType = "auto" | "text" | "select" | "tags" | "date" | "datetime" | "number" | "checkbox";
+
+function readPropertyTypes(raw: unknown, cfg?: BaseConfig | null): Record<string, InlineColType> {
+  const out: Record<string, InlineColType> = {};
+  const recordType = (k: string, rawType: unknown) => {
+    const t = typeof rawType === "string" ? rawType.toLowerCase() : "";
+    if (t === "text" || t === "select" || t === "tags" || t === "date" || t === "datetime" || t === "number" || t === "checkbox") {
+      const bare = k.replace(/^note\./, "");
+      out[k] = t;
+      out[bare] = t;
+      out[`note.${bare}`] = t;
+    }
+  };
+  if (cfg?.columns && !Array.isArray(cfg.columns)) {
+    for (const [k, v] of Object.entries(cfg.columns)) {
+      if (v && typeof v === "object") {
+        recordType(k, (v as { input?: string; type?: string }).input ?? (v as { type?: string }).type);
+      }
+    }
+  }
+  if (raw && typeof raw === "object") {
+    const props = (raw as { properties?: Record<string, { type?: string; input?: string }> }).properties;
+    if (props && typeof props === "object") {
+      for (const [k, v] of Object.entries(props)) {
+        if (v && typeof v === "object") recordType(k, v.type ?? v.input);
+      }
+    }
+  }
+  return out;
+}
 
 export interface InlineBaseViewProps {
   /** Raw YAML text inside the ```base fenced block. */
@@ -187,6 +221,7 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
     sort?: Array<{ property?: string; field?: string; direction?: string }>;
   } | undefined;
   const displayNames = useMemo(() => readDisplayNames(parsed.raw), [parsed.raw]);
+  const propTypes = useMemo(() => readPropertyTypes(parsed.raw, parsed.cfg), [parsed.raw, parsed.cfg]);
   const colWidths = useMemo<Record<string, number>>(
     () => (activeView?.widths && typeof activeView.widths === "object" ? activeView.widths : {}),
     [activeView],
@@ -198,7 +233,7 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
 
   // Config panel draft state
   const [draftName, setDraftName] = useState("");
-  const [draftColumns, setDraftColumns] = useState<Array<{ key: string; visible: boolean; displayName: string }>>([]);
+  const [draftColumns, setDraftColumns] = useState<Array<{ key: string; visible: boolean; displayName: string; type: InlineColType }>>([]);
   const [draftFilters, setDraftFilters] = useState<string[]>([]);
   const [draftFilterInput, setDraftFilterInput] = useState("");
   const [draftSorts, setDraftSorts] = useState<SortDraft[]>([]);
@@ -218,10 +253,11 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
         if (!k.startsWith("file.") && k !== "path" && k !== "id" && k !== "title") knownExtras.add(k);
       }
     }
-    const entries: Array<{ key: string; visible: boolean; displayName: string }> = currentCols.map((key) => ({
+    const entries: Array<{ key: string; visible: boolean; displayName: string; type: InlineColType }> = currentCols.map((key) => ({
       key,
       visible: true,
       displayName: displayNames[key] ?? displayNames[`note.${key}`] ?? "",
+      type: propTypes[key] ?? propTypes[`note.${key}`] ?? "auto",
     }));
     for (const key of knownExtras) {
       if (!seen.has(key)) {
@@ -229,6 +265,7 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
           key,
           visible: false,
           displayName: displayNames[key] ?? displayNames[`note.${key}`] ?? "",
+          type: propTypes[key] ?? propTypes[`note.${key}`] ?? "auto",
         });
       }
     }
@@ -422,6 +459,8 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
       const trimmed = col.displayName.trim();
       if (trimmed) prev.displayName = trimmed;
       else delete prev.displayName;
+      if (col.type && col.type !== "auto") prev.type = col.type;
+      else delete prev.type;
       if (Object.keys(prev).length > 0) obsProps[id] = prev;
       else if (col.visible) obsProps[id] = {};
     }
@@ -494,15 +533,16 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
     const rowPath = String(row["file.path"] ?? row.path ?? "");
     if (!rowPath) return;
     const val = cellRawValue(row, col);
-    if (typeof val === "boolean") {
+    const colType = propTypes[col] ?? propTypes[`note.${col}`] ?? "auto";
+    if (colType === "checkbox" || typeof val === "boolean") {
       void saveCellValue(rowPath, col, !val);
       return;
     }
     const str = val === undefined || val === null ? "" : Array.isArray(val) ? val.map(String).join(", ") : String(val);
     let kind: "date" | "datetime" | "number" | "text" = "text";
-    if (ISO_DATETIME_RE.test(str.trim())) kind = "datetime";
-    else if (ISO_DATE_RE.test(str.trim()) || (str === "" && isDateColumnName(col))) kind = "date";
-    else if (typeof val === "number") kind = "number";
+    if (colType === "datetime" || ISO_DATETIME_RE.test(str.trim())) kind = "datetime";
+    else if (colType === "date" || ISO_DATE_RE.test(str.trim()) || (str === "" && isDateColumnName(col))) kind = "date";
+    else if (colType === "number" || typeof val === "number") kind = "number";
     const draft = kind === "datetime" ? str.trim().replace(" ", "T").slice(0, 16) : str;
     setEditingCell({ path: rowPath, col, kind, draft });
   };
@@ -540,9 +580,27 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
     }
     const editable = Boolean(vaultAdapter && rowPath && !col.startsWith("file."));
     if (editingCell && editingCell.path === rowPath && editingCell.col === col) {
+      // Use Plainva's fixed-position CustomDatePicker instead of native <input type="date">:
+      // on macOS WKWebView clicking the native popup fires blur and unmounts the editor.
+      if (editingCell.kind === "date" || editingCell.kind === "datetime") {
+        return (
+          <div onClick={(e) => e.stopPropagation()}>
+            <CustomDatePicker
+              value={editingCell.draft}
+              includeTime={editingCell.kind === "datetime"}
+              autoOpen
+              onChange={(v) => {
+                setEditingCell(null);
+                void saveCellValue(rowPath, col, v || null);
+              }}
+              onClose={() => setEditingCell(null)}
+            />
+          </div>
+        );
+      }
       return (
         <input
-          type={editingCell.kind === "datetime" ? "datetime-local" : editingCell.kind}
+          type={editingCell.kind}
           className="pv-inline-base-input pv-inline-base-celledit"
           autoFocus
           value={editingCell.draft}
@@ -564,11 +622,12 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
         />
       );
     }
-    if (typeof val === "boolean" && editable) {
+    const colType = propTypes[col] ?? propTypes[`note.${col}`] ?? "auto";
+    if ((colType === "checkbox" || typeof val === "boolean") && editable) {
       return (
         <input
           type="checkbox"
-          checked={val}
+          checked={Boolean(val)}
           onClick={(e) => e.stopPropagation()}
           onChange={() => void saveCellValue(rowPath, col, !val)}
           aria-label={col}
@@ -589,6 +648,7 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
         <span className="pv-inline-base-empty">—</span>
       );
     }
+    const showAsChips = colType === "select" || colType === "tags";
     const items = Array.isArray(val) ? val : [val];
     return (
       <span
@@ -607,7 +667,7 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
               <button
                 key={`${i}-${str}`}
                 type="button"
-                className="pv-chip pv-inline-base-chip"
+                className={`${chipClass(wiki.display)} pv-inline-base-chip`}
                 onClick={async (e) => {
                   e.stopPropagation();
                   const resolved = queryService
@@ -620,8 +680,8 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
               </button>
             );
           }
-          if (items.length > 1) {
-            return <span key={`${i}-${str}`} className="pv-chip pv-inline-base-chip">{str}</span>;
+          if (showAsChips || items.length > 1) {
+            return <span key={`${i}-${str}`} className={`${chipClass(str)} pv-inline-base-chip`}>{str}</span>;
           }
           return <span key={`${i}-${str}`}>{str}</span>;
         })}
@@ -728,6 +788,22 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
                     value={col.displayName}
                     onChange={(e) => setDraftColumns((prev) => prev.map((c, i) => (i === idx ? { ...c, displayName: e.target.value } : c)))}
                   />
+                  <select
+                    className="pv-inline-base-input"
+                    aria-label={t("database.columnType", { defaultValue: "Darstellung" })}
+                    value={col.type}
+                    onChange={(e) => setDraftColumns((prev) => prev.map((c, i) => (i === idx ? { ...c, type: e.target.value as InlineColType } : c)))}
+                    style={{ maxWidth: 118 }}
+                  >
+                    <option value="auto">Auto</option>
+                    <option value="text">Text</option>
+                    <option value="select">Chip / Auswahl</option>
+                    <option value="tags">Tags</option>
+                    <option value="date">Datum</option>
+                    <option value="datetime">Datum &amp; Zeit</option>
+                    <option value="number">Zahl</option>
+                    <option value="checkbox">Checkbox</option>
+                  </select>
                   <button type="button" className="pv-inline-base-action" onClick={() => moveColumn(idx, -1)} disabled={idx === 0} aria-label="Up">
                     <ArrowUp size={ICON.meta} aria-hidden />
                   </button>
@@ -746,7 +822,7 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
                   onKeyDown={(e) => {
                     if (e.key === "Enter" && draftNewCol.trim()) {
                       const key = draftNewCol.trim().replace(/^note\./, "");
-                      setDraftColumns((prev) => (prev.some((c) => c.key === key) ? prev : [...prev, { key, visible: true, displayName: "" }]));
+                      setDraftColumns((prev) => (prev.some((c) => c.key === key) ? prev : [...prev, { key, visible: true, displayName: "", type: "auto" }]));
                       setDraftNewCol("");
                     }
                   }}
@@ -757,7 +833,7 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
                   onClick={() => {
                     const key = draftNewCol.trim().replace(/^note\./, "");
                     if (!key) return;
-                    setDraftColumns((prev) => (prev.some((c) => c.key === key) ? prev : [...prev, { key, visible: true, displayName: "" }]));
+                    setDraftColumns((prev) => (prev.some((c) => c.key === key) ? prev : [...prev, { key, visible: true, displayName: "", type: "auto" }]));
                     setDraftNewCol("");
                   }}
                 >
@@ -900,8 +976,9 @@ export const InlineBaseView: React.FC<InlineBaseViewProps> = ({
               <tr>
                 {columns.map((col) => (
                   <th key={col} ref={(el) => { thEls.current[col] = el; }}>
-                    <span className="pv-inline-base-th-label">
-                      {displayNames[col] ?? displayNames[`note.${col}`] ?? (col === "file.name" ? t("database.colFileName", { defaultValue: "Name" }) : col)}
+                    <span className="pv-inline-base-th-label" style={{ display: "inline-flex", alignItems: "center", gap: "5px" }}>
+                      <PropertyTypeIcon type={propTypes[col] ?? propTypes[`note.${col}`]} col={col} size={ICON.meta} />
+                      <span>{displayNames[col] ?? displayNames[`note.${col}`] ?? (col === "file.name" ? t("database.colFileName", { defaultValue: "Name" }) : col)}</span>
                     </span>
                     <span
                       className="pv-inline-base-resizer"

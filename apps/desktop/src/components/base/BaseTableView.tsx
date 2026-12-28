@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Settings2, Sparkles, Trash2, GripVertical, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import type { BaseCells } from "./useBaseCells";
 
-import { BASE_COL_WIDTH_DEFAULT, buildSubItemsTree, clampBaseColWidth, ICON, IconButton, type SubItemNode } from "@plainva/ui";
+import { BASE_COL_WIDTH_DEFAULT, buildSubItemsTree, clampBaseColWidth, ICON, IconButton, PropertyTypeIcon, type SubItemNode } from "@plainva/ui";
 import { ColumnSummaryRow } from "@plainva/ui";
 
 // Table view of the BaseViewer (structural split, plan C3), including the
@@ -192,7 +192,7 @@ export function BaseTableView({
     // the last column stays reachable; long cell text still wraps (capped by the
     // per-cell max width). The former 100px bottom padding was a workaround for
     // the absolute-positioned date popover, which is fixed-positioned now.
-    <div className="custom-scrollbar" style={{ overflowX: 'auto' }}>
+    <div className="custom-scrollbar" style={{ overflow: 'auto', flex: '1 1 auto', minHeight: 0 }}>
       <table
         ref={tableEl}
         className={selection && selection.selected.size > 0 ? "is-selecting" : undefined}
@@ -263,6 +263,7 @@ export function BaseTableView({
                     >
                       <GripVertical size={ICON.meta} />
                     </span>
+                    <PropertyTypeIcon type={cells.getColumnInput(col)} col={col} size={ICON.meta} />
                     <span style={{ overflow: "hidden", textOverflow: "ellipsis" }}>{columnLabel(col)}</span>
                     {getSortState(col) === "ASC" && <ChevronUp size={ICON.meta} style={{ flexShrink: 0 }} />}
                     {getSortState(col) === "DESC" && <ChevronDown size={ICON.meta} style={{ flexShrink: 0 }} />}

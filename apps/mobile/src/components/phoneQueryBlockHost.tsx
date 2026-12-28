@@ -20,6 +20,10 @@ export interface PhoneQueryBlockHost extends TasksQueryHost {
 
 export function createPhoneQueryBlockHost(): PhoneQueryBlockHost {
   let props: PhoneQueryBlockHostProps | null = null;
+  let cachedQs: MobileVault["queryService"] | null = null;
+  let cachedSearcher: QueryBlockSearchPort | null = null;
+  let cachedAdapter: MobileVault["adapter"] | null = null;
+  let cachedReadFile: ((path: string) => Promise<string>) | undefined;
   const mounted = new Set<() => void>();
   return {
     update(next) {
@@ -31,26 +35,34 @@ export function createPhoneQueryBlockHost(): PhoneQueryBlockHost {
       const draw = () => {
         if (!props) return;
         const qs = props.vault.queryService;
-        const searcher: QueryBlockSearchPort | null = qs
-          ? {
-              async search(query, limit = 200) {
-                const results = await qs.searchFullText(query, limit);
-                return results.map((r) => ({
-                  path: r.path,
-                  title: r.title,
-                  snippet: cleanSnippet(r.snippet),
-                  line: r.occurrence?.line ?? null,
-                }));
-              },
-            }
-          : null;
+        if (qs !== cachedQs) {
+          cachedQs = qs;
+          cachedSearcher = qs
+            ? {
+                async search(query, limit = 200) {
+                  const results = await qs.searchFullText(query, limit);
+                  return results.map((r) => ({
+                    path: r.path,
+                    title: r.title,
+                    snippet: cleanSnippet(r.snippet),
+                    line: r.occurrence?.line ?? null,
+                  }));
+                },
+              }
+            : null;
+        }
+        const adapter = props.vault.adapter;
+        if (adapter !== cachedAdapter) {
+          cachedAdapter = adapter;
+          cachedReadFile = (p) => adapter.readTextFile(p);
+        }
         root.render(
           <AreaBoundary area="block:query" size="section">
             <QueryBlockView
               source={context.source}
               lang={(context as { lang?: "query" | "tag-page" }).lang ?? "query"}
-              searcher={searcher}
-              readFile={(p) => props!.vault.adapter.readTextFile(p)}
+              searcher={cachedSearcher}
+              readFile={cachedReadFile}
               onOpenPath={(p) => props?.onOpenNote(p)}
               onEditQuery={
                 props.onEditAt

@@ -1741,6 +1741,7 @@ export function NoteScreen({
             // the first keystrokes and replace them at stale source offsets.
             setEditing(true);
           } : undefined}
+          onExitEdit={() => setEditing(false)}
           onAnchorActivate={(commentId) => { setActiveCommentId(commentId); setCommentsOpen(true); }}
           onSuggestionApply={workspaceCanWrite ? (commentId) => { const found = comments.find((c) => c.commentId === commentId); if (found) void applySuggestion(found, "applied"); } : undefined}
           onSuggestionDecline={canComment ? (commentId) => { const found = comments.find((c) => c.commentId === commentId); if (found) void applySuggestion(found, "declined"); } : undefined}

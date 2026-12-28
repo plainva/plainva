@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Pencil } from "lucide-react";
-import { AreaBoundary, capitalize, LinkStylePreview, NOTE_LINK_STYLES, WEB_LINK_STYLES, readNoteLinkStyle, readWebLinkStyle } from "@plainva/ui";
+import { AreaBoundary, capitalize, LinkStylePreview, NOTE_LINK_STYLES, WEB_LINK_STYLES, readNoteLinkStyle, readStoredAnimationSpeed, readStoredBacklinkView, readWebLinkStyle, writeStoredAnimationSpeed, writeStoredBacklinkView, type AnimationSpeed, type BacklinkViewMode } from "@plainva/ui";
 import { APP_LANGUAGES, AVAILABLE_THEMES, clampContentFontSize, getWeekStartSetting, GroupCard, ICON, Row, RowList, SectionLabel, Segmented, SettingField, setWeekStartSetting, Switch, type FontChoice, type FontSlot, type WeekStartSetting, CUSTOM_THEME_ID, themesWithCustom, IconButton } from "@plainva/ui";
 import { FontSlotSheet } from "../components/FontSlotSheet";
 import { FrequencyChips } from "../components/FrequencyChips";
@@ -28,6 +28,26 @@ export function AppearanceScreen({ onBack, onEditCustomTheme }: { onBack: () => 
   // its save was in flight.
   const { settings, update, refresh } = useSettingsState();
   const [fontSheet, setFontSheet] = useState<FontSlot | null>(null);
+  const [backlinkView, setBacklinkView] = useState<BacklinkViewMode>(() => readStoredBacklinkView());
+  const [animationSpeed, setAnimationSpeed] = useState<AnimationSpeed>(() => readStoredAnimationSpeed());
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<AnimationSpeed>).detail;
+      if (detail === "fast" || detail === "slow" || detail === "off") setAnimationSpeed(detail);
+      else setAnimationSpeed(readStoredAnimationSpeed());
+    };
+    window.addEventListener("plainva-animation-speed-changed", onChanged);
+    return () => window.removeEventListener("plainva-animation-speed-changed", onChanged);
+  }, []);
+  useEffect(() => {
+    const onChanged = (event: Event) => {
+      const detail = (event as CustomEvent<BacklinkViewMode>).detail;
+      if (detail === "compact" || detail === "section") setBacklinkView(detail);
+      else setBacklinkView(readStoredBacklinkView());
+    };
+    window.addEventListener("plainva-backlink-view-changed", onChanged);
+    return () => window.removeEventListener("plainva-backlink-view-changed", onChanged);
+  }, []);
   /** What the row says: the custom name, or the words for a preset/theme. */
   const fontChoiceLabel = (c: FontChoice): string =>
     c.family === "custom" ? c.customName || t("settings.fontFieldEmpty") : t(`settings.font${capitalize(c.family)}`);
@@ -251,6 +271,22 @@ const MOTIONS: Array<[MotionPref, string]> = [
                 onChange={(v) => update({ motion: v as (typeof MOTIONS)[number][0] })}
               />
             </SettingField>
+            <SettingField isStatic label={t("settings.animationSpeed", { defaultValue: "Animationsgeschwindigkeit" })}>
+              <Segmented
+                ariaLabel={t("settings.animationSpeed", { defaultValue: "Animationsgeschwindigkeit" })}
+                options={[
+                  { value: "fast", label: t("settings.animationSpeedFast", { defaultValue: "Schnell" }) },
+                  { value: "slow", label: t("settings.animationSpeedSlow", { defaultValue: "Langsam" }) },
+                  { value: "off", label: t("settings.animationSpeedOff", { defaultValue: "Aus" }) },
+                ]}
+                value={animationSpeed}
+                onChange={(v) => {
+                  const next: AnimationSpeed = v === "slow" || v === "off" ? v : "fast";
+                  setAnimationSpeed(next);
+                  writeStoredAnimationSpeed(next);
+                }}
+              />
+            </SettingField>
             <Row
               end={<Switch
                 checked={settings.contextPanelDocked}
@@ -310,6 +346,37 @@ const MOTIONS: Array<[MotionPref, string]> = [
               />}
               title={t("settings.tagColors")}
               info={t("settings.tagColorsDesc")}
+            />
+            <Row
+              title={t("settings.backlinkView", { defaultValue: "Rückverweis-Darstellung" })}
+              info={t("settings.backlinkViewDesc", { defaultValue: "Wähle zwischen kompakter Zeilen-Vorschau und vollständiger Abschnitts-Vorschau für Rückverweise." })}
+              end={
+                <>
+                  <span className="m-prop-val">
+                    {backlinkView === "section"
+                      ? t("settings.backlinkViewSection", { defaultValue: "Abschnitt (Vorschau)" })
+                      : t("settings.backlinkViewCompact", { defaultValue: "Kompakt" })}
+                  </span>
+                  <ChevronRight className="m-chevron" size={ICON.ui} />
+                </>
+              }
+              onClick={() => {
+                void mSelect({
+                  title: t("settings.backlinkView", { defaultValue: "Rückverweis-Darstellung" }),
+                  message: t("settings.backlinkViewDesc", { defaultValue: "Wähle zwischen kompakter Zeilen-Vorschau und vollständiger Abschnitts-Vorschau für Rückverweise." }),
+                  options: [
+                    { value: "compact", label: t("settings.backlinkViewCompact", { defaultValue: "Kompakt" }) },
+                    { value: "section", label: t("settings.backlinkViewSection", { defaultValue: "Abschnitt (Vorschau)" }) },
+                  ],
+                  value: backlinkView,
+                }).then((v) => {
+                  if (v === "compact" || v === "section") {
+                    setBacklinkView(v);
+                    writeStoredBacklinkView(v);
+                  }
+                });
+              }}
+              data-testid="backlink-view-style"
             />
           </RowList>
         </GroupCard>

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, FileText, RefreshCw, Search } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ICON } from "../lib/iconSizes";
@@ -166,6 +166,24 @@ export interface QueryBlockViewProps {
 
 const PAGE_SIZE = 20;
 
+interface CachedQueryState {
+  hits: QueryBlockHit[];
+  sections: Map<string, { items: BacklinkSection[]; highlight?: string }>;
+  refreshKey: number;
+}
+
+const QUERY_CACHE = new Map<string, CachedQueryState>();
+const MAX_CACHE_ENTRIES = 60;
+
+function writeQueryCache(key: string, value: CachedQueryState) {
+  if (QUERY_CACHE.has(key)) QUERY_CACHE.delete(key);
+  QUERY_CACHE.set(key, value);
+  if (QUERY_CACHE.size > MAX_CACHE_ENTRIES) {
+    const oldest = QUERY_CACHE.keys().next().value;
+    if (oldest !== undefined) QUERY_CACHE.delete(oldest);
+  }
+}
+
 export const QueryBlockView: React.FC<QueryBlockViewProps> = ({
   source,
   lang = "query",
@@ -180,46 +198,84 @@ export const QueryBlockView: React.FC<QueryBlockViewProps> = ({
     () => (lang === "tag-page" ? normalizeTagPageBlockSource(source) : normalizeQueryBlockSource(source)),
     [source, lang],
   );
+  const cacheKey = `${lang}:${normalized}`;
+  const cached = normalized ? QUERY_CACHE.get(cacheKey) : undefined;
   const displayQuery = useMemo(
     () => source.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).join(" "),
     [source],
   );
-  const [hits, setHits] = useState<QueryBlockHit[]>([]);
-  const [sections, setSections] = useState<Map<string, { items: BacklinkSection[]; highlight?: string }>>(new Map());
-  const [loading, setLoading] = useState(true);
+  const [hits, setHits] = useState<QueryBlockHit[]>(() => cached?.hits ?? []);
+  const [sections, setSections] = useState<Map<string, { items: BacklinkSection[]; highlight?: string }>>(
+    () => cached?.sections ?? new Map(),
+  );
+  const [loading, setLoading] = useState(() => !cached);
   const [error, setError] = useState<string | null>(null);
   const [localTick, setLocalTick] = useState(0);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
-  const runSearch = useCallback(async () => {
+  const hasSearcher = Boolean(searcher);
+  const hasReadFile = Boolean(readFile);
+  const searcherRef = useRef(searcher);
+  const readFileRef = useRef(readFile);
+  const searchSeqRef = useRef(0);
+  const hasLoadedRef = useRef(Boolean(cached));
+  const sectionsRef = useRef(sections);
+  useEffect(() => {
+    searcherRef.current = searcher;
+    readFileRef.current = readFile;
+    sectionsRef.current = sections;
+  });
+  const lastFetchedRefreshRef = useRef<string | null>(
+    cached && cached.refreshKey === refreshKey ? `${cacheKey}@${refreshKey}` : null,
+  );
+
+  const runSearch = useCallback(async (force = false) => {
+    const seq = ++searchSeqRef.current;
+    const activeSearcher = searcherRef.current;
     if (!normalized) {
       setHits([]);
       setError(null);
       setLoading(false);
+      hasLoadedRef.current = true;
       return;
     }
-    if (!searcher) {
+    if (!activeSearcher) {
       setHits([]);
       setLoading(false);
       return;
     }
-    setLoading(true);
+    const fetchToken = `${cacheKey}@${refreshKey}`;
+    if (!force && lastFetchedRefreshRef.current === fetchToken && hasLoadedRef.current) {
+      return;
+    }
+    // Only collapse to the loading status before the first result arrives;
+    // refreshes keep existing hits mounted to prevent height jitter/flicker.
+    if (!hasLoadedRef.current) setLoading(true);
     setError(null);
     try {
-      const result = await searcher.search(normalized, 200);
+      const result = await activeSearcher.search(normalized, 200);
+      if (seq !== searchSeqRef.current) return;
+      hasLoadedRef.current = true;
+      lastFetchedRefreshRef.current = fetchToken;
       setHits(result);
+      writeQueryCache(cacheKey, {
+        hits: result,
+        sections: sectionsRef.current,
+        refreshKey,
+      });
     } catch (e) {
+      if (seq !== searchSeqRef.current) return;
       setHits([]);
       setError(e instanceof Error ? e.message : String(e));
     } finally {
-      setLoading(false);
+      if (seq === searchSeqRef.current) setLoading(false);
     }
-  }, [normalized, searcher]);
+  }, [normalized, cacheKey, refreshKey, hasSearcher]);
 
   useEffect(() => {
-    void runSearch();
-  }, [runSearch, refreshKey, localTick]);
+    void runSearch(localTick > 0);
+  }, [runSearch, localTick]);
 
   const grouped = useMemo<GroupedQueryHit[]>(() => {
     const map = new Map<string, GroupedQueryHit>();
@@ -239,8 +295,9 @@ export const QueryBlockView: React.FC<QueryBlockViewProps> = ({
 
   useEffect(() => {
     let active = true;
-    if (!readFile || !normalized || visible.length === 0) {
-      setSections(new Map());
+    const reader = readFileRef.current;
+    if (!hasReadFile || !reader || !normalized || visible.length === 0) {
+      setSections((prev) => (prev.size === 0 ? prev : new Map()));
       return;
     }
     void (async () => {
@@ -252,7 +309,7 @@ export const QueryBlockView: React.FC<QueryBlockViewProps> = ({
         await Promise.all(
           slice.map(async (g) => {
             try {
-              const content = await readFile(g.path);
+              const content = await reader(g.path);
               const { lines, highlight } = findMatchingLines(content, normalized);
               const fallbackLines = g.items
                 .map((it) => it.line)
@@ -268,10 +325,16 @@ export const QueryBlockView: React.FC<QueryBlockViewProps> = ({
           }),
         );
       }
-      if (active) setSections(next);
+      if (active) {
+        setSections(next);
+        const existing = QUERY_CACHE.get(cacheKey);
+        if (existing) {
+          writeQueryCache(cacheKey, { ...existing, sections: next, refreshKey });
+        }
+      }
     })();
     return () => { active = false; };
-  }, [readFile, normalized, hits, visibleCount, refreshKey, localTick]);
+  }, [hasReadFile, normalized, cacheKey, hits, visibleCount, refreshKey, localTick]);
 
   return (
     <div className="pv-query-block" data-testid="query-block">
