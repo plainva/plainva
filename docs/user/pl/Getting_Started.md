@@ -81,7 +81,7 @@ Tryb zmieniasz w prawym górnym rogu edytora:
 |---|---|
 | **Tryb czytania** | W pełni wyrenderowany widok do czytania i nawigacji. Linki otwierają się bezpośrednio w Plainva. |
 | **Podgląd na żywo** | Domyślny tryb do pisania: Markdown renderuje się w trakcie pisania, znaki formatowania pojawiają się tylko tam, gdzie właśnie pracujesz. |
-| **Źródło Markdown** | Surowy tekst bez renderowania — dla pełnej kontroli. |
+| **Źródło Markdown** | Wszystkie znaki Markdown pozostają widoczne, z numerami wierszy. Nagłówki, pogrubienie, kursywa i linki są nadal sformatowane; tabele, wzory, diagramy i tagi pozostają takie, jak je zapisano. Dla pełnej kontroli. |
 
 Tryb, w jakim otwierają się notatki, zależy od Ciebie: wybierz **Widok domyślny** w **Ustawienia → Aplikacja → Edytor i notatki** (czytanie, na żywo lub źródło). Ręczna zmiana trybu w edytorze obowiązuje dla tego pliku w bieżącej sesji. Świeżo utworzona notatka zawsze otwiera się do pisania — gdy domyślnym widokiem jest **Tryb czytania**, otwiera się w trybie **Podgląd na żywo**.
 

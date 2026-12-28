@@ -81,7 +81,7 @@ Wissel van modus rechtsboven in de editor:
 |---|---|
 | **Leesmodus** | Volledig gerenderde weergave om te lezen en navigeren. Links openen rechtstreeks in Plainva. |
 | **Live-voorbeeld** | De standaard om te schrijven: Markdown wordt gerenderd terwijl je typt; opmaaktekens verschijnen alleen waar je aan het werk bent. |
-| **Markdown-bron** | De ruwe tekst zonder rendering — voor volledige controle. |
+| **Markdown-bron** | Alle Markdown-tekens blijven zichtbaar, met regelnummers. Koppen, vet, cursief en links blijven opgemaakt; tabellen, formules, diagrammen en tags blijven zoals ze geschreven zijn. Voor volledige controle. |
 
 In welke modus notities openen, bepaal je zelf: kies de **Standaardweergave** onder **Instellingen → App → Editor en notities** (lezen, live of bron). Wisselen van modus in de editor geldt per bestand voor de huidige sessie. Een notitie die je net hebt gemaakt, opent altijd om in te schrijven — staat de standaard op **Leesmodus**, dan opent ze in **Live-voorbeeld**.
 

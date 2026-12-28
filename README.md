@@ -8,7 +8,7 @@
 
 **Your notes are plain Markdown files in a folder you own. Plainva makes them feel like a modern app — without ever locking you in.**
 
-Plainva is an open-source, local-first Markdown vault editor for Windows, macOS and Linux. It opens existing Obsidian vaults without migration, adds Notion-style databases over plain files, syncs through YOUR storage — and every file it writes stays readable in any text editor, forever.
+Plainva is an open-source, local-first Markdown vault editor for Windows, macOS and Linux, with beta apps for Android and iOS/iPadOS. It opens existing Obsidian vaults without migration, adds Notion-style databases over plain files, syncs through YOUR storage — and every file it writes stays readable in any text editor, forever.
 
 > **Status: Beta.** Plainva is used daily on real vaults, ships with an extensive test suite (21,000+ automated tests) and automatic per-file versioning — but it is pre-1.0 software. Keep backups of irreplaceable vaults (Plainva also creates daily ZIP backups by default).
 
@@ -23,7 +23,7 @@ Plainva is an open-source, local-first Markdown vault editor for Windows, macOS 
 
 ## Highlights
 
-- **Real Markdown editor** — live preview (Obsidian- or Notion-style syntax display), slash menu, tables with inline cell editing, callouts, wiki links with fuzzy autocomplete, block drag handles, math (KaTeX), Mermaid diagrams, footnotes, clickable task checkboxes in read mode, print/PDF export.
+- **Real Markdown editor** — live preview that shows Markdown syntax only where you are typing, a source mode that keeps every character visible with headings and emphasis still formatted, slash menu, tables with inline cell editing, callouts, wiki links with fuzzy autocomplete, block drag handles, math (KaTeX), Mermaid diagrams, footnotes, clickable task checkboxes in read mode, print/PDF export.
 - **Databases over plain notes (`.base`)** — tables, boards, calendars, galleries, timelines and a graph view over your notes' frontmatter, including relations with computed reverse columns. The data IS your notes; the `.base` format stays Obsidian-compatible.
 - **Graph** — a context graph beside every note, a semantic-zoom vault map with cleanup tools (orphans, broken links, unlinked mentions) and time travel.
 - **Sync through your storage** — WebDAV/Nextcloud, S3-compatible object storage (R2, MinIO, B2, …), Google Drive, OneDrive and Dropbox. Offline queue, 3-way merge, a visual conflict resolver, and nothing ever leaves your chosen storage. Credentials live in the OS keychain.
