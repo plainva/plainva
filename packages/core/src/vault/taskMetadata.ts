@@ -19,11 +19,22 @@ export interface TasksMetadata {
 type Field = "created" | "completed" | "due" | "scheduled" | "start" | "cancelled" | "taskId" | "recurrence";
 interface Token {
   field: Field; from: number; to: number; value: string;
+  /** The sign as written, with its variation selector if it has one (`🗓️`): a changed value keeps it. */
+  mark: string;
   /** Due date only: the time of day after it, and where that ends. */
   time?: string; timeTo?: number;
 }
 const symbols: Record<string, Field> = { "➕": "created", "✅": "completed", "📅": "due", "⏳": "scheduled", "🛫": "start", "❌": "cancelled", "🆔": "taskId", "🔁": "recurrence" };
-const markers = /(?:^|(?<=\s))(➕|✅|📅|⏳|🛫|❌|🆔|🔁)\uFE0F?\s*/gu;
+/**
+ * The second spellings the Tasks plugin reads for a due date (`📆`, `🗓`) and
+ * a scheduled one (`⌛`), each with or without a variation selector after it
+ * (its `dueDateRegex` and `scheduledDateRegex`, DefaultTaskSerializer.ts).
+ * Read as the field; a new field is written with the first sign, as the
+ * plugin writes it.
+ */
+const ALIASES: Record<string, Field> = { "📆": "due", "🗓": "due", "⌛": "scheduled" };
+const fieldOf = (sign: string): Field => symbols[sign] ?? ALIASES[sign];
+const markers = /(?:^|(?<=\s))(➕|✅|📅|📆|🗓|⏳|⌛|🛫|❌|🆔|🔁)\uFE0F?\s*/gu;
 /** `HH:MM` right after the due date, standing on its own (not `14:30h`, not `14:305`). */
 const dueTimeAfter = /^[ \t]+([01]\d|2[0-3]):([0-5]\d)(?=\s|$)/;
 /**
@@ -35,7 +46,7 @@ const dueTimeAfter = /^[ \t]+([01]\d|2[0-3]):([0-5]\d)(?=\s|$)/;
  * `[a-zA-Z0-9, !]` in the value, so no rule it reads holds a pictograph, and
  * none is cut short by this.
  */
-const boundary = /\s(?=[➕✅📅⏳🛫🆔🔁⛔🏁🔺⏫🔼🔽⏬❌]|\p{Extended_Pictographic}|#[\p{L}\p{N}]|\^[\w-]+(?:\s|$))/u;
+const boundary = /\s(?=[➕✅📅📆🗓⏳⌛🛫🆔🔁⛔🏁🔺⏫🔼🔽⏬❌]|\p{Extended_Pictographic}|#[\p{L}\p{N}]|\^[\w-]+(?:\s|$))/u;
 
 /** Civil calendar days, validated without interpreting the device timezone. */
 export function tasksDayNumber(value: string): number | null {
@@ -57,12 +68,12 @@ function tokens(text: string, ranges = codeSpanRanges(text)): Token[] {
   for (const match of text.matchAll(markers)) {
     const from = match.index, start = from + match[0].length;
     if (!outsideCode(text, from, ranges)) continue;
-    const field = symbols[match[1]], tail = text.slice(start);
+    const field = fieldOf(match[1]), tail = text.slice(start), mark = match[0].trimEnd();
     const raw = field === "recurrence" ? tail.split(boundary, 1)[0].trimEnd() : tail.match(/^\S+/)?.[0] ?? "";
     if (field === "recurrence" || (field === "taskId" ? /^[A-Za-z0-9_-]{1,256}$/.test(raw) : tasksDayNumber(raw) !== null)) {
       const to = start + raw.length;
       const time = field === "due" ? dueTimeAfter.exec(text.slice(to)) : null;
-      out.push(time ? { field, from, to, value: raw, time: `${time[1]}:${time[2]}`, timeTo: to + time[0].length } : { field, from, to, value: raw });
+      out.push(time ? { field, from, to, value: raw, mark, time: `${time[1]}:${time[2]}`, timeTo: to + time[0].length } : { field, from, to, value: raw, mark });
     }
   }
   return out;
@@ -107,7 +118,7 @@ export function readTasksInvalidDates(text: string): TasksDateField[] {
   const out: TasksDateField[] = [];
   for (const match of text.matchAll(markers)) {
     if (!outsideCode(text, match.index, ranges)) continue;
-    const field = DATE_FIELD_OF[symbols[match[1]]];
+    const field = DATE_FIELD_OF[fieldOf(match[1])];
     if (!field) continue;
     const raw = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(text.slice(match.index + match[0].length))?.[0];
     if (raw && tasksDayNumber(raw) === null && !out.includes(field)) out.push(field);
@@ -153,7 +164,7 @@ export function setTasksField(text: string, field: Field, value: string | null):
   if (found.length) {
     const token = found[0];
     const start = value === null && token.from > 0 && text[token.from - 1] === " " ? token.from - 1 : token.from;
-    return text.slice(0, start) + (value === null ? "" : symbol + " " + value) + text.slice(value === null ? token.timeTo ?? token.to : token.to);
+    return text.slice(0, start) + (value === null ? "" : token.mark + " " + value) + text.slice(value === null ? token.timeTo ?? token.to : token.to);
   }
   if (value === null) return text;
   const tail = text.trimEnd(), block = TRAILING_BLOCK_ID.exec(tail);
@@ -178,7 +189,7 @@ export function setTasksDue(text: string, day: string | null, time?: string | nu
   if (found.length > 1) return text;
   if (found.length === 0) return setTasksField(text, "due", value);
   const token = found[0];
-  return text.slice(0, token.from) + "📅 " + value + text.slice(token.timeTo ?? token.to);
+  return text.slice(0, token.from) + token.mark + " " + value + text.slice(token.timeTo ?? token.to);
 }
 
 /**

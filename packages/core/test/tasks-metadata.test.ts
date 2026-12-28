@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { readTasksMetadata, nextTasksDates, readTasksInvalidDates, setTasksField, tasksDescription } from "../src/vault/taskMetadata.js";
+import { readTasksMetadata, nextTasksDates, readTasksInvalidDates, setTasksDue, setTasksField, tasksDescription } from "../src/vault/taskMetadata.js";
+import { tasksQueryDescription } from "../src/tasksQuery/evaluate.js";
 import { scanTasks } from "../src/vault/taskScan.js";
 import { resolveTaskOrdinal, setChecklistTaskDone } from "../src/vault/taskMutation.js";
 
@@ -156,5 +157,44 @@ describe("a recurrence ends at a field Plainva does not know (the Reminder plugi
     // Words and punctuation of a rule are never cut.
     expect(rule("Run 🔁 every day!")).toBe("every day!");
     expect(rule("Meet 🔁 every week on Monday, Friday")).toBe("every week on Monday, Friday");
+  });
+});
+
+describe("the second signs of the Tasks plugin: `📆` and `🗓` for due, `⌛` for scheduled (its dueDateRegex and scheduledDateRegex)", () => {
+  const today = { today: "2026-09-14", newId: () => "test-origin" };
+  it("reads them as the field, with or without a variation selector, and the time after a due date", () => {
+    expect.hasAssertions();
+    expect(readTasksMetadata("Report 📆 2026-09-15")).toMatchObject({ due: "2026-09-15", dueTime: null });
+    expect(readTasksMetadata("Report 🗓️ 2026-09-15 14:30")).toMatchObject({ due: "2026-09-15", dueTime: "14:30" });
+    expect(readTasksMetadata("Report 🗓 2026-09-15")).toMatchObject({ due: "2026-09-15" });
+    expect(readTasksMetadata("Report ⌛ 2026-09-12 ⌛️ 2026-09-13").scheduled).toBeNull(); // two of one field: neither, as with ⏳
+    expect(readTasksMetadata("Report ⌛️ 2026-09-12")).toMatchObject({ scheduled: "2026-09-12" });
+    // Two signs of one field are two fields: neither counts, as with two 📅.
+    expect(readTasksMetadata("Report 📅 2026-09-15 📆 2026-09-16")).toMatchObject({ due: null, unsafeRecurrence: true });
+    expect(scanTasks("- [ ] Report 🗓️ 2026-09-15 14:30")[0]).toMatchObject({ due: "2026-09-15", dueTime: "14:30" });
+    expect(tasksDescription("Report 🗓️ 2026-09-15 14:30 ⌛ 2026-09-12")).toBe("Report");
+    expect(readTasksInvalidDates("Report 📆 2026-02-30 ⌛ 2026-13-01")).toEqual(["due", "scheduled"]);
+    expect(tasksQueryDescription("Report 📆 2026-02-30")).toBe("Report");
+    // In code, after an escape, or inside a word: no field, as for 📅.
+    expect(readTasksMetadata("`📆 2026-09-15`").due).toBeNull();
+    expect(readTasksMetadata("\\📆 2026-09-15").due).toBeNull();
+    expect(readTasksMetadata("x📆 2026-09-15").due).toBeNull();
+  });
+  it("a changed value keeps the sign it was written with; nothing else on the line moves", () => {
+    expect.hasAssertions();
+    expect(setTasksField("Report 📆 2026-09-15 #work", "due", "2026-09-18")).toBe("Report 📆 2026-09-18 #work");
+    expect(setTasksDue("Report 🗓️ 2026-09-15 14:30 #work", "2026-09-18", "09:00")).toBe("Report 🗓️ 2026-09-18 09:00 #work");
+    expect(setTasksDue("Report 🗓️ 2026-09-15 14:30", "2026-09-18")).toBe("Report 🗓️ 2026-09-18 14:30");
+    expect(setTasksField("Report ⌛ 2026-09-12", "scheduled", "2026-09-13")).toBe("Report ⌛ 2026-09-13");
+    expect(setTasksField("Report 📆 2026-09-15 14:30 #work", "due", null)).toBe("Report #work");
+    // A field the line does not have is written with the first sign, as the Tasks plugin writes it.
+    expect(setTasksField("Report ⌛ 2026-09-12", "due", "2026-09-18")).toBe("Report ⌛ 2026-09-12 📅 2026-09-18");
+  });
+  it("ticking a recurring task: the next one moves the date under its own sign, the done one keeps every byte but the box and ✅", () => {
+    expect.hasAssertions();
+    const raw = "- [ ] Water 🔁 every week 🗓️ 2026-09-14 ⌛ 2026-09-13\n";
+    const [next, ticked] = setChecklistTaskDone(raw, 0, true, today).content.split("\n");
+    expect(next).toMatch(/^- \[ \] Water 🔁 every week 🗓️ 2026-09-21 ⌛ 2026-09-20 🆔 pv-[0-9a-f]{32}$/);
+    expect(ticked).toBe("- [x] Water 🔁 every week 🗓️ 2026-09-14 ⌛ 2026-09-13 🆔 test-origin ✅ 2026-09-14");
   });
 });

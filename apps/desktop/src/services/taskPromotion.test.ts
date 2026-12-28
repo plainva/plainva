@@ -39,6 +39,9 @@ describe("taskTextToTitle", () => {
   it("strips #tags and 📅 due markers and collapses whitespace", () => {
     expect(taskTextToTitle("Call **client** #work #urgent 📅 2026-08-01")).toBe("Call **client**");
     expect(taskTextToTitle("#only #tags 📅 2026-01-01")).toBe("");
+    // The second signs of the Tasks plugin are the due date too.
+    expect(taskTextToTitle("Call **client** 📆 2026-08-01 #work")).toBe("Call **client**");
+    expect(taskTextToTitle("Call **client** 🗓️ 2026-08-01")).toBe("Call **client**");
     // Mid-word # survives (same char-class rule as the task scanner).
     expect(taskTextToTitle("Fix C# build")).toBe("Fix C# build");
   });

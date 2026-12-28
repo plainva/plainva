@@ -984,7 +984,7 @@ describe("every writer of the phone hands a shared function the vault's chain", 
   });
 });
 
-describe("a tick in the task list of the phone, on a recurring checkbox with a field Plainva does not know after its rule", () => {
+describe("a tick in the task list of the phone, on a recurring checkbox the Tasks plugin wrote", () => {
   it("makes the next task, as the desktop does (the Reminder plugin's `⏰`)", async () => {
     expect.hasAssertions();
     const path = "Projects/Chores.md";
@@ -995,5 +995,17 @@ describe("a tick in the task list of the phone, on a recurring checkbox with a f
     const [, , next, ticked] = (await raw.readTextFile(path)).split("\n");
     expect(next).toMatch(/^- \[ \] Take out the bins 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-12 🆔 pv-[0-9a-f]{32}$/);
     expect(ticked).toMatch(/^- \[x\] Take out the bins 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-05 🆔 \S+ ✅ \d{4}-\d{2}-\d{2}$/);
+  });
+
+  it("moves the dates of the Tasks plugin's second signs under those signs (`📆`, `⌛`)", async () => {
+    expect.hasAssertions();
+    const path = "Projects/Plants.md";
+    const text = "Water the plants 🔁 every week 📆 2099-01-05 ⌛ 2099-01-04";
+    await syncedVault({ [path]: `# Plants\n\n- [ ] ${text}\n` }, [path]);
+    await tick({ path, ordinal: 0, text, state: "open" });
+    expect(shown).toEqual([]);
+    const [, , next, ticked] = (await raw.readTextFile(path)).split("\n");
+    expect(next).toMatch(/^- \[ \] Water the plants 🔁 every week 📆 2099-01-12 ⌛ 2099-01-11 🆔 pv-[0-9a-f]{32}$/);
+    expect(ticked).toMatch(/^- \[x\] Water the plants 🔁 every week 📆 2099-01-05 ⌛ 2099-01-04 🆔 \S+ ✅ \d{4}-\d{2}-\d{2}$/);
   });
 });

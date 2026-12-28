@@ -24,7 +24,8 @@ import type { TaskPriority } from "./taskPlanner";
  * wrong line.
  */
 
-const TITLE_DUE = /📅\s*\d{4}-\d{2}-\d{2}/gu;
+/** The due date in every sign the Tasks plugin reads for it (`📅`, `📆`, `🗓`; taskMetadata.ts). */
+const TITLE_DUE = /(?:📅|📆|🗓)\uFE0F?\s*\d{4}-\d{2}-\d{2}/gu;
 const TITLE_TAG = /(^|\s)#[\p{L}\p{N}][\p{L}\p{N}_/-]*/gu;
 const MAX_STEM_LENGTH = 60;
 
