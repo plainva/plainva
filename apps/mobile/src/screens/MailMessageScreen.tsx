@@ -334,19 +334,30 @@ export function MailMessageScreen({
     if (!vaultId || !account) return;
     if (!shouldScheduleAutoRead({ openId: messageId, hasBody: !!message, seen, heldUnread: held ? new Set([messageId]) : EMPTY_HOLD }))
       return;
+    // Read once the server took it, as on the desktop (plan
+    // `mail-aktion-nach-fehler`, B2): a write that failed leaves the message
+    // unread, and the timer is not asked again until the message is opened anew.
     const timer = setTimeout(() => {
-      setSeen(true);
-      void refNow(account).then((at) => setMessageSeen(vaultId, account, mailbox, at, true)).catch(() => undefined);
+      void refNow(account)
+        .then((at) => setMessageSeen(vaultId, account, mailbox, at, true))
+        .then(() => setSeen(true))
+        .catch(() => undefined);
     }, AUTO_READ_DELAY_MS);
     return () => clearTimeout(timer);
   }, [vaultId, account, mailbox, messageId, message, seen, held]);
 
-  /** The hold goes up synchronously, before the write — see applyManualSeen. */
+  /**
+   * The hold goes up synchronously, before the write — see applyManualSeen.
+   * The read state itself changes once the server took it (B2): a failure
+   * leaves it as it was, and says so.
+   */
   const setSeenByHand = (next: boolean) => {
     setHeld(!next);
-    setSeen(next);
     if (!vaultId || !account) return;
-    void refNow(account).then((at) => setMessageSeen(vaultId, account, mailbox, at, next)).catch((e) => toast.error(describe(e, t)));
+    void refNow(account)
+      .then((at) => setMessageSeen(vaultId, account, mailbox, at, next))
+      .then(() => setSeen(next))
+      .catch((e) => toast.error(describe(e, t)));
   };
 
   /** Spam / not spam (S12) — the folder list is loaded above. */

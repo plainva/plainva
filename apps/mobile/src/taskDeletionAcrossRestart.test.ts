@@ -30,7 +30,7 @@ vi.mock("./services/templateVault", () => ({ phoneTemplateVault: async () => nul
 
 import { PimCacheRepository, initializeSchema, readTaskNoteIdentity, type IDatabaseAdapter, type IPimTarget, type PimTaskRef, type TaskAnchorRecord } from "@plainva/core";
 import { KEPT_DELETION_GRACE_MS, UNDO_SEND_MS, __resetTaskDeletionsForTest, cancelInFlightTaskDeletion, collectTaskAnchors, requestTaskDeletion } from "@plainva/ui";
-import { __resetTaskSyncRuntimeForTest, runMobileTaskSync, startTaskSyncRuntime } from "./services/pim/taskSyncRuntime";
+import { __resetTaskSyncRuntimeForTest, runMobileTaskSync, startTaskSyncRuntime, stopTaskSyncRuntime } from "./services/pim/taskSyncRuntime";
 import type { MobileVault } from "./services/vaultService";
 
 class NodeSqliteAdapter implements IDatabaseAdapter {
@@ -143,5 +143,48 @@ describe("phone: a confirmed task deletion outlives the app ended in the backgro
     await runMobileTaskSync();
     expect(deleted).toEqual([expect.objectContaining({ uid: "u2", listId: "l1" })]);
     expect((await cache.getTaskStates("a1", "l1")).find((r) => r.uid === "u2")?.notePath).toBeNull();
+  });
+
+  // Review B2 of `aufgaben-loeschung-nachzug-2`: the vault left, no other
+  // opened. The count went on with the left vault's cache, and the same vault
+  // opened again let the kept deletion go at its first reconcile.
+  it("a left vault's kept deletion counts nothing until the vault is opened again", async () => {
+    const db = new NodeSqliteAdapter();
+    await initializeSchema(db);
+    const cache = new PimCacheRepository(db);
+    await cache.upsertAccount({ id: "a1", provider: "google", label: "W", config: {}, enabled: true });
+    await cache.replaceTaskLists("a1", [{ id: "l1", name: "Aufgaben" }]);
+    await cache.setTaskListSelected("a1", "l1", true);
+    await cache.replaceTasks("a1", "l1", [{ listId: "l1", uid: "u2", title: "Deleted", completed: false, etag: '"u2"' }]);
+    const files = new Map([["Aufgaben.base", TASK_DB]]);
+    const vault = phoneVault(files);
+    startTaskSyncRuntime({ vault, cache, buildTarget: async () => null });
+    await runMobileTaskSync();
+    const path = "Aufgaben/Deleted.md";
+    requestTaskDeletion(collectTaskAnchors([{ path, content: files.get(path)! }]));
+    files.delete(path);
+    await vi.advanceTimersByTimeAsync(UNDO_SEND_MS + 1000);
+    cancelInFlightTaskDeletion();
+    __resetTaskDeletionsForTest();
+    __resetTaskSyncRuntimeForTest();
+
+    // Next start, offline: the kept order waits, and counts on.
+    startTaskSyncRuntime({ vault, cache, buildTarget: async () => null });
+    await vi.advanceTimersByTimeAsync(5_000);
+    await runMobileTaskSync();
+    const waited = async () => (await cache.getTaskStates("a1", "l1")).find((r) => r.uid === "u2")?.baseFields?.confirmedDeletion?.waited;
+    const at = await waited();
+    expect(at).toBe(5_000);
+    stopTaskSyncRuntime(); // the vault is left
+    await vi.advanceTimersByTimeAsync(20 * 60_000);
+    expect(await waited()).toBe(at);
+
+    const { target, deleted } = provider();
+    startTaskSyncRuntime({ vault, cache, buildTarget: async () => target });
+    await runMobileTaskSync();
+    expect(deleted).toEqual([]);
+    await vi.advanceTimersByTimeAsync(KEPT_DELETION_GRACE_MS);
+    await runMobileTaskSync();
+    expect(deleted).toEqual([expect.objectContaining({ uid: "u2", listId: "l1" })]);
   });
 });

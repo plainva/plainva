@@ -535,6 +535,8 @@ export const CloudAccountsPage: React.FC<{
         const { records: next } = await bindConnectResult(selectedVault, runtime, req, result, record.id);
         setRecords(next);
       }
+      // A files root asks for its folder, which only the wizard offers (issue #231).
+      if (result.filesAwaitFolder) toast.info(t("cloudAccounts.useWizardHint"));
     } catch (err) {
       failWith(err);
     } finally {

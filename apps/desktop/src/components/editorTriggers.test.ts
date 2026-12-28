@@ -125,6 +125,14 @@ describe("tagCompletionSource", () => {
     expect(res!.options.map((o) => o.apply)).toEqual(["#work"]);
   });
 
+  it("finds a tag by any part of its name, the ones that begin with it first", async () => {
+    const src = tagCompletionSource(deps([], [{ tag: "client", count: 4 }, { tag: "newclient", count: 2 }, { tag: "work/client", count: 7 }, { tag: "home", count: 1 }]));
+    expect((await src(ctx("Call #client")))!.options.map((o) => o.apply)).toEqual(["#client", "#newclient", "#work/client"]);
+    expect((await src(ctx("Call #lient")))!.options.map((o) => o.apply)).toEqual(["#client", "#newclient", "#work/client"]);
+    expect((await src(ctx("Call #work/c")))!.options.map((o) => o.apply)).toEqual(["#work/client"]);
+    expect(await src(ctx("Call #xyz"))).toBeNull();
+  });
+
   it("does not trigger on a bare # or an ATX heading", async () => {
     const src = tagCompletionSource(deps([], [{ tag: "work", count: 3 }]));
     expect(await src(ctx("#"))).toBeNull();

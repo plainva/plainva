@@ -14,9 +14,9 @@ import ts from "typescript";
  */
 const ROOT: Record<string, { allowRoot: string | null; rootDefault: string | null; twin: string }> = {
   "AddVaultScreen.tsx": {
-    allowRoot: "allowRoot",
+    allowRoot: "allowRoot={rootIsPickable(pickFor)}",
     rootDefault: null,
-    twin: "OnlineVaultSetup for S3 and WebDAV: the connect form only ever connects those two here (OAuth goes by the redirect)",
+    twin: "OnlineVaultSetup for S3 and WebDAV: the connect form only ever connects those two here (OAuth goes by the redirect); a Nextcloud files root is no pick (issue #231)",
   },
   "screens/AccountServiceScreen.tsx": {
     allowRoot: 'allowRoot={folderPick.stored.provider === "s3"}',

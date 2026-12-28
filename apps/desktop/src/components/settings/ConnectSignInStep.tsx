@@ -180,17 +180,20 @@ export const ServiceStatusCard: React.FC<{
     <SettingCard className="pv-setgroup">
       {services.map((service) => {
         const st = status[service];
-        const kind = st?.state === "ok" ? "ok" : st?.state === "error" ? "err" : "wait";
+        // Signed in but bound nowhere waits for its folder, never "connected" (F6).
+        const kind = st?.state === "ok" && !st.awaitsFolder ? "ok" : st?.state === "error" ? "err" : "wait";
         const Icon = kind === "ok" ? Check : kind === "err" ? CircleAlert : Clock;
         return (
-          <div key={service} className={`pv-svcstat pv-svcstat--${kind}`} data-testid={`cloudacct-status-${service}`} data-state={st?.state ?? "idle"}>
+          <div key={service} className={`pv-svcstat pv-svcstat--${kind}`} data-testid={`cloudacct-status-${service}`} data-state={st?.awaitsFolder ? "awaitsFolder" : (st?.state ?? "idle")}>
             <span className="pv-svcstat-icon">
               <Icon size={ICON.ui} />
             </span>
             <span className="pv-svcstat-label">{serviceLabel(service)}</span>
             <span className="pv-svcstat-sub">
               {st?.state === "error" && st.title && <strong>{st.title}: </strong>}
-              {st?.state === "ok"
+              {st?.awaitsFolder
+                ? t("cloudAccounts.filesAwaitFolderStatus")
+                : st?.state === "ok"
                 ? (st.detail ?? t("cloudAccounts.statusConnected"))
                 : st?.state === "error"
                   ? st.detail
