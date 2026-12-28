@@ -26,6 +26,17 @@ export interface ByteExactDav {
   propfinds: string[];
 }
 
+/**
+ * The answer of OpenCloud's and oCIS's PROPFIND handler to `Depth: infinity`
+ * where infinite depth is off (their default, `OCDAV_ALLOW_PROPFIND_DEPTH_INFINITY`):
+ * a 400 with the XML `errors.Marshal` writes (reva `ocdav/errors/error.go`).
+ */
+export const OCDAV_DEPTH_REFUSAL = () =>
+  new Response(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<d:error xmlns:d="DAV" xmlns:s="http://sabredav.org/ns"><s:exception>Sabre\\DAV\\Exception\\BadRequest</s:exception><s:message>Invalid Depth header value: infinity</s:message><s:errorcode></s:errorcode></d:error>`,
+    { status: 400, statusText: "Bad Request", headers: { "Content-Type": "application/xml; charset=utf-8" } },
+  );
+
 const enc = (p: string) => p.split("/").map(encodeURIComponent).join("/");
 
 export interface ByteExactDavOptions {
@@ -55,8 +66,15 @@ export interface ByteExactDavOptions {
    * An `allprop` request (no body) is always answered in full.
    */
   propRequests?: "honor" | "ignore" | "refuse" | "unsupported" | "fail" | "notFound" | "garbage" | "dropEtag" | "dropResourcetype" | "dropModified" | "etagNotFound";
-  /** Refuses `Depth: infinity` (403), as Apache mod_dav does by default: the sync walks with `Depth: 1`. */
-  refuseInfinity?: boolean;
+  /**
+   * Refuses `Depth: infinity`: `true` with 403, as Apache mod_dav does by
+   * default; "badRequest" with 400 and the error body OpenCloud and oCIS send
+   * (`Sabre\DAV\Exception\BadRequest`, "Invalid Depth header value:
+   * infinity"), before the body is read or the folder looked for, as their
+   * PROPFIND handler does (reva `ocdav/propfind/propfind.go`). The sync walks
+   * with `Depth: 1`.
+   */
+  refuseInfinity?: boolean | "badRequest";
   /**
    * Folder tags (`getetag` on a collection), as the server kinds of the L7
    * review have them (webdavFolderTags.ts):
@@ -232,6 +250,7 @@ export function byteExactDav(base = "https://dav.example.com/dav/Vault/", option
         const depth = headers.get("Depth") ?? "infinity";
         propfinds.push(depth);
         if (!options.lazyScan || depth !== "0") applyStaged();
+        if (depth.toLowerCase() === "infinity" && options.refuseInfinity === "badRequest") return OCDAV_DEPTH_REFUSAL();
         const asked = namedProps(init?.body);
         const named = options.propRequests === "ignore" ? null : asked;
         if (named !== null) {
@@ -242,7 +261,7 @@ export function byteExactDav(base = "https://dav.example.com/dav/Vault/", option
           if (options.propRequests === "notFound") return status(404);
         }
         if (!folders.has(p) && !files.has(p)) return status(404);
-        if (depth === "infinity" && options.refuseInfinity) return status(403);
+        if (depth === "infinity" && options.refuseInfinity === true) return status(403);
         if (named !== null && options.propRequests === "garbage") return new Response("<html><body>Login</body></html>", { status: 207 });
         if (files.has(p) || depth === "0") return multistatus([p], named);
         const inside = (q: string) => (p === "" ? q !== "" : q.startsWith(`${p}/`));
