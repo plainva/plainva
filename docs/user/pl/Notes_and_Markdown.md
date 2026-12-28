@@ -1,6 +1,6 @@
 # Notatki i Markdown
 
-Stan na: 2026-12-21
+Stan na: 2026-12-28
 
 Każda notatka w Plainva to zwykły plik Markdown (`.md`). Ta strona wyjaśnia, jak wygodnie pisać i co dokładnie trafia do pliku — bo właśnie to sprawia, że notatki są przenośne: może je odczytać dowolny edytor tekstu, Obsidian czy diff w Git.
 
@@ -33,7 +33,7 @@ Blok między liniami `---` to **frontmatter** (YAML): tam znajdują się właśc
 
 Wpisz `/` na początku wiersza, aby otworzyć menu wstawiania. Jest ono podzielone na sekcje:
 
-- **Bloki podstawowe** — Tekst, Nagłówek 1–6, Lista punktowana, Lista numerowana, Lista zadań, Cytat, Blok kodu, Tabela, Separator, **Wzór (LaTeX)**, **Diagram Mermaid**
+- **Bloki podstawowe** — Tekst, Nagłówek 1–6, Lista punktowana, Lista numerowana, Lista zadań, Cytat, Blok kodu, Tabela, Separator, **Wzór (LaTeX)**, **Diagram Mermaid**, **Data**, **Godzina**, **Data i godzina**
 - **Formatowanie** — Pogrubienie, Kursywa, Przekreślenie, Kod w wierszu, Wyróżnienie, **Emoji**
 - **Linki i multimedia** — Link, Link wewnętrzny, Obraz (z sieci), Obraz wewnętrzny, Osadzenie, Osadź bazę danych, Utwórz osadzoną bazę danych
 - **Dokument** — Ikona dokumentu, Kolor nagłówka, Wstaw szablon
@@ -43,6 +43,7 @@ Wpisz `/` na początku wiersza, aby otworzyć menu wstawiania. Jest ono podzielo
 
 - **Toolbar zaznaczenia** — zaznacz fragment tekstu, a mała belka zaoferuje **Pogrubienie**, **Kursywę**, **Przekreślenie**, **Kod w wierszu**, **Wyróżnienie** i **Link**.
 - **Mentions `@`** — wpisz `@` w dowolnym miejscu tekstu, aby wstawić **datę** (Dziś, Jutro, Wczoraj lub **Wybierz datę…**, zapisywaną jako data ISO), link do **notatki** lub osadzenie **bazy danych**.
+- **Data i godzina** — polecenia slash **Data**, **Godzina** oraz **Data i godzina** (`/data`, `/godzina`, `/datetime`) wpisują dzisiejszą datę jako `YYYY-MM-DD` i bieżącą godzinę jako `HH:mm`, tak samo jak `@` Dziś i dziennik. To zwykły tekst: zostaje taki, jak został wpisany, i nie zmienia się wraz z zegarem.
 - **Emoji** — polecenie slash **Emoji** (`/emoji`) otwiera przy kursorze wybór emoji; możesz też wpisać `:name` (np. `:rocket`), aby zobaczyć podpowiedzi w tekście. W obu przypadkach Plainva wstawia rzeczywisty **znak** emoji (przenośny Unicode), nigdy `:shortcode:` — dzięki temu notatka pozostaje czytelna w Obsidian, na GitHubie i wszędzie indziej. (To coś innego niż **Ikona dokumentu** notatki, która jest zapisywana we frontmatter.)
 - **Uchwyty bloków** — po najechaniu na akapit z lewej strony pojawia się uchwyt: przeciągając go, przenosisz blok, klikając — otwierasz menu **Akcje bloku** (**Przekształć w** Tekst/Nagłówek/Lista/Zadanie/Cytat/Blok kodu, **Duplikuj**, **Przenieś w górę**/**Przenieś w dół**, **Usuń blok**). Jeśli przeciągniesz listę obok innej listy tego samego rodzaju, Plainva wstawia niewidoczną linię separatora `<!-- -->`, aby obie listy pozostały oddzielne — w Markdownie listy tego samego stylu mimo pustej linii zwykle by się scaliły (również w Obsidian).
 - **Tabele** — renderowane jako widget z edytowalnymi klikalnie komórkami. Widok komórki renderuje formatowanie (**pogrubienie**, *kursywę*, `kod`, wyróżnienie), klikalne linki (`[[Link wewnętrzny]]`, adresy internetowe) i `<br>` jako złamanie wiersza; podczas edycji widzisz surowy tekst. Menu tabeli oferuje wstawianie/usuwanie wierszy i kolumn oraz wyrównanie (**Wyrównaj do lewej**/**Wyśrodkuj**/**Wyrównaj do prawej**). Komórka otwiera się w polu, które rośnie i zawija się razem z tekstem: **Enter** zapisuje, **Shift+Enter** dodaje podział wiersza (zapisywany jako `<br>`), **Esc** odrzuca. Tabela może też stać w cytacie, calloucie lub elemencie listy; **Podgląd na żywo** rysuje ją tam jako tabelę, a to, co zmienisz w komórce lub przez menu tabeli, Plainva zapisuje w jej miejscu, nie dotykając pozostałych wierszy. Zostaw pod tabelą pustą linię; inaczej w elemencie listy pozostanie tekstem.

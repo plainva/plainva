@@ -169,6 +169,31 @@ function insertAndComplete(opener: string): ApplyFn {
   };
 }
 
+// Date and time (issue #223): what was picked is written as text, read from the
+// clock at the moment of the pick — the date as `@` Today writes it (local
+// `YYYY-MM-DD`), the time as a journal entry is stamped (`HH:mm`, local). The
+// same forms a template's `{{date}}` and `{{time}}` write by default, so a note
+// never carries two spellings of one day.
+function localDate(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
+function localTime(now: Date): string {
+  const two = (n: number) => String(n).padStart(2, "0");
+  return `${two(now.getHours())}:${two(now.getMinutes())}`;
+}
+function insertNow(text: (now: Date) => string): ApplyFn {
+  return (view, completion, from, to) => {
+    const insert = text(new Date());
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      annotations: pickedCompletion.of(completion),
+      userEvent: "input.complete",
+    });
+  };
+}
+
 const DEFS: SlashDef[] = [
   // --- Grundlagen / Basic blocks ---
   { key: "text", labelKey: "editor.slashText", descKey: "editor.slashTextDesc", section: "basics", hint: "", keywords: ["text", "plain", "paragraph", "absatz", "fliesstext", "body"], apply: toPlainText },
@@ -186,6 +211,9 @@ const DEFS: SlashDef[] = [
   { key: "table", labelKey: "editor.slashTable", descKey: "editor.slashTableDesc", section: "basics", hint: "table", keywords: ["table", "tabelle", "grid", "spalten"], apply: openTablePicker },
   { key: "hr", labelKey: "editor.slashHr", descKey: "editor.slashHrDesc", section: "basics", hint: "---", keywords: ["hr", "divider", "trennlinie", "trenner", "rule", "horizontal", "linie"], apply: "---" },
   { key: "template", labelKey: "editor.slashTemplate", descKey: "editor.slashTemplateDesc", section: "basics", hint: "template", keywords: ["template", "vorlage", "muster", "snippet", "boilerplate"], apply: openTemplateInsert },
+  { key: "date", labelKey: "editor.slashDate", descKey: "editor.slashDateDesc", section: "basics", hint: "YYYY-MM-DD", keywords: ["date", "datum", "today", "heute", "day", "tag"], apply: insertNow(localDate) },
+  { key: "time", labelKey: "editor.slashTime", descKey: "editor.slashTimeDesc", section: "basics", hint: "HH:mm", keywords: ["time", "zeit", "uhrzeit", "now", "jetzt", "clock", "uhr"], apply: insertNow(localTime) },
+  { key: "datetime", labelKey: "editor.slashDateTime", descKey: "editor.slashDateTimeDesc", section: "basics", hint: "YYYY-MM-DD HH:mm", keywords: ["datetime", "date", "time", "datum", "zeit", "uhrzeit", "today", "heute", "now", "jetzt", "timestamp", "zeitstempel"], apply: insertNow((now) => `${localDate(now)} ${localTime(now)}`) },
   // Math + Mermaid (Part 2): insert the fenced/`$$` scaffold with the caret on
   // the empty middle line, so the user never has to remember the exact syntax.
   // The live/read renderers (mathMermaidLive, MarkdownReader) take over once the

@@ -24,6 +24,13 @@ describe("mobile slash support", () => {
     expect(typed).toContain("newbase");
   });
 
+  it("offers date and time (issue #223), as on the desktop", () => {
+    applyMobileSlashSupport();
+    const typed = filterSlashCommands("/heute").map((c) => c.type);
+    expect(typed).toEqual(["date", "datetime"]);
+    expect(filterSlashCommands("/time").map((c) => c.type)).toEqual(["time", "datetime"]);
+  });
+
   it("keeps the five sections", () => {
     applyMobileSlashSupport();
     const sections = new Set(

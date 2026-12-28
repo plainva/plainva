@@ -1,6 +1,6 @@
 # Notities & Markdown
 
-Laatst bijgewerkt: 2026-12-21
+Laatst bijgewerkt: 2026-12-28
 
 Elke notitie in Plainva is een gewoon Markdown-bestand (`.md`). Deze pagina legt uit hoe je comfortabel schrijft en wat er daadwerkelijk in het bestand terechtkomt — want juist dat maakt je notities draagbaar: elke teksteditor, Obsidian of een git-diff kan ze lezen.
 
@@ -33,7 +33,7 @@ Het blok tussen de `---`-regels heet **frontmatter** (YAML): daar staan de eigen
 
 Typ `/` aan het begin van een regel om het invoegmenu te openen. Het is gegroepeerd in secties:
 
-- **Basisblokken** — Tekst, Kop 1–6, Opsomming, Genummerde lijst, Takenlijst, Citaat, Codeblok, Tabel, Scheidingslijn, **Formule (LaTeX)**, **Mermaid-diagram**
+- **Basisblokken** — Tekst, Kop 1–6, Opsomming, Genummerde lijst, Takenlijst, Citaat, Codeblok, Tabel, Scheidingslijn, **Formule (LaTeX)**, **Mermaid-diagram**, **Datum**, **Tijd**, **Datum en tijd**
 - **Opmaak** — Vet, Cursief, Doorhalen, Inline-code, Markering, **Emoji**
 - **Links & media** — Link, Interne link, Afbeelding (web), Interne afbeelding, Insluiten, Database insluiten, Inline-database aanmaken
 - **Document** — Documenticoon, Headerkleur, Sjabloon invoegen
@@ -43,6 +43,7 @@ Typ `/` aan het begin van een regel om het invoegmenu te openen. Het is gegroepe
 
 - **Selectie-werkbalk** — selecteer wat tekst en een kleine balk biedt **Vet**, **Cursief**, **Doorhalen**, **Inline-code**, **Markering** en **Link** aan.
 - **`@`-vermeldingen** — typ `@` ergens in de tekst om een **Datum** (Vandaag, Morgen, Gisteren of **Kies een datum…**, opgeslagen als ISO-datum), een link naar een **Notitie** of een **Database**-insluiting toe te voegen.
+- **Datum en tijd** — de slash-opdrachten **Datum**, **Tijd** en **Datum en tijd** (`/datum`, `/tijd`, `/datetime`) schrijven de datum van vandaag als `YYYY-MM-DD` en de huidige tijd als `HH:mm`, net zoals `@` Vandaag en het dagboek dat doen. Het is gewone tekst: die blijft zoals hij geschreven is en loopt niet met de klok mee.
 - **Emoji** — het slash-commando **Emoji** (`/emoji`) opent een emojikiezer bij de cursor; of typ `:name` (bijvoorbeeld `:rocket`) voor inline-suggesties. In beide gevallen voegt Plainva het eigenlijke **emojiteken** in (draagbare Unicode), nooit een `:shortcode:` — zodat de notitie leesbaar blijft in Obsidian, op GitHub en overal elders. (Dit is iets anders dan het **Documenticoon** van de notitie, dat wordt opgeslagen in de frontmatter.)
 - **Blokgrepen** — bij het overgaan met de muis verschijnt links van elke alinea een greep: sleep hem om het blok te verplaatsen, klik erop om **Blokacties** te openen (**Omzetten in** Tekst/Kop/Lijst/To-do/Citaat/Codeblok, **Dupliceren**, **Omhoog**/**Omlaag**, **Blok verwijderen**). Als je een lijst naast een andere lijst van hetzelfde soort sleept, voegt Plainva een onzichtbare scheidingsregel `<!-- -->` toe zodat beide lijsten gescheiden blijven — in Markdown zouden gelijksoortige lijsten anders ondanks de lege regel samensmelten (ook in Obsidian).
 - **Tabellen** — weergegeven als widget met klik-om-te-bewerken-cellen. De celweergave rendert opmaak (**vet**, *cursief*, `code`, markering), klikbare links (`[[Interne link]]`, webadressen) en `<br>` als regeleinde; tijdens het bewerken zie je de ruwe tekst. Het tabelmenu biedt rijen/kolommen invoegen en verwijderen plus uitlijning (**Links uitlijnen**/**Centreren**/**Rechts uitlijnen**). De cel opent in een veld dat met de tekst meegroeit en afbreekt: **Enter** slaat op, **Shift+Enter** voegt een regeleinde toe (geschreven als `<br>`), **Esc** verwerpt. Een tabel mag ook in een citaat, een callout of een lijstitem staan; het **Live-voorbeeld** tekent hem daar als tabel, en wat je in een cel of via het tabelmenu wijzigt, schrijft Plainva op zijn plek, zonder de andere regels aan te raken. Laat onder de tabel een lege regel; anders blijft hij in een lijstitem tekst.
