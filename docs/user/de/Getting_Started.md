@@ -1,6 +1,6 @@
 # Erste Schritte
 
-Stand: 2026-12-18
+Stand: 2026-12-28
 
 Diese Seite bringt Dich von der Installation zum ersten Arbeiten: Vault öffnen oder anlegen, die Oberfläche kennenlernen, die drei Editor-Modi verstehen.
 
@@ -81,7 +81,7 @@ Oben rechts im Editor wechselst Du den Modus:
 |---|---|
 | **Lesemodus** | Fertig gerenderte Ansicht zum Lesen und Navigieren. Links öffnen direkt in Plainva. |
 | **Live-Vorschau** | Der Standard zum Schreiben: Markdown wird beim Tippen gerendert, Formatierungszeichen erscheinen nur, wo Du gerade arbeitest. |
-| **Markdown-Quelltext** | Der rohe Text ohne Rendering — für volle Kontrolle. |
+| **Markdown-Quelltext** | Alle Markdown-Zeichen bleiben sichtbar, mit Zeilennummern. Überschriften, Fett, Kursiv und Links sind trotzdem formatiert; Tabellen, Formeln, Diagramme und Tags bleiben, wie sie geschrieben sind. Für volle Kontrolle. |
 
 In welchem Modus Notizen öffnen, bestimmst Du über die **Standard-Ansicht** unter **Einstellungen → App → Editor & Notizen** (Lesen, Live oder Quelltext). Ein manueller Wechsel im Editor gilt je Datei für die laufende Sitzung. Eine frisch angelegte Notiz öffnet immer zum Schreiben — steht der Standard auf **Lesemodus**, öffnet sie in der **Live-Vorschau**.
 

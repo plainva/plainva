@@ -1,6 +1,6 @@
 # Primeiros Passos
 
-Última revisão: 2026-12-18
+Última revisão: 2026-12-28
 
 Esta página leva você da instalação ao primeiro trabalho de verdade: abrir ou criar um vault, conhecer a interface e entender os três modos do editor.
 
@@ -81,7 +81,7 @@ Alterne o modo no canto superior direito do editor:
 |---|---|
 | **Modo de leitura** | Visualização totalmente renderizada para ler e navegar. Os links abrem direto dentro do Plainva. |
 | **Visualização ao vivo** | O padrão para escrever: o Markdown é renderizado enquanto você digita; os caracteres de formatação só aparecem onde você está trabalhando. |
-| **Código Markdown** | O texto bruto sem renderização — para controle total. |
+| **Código Markdown** | Todos os caracteres do Markdown continuam visíveis, com números de linha. Títulos, negrito, itálico e links continuam formatados; tabelas, fórmulas, diagramas e tags ficam como foram escritos. Para controle total. |
 
 Qual modo as notas abrem é você quem escolhe: selecione a **Visualização padrão** em **Configurações → App → Editor e notas** (leitura, ao vivo ou código). Alternar o modo no editor vale para aquele arquivo durante a sessão atual. Uma nota recém-criada sempre abre para escrita — com **Modo de leitura** como padrão, ela abre em **Visualização ao vivo**.
 

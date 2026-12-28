@@ -1,6 +1,6 @@
 # Per iniziare
 
-Ultimo aggiornamento: 2026-12-18
+Ultimo aggiornamento: 2026-12-28
 
 Questa pagina ti accompagna dall'installazione al tuo primo lavoro vero e proprio: aprire o creare un vault, conoscere l'interfaccia e capire le tre modalità dell'editor.
 
@@ -81,7 +81,7 @@ Cambia modalità in alto a destra nell'editor:
 |---|---|
 | **Modalità lettura** | Vista completamente renderizzata per leggere e navigare. I link si aprono direttamente in Plainva. |
 | **Anteprima dal vivo** | Predefinita per scrivere: il Markdown viene renderizzato mentre digiti; i caratteri di formattazione compaiono solo dove stai lavorando. |
-| **Sorgente Markdown** | Il testo grezzo senza rendering — per il controllo completo. |
+| **Sorgente Markdown** | Tutti i caratteri Markdown restano visibili, con i numeri di riga. Titoli, grassetto, corsivo e link restano formattati; tabelle, formule, diagrammi e tag restano come sono scritti. Per il controllo completo. |
 
 La modalità in cui si aprono le note dipende da te: scegli la **Vista predefinita** in **Impostazioni → App → Editor e note** (lettura, dal vivo o sorgente). Cambiare la modalità nell'editor si applica a quel file per la sessione corrente. Una nota appena creata si apre sempre per la scrittura: con **Modalità lettura** come impostazione predefinita si apre in **Anteprima dal vivo**.
 

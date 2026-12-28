@@ -1,6 +1,6 @@
 # Prise en main
 
-Dernière mise à jour : 2026-12-18
+Dernière mise à jour : 2026-12-28
 
 Cette page vous accompagne de l'installation à votre premier vrai travail : ouvrir ou créer un vault, découvrir l'interface et comprendre les trois modes de l'éditeur.
 
@@ -81,7 +81,7 @@ Changez de mode en haut à droite de l'éditeur :
 |---|---|
 | **Mode lecture** | Vue entièrement rendue pour lire et naviguer. Les liens s'ouvrent directement dans Plainva. |
 | **Aperçu en direct** | Le mode par défaut pour écrire : le Markdown se rend au fur et à mesure que vous tapez ; les caractères de mise en forme n'apparaissent que là où vous travaillez. |
-| **Source Markdown** | Le texte brut sans rendu — pour un contrôle total. |
+| **Source Markdown** | Tous les caractères Markdown restent visibles, avec les numéros de ligne. Les titres, le gras, l'italique et les liens restent mis en forme ; les tableaux, formules, diagrammes et tags restent tels qu'ils sont écrits. Pour un contrôle total. |
 
 Le mode dans lequel les notes s'ouvrent est votre choix : choisissez la **Vue par défaut** sous **Paramètres → App → Éditeur et notes** (lecture, direct ou source). Changer de mode dans l'éditeur s'applique au fichier pour la session en cours. Une note que vous venez de créer s'ouvre toujours pour l'écriture : si la valeur par défaut est **Mode lecture**, elle s'ouvre en **Aperçu en direct**.
 

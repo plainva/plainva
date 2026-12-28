@@ -1,6 +1,6 @@
 # Getting Started
 
-Last updated: 2026-12-18
+Last updated: 2026-12-28
 
 This page takes you from installation to your first real work: opening or creating a vault, learning the interface, and understanding the three editor modes.
 
@@ -81,7 +81,7 @@ Switch modes at the top right of the editor:
 |---|---|
 | **Read Mode** | Fully rendered view for reading and navigating. Links open right inside Plainva. |
 | **Live Preview** | The default for writing: Markdown renders as you type; formatting characters only appear where you are working. |
-| **Markdown Source** | The raw text without rendering — for full control. |
+| **Markdown Source** | Every Markdown character stays visible, with line numbers. Headings, bold, italics and links are still formatted; tables, formulas, diagrams and tags stay as written. For full control. |
 
 Which mode notes open in is up to you: pick the **Default view** under **Settings → App → Editor & notes** (read, live or source). Switching the mode in the editor applies to that file for the current session. A note you have just created always opens for writing — with **Read Mode** as the default it opens in **Live Preview**.
 
