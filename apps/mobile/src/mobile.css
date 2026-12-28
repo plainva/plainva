@@ -2028,6 +2028,9 @@ textarea {
   color: var(--text-muted);
   font-weight: 600;
 }
+.m-basetable td:has(.pv-chips) {
+  white-space: normal;
+}
 
 /* ---- Calendar screen (R2.3) ---- */
 
