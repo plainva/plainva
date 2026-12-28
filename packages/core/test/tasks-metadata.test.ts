@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { readTasksMetadata, nextTasksDates, readTasksInvalidDates, setTasksDue, setTasksField, tasksDescription } from "../src/vault/taskMetadata.js";
+import { readTasksMetadata, nextTasksDates, readTasksInvalidDates, setTasksDue, setTasksField, tasksDescription, withoutTasksDueDate } from "../src/vault/taskMetadata.js";
 import { tasksQueryDescription } from "../src/tasksQuery/evaluate.js";
 import { scanTasks } from "../src/vault/taskScan.js";
 import { resolveTaskOrdinal, setChecklistTaskDone } from "../src/vault/taskMutation.js";
@@ -157,6 +157,13 @@ describe("a recurrence ends at a field Plainva does not know (the Reminder plugi
     // Words and punctuation of a rule are never cut.
     expect(rule("Run 🔁 every day!")).toBe("every day!");
     expect(rule("Meet 🔁 every week on Monday, Friday")).toBe("every week on Monday, Friday");
+    // A tag and a block id end it too, as before; a `#` that starts no tag does not.
+    expect(rule("Report 🔁 every week #work")).toBe("every week");
+    expect(readTasksMetadata("Report 🔁 every week #work").repeatRule).toEqual({ unit: "week", interval: 1, whenDone: false });
+    expect(rule("Report 🔁 every week # notes")).toBe("every week # notes");
+    expect(rule("Report 🔁 every week ^k3x9qa")).toBe("every week");
+    // Named limit: a pictograph ends the rule also where it is words.
+    expect(rule("Pills 🔁 every day ⚠️ except sunday")).toBe("every day");
   });
 });
 
@@ -169,16 +176,43 @@ describe("the second signs of the Tasks plugin: `📆` and `🗓` for due, `⌛`
     expect(readTasksMetadata("Report 🗓 2026-09-15")).toMatchObject({ due: "2026-09-15" });
     expect(readTasksMetadata("Report ⌛ 2026-09-12 ⌛️ 2026-09-13").scheduled).toBeNull(); // two of one field: neither, as with ⏳
     expect(readTasksMetadata("Report ⌛️ 2026-09-12")).toMatchObject({ scheduled: "2026-09-12" });
-    // Two signs of one field are two fields: neither counts, as with two 📅.
-    expect(readTasksMetadata("Report 📅 2026-09-15 📆 2026-09-16")).toMatchObject({ due: null, unsafeRecurrence: true });
+    // Next to another sign of its field a second sign is text, as before Plainva read it: the 📅 stays the due date.
+    expect(readTasksMetadata("Report 📅 2026-09-15 📆 2026-09-16")).toMatchObject({ due: "2026-09-15", unsafeRecurrence: false });
     expect(scanTasks("- [ ] Report 🗓️ 2026-09-15 14:30")[0]).toMatchObject({ due: "2026-09-15", dueTime: "14:30" });
     expect(tasksDescription("Report 🗓️ 2026-09-15 14:30 ⌛ 2026-09-12")).toBe("Report");
-    expect(readTasksInvalidDates("Report 📆 2026-02-30 ⌛ 2026-13-01")).toEqual(["due", "scheduled"]);
-    expect(tasksQueryDescription("Report 📆 2026-02-30")).toBe("Report");
+    // Without a valid date a second sign is text: no invalid date, and it stays in the words a query searches.
+    expect(readTasksInvalidDates("Report 📆 2026-02-30 ⌛ 2026-13-01")).toEqual([]);
+    expect(tasksQueryDescription("Report 📆 2026-02-30")).toBe("Report 📆 2026-02-30");
+    expect(readTasksInvalidDates("Report 📅 2026-02-30")).toEqual(["due"]);
     // In code, after an escape, or inside a word: no field, as for 📅.
     expect(readTasksMetadata("`📆 2026-09-15`").due).toBeNull();
     expect(readTasksMetadata("\\📆 2026-09-15").due).toBeNull();
     expect(readTasksMetadata("x📆 2026-09-15").due).toBeNull();
+  });
+  it("is a field only with a valid date and alone in its field; otherwise it is text, as before (review 1, H1 and H2)", () => {
+    expect.hasAssertions();
+    // Decoration without a date: the recurrence still makes its next task.
+    for (const line of ["🗓 Wochenplanung 🔁 every week 📅 2026-01-05", "⌛ warten auf Antwort 🔁 every week 📅 2026-01-05", "Termin 🗓 mit Anna 🔁 every week 📅 2026-01-05", "Plan 📆️ 🔁 every week"]) {
+      const read = readTasksMetadata(line);
+      expect(read.unsafeRecurrence, line).toBe(false);
+      expect(read.repeatRule, line).toEqual({ unit: "week", interval: 1, whenDone: false });
+    }
+    const [next] = setChecklistTaskDone("- [ ] 🗓 Wochenplanung 🔁 every week 📅 2026-01-05\n", 0, true, today).content.split("\n");
+    expect(next).toMatch(/^- \[ \] 🗓 Wochenplanung 🔁 every week 📅 2026-01-12 🆔 pv-/);
+    // A dated second sign next to the first sign of its field: the first sign is the field, the other is words.
+    const frist = "Frist 🗓 2026-01-10 beachten 📅 2026-01-08";
+    expect(readTasksMetadata(frist)).toMatchObject({ due: "2026-01-08", unsafeRecurrence: false });
+    expect(tasksDescription(frist)).toBe("Frist 🗓 2026-01-10 beachten");
+    expect(setTasksField(frist, "due", "2026-01-09")).toBe("Frist 🗓 2026-01-10 beachten 📅 2026-01-09");
+    expect(withoutTasksDueDate(frist)).toBe("Frist 🗓 2026-01-10 beachten ");
+    // Two second signs of one field, dated or not: both are words, nothing is read and nothing flags the line.
+    expect(readTasksMetadata("🗓 Plan 🗓 2026-01-10 🔁 every day")).toMatchObject({ due: null, unsafeRecurrence: false, repeatRule: { unit: "day" } });
+    // A second sign in code counts for nothing, so the dated one outside is the field.
+    expect(readTasksMetadata("Code `🗓` review 📆 2026-01-10").due).toBe("2026-01-10");
+    // Removing a due date touches only the one read as the field, never a date in code.
+    expect(withoutTasksDueDate("Code `📆 2026-01-10` review")).toBe("Code `📆 2026-01-10` review");
+    expect(withoutTasksDueDate("Two 📅 2026-01-05 📅 2026-01-06")).toBe("Two 📅 2026-01-05 📅 2026-01-06");
+    expect(withoutTasksDueDate("Report 🗓️ 2026-08-01 14:30")).toBe("Report  14:30");
   });
   it("a changed value keeps the sign it was written with; nothing else on the line moves", () => {
     expect.hasAssertions();

@@ -45,6 +45,18 @@ describe("taskTextToTitle", () => {
     // Mid-word # survives (same char-class rule as the task scanner).
     expect(taskTextToTitle("Fix C# build")).toBe("Fix C# build");
   });
+
+  it("takes out only the due date the scan reads, never another date of the words (review 1, H2)", () => {
+    expect.hasAssertions();
+    // A second sign next to the 📅 is words: it stays, the 📅 date is the one that goes to the column.
+    expect(taskTextToTitle("Frist 🗓 2026-01-10 beachten 📅 2026-01-08")).toBe("Frist 🗓 2026-01-10 beachten");
+    expect(taskTextToTitle("Two 📅 2026-01-05 📆 2026-01-06")).toBe("Two 📆 2026-01-06");
+    // A date in code, two first signs (no due date read), an invalid one: nothing is taken out.
+    expect(taskTextToTitle("Code `📆 2026-01-10` review")).toBe("Code `📆 2026-01-10` review");
+    expect(taskTextToTitle("Code `📅 2026-01-10` review")).toBe("Code `📅 2026-01-10` review");
+    expect(taskTextToTitle("Two 📅 2026-01-05 📅 2026-01-06")).toBe("Two 📅 2026-01-05 📅 2026-01-06");
+    expect(taskTextToTitle("Report 📅 2026-02-30")).toBe("Report 📅 2026-02-30");
+  });
 });
 
 describe("taskFileStem", () => {
@@ -153,6 +165,19 @@ describe("promoteTask", () => {
     expect(source).not.toContain("- [ ] Call client");
     // The remaining checkbox keeps working through the shared toggle.
     expect(scanTasks(source).map((t) => t.text)).toEqual(["other"]);
+  });
+
+  it("a date in the words stays in the title; only the due date the scan reads moves to the column (review 1, H2)", async () => {
+    expect.hasAssertions();
+    const text = "Frist 🗓 2026-01-10 beachten 📅 2026-01-08";
+    const { adapter, files } = memoryAdapter({ "Aufgaben.base": db.content, "Notes/Plan.md": `- [ ] ${text}\n` });
+    const task = scanTasks(`- [ ] ${text}\n`)[0];
+    expect(task.due).toBe("2026-01-08");
+    const res = await promoteTask(promoteOpts({ adapter, task: { ordinal: 0, text, tags: [], due: task.due, done: false } }));
+    expect(res).toMatchObject({ ok: true, title: "Frist 🗓 2026-01-10 beachten" });
+    const note = [...files.entries()].find(([path]) => path.startsWith("Aufgaben/Frist"))![1];
+    expect(note).toContain("frist: 2026-01-08");
+    expect(note).toContain("2026-01-10");
   });
 
   it("does not guess a status for a done checkbox and dedupes colliding names", async () => {

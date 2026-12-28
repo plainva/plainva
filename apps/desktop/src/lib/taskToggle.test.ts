@@ -63,6 +63,14 @@ describe("toggleTaskAtIndex (read-mode checkbox toggle, P3.1)", () => {
     expect(ticked).toBe("- [x] Müll rausbringen 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-05 🆔 origin ✅ 2026-12-28");
   });
 
+  it("a second sign as decoration is words: the recurring checkbox still makes its next task (review 1, H1)", () => {
+    expect.hasAssertions();
+    const src = "- [ ] 🗓 Wochenplanung 🔁 every week 📅 2099-01-05\n";
+    const [next, ticked] = toggleTaskAtIndex(src, 0, true, { today: "2026-12-28", newId: () => "origin" }).content.split("\n");
+    expect(next).toMatch(/^- \[ \] 🗓 Wochenplanung 🔁 every week 📅 2099-01-12 🆔 pv-[0-9a-f]{32}$/);
+    expect(ticked).toBe("- [x] 🗓 Wochenplanung 🔁 every week 📅 2099-01-05 🆔 origin ✅ 2026-12-28");
+  });
+
   it("a recurring checkbox with the Tasks plugin's second signs moves its dates under those signs (`🗓️`, `⌛`)", () => {
     expect.hasAssertions();
     const src = "- [ ] Blumen gießen 🔁 every week 🗓️ 2099-01-05 ⌛ 2099-01-04\n";

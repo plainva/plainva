@@ -24,8 +24,9 @@ import { FRONTMATTERS, random, randomNote, TASK_LINES } from "./helpers/taskList
 const READINGS: Record<number, string> = {
   1: "200044b3bb5d4c63fcc9de1a8dbff3f5e44cd65fb763b90b32e29f481261a204",
   // A recurrence ends at a field Plainva does not know (`⏰` of the Reminder plugin),
-  // and `📆`, `🗓` and `⌛` are read as the Tasks plugin reads them. (Never released yet.)
-  2: "340215615645564834fe49686586d3f9008a03d6dae62a32fd97fa95a29ef922",
+  // and `📆`, `🗓` and `⌛` are read as the Tasks plugin reads them — a field only with a valid
+  // date and alone in its field, else words. (Never released yet.)
+  2: "9eadf270d265d75957144b463a799cbb4b8016f78cec10f76779e2e467e5e787",
 };
 
 const EVERY_FIELD: Record<keyof ScannedTask, true> = {
@@ -53,6 +54,8 @@ export const EVERY_FORM = [
   "- [ ] repeats up to a field we do not know 🔁 every week ⏰ 2026-01-05 07:00 📅 2026-01-05",
   "- [ ] the second signs of the Tasks plugin 🗓️ 2026-03-04 14:30 ⌛ 2026-03-01",
   "- [ ] and the third 📆 2026-03-05",
+  "- [ ] 🗓 a second sign as decoration 🔁 every week 📅 2026-01-05",
+  "- [ ] Frist 🗓 2026-01-10 beachten 📅 2026-01-08",
   "- [ ] repeats and waits ⛔ abc 🔁 every month",
   "- [ ] repeats and ends 🏁 delete 🔁 every year",
   "- [ ] twin 🆔 same 🔁 every week",

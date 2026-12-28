@@ -124,7 +124,7 @@ export function tasksQueryDescription(text: string): string {
   let out = stripTasksPriority(tasksDescription(text));
   out = out.replace(/(^|\s)(?:⛔\uFE0F?\s*[A-Za-z0-9_,-]*|🏁\uFE0F?\s*\S*)/gu, "$1");
   // A date field whose value is no day (`📅 2026-02-30`) is still a field to Tasks.
-  out = out.replace(/(^|\s)[➕✅📅📆🗓⏳⌛🛫❌]\uFE0F?\s*\d{4}-\d{2}-\d{2}(?!\d)/gu, "$1");
+  out = out.replace(/(^|\s)[➕✅📅⏳🛫❌]\uFE0F?\s*\d{4}-\d{2}-\d{2}(?!\d)/gu, "$1");
   out = out.replace(/\s\^[A-Za-z0-9-]+$/, "");
   return out.replace(/\s{2,}/g, " ").trim();
 }

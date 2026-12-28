@@ -1,4 +1,4 @@
-import { createFenceTracker, joinSourceLines, scanTasks, taskNameText, sourceLinesOf, trimEndChars, updateVaultText, wikiTargetForPath, type TextUpdateFiles } from "@plainva/core";
+import { createFenceTracker, joinSourceLines, withoutTasksDueDate, scanTasks, taskNameText, sourceLinesOf, trimEndChars, updateVaultText, wikiTargetForPath, type TextUpdateFiles } from "@plainva/core";
 import { TASK_LINE_RE } from "./taskToggle";
 import { parseBaseConfig } from "../base/baseFormat";
 import { resolveNewItemTarget } from "../base/baseRelations";
@@ -24,17 +24,18 @@ import type { TaskPriority } from "./taskPlanner";
  * wrong line.
  */
 
-/** The due date in every sign the Tasks plugin reads for it (`📅`, `📆`, `🗓`; taskMetadata.ts). */
-const TITLE_DUE = /(?:📅|📆|🗓)\uFE0F?\s*\d{4}-\d{2}-\d{2}/gu;
 const TITLE_TAG = /(^|\s)#[\p{L}\p{N}][\p{L}\p{N}_/-]*/gu;
 const MAX_STEM_LENGTH = 60;
 
 /** Cleaned title for a promoted task: the checkbox text without its `#tags` and
- * `📅` due marker (both move into structured fields), whitespace collapsed.
+ * its due date (both move into structured fields), whitespace collapsed.
+ * Only the due date the scan reads — the one that lands in the date column —
+ * leaves the title, at its place (`withoutTasksDueDate`): a date in code, a
+ * second one, or one Plainva reads as text stays in the words, else promoting
+ * the task would take it out of the note.
  * Empty when the text was only tags/date — the caller supplies a fallback. */
 export function taskTextToTitle(text: string): string {
-  return text
-    .replace(TITLE_DUE, " ")
+  return withoutTasksDueDate(text)
     .replace(TITLE_TAG, "$1")
     .replace(/\s+/g, " ")
     .trim();

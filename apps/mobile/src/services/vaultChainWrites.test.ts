@@ -997,6 +997,18 @@ describe("a tick in the task list of the phone, on a recurring checkbox the Task
     expect(ticked).toMatch(/^- \[x\] Take out the bins 🔁 every week ⏰ 2099-01-05 07:00 📅 2099-01-05 🆔 \S+ ✅ \d{4}-\d{2}-\d{2}$/);
   });
 
+  it("a second sign as decoration is words: the next task still comes (review 1, H1)", async () => {
+    expect.hasAssertions();
+    const path = "Projects/Week.md";
+    const text = "⌛ waiting for the answer 🔁 every week 📅 2099-01-05";
+    await syncedVault({ [path]: `# Week\n\n- [ ] ${text}\n` }, [path]);
+    await tick({ path, ordinal: 0, text, state: "open" });
+    expect(shown).toEqual([]);
+    const [, , next, ticked] = (await raw.readTextFile(path)).split("\n");
+    expect(next).toMatch(/^- \[ \] ⌛ waiting for the answer 🔁 every week 📅 2099-01-12 🆔 pv-[0-9a-f]{32}$/);
+    expect(ticked).toMatch(/^- \[x\] ⌛ waiting for the answer 🔁 every week 📅 2099-01-05 🆔 \S+ ✅ \d{4}-\d{2}-\d{2}$/);
+  });
+
   it("moves the dates of the Tasks plugin's second signs under those signs (`📆`, `⌛`)", async () => {
     expect.hasAssertions();
     const path = "Projects/Plants.md";

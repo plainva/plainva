@@ -31,6 +31,14 @@ const symbols: Record<string, Field> = { "➕": "created", "✅": "completed", "
  * (its `dueDateRegex` and `scheduledDateRegex`, DefaultTaskSerializer.ts).
  * Read as the field; a new field is written with the first sign, as the
  * plugin writes it.
+ *
+ * A second sign is a field only when a valid date follows it and the line
+ * carries no other sign of the same field outside code (neither the first
+ * sign nor another second one). Otherwise every second sign of that field is
+ * text, as it was before Plainva read them: `🗓` and `⌛` are common as
+ * decoration (`🗓 Wochenplanung`, `Frist 🗓 2026-01-10 beachten 📅 …`), and a
+ * decoration must neither stop a recurrence (it is no unknown directive) nor
+ * count as a second due date (which reads as none).
  */
 const ALIASES: Record<string, Field> = { "📆": "due", "🗓": "due", "⌛": "scheduled" };
 const fieldOf = (sign: string): Field => symbols[sign] ?? ALIASES[sign];
@@ -45,6 +53,13 @@ const dueTimeAfter = /^[ \t]+([01]\d|2[0-3]):([0-5]\d)(?=\s|$)/;
  * rule, and ticking the box made no next task. The Tasks plugin allows only
  * `[a-zA-Z0-9, !]` in the value, so no rule it reads holds a pictograph, and
  * none is cut short by this.
+ *
+ * Two named limits. A pictograph ends the rule also where it is words: in
+ * `🔁 every day ⚠️ except sunday` the rule reads `every day`, and a next task
+ * comes daily, Sundays too (before, the line read as no rule and made none).
+ * And the next task carries an unknown field as it stands: the `⏰` of the
+ * Reminder plugin keeps the old time in it, because Plainva does not know
+ * what that field means and never rewrites what it does not know.
  */
 const boundary = /\s(?=[➕✅📅📆🗓⏳⌛🛫🆔🔁⛔🏁🔺⏫🔼🔽⏬❌]|\p{Extended_Pictographic}|#[\p{L}\p{N}]|\^[\w-]+(?:\s|$))/u;
 
@@ -63,11 +78,22 @@ function outsideCode(text: string, offset: number, ranges: ReturnType<typeof cod
   }
   return !(low < ranges.length && ranges[low].from <= offset) && (offset === 0 || text[offset - 1] !== "\\");
 }
+/**
+ * The signs of a line that are fields, outside code: every first sign, and a
+ * second sign only as `ALIASES` describes (a valid date after it, no other
+ * sign of its field on the line). Everything that reads a line reads these.
+ */
+function fieldMarks(text: string, ranges: ReturnType<typeof codeSpanRanges>): RegExpExecArray[] {
+  const marks = [...text.matchAll(markers)].filter((match) => outsideCode(text, match.index, ranges));
+  if (!marks.some((match) => match[1] in ALIASES)) return marks;
+  const signsOf = new Map<Field, number>();
+  for (const match of marks) signsOf.set(fieldOf(match[1]), (signsOf.get(fieldOf(match[1])) ?? 0) + 1);
+  return marks.filter((match) => !(match[1] in ALIASES) || (signsOf.get(ALIASES[match[1]]) === 1 && tasksDayNumber(text.slice(match.index + match[0].length).match(/^\S+/)?.[0] ?? "") !== null));
+}
 function tokens(text: string, ranges = codeSpanRanges(text)): Token[] {
   const out: Token[] = [];
-  for (const match of text.matchAll(markers)) {
+  for (const match of fieldMarks(text, ranges)) {
     const from = match.index, start = from + match[0].length;
-    if (!outsideCode(text, from, ranges)) continue;
     const field = fieldOf(match[1]), tail = text.slice(start), mark = match[0].trimEnd();
     const raw = field === "recurrence" ? tail.split(boundary, 1)[0].trimEnd() : tail.match(/^\S+/)?.[0] ?? "";
     if (field === "recurrence" || (field === "taskId" ? /^[A-Za-z0-9_-]{1,256}$/.test(raw) : tasksDayNumber(raw) !== null)) {
@@ -89,7 +115,7 @@ export function readTasksMetadata(text: string): TasksMetadata {
   }
   // Unsupported directives and malformed/duplicated dates remain verbatim.
   const validOffsets = new Set(found.map(token => token.from));
-  for (const match of text.matchAll(markers)) if (outsideCode(text, match.index, ranges) && !validOffsets.has(match.index)) result.unsafeRecurrence = true;
+  for (const match of fieldMarks(text, ranges)) if (!validOffsets.has(match.index)) result.unsafeRecurrence = true;
   // `⛔` and `🏁` are Tasks fields Plainva cannot carry over to a successor.
   // A `^id` was distrusted with them because a successor copied the whole
   // line, and two lines with one block id are a link that leads nowhere. The
@@ -116,8 +142,7 @@ export function readTasksInvalidDates(text: string): TasksDateField[] {
   if (!/\d{4}-\d{2}-\d{2}/.test(text)) return [];
   const ranges = codeSpanRanges(text);
   const out: TasksDateField[] = [];
-  for (const match of text.matchAll(markers)) {
-    if (!outsideCode(text, match.index, ranges)) continue;
+  for (const match of fieldMarks(text, ranges)) {
     const field = DATE_FIELD_OF[fieldOf(match[1])];
     if (!field) continue;
     const raw = /^\d{4}-\d{2}-\d{2}(?!\d)/.exec(text.slice(match.index + match[0].length))?.[0];
@@ -150,6 +175,17 @@ export function tasksDescription(text: string): string {
   // A due date's time goes with it: it is part of the field, not of the words.
   for (const token of found.reverse()) if (counts.get(token.field) === 1) result = result.slice(0, token.from) + result.slice(token.timeTo ?? token.to);
   return result.replace(/\s{2,}/g, " ").trim();
+}
+/**
+ * The text without the due date that is read as its field — that one, at its
+ * place, never a pattern over the line and never one in code; a time after
+ * the date stays (a promoted task keeps it in its title, the date column takes
+ * only the day). Unchanged when the line has no due date Plainva reads, so a
+ * date it reads as text is never taken out of the words.
+ */
+export function withoutTasksDueDate(text: string): string {
+  const found = tokens(text).filter((token) => token.field === "due");
+  return found.length === 1 ? text.slice(0, found[0].from) + text.slice(found[0].to) : text;
 }
 /**
  * Surgical replacement leaves unknown fields and surrounding Markdown alone.
