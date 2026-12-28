@@ -410,6 +410,19 @@ the only difference. The patch goes, folder and `[patch.crates-io]` entry
 together, when keyring moves past 3.x (4.x splits the Secret Service
 backend into its own crate) or a 3.x release drops the edge.
 
+Nothing tells you on its own that this has happened. While the patch is
+in place, keyring stays at 3.6.3: `cargo update` and Dependabot do not
+move a path package, and `cargo audit` does not look it up, so neither a
+newer 3.x nor an advisory against 3.6.3 shows up anywhere. So the
+security check before each release looks at both by hand: the keyring
+versions on crates.io (a 3.x newer than 3.6.3, a `crypto-rust` feature
+without `secret-service?/crypto-rust`) and the RustSec advisories for
+`keyring`. A newer 3.x that still has the edge means a new copy of that
+release, made the same way; 4.x (4.2.0 is out, 2026-12-28) is
+a major update and the maintainer's decision. When the edge is gone,
+delete the folder and the `[patch.crates-io]` entry and check that
+Cargo.lock still has no `zbus` 4.x and no `secret-service`.
+
 ## Nix inputs: moved by hand before a release
 
 `flake.lock` pins the nixpkgs revision that the flake in `flake.nix` builds
