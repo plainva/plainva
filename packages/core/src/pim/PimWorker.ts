@@ -992,7 +992,7 @@ export class PimWorker {
       // the same lock once per calendar.
       await this.store(async () => {
         if (r.full) await cache.replaceEventWindow(account.id, r.calId, startTs, endTs, r.events!, r.keptHrefs ?? []);
-        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? [], r.replacedHrefs ?? []);
+        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? [], { hrefs: r.replacedHrefs ?? [], windowStartTs: startTs, windowEndTs: endTs });
         await cache.setScopeState(account.id, `events:${r.calId}`, { cursor: r.cursor, lastError: null });
       });
       eventCount += r.events!.length;

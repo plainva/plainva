@@ -729,9 +729,15 @@ export class PimCacheRepository {
    * page stays — it is unchanged, not gone, and a delta feed has no way to say
    * "still there" for every row it did not send.
    *
-   * `replacedHrefs` are resources the step read anew (CalDAV): their earlier
-   * rows go before the new ones are written, so a changed series is what a
-   * full refresh would make of it, not its old occurrences next to the new.
+   * `replaced` names resources the step read anew (CalDAV) and the window it
+   * read them for. Each is treated as `replaceEventWindow` treats the
+   * calendar: its rows that start in the window go before the new ones are
+   * written, and afterwards its series masters before the window that no row
+   * points to any more. Its rows before the window stay, as a full refresh
+   * keeps them: the calendar reads the cache for any range, and a delta that
+   * cleared a changed series' past lost it for good (review 2026-12-28, H1).
+   * So a changed series is what a full refresh would make of it, not its old
+   * occurrences next to the new (F3).
    */
   async applyEventDelta(
     accountId: string,
@@ -739,14 +745,14 @@ export class PimCacheRepository {
     events: PimEvent[],
     deletedUids: string[],
     deletedHrefs: string[] = [],
-    replacedHrefs: string[] = []
+    replaced?: { hrefs: string[]; windowStartTs: number; windowEndTs: number }
   ): Promise<void> {
     const statements: BatchStatement[] = [];
-    for (const group of chunk(replacedHrefs, CHUNK)) {
-      if (group.length === 0) continue;
+    const replacedGroups = chunk(replaced?.hrefs ?? [], CHUNK).filter((group) => group.length > 0);
+    for (const group of replacedGroups) {
       statements.push({
-        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND href IN (${group.map(() => "?").join(", ")})`,
-        params: [accountId, calId, ...group],
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND start_ts >= ? AND start_ts < ? AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, replaced!.windowStartTs, replaced!.windowEndTs, ...group],
       });
     }
     statements.push(...this.eventInsertStatements(accountId, calId, events));
@@ -764,6 +770,17 @@ export class PimCacheRepository {
       statements.push({
         sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND href IN (${group.map(() => "?").join(", ")})`,
         params: [accountId, calId, ...group],
+      });
+    }
+    // After the inserts, as in `replaceEventWindow`: a master before the window
+    // stays while any row of the calendar points to it.
+    for (const group of replacedGroups) {
+      statements.push({
+        sql:
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND recurrence IS NOT NULL AND series_master IS NULL ` +
+          `AND start_ts < ? AND href IN (${group.map(() => "?").join(", ")}) ` +
+          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)`,
+        params: [accountId, calId, replaced!.windowStartTs, ...group, accountId, calId],
       });
     }
     // One step, like the window replace: half a delta is a state the provider

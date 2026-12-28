@@ -972,18 +972,15 @@ export class CalDavPimTarget implements IPimTarget {
         // single event as it is — for `pullEvents` the server's `time-range`
         // already did that filtering. `sync-collection` has no filter at all,
         // so the window has to be applied here or a cursor would slowly pull
-        // the whole calendar's history into a windowed cache.
-        //
-        // The series MASTER row is kept while the window holds it or one of its
-        // occurrences: it carries the recurrence badge, and its DTSTART may sit
-        // years in the past. A master with nothing in the window is what a full
-        // refresh removes (`replaceEventWindow`), and since its rows are replaced
-        // here, the delta leaves the resource as a full refresh would
-        // (review 2026-12-28, F3).
-        const inWindow = (ev: PimEvent) => ev.start.ts < rangeEndTs && ev.end.ts > rangeStartTs;
-        const shown = new Set(result.rows.filter((ev) => inWindow(ev) && ev.seriesMaster).map((ev) => ev.seriesMaster));
+        // the whole calendar's history into a windowed cache. Only there: the
+        // occurrences and the series MASTER row are kept as the expansion gives
+        // them, as a full refresh keeps them (review 2026-12-28, F3). The master
+        // carries the recurrence badge, its DTSTART may sit years in the past,
+        // and the cache query keeps it out of the day grid anyway; one no row
+        // points to any more is removed by `applyEventDelta`, as by a full refresh.
         for (const ev of result.rows) {
-          if (inWindow(ev) || (ev.recurrence && !ev.seriesMaster && shown.has(ev.uid))) events.push(ev);
+          const inWindow = ev.start.ts < rangeEndTs && ev.end.ts > rangeStartTs;
+          if (inWindow || ev.recurrence || ev.seriesMaster) events.push(ev);
         }
       });
     }

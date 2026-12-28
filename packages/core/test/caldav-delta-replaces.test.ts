@@ -14,14 +14,25 @@
 // object made unreadable (it keeps its rows either way, E1), new objects.
 import { describe, expect, it } from "vitest";
 import { CalDavPimTarget } from "../src/pim/CalDavPimTarget.ts";
-import { expandOne } from "../src/pim/caldavExpansion.ts";
+import { expandOne, inThreadExpander, type CalDavExpander } from "../src/pim/caldavExpansion.ts";
 import { PimCacheRepository } from "../src/pim/PimCacheRepository.ts";
-import { PimWorker } from "../src/pim/PimWorker.ts";
+import { PIM_WINDOW_FUTURE_DAYS, PIM_WINDOW_PAST_DAYS, PimWorker } from "../src/pim/PimWorker.ts";
 import { initializeSchema } from "../src/db/Schema.ts";
 import type { IDatabaseAdapter } from "../src/db/IDatabaseAdapter.ts";
-import type { IPimTarget } from "../src/pim/types.ts";
+import type { IPimTarget, PimEvent } from "../src/pim/types.ts";
 import type { FetchFn } from "../src/sync/WebDavSyncTarget.ts";
 import { forms, NOW, ordinaryCalendar, randomObjects } from "../scripts/perf/caldavExpansionBench.ts";
+
+const DAY = 86_400_000;
+/**
+ * The window of the last cycle of `cacheAfter`: the moment of the cycle before. A delta does not read an unchanged
+ * object, so a full refresh even minutes later would differ by what time alone brought into the window.
+ */
+const LAST_AT = NOW;
+const WINDOW_START = LAST_AT - PIM_WINDOW_PAST_DAYS * DAY;
+const WINDOW_END = LAST_AT + PIM_WINDOW_FUTURE_DAYS * DAY;
+/** `ms` as an iCalendar UTC time. */
+const at = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
 
 const { DatabaseSync } = (await import("node:sqlite")) as { DatabaseSync: new (path: string) => unknown };
 
@@ -95,14 +106,25 @@ function server(states: State[]): FetchFn {
   };
 }
 
-/** The cache after a full pull of `s1` and then a second cycle over `s2`: a delta, or (`full`) a full refresh. */
-async function cacheAfter(s1: State, s2: State, second: "delta" | "full"): Promise<Array<Record<string, unknown>>> {
-  const adapter = new NodeSqliteAdapter(new DatabaseSync(":memory:") as never);
+interface Run {
+  /** Days before `NOW` of a first full pull of `s1`, so the cache holds rows from before today's window (two clocks). */
+  earlierDays?: number;
+  expander?: CalDavExpander;
+  adapter?: NodeSqliteAdapter;
+}
+
+/**
+ * The cache after a full pull of `s1` and then a second cycle over `s2` at the same moment: a delta, or (`full`) a
+ * full refresh over the same cache. With `earlierDays`, a full pull of `s1` that many days earlier comes first, so the
+ * window has moved since and the cache holds rows before it, as a device that has run for a while does.
+ */
+async function cacheAfter(s1: State, s2: State, second: "delta" | "full", run: Run = {}): Promise<{ rows: Array<Record<string, unknown>>; wrote: boolean }> {
+  const adapter = run.adapter ?? new NodeSqliteAdapter(new DatabaseSync(":memory:") as never);
   await initializeSchema(adapter);
   const cache = new PimCacheRepository(adapter);
   await cache.upsertAccount({ id: "a1", provider: "caldav", label: "NC", config: {}, enabled: true });
   const states = [s1];
-  const target = new CalDavPimTarget(CREDS, server(states), undefined, { onDiagnostic: () => {} });
+  const target = new CalDavPimTarget(CREDS, server(states), undefined, { onDiagnostic: () => {}, ...(run.expander ? { expander: run.expander } : {}) });
   const wrapper = {
     provider: "caldav",
     listCalendars: async () => [{ id: CAL, name: "Privat" }],
@@ -111,17 +133,25 @@ async function cacheAfter(s1: State, s2: State, second: "delta" | "full"): Promi
     pullEvents: (...a: Parameters<CalDavPimTarget["pullEvents"]>) => target.pullEvents(...a),
     pullEventsDelta: (...a: Parameters<CalDavPimTarget["pullEventsDelta"]>) => target.pullEventsDelta(...a),
   } as unknown as IPimTarget;
-  const worker = new PimWorker({ cache, buildTarget: async () => wrapper, now: () => NOW });
+  let now = NOW - (run.earlierDays ?? 0) * DAY;
+  const seen = { wrote: false };
+  const worker = new PimWorker({ cache, buildTarget: async () => wrapper, now: () => now, onCycle: (report) => (seen.wrote = report.wroteData) });
   await worker.triggerImmediate();
+  if (run.earlierDays) {
+    // The cursor is days old: this cycle is a full refresh over the moved window.
+    now = NOW;
+    await worker.triggerImmediate();
+  }
   states.push(s2);
   const scopes = (await adapter.query<{ cursor: string | null }>(`SELECT cursor FROM pim_state WHERE scope LIKE 'events:%'`)).map((r) => r.cursor);
-  expect(scopes.length === 1 && scopes[0], "the first cycle stored a cursor").toBeTruthy();
+  expect(scopes.length === 1 && scopes[0], "the cycle before stored a cursor").toBeTruthy();
   if (second === "full") await adapter.execute(`UPDATE pim_state SET cursor = NULL WHERE scope LIKE 'events:%'`);
+  seen.wrote = false;
   await worker.triggerImmediate();
   const errors = await adapter.query<{ last_error: string | null }>(`SELECT last_error FROM pim_state WHERE scope LIKE 'events:%'`);
   expect(errors.map((r) => r.last_error)).toEqual([null]);
   worker.stop();
-  return adapter.query<Record<string, unknown>>(`SELECT * FROM pim_events ORDER BY href, uid, start_ts`);
+  return { rows: await adapter.query<Record<string, unknown>>(`SELECT * FROM pim_events ORDER BY href, uid, start_ts`), wrote: seen.wrote };
 }
 
 const weekly = (uid: string, start: string, body: string[] = []) =>
@@ -140,6 +170,11 @@ function states(seed: number): [State, State] {
   s1.set("/cal/exception.ics", { etag: '"1"', ics: weekly("exception", "20270104T090000Z") });
   s1.set("/cal/away.ics", { etag: '"1"', ics: single("away", "20270110T090000Z") });
   s1.set("/cal/gone.ics", { etag: '"1"', ics: single("gone", "20270111T090000Z") });
+  // Exactly at the window's edges: one that ends where it starts, one that starts where it ends (strict overlap).
+  const edge = (uid: string, start: number, end: number, summary: string) =>
+    ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20261201T000000Z", `DTSTART:${at(start)}`, `DTEND:${at(end)}`, `SUMMARY:${summary}`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  s1.set("/cal/edge-end.ics", { etag: '"1"', ics: edge("edge-end", WINDOW_START - 3_600_000, WINDOW_START + 3_600_000, "one") });
+  s1.set("/cal/edge-start.ics", { etag: '"1"', ics: edge("edge-start", WINDOW_END - 3_600_000, WINDOW_END + 3_600_000, "one") });
   s1.set("/cal/to-task.ics", { etag: '"1"', ics: single("to-task", "20270112T090000Z") });
   s1.set("/cal/unreadable.ics", { etag: '"1"', ics: weekly("unreadable", "20270104T090000Z") });
   const s2: State = new Map(s1);
@@ -151,6 +186,8 @@ function states(seed: number): [State, State] {
   });
   s2.set("/cal/away.ics", { etag: '"2"', ics: single("away", "20300110T090000Z") });
   s2.delete("/cal/gone.ics");
+  s2.set("/cal/edge-end.ics", { etag: '"2"', ics: edge("edge-end", WINDOW_START - 3_600_000, WINDOW_START, "two") });
+  s2.set("/cal/edge-start.ics", { etag: '"2"', ics: edge("edge-start", WINDOW_END, WINDOW_END + 3_600_000, "two") });
   // Read, but with no event left in it: its rows go too.
   s2.set("/cal/to-task.ics", { etag: '"2"', ics: ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", "BEGIN:VTODO", "UID:to-task", "DTSTAMP:20261201T000000Z", "SUMMARY:now a task", "END:VTODO", "END:VCALENDAR", ""].join("\r\n") });
   s2.set("/cal/unreadable.ics", { etag: '"2"', ics: "BEGIN:VCALENDAR\r\nnot ics" });
@@ -169,41 +206,186 @@ function states(seed: number): [State, State] {
   return [s1, s2];
 }
 
+const key = (r: Record<string, unknown>) => JSON.stringify(r);
+/** Rows on one side only, a few of each, for a readable failure. */
+function apart(a: Array<Record<string, unknown>>, b: Array<Record<string, unknown>>) {
+  const inA = new Set(a.map(key));
+  const inB = new Set(b.map(key));
+  return { onlyFirst: a.filter((r) => !inB.has(key(r))).slice(0, 3), onlySecond: b.filter((r) => !inA.has(key(r))).slice(0, 3) };
+}
+const quiet = async <T,>(run: () => Promise<T>): Promise<T> => {
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    return await run();
+  } finally {
+    console.warn = warn;
+  }
+};
+
 describe("a CalDAV delta replaces what it read anew", () => {
   it("a weekly series moved from Monday to Tuesday has only its Tuesday occurrences after the delta", async () => {
     const s1: State = new Map([["/cal/w.ics", { etag: '"1"', ics: weekly("w", "20270104T090000Z") }]]);
     const s2: State = new Map([["/cal/w.ics", { etag: '"2"', ics: weekly("w", "20270105T090000Z") }]]);
-    const rows = await cacheAfter(s1, s2, "delta");
+    const { rows, wrote } = await cacheAfter(s1, s2, "delta");
     // The series master and its three occurrences, all on Tuesdays.
     expect(rows).toHaveLength(4);
     expect(rows.every((r) => new Date(r.start_ts as number).getUTCDay() === 2)).toBe(true);
-    expect(rows).toEqual(await cacheAfter(s2, s2, "full"));
+    expect(rows).toEqual((await cacheAfter(s1, s2, "full")).rows);
+    expect(wrote).toBe(true);
   });
 
-  for (const seed of [1, 2, 3]) {
-    it(`the oracle: the cache after a delta is the cache of a fresh full pull of the new state, row for row (seed ${seed})`, async () => {
-      const [s1, s2] = states(seed);
-      const warn = console.warn;
-      console.warn = () => {};
-      try {
-        const delta = await cacheAfter(s1, s2, "delta");
-        // What the server holds now, read fully into an empty cache. The one object whose new version cannot be read
-        // keeps the rows of its old one after the delta (E1); the fresh cache never had any.
-        const unreadable = `${CAL}unreadable.ics`;
-        const fresh = await cacheAfter(s2, s2, "full");
-        expect(fresh.length).toBeGreaterThan(100);
-        const kept = delta.filter((r) => r.href === unreadable);
+  it("an exception moved past the window's end stays, as a full refresh keeps it", async () => {
+    const start = Date.UTC(2027, 0, 4, 9);
+    const moved = start + 7 * DAY;
+    const ics = (summary: string) =>
+      ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN",
+        "BEGIN:VEVENT", "UID:m", "DTSTAMP:20261201T000000Z", `DTSTART:${at(start)}`, "DURATION:PT1H", "RRULE:FREQ=WEEKLY;COUNT=3", `SUMMARY:${summary}`, "END:VEVENT",
+        "BEGIN:VEVENT", "UID:m", "DTSTAMP:20261201T000000Z", `RECURRENCE-ID:${at(moved)}`, `DTSTART:${at(WINDOW_END + 10 * DAY)}`, "DURATION:PT1H", "SUMMARY:moved far", "END:VEVENT",
+        "END:VCALENDAR", ""].join("\r\n");
+    const s1: State = new Map([["/cal/m.ics", { etag: '"1"', ics: ics("one") }]]);
+    const s2: State = new Map([["/cal/m.ics", { etag: '"2"', ics: ics("two") }]]);
+    const { rows } = await cacheAfter(s1, s2, "delta");
+    expect(rows.some((r) => (r.start_ts as number) >= WINDOW_END)).toBe(true);
+    expect(rows).toEqual((await cacheAfter(s1, s2, "full")).rows);
+  });
+
+  // Three corpora: one with a single clock, two with a cache from an earlier window. Each takes tens of seconds
+  // under a loaded run, hence the time limit.
+  for (const [earlierDays, seed] of [[0, 3], [100, 1], [100, 2]] as const) {
+    {
+      it(`the oracle: a delta leaves the cache as a full refresh over the same cache does (seed ${seed}, ${earlierDays ? `cache from ${earlierDays} days before` : "one clock"})`, async () => {
+        const [s1, s2] = states(seed);
+        const { rows: delta } = await quiet(() => cacheAfter(s1, s2, "delta", { earlierDays }));
+        const { rows: full } = await quiet(() => cacheAfter(s1, s2, "full", { earlierDays }));
+        expect(full.length).toBeGreaterThan(100);
+        if (earlierDays) expect(full.filter((r) => (r.start_ts as number) < WINDOW_START).length, "rows from before the window").toBeGreaterThan(50);
+        // Two kinds of object a full refresh cannot speak for, so they are compared on their own below:
+        // - one deleted on the server loses its rows before the window by the delta's 404 (`deletedHrefs`, as before
+        //   this change), while a full refresh cannot tell it from absence;
+        // - one whose new version has no instance in the window is not listed by the full refresh's `time-range`: the
+        //   full refresh keeps what it had of the old one (its master, its rows before the window), the delta reads
+        //   the new one. Both keep its rows before the window.
+        const abs = (h: string) => `${CAL}${h.slice(5)}`;
+        const deleted = new Set([...s1.keys()].filter((h) => !s2.has(h)).map(abs));
+        const left = new Set([...s2].filter(([h, o]) => s1.get(h)?.etag !== o.etag && !listed(h, o.ics, WINDOW_START, WINDOW_END)).map(([h]) => abs(h)));
+        const spoken = (r: Record<string, unknown>) => !deleted.has(r.href as string) && !left.has(r.href as string);
+        expect(apart(delta.filter(spoken), full.filter(spoken))).toEqual({ onlyFirst: [], onlySecond: [] });
+        expect(delta.filter(spoken)).toEqual(full.filter(spoken));
+        expect(left.size + deleted.size).toBeGreaterThan(0);
+        for (const href of left) {
+          // A new object with no instance in the window has no old version.
+          const oldEtag = s1.get(`/cal/${href.slice(CAL.length)}`)?.etag;
+          const rows = delta.filter((r) => r.href === href);
+          // Nothing of the old version is left in the window.
+          expect(rows.filter((r) => r.etag === oldEtag && (r.start_ts as number) >= WINDOW_START && (r.start_ts as number) < WINDOW_END), href).toEqual([]);
+          // What the full refresh kept of it before the window, the delta kept as well (H1).
+          const before = (xs: Array<Record<string, unknown>>) => xs.filter((r) => r.href === href && !r.recurrence && (r.start_ts as number) < WINDOW_START).map(key);
+          expect(before(delta), href).toEqual(before(full));
+        }
+        for (const href of deleted) expect(delta.filter((r) => r.href === href), href).toEqual([]);
+        // The unreadable new version kept the rows of the old one (E1).
+        const kept = delta.filter((r) => r.href === `${CAL}unreadable.ics`);
         expect(kept.length).toBeGreaterThan(0);
         expect(kept.every((r) => r.etag === '"1"')).toBe(true);
-        const key = (r: Record<string, unknown>) => JSON.stringify(r);
-        const readable = delta.filter((r) => r.href !== unreadable);
-        const freshKeys = new Set(fresh.map(key));
-        const deltaKeys = new Set(readable.map(key));
-        expect({ onlyAfterDelta: readable.filter((r) => !freshKeys.has(key(r))).slice(0, 3), onlyFresh: fresh.filter((r) => !deltaKeys.has(key(r))).slice(0, 3) }).toEqual({ onlyAfterDelta: [], onlyFresh: [] });
-        expect(readable).toEqual(fresh);
-      } finally {
-        console.warn = warn;
-      }
-    }, 60_000);
+      }, 180_000);
+    }
   }
+});
+
+describe("a delta keeps what lies before its window (review 2026-12-28, H1)", () => {
+  // A weekly series that began 150 days before today, read 100 days ago and today: its first weeks lie before
+  // today's window. Then it is edited on the server in four ways, and a single event before the window as well.
+  const T0 = NOW - 150 * DAY + 9 * 3_600_000;
+  const series = (uid: string, summary: string, extra: string[] = [], rule = "COUNT=60") =>
+    ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20260101T000000Z", `DTSTART:${at(T0)}`, "DURATION:PT1H", `RRULE:FREQ=WEEKLY;${rule}`, `SUMMARY:${summary}`, ...extra, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  const once = (uid: string, start: number, extra: string[] = []) =>
+    ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20260101T000000Z", `DTSTART:${at(start)}`, `DTEND:${at(start + 3_600_000)}`, "SUMMARY:Workshop", ...extra, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  const s1: State = new Map([
+    ["/cal/title.ics", { etag: '"1"', ics: series("title", "Team") }],
+    ["/cal/split.ics", { etag: '"1"', ics: series("split", "Jour fixe") }],
+    ["/cal/exdate.ics", { etag: '"1"', ics: series("exdate", "Standup") }],
+    ["/cal/past.ics", { etag: '"1"', ics: once("past", NOW - 80 * DAY) }],
+  ]);
+  const s2: State = new Map([
+    ["/cal/title.ics", { etag: '"2"', ics: series("title", "Team (room 2)") }],
+    ["/cal/split.ics", { etag: '"2"', ics: series("split", "Jour fixe", [], `UNTIL=${at(NOW + 7 * DAY)}`) }],
+    ["/cal/split-new.ics", { etag: '"1"', ics: series("split-new", "Jour fixe").replace(`DTSTART:${at(T0)}`, `DTSTART:${at(T0 + 22 * 7 * DAY)}`) }],
+    ["/cal/exdate.ics", { etag: '"2"', ics: series("exdate", "Standup", [`EXDATE:${at(T0 + 30 * 7 * DAY)}`]) }],
+    ["/cal/past.ics", { etag: '"2"', ics: once("past", NOW - 80 * DAY, ["DESCRIPTION:minutes added"]) }],
+  ]);
+
+  it("an edited series or event keeps its rows before the window, as a full refresh keeps them", async () => {
+    const { rows: delta } = await cacheAfter(s1, s2, "delta", { earlierDays: 100 });
+    const { rows: full } = await cacheAfter(s1, s2, "full", { earlierDays: 100 });
+    const past = (rows: Array<Record<string, unknown>>, href: string) => rows.filter((r) => r.href === `${CAL}${href}` && (r.start_ts as number) < WINDOW_START).length;
+    for (const href of ["title.ics", "split.ics", "exdate.ics"]) expect(past(delta, href), href).toBeGreaterThanOrEqual(10);
+    expect(past(delta, "past.ics")).toBe(1);
+    expect(delta).toEqual(full);
+  }, 60_000);
+});
+
+const event = (uid: string, href: string, start: number): PimEvent => ({ uid, calendarId: "c", title: uid, start: { ts: start }, end: { ts: start + 3_600_000 }, allDay: false, href });
+async function emptyCache() {
+  const adapter = new NodeSqliteAdapter(new DatabaseSync(":memory:") as never);
+  await initializeSchema(adapter);
+  const cache = new PimCacheRepository(adapter);
+  for (const id of ["a1", "a2"]) await cache.upsertAccount({ id, provider: "caldav", label: id, config: {}, enabled: true });
+  return { adapter, cache };
+}
+const window = { windowStartTs: WINDOW_START, windowEndTs: WINDOW_END };
+
+describe("what a delta's replacing touches", () => {
+  it("only the rows of its account and calendar, under that exact address", async () => {
+    const { adapter, cache } = await emptyCache();
+    const href = `${CAL}x%40y.ics`;
+    await cache.applyEventDelta("a1", "c1", [event("one", href, NOW)], []);
+    await cache.applyEventDelta("a1", "c2", [event("two", href, NOW)], []);
+    await cache.applyEventDelta("a2", "c1", [event("three", href, NOW)], []);
+    await cache.applyEventDelta("a1", "c1", [event("four", `${CAL}x@y.ics`, NOW)], []);
+    await cache.applyEventDelta("a1", "c1", [], [], [], { hrefs: [href], ...window });
+    const left = await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events ORDER BY uid`);
+    expect(left.map((r) => r.uid)).toEqual(["four", "three", "two"]);
+  });
+
+  for (const n of [1, 79, 80, 81, 250]) {
+    it(`every address of a step, however many (${n}, some named twice)`, async () => {
+      const { adapter, cache } = await emptyCache();
+      const hrefs = Array.from({ length: n + 3 }, (_, i) => `${CAL}h${i}.ics`);
+      await cache.applyEventDelta("a1", "c1", hrefs.flatMap((h, i) => [0, 1, 2].map((k) => event(`h${i}#${k}`, h, NOW + k * DAY))), []);
+      const named = hrefs.slice(0, n);
+      await cache.applyEventDelta("a1", "c1", named.map((h, i) => event(`h${i}#new`, h, NOW + 9 * DAY)), [], [], { hrefs: [...named, ...named.slice(0, 5)], ...window });
+      const left = await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events`);
+      expect(left.filter((r) => !r.uid.endsWith("#new"))).toHaveLength(9);
+      expect(left).toHaveLength(9 + n);
+    });
+  }
+
+  it("an object the worker did not read in time or could not read keeps its rows; one read beside it is replaced", async () => {
+    const s1: State = new Map(["o", "e", "ok"].map((u) => [`/cal/${u}.ics`, { etag: '"1"', ics: weekly(u, "20270104T090000Z") }]));
+    const s2: State = new Map(["o", "e", "ok"].map((u) => [`/cal/${u}.ics`, { etag: '"2"', ics: weekly(u, "20270105T090000Z") }]));
+    // The full pull before reads all three; the delta's expander leaves "o" overdue and "e" unreadable.
+    let calls = 0;
+    const expander: CalDavExpander = {
+      async expand(jobs, signal) {
+        const results = await inThreadExpander.expand(jobs, signal);
+        if (calls++ === 0) return results;
+        return results.map((r, i) => (jobs[i]!.href.endsWith("/o.ics") ? { overdue: true as const } : jobs[i]!.href.endsWith("/e.ics") ? { error: "boom" } : r));
+      },
+    };
+    const first = await quiet(() => cacheAfter(s1, s2, "delta", { expander }));
+    expect(calls).toBe(2);
+    const days = (u: string) => first.rows.filter((r) => r.href === `${CAL}${u}.ics`).map((r) => new Date(r.start_ts as number).getUTCDay()).sort();
+    expect(days("o")).toEqual([1, 1, 1, 1]);
+    expect(days("e")).toEqual([1, 1, 1, 1]);
+    expect(days("ok")).toEqual([2, 2, 2, 2]);
+  });
+
+  it("a delta that only takes rows away is news: the views redraw", async () => {
+    const s1: State = new Map([["/cal/t.ics", { etag: '"1"', ics: weekly("t", "20270104T090000Z") }]]);
+    const s2: State = new Map([["/cal/t.ics", { etag: '"2"', ics: ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", "BEGIN:VTODO", "UID:t", "DTSTAMP:20261201T000000Z", "SUMMARY:now a task", "END:VTODO", "END:VCALENDAR", ""].join("\r\n") }]]);
+    const { rows, wrote } = await cacheAfter(s1, s2, "delta");
+    expect(rows).toEqual([]);
+    expect(wrote).toBe(true);
+  });
 });
