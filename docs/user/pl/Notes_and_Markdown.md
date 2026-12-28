@@ -1,6 +1,6 @@
 # Notatki i Markdown
 
-Stan na: 2026-12-21
+Stan na: 2026-12-28
 
 Każda notatka w Plainva to zwykły plik Markdown (`.md`). Ta strona wyjaśnia, jak wygodnie pisać i co dokładnie trafia do pliku — bo właśnie to sprawia, że notatki są przenośne: może je odczytać dowolny edytor tekstu, Obsidian czy diff w Git.
 
@@ -148,6 +148,8 @@ Ustaw **Folder szablonów** w **Ustawienia → Vault → Notatki i archiwizacja*
 | `\{{date}}` | Sam symbol zastępczy, nierozwiązany |
 
 **Język dat**: nazwy dni tygodnia i miesięcy (`dddd`, `MMMM`) są zgodne z językiem aplikacji — w niemieckim interfejsie `{{date:dddd, D. MMMM YYYY}}` zapisze więc *Mittwoch, 29. Juli 2026*. **Nazwa pliku** notatki dziennej celowo pozostaje angielska: musi pasować do formatu, którym została utworzona, inaczej Plainva przestanie odnajdywać istniejące notatki dzienne.
+
+**Wstawianie do notatki dziennej**: szablon wstawiony do notatki dziennej wypełnia `{{date}}`, `{{date+1}}` i `{{daily-1}}` dniem tej notatki, a nie dniem dzisiejszym — tak samo jak przy tworzeniu notatki dziennej z jej szablonu. `{{time}}` pozostaje bieżącą godziną; w każdej innej notatce `{{date}}` to dziś.
 
 Gdy szablon o coś pyta, Plainva zadaje **wszystkie** pytania w jednym oknie dialogowym, zanim notatka zostanie zapisana — czy wstawiasz, czy tworzysz; anulowanie nie tworzy niczego. Tylko przy notatkach powstających w tle (na przykład przy synchronizacji zadań) nigdy się nie pyta: tam odpowiedzi pozostają puste. Symbol zastępczy, którego Plainva nie zna, pozostaje widoczny — dzięki temu literówka wygląda jak literówka.
 

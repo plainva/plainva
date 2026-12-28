@@ -1,6 +1,6 @@
 # Notes & Markdown
 
-Dernière mise à jour : 2026-12-21
+Dernière mise à jour : 2026-12-28
 
 Chaque note dans Plainva est un fichier Markdown ordinaire (`.md`). Cette page explique comment écrire confortablement et ce qui se retrouve réellement dans le fichier — car c'est exactement ce qui rend vos notes portables : n'importe quel éditeur de texte, Obsidian ou un diff git peut les lire.
 
@@ -148,6 +148,8 @@ Définissez un **Dossier de modèles** sous **Paramètres → Vault → Notes et
 | `\{{date}}` | L'espace réservé lui-même, non résolu |
 
 **Langue des dates** : les noms de jours et de mois (`dddd`, `MMMM`) suivent la langue de l'application — dans une interface allemande, `{{date:dddd, D. MMMM YYYY}}` écrit donc *Mittwoch, 29. Juli 2026*. Le **nom de fichier** d'une note quotidienne reste volontairement en anglais : il doit correspondre au format qui l'a créé, sinon Plainva ne retrouve plus les notes quotidiennes existantes.
+
+**Insérer dans une note quotidienne** : un modèle que vous insérez dans une note quotidienne remplit `{{date}}`, `{{date+1}}` et `{{daily-1}}` avec le jour de cette note, pas avec aujourd'hui — comme lorsque la note quotidienne est créée à partir de son modèle. `{{time}}` reste l'heure actuelle ; dans toute autre note, `{{date}}` est aujourd'hui.
 
 Quand un modèle demande quelque chose, Plainva pose **toutes** les questions dans une seule boîte de dialogue avant que la note soit écrite — que vous insériez ou créiez ; annuler ne crée rien. Seules les notes créées en arrière-plan (la synchronisation des tâches, par exemple) ne sont jamais interrogées : là, les réponses restent vides. Un espace réservé que Plainva ne connaît pas reste visible — ainsi, une faute de frappe ressemble à une faute de frappe.
 

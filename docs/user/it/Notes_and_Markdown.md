@@ -1,6 +1,6 @@
 # Note e Markdown
 
-Ultimo aggiornamento: 2026-12-21
+Ultimo aggiornamento: 2026-12-28
 
 Ogni nota in Plainva è un normale file Markdown (`.md`). Questa pagina spiega come scrivere comodamente e cosa finisce effettivamente nel file — perché è proprio questo che rende le tue note portabili: qualsiasi editor di testo, Obsidian o un diff di git può leggerle.
 
@@ -148,6 +148,8 @@ Imposta una **Cartella dei modelli** in **Impostazioni → Vault → Note e arch
 | `\{{date}}` | Il segnaposto stesso, non risolto |
 
 **Lingua delle date**: i nomi dei giorni e dei mesi (`dddd`, `MMMM`) seguono la lingua dell'app — in un'interfaccia tedesca `{{date:dddd, D. MMMM YYYY}}` scrive quindi *Mittwoch, 29. Juli 2026*. Il **nome del file** di una nota giornaliera resta volutamente in inglese: deve corrispondere al formato che l'ha creato, altrimenti Plainva non ritrova più le note giornaliere esistenti.
+
+**Inserire in una nota giornaliera**: un modello che inserisci in una nota giornaliera riempie `{{date}}`, `{{date+1}}` e `{{daily-1}}` con il giorno di quella nota, non con oggi — come quando la nota giornaliera viene creata dal suo modello. `{{time}}` resta l'ora attuale; in ogni altra nota `{{date}}` è oggi.
 
 Quando un modello chiede qualcosa, Plainva pone **tutte** le domande in un unico dialogo prima che la nota venga scritta — sia che tu inserisca sia che tu crei; annullare non crea nulla. Solo per le note create in background (per esempio nella sincronizzazione delle attività) non viene chiesto nulla: lì le risposte restano vuote. Un segnaposto che Plainva non conosce resta visibile — così un errore di battitura sembra un errore di battitura.
 
