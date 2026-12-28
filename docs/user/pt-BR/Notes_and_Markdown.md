@@ -31,7 +31,7 @@ A **Visualização ao vivo** é o modo padrão: o Markdown é renderizado enquan
 
 ### O menu de barra
 
-Digite `/` no início de uma linha ou depois de um espaço para abrir o menu de inserção; uma `/` dentro de uma palavra, como em `e/ou`, continua sendo uma barra. Ele é agrupado em seções:
+Digite `/` para abrir o menu de inserção: no início de uma linha, depois de um espaço, um parêntese, um sinal de pontuação ou um emoji; uma `/` logo depois de uma letra ou um dígito, como em `e/ou`, continua sendo uma barra. O botão ＋ no celular e Ctrl+Espaço abrem o menu em qualquer lugar. Ele é agrupado em seções:
 
 - **Blocos básicos** — Texto, Título 1–6, Lista com marcadores, Lista numerada, Lista de tarefas, Citação, Bloco de código, Tabela, Divisor, **Data**, **Hora**, **Data e hora**, **Fórmula (LaTeX)**, **Diagrama Mermaid**
 - **Formatação** — Negrito, Itálico, Tachado, Código inline, Destaque, **Emoji**

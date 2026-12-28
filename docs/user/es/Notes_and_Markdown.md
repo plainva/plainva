@@ -31,7 +31,7 @@ El bloque entre las líneas `---` es el **frontmatter** (YAML): ahí es donde vi
 
 ### El menú de barra oblicua
 
-Escribe `/` al principio de una línea o después de un espacio para abrir el menú de inserción; una `/` dentro de una palabra, como en `y/o`, se queda como barra. Está agrupado en secciones:
+Escribe `/` para abrir el menú de inserción: al principio de una línea, después de un espacio, un paréntesis, un signo de puntuación o un emoji; una `/` justo después de una letra o un dígito, como en `y/o`, se queda como barra. El botón ＋ del teléfono y Ctrl+Espacio abren el menú en cualquier lugar. Está agrupado en secciones:
 
 - **Bloques básicos** — Texto, Encabezado 1–6, Lista de viñetas, Lista numerada, Lista de tareas, Cita, Bloque de código, Tabla, Separador, **Fecha**, **Hora**, **Fecha y hora**, **Fórmula (LaTeX)**, **Diagrama Mermaid**
 - **Formato** — Negrita, Cursiva, Tachado, Código en línea, Resaltado, **Emoji**

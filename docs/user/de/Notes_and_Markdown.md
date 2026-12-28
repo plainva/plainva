@@ -31,7 +31,7 @@ Die **Live-Vorschau** ist der Standard-Modus: Markdown wird beim Tippen gerender
 
 ### Das Slash-Menü
 
-Tippe `/` am Zeilenanfang oder nach einem Leerzeichen, um das Einfüge-Menü zu öffnen; ein `/` mitten im Wort, wie in `und/oder`, bleibt ein Schrägstrich. Es ist in Sektionen gegliedert:
+Tippe `/`, um das Einfüge-Menü zu öffnen: am Zeilenanfang, nach einem Leerzeichen, einer Klammer, einem Satzzeichen oder einem Emoji; ein `/` direkt hinter einem Buchstaben oder einer Ziffer, wie in `und/oder`, bleibt ein Schrägstrich. Der Knopf ＋ am Telefon und Strg+Leertaste öffnen das Menü überall. Es ist in Sektionen gegliedert:
 
 - **Grundlagen** — Text, Überschrift 1–6, Aufzählung, Nummerierte Liste, Aufgabenliste, Zitat, Code-Block, Tabelle, Trennlinie, **Datum**, **Uhrzeit**, **Datum und Uhrzeit**, **Formel (LaTeX)**, **Mermaid-Diagramm**
 - **Text formatieren** — Fett, Kursiv, Durchgestrichen, Inline-Code, Markierung, **Emoji**

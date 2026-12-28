@@ -38,6 +38,13 @@ describe("where a slash opens the menu", () => {
     }
   });
 
+  it("after an emoji that ends in a variation selector or a keycap, and after a mark on such a script's character (review 2, B-F6)", () => {
+    expect.hasAssertions();
+    for (const doc of ["❤️/date", "☺️/x", "1️⃣/x", "Text ❤️/da", "か\u3099/x", "😀/x", "👍🏽/x"]) expect(opens(doc), doc).toBe(true);
+    // A mark on a letter of a word still continues the word.
+    for (const doc of ["e\u0301/x", "Cafe\u0301/da", "हिन्दी/x"]) expect(opens(doc), doc).toBe(false);
+  });
+
   it("anywhere when it is asked for: the phone's ＋ and Ctrl+Space", () => {
     expect.hasAssertions();
     for (const doc of ["Code/", "Nacht/Tag", "date/time"]) expect(opens(doc, true), doc).toBe(true);

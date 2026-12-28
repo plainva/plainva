@@ -31,7 +31,7 @@ The block between the `---` lines is the **frontmatter** (YAML): that is where t
 
 ### The slash menu
 
-Type `/` at the start of a line or after a space to open the insert menu; a `/` inside a word, as in `and/or`, stays a slash. It is grouped into sections:
+Type `/` to open the insert menu: at the start of a line, after a space, a bracket, a punctuation mark or an emoji; a `/` right after a letter or a digit, as in `and/or`, stays a slash. The ＋ button on the phone and Ctrl+Space open the menu anywhere. It is grouped into sections:
 
 - **Basic blocks** — Text, Heading 1–6, Bulleted List, Numbered List, To-do List, Quote, Code Block, Table, Divider, **Date**, **Time**, **Date and time**, **Formula (LaTeX)**, **Mermaid diagram**
 - **Formatting** — Bold, Italic, Strikethrough, Inline Code, Highlight, **Emoji**

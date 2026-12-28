@@ -355,8 +355,20 @@ const SCRIPT_WITHOUT_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katak
  * a word, unless the menu was asked for (`explicit`). Shared by both shells.
  */
 export function slashOpensAfter(before: string, explicit: boolean): boolean {
-  return explicit || !WORD_CHARACTER.test(before) || SCRIPT_WITHOUT_SPACES.test(before);
+  if (explicit) return true;
+  // A variation selector or an enclosing keycap ends an emoji or a symbol (`❤️`, `1️⃣`), never a word
+  // (review tags-und-slash 2, B-F6).
+  if (EMOJI_END.test(before)) return true;
+  // Combining marks belong to the character before them: `か` + U+3099 is still a character of a script
+  // written without spaces.
+  const chars = [...before];
+  let end = chars.length;
+  while (end > 0 && MARK.test(chars[end - 1])) end -= 1;
+  if (end < chars.length && SCRIPT_WITHOUT_SPACES.test(chars.slice(0, end).join(""))) return true;
+  return !WORD_CHARACTER.test(before) || SCRIPT_WITHOUT_SPACES.test(before);
 }
+const EMOJI_END = /[\uFE0E\uFE0F\u20E3]$/u;
+const MARK = /^\p{M}$/u;
 
 export function slashCommandCompletion(context: CompletionContext): CompletionResult | null {
   // `\p{L}` keeps umlauts (e.g. "/über") matchable; the `u` flag enables it.
@@ -368,7 +380,7 @@ export function slashCommandCompletion(context: CompletionContext): CompletionRe
   // space or a bracket — and after a character of a script written without
   // spaces between words (Chinese, Japanese, Thai …), where every place is one.
   // Asked for (the phone's ＋, Ctrl+Space), the menu opens anywhere.
-  if (!slashOpensAfter(context.state.sliceDoc(Math.max(0, word.from - 2), word.from), context.explicit)) return null;
+  if (!slashOpensAfter(context.state.sliceDoc(Math.max(0, word.from - 4), word.from), context.explicit)) return null;
 
   return {
     from: word.from,

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { journalTimeOf } from "@plainva/core";
-import { calendarDay, filterSlashCommands, getSlashCommands } from "@plainva/ui";
+import { calendarDay, filterSlashCommands, getSlashCommands, setDayBoundary } from "@plainva/ui";
 
 /**
  * Date and time from the slash menu (issue #223). Each writes plain text read from the clock at the moment of the
@@ -24,6 +24,7 @@ function applySlash(type: string, doc: string, from: number, to: number): { text
 
 afterEach(() => {
   vi.useRealTimers();
+  setDayBoundary(0);
 });
 
 describe("slash date and time (issue #223)", () => {
@@ -71,6 +72,16 @@ describe("slash date and time (issue #223)", () => {
       vi.setSystemTime(moment);
       expect(applySlash("datetime", "/dt", 0, 3).text, moment.toISOString()).toBe(`${calendarDay(moment)} ${journalTimeOf(moment)}`);
     }
+  });
+
+  it("writes the calendar day, not the diary day of the vault's \"day ends at\" (review tags-und-slash 2, B-F7)", () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    // The vault's day ends at 02:00: at 01:30 the diary still counts the day before, `@` Today and the menu do not.
+    setDayBoundary(120);
+    vi.setSystemTime(new Date(2027, 2, 6, 1, 30));
+    expect(applySlash("date", "/date", 0, 5).text).toBe("2027-03-06");
+    expect(applySlash("datetime", "/dt", 0, 3).text).toBe("2027-03-06 01:30");
   });
 
   it("is found by what someone types in English and in German", () => {

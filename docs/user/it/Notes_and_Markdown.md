@@ -31,7 +31,7 @@ Il blocco tra le righe `---` è il **frontmatter** (YAML): è lì che vivono le 
 
 ### Il menu slash
 
-Digita `/` all'inizio di una riga o dopo uno spazio per aprire il menu di inserimento; una `/` dentro una parola, come in `e/o`, resta una barra. È suddiviso in sezioni:
+Digita `/` per aprire il menu di inserimento: all'inizio di una riga, dopo uno spazio, una parentesi, un segno di punteggiatura o un emoji; una `/` subito dopo una lettera o una cifra, come in `e/o`, resta una barra. Il pulsante ＋ sul telefono e Ctrl+Spazio aprono il menu ovunque. È suddiviso in sezioni:
 
 - **Blocchi di base** — Testo, Titolo 1–6, Elenco puntato, Elenco numerato, Elenco di cose da fare, Citazione, Blocco di codice, Tabella, Separatore, **Data**, **Ora**, **Data e ora**, **Formula (LaTeX)**, **Diagramma Mermaid**
 - **Formattazione** — Grassetto, Corsivo, Barrato, Codice in linea, Evidenziazione, **Emoji**

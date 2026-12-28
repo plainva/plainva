@@ -31,7 +31,7 @@ Het blok tussen de `---`-regels heet **frontmatter** (YAML): daar staan de eigen
 
 ### Het slash-menu
 
-Typ `/` aan het begin van een regel of na een spatie om het invoegmenu te openen; een `/` midden in een woord, zoals in `en/of`, blijft een schuine streep. Het is gegroepeerd in secties:
+Typ `/` om het invoegmenu te openen: aan het begin van een regel, na een spatie, een haakje, een leesteken of een emoji; een `/` direct na een letter of cijfer, zoals in `en/of`, blijft een schuine streep. De knop ＋ op de telefoon en Ctrl+Spatie openen het menu overal. Het is gegroepeerd in secties:
 
 - **Basisblokken** — Tekst, Kop 1–6, Opsomming, Genummerde lijst, Takenlijst, Citaat, Codeblok, Tabel, Scheidingslijn, **Datum**, **Tijd**, **Datum en tijd**, **Formule (LaTeX)**, **Mermaid-diagram**
 - **Opmaak** — Vet, Cursief, Doorhalen, Inline-code, Markering, **Emoji**

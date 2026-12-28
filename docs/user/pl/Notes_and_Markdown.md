@@ -31,7 +31,7 @@ Blok między liniami `---` to **frontmatter** (YAML): tam znajdują się właśc
 
 ### Menu slash
 
-Wpisz `/` na początku wiersza lub po spacji, aby otworzyć menu wstawiania; `/` w środku słowa, jak w `i/lub`, pozostaje ukośnikiem. Jest ono podzielone na sekcje:
+Wpisz `/`, aby otworzyć menu wstawiania: na początku wiersza, po spacji, nawiasie, znaku interpunkcyjnym lub emoji; `/` tuż po literze lub cyfrze, jak w `i/lub`, pozostaje ukośnikiem. Przycisk ＋ w telefonie i Ctrl+Spacja otwierają menu w dowolnym miejscu. Jest ono podzielone na sekcje:
 
 - **Bloki podstawowe** — Tekst, Nagłówek 1–6, Lista punktowana, Lista numerowana, Lista zadań, Cytat, Blok kodu, Tabela, Separator, **Data**, **Godzina**, **Data i godzina**, **Wzór (LaTeX)**, **Diagram Mermaid**
 - **Formatowanie** — Pogrubienie, Kursywa, Przekreślenie, Kod w wierszu, Wyróżnienie, **Emoji**
