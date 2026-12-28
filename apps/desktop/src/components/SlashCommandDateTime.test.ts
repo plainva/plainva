@@ -2,7 +2,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { filterSlashCommands, getSlashCommands } from "@plainva/ui";
+import { journalTimeOf } from "@plainva/core";
+import { calendarDay, filterSlashCommands, getSlashCommands } from "@plainva/ui";
 
 /**
  * Date and time from the slash menu (issue #223). Each writes plain text read from the clock at the moment of the
@@ -60,6 +61,15 @@ describe("slash date and time (issue #223)", () => {
     } finally {
       if (zone === undefined) delete process.env.TZ;
       else process.env.TZ = zone;
+    }
+  });
+
+  it("writes the day `@` Today writes and the time the journal stamps, at the edges of a day and a year", () => {
+    expect.hasAssertions();
+    vi.useFakeTimers();
+    for (const moment of [new Date(2026, 11, 31, 23, 59, 59, 999), new Date(2027, 0, 1, 0, 0), new Date(2027, 2, 28, 3, 0), new Date(2028, 1, 29, 12, 0), new Date(2027, 0, 2, 3, 4)]) {
+      vi.setSystemTime(moment);
+      expect(applySlash("datetime", "/dt", 0, 3).text, moment.toISOString()).toBe(`${calendarDay(moment)} ${journalTimeOf(moment)}`);
     }
   });
 

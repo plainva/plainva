@@ -31,9 +31,9 @@ The block between the `---` lines is the **frontmatter** (YAML): that is where t
 
 ### The slash menu
 
-Type `/` at the start of a line to open the insert menu. It is grouped into sections:
+Type `/` at the start of a line or after a space to open the insert menu; a `/` inside a word, as in `and/or`, stays a slash. It is grouped into sections:
 
-- **Basic blocks** — Text, Heading 1–6, Bulleted List, Numbered List, To-do List, Quote, Code Block, Table, Divider, **Formula (LaTeX)**, **Mermaid diagram**, **Date**, **Time**, **Date and time**
+- **Basic blocks** — Text, Heading 1–6, Bulleted List, Numbered List, To-do List, Quote, Code Block, Table, Divider, **Date**, **Time**, **Date and time**, **Formula (LaTeX)**, **Mermaid diagram**
 - **Formatting** — Bold, Italic, Strikethrough, Inline Code, Highlight, **Emoji**
 - **Links & media** — Link, Internal Link, Image (web), Internal image, Embed, Embed database, Create inline database
 - **Document** — Document icon, Header color, Insert Template
@@ -43,7 +43,7 @@ Type `/` at the start of a line to open the insert menu. It is grouped into sect
 
 - **Selection toolbar** — select some text and a small bar offers **Bold**, **Italic**, **Strikethrough**, **Inline code**, **Highlight** and **Link**.
 - **`@` mentions** — type `@` anywhere in the text to insert a **Date** (Today, Tomorrow, Yesterday, or **Pick a date…**, stored as an ISO date), a link to a **Note**, or a **Database** embed.
-- **Date and time** — the slash commands **Date**, **Time** and **Date and time** (`/date`, `/time`, `/datetime`) write today's date as `YYYY-MM-DD` and the current time as `HH:mm`, the same way `@` Today and the journal write them. It is plain text: it stays as written and does not move on with the clock.
+- **Date and time** — the slash commands **Date**, **Time** and **Date and time** (`/date`, `/time`, `/datetime`) write today's date as `YYYY-MM-DD` and the current time as `HH:mm`, the date as `@` **Today** writes it, the time as the journal does. It is plain text: it stays as written and does not move on with the clock.
 - **Emoji** — the **Emoji** slash command (`/emoji`) opens an emoji picker at the cursor; or type `:name` (for example `:rocket`) for inline suggestions. Either way Plainva inserts the actual emoji **character** (portable Unicode), never a `:shortcode:` — so the note stays readable in Obsidian, on GitHub and everywhere else. (This is separate from the note's **Document icon**, which is stored in the frontmatter.)
 - **Block handles** — a handle appears to the left of each paragraph on hover: drag it to move the block, click it to open **Block actions** (**Turn into** Text/Heading/List/To-do/Quote/Code block, **Duplicate**, **Move up**/**Move down**, **Delete block**). If you drag a list next to another list of the same kind, Plainva inserts an invisible separator line `<!-- -->` so both lists stay separate — in Markdown, same-style lists would otherwise merge despite the blank line (in Obsidian too).
 - **Tables** — rendered as a widget with click-to-edit cells. The cell display renders formatting (**bold**, *italic*, `code`, highlight), clickable links (`[[Internal Link]]`, web addresses) and `<br>` as a line break; while editing you see the raw text. The table menu offers inserting/deleting rows and columns plus alignment (**Align left**/**Align center**/**Align right**). The cell opens in a field that grows and wraps with its text: **Enter** saves, **Shift+Enter** adds a line break (written as `<br>`), **Esc** discards. A table may also stand in a quote, a callout or a list item; **Live Preview** draws it there as a table, and what you change in a cell or through the table menu Plainva writes in its place, without touching the other lines. Leave a blank line below the table; otherwise it stays text inside a list item.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { getSlashCommands, filterSlashCommands, setUnavailableSlashCommands } from "@plainva/ui";
+import { getSlashCommands, filterSlashCommands, setUnavailableSlashCommands, slashOpensAfter } from "@plainva/ui";
 import { applyMobileSlashSupport, UNAVAILABLE_SLASH_COMMANDS } from "./slashSupport";
 
 /**
@@ -29,6 +29,15 @@ describe("mobile slash support", () => {
     const typed = filterSlashCommands("/heute").map((c) => c.type);
     expect(typed).toEqual(["date", "datetime"]);
     expect(filterSlashCommands("/time").map((c) => c.type)).toEqual(["time", "datetime"]);
+  });
+
+  it("opens the menu at a word's start, never inside one, and anywhere from the ＋ (review B-F2)", () => {
+    expect.hasAssertions();
+    // The text before the `/`, as the shared completion source reads it.
+    expect([slashOpensAfter("Nacht", false), slashOpensAfter("date", false), slashOpensAfter("Code", false)]).toEqual([false, false, false]);
+    expect([slashOpensAfter("Met ", false), slashOpensAfter("", false), slashOpensAfter("今日は", false)]).toEqual([true, true, true]);
+    // The ＋ writes a `/` where the caret stands and asks for the menu: it opens inside a word, too.
+    expect(slashOpensAfter("Nacht", true)).toBe(true);
   });
 
   it("keeps the five sections", () => {
