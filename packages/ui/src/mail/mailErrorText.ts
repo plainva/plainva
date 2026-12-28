@@ -4,6 +4,7 @@ import { isMailCredentialsMissing } from "./credentialsError";
 import { unconfirmedEndpointOf } from "../lib/endpointConfirmation";
 import { GRAPH_UPLOAD_FAILED } from "./graphMail";
 import { MAIL_MAILBOX_CHANGED } from "./transport";
+import { JunkMoveError } from "./junkMoveError";
 
 /**
  * The sentence a mail failure gets on screen.
@@ -20,6 +21,10 @@ import { MAIL_MAILBOX_CHANGED } from "./transport";
  * friendly sentence that says less.
  */
 export function mailErrorText(err: unknown, t: (key: string, opts?: Record<string, unknown>) => string): string {
+  // "Spam" that failed part way says which messages it moved, and the failure
+  // it met is the one to name: every surface of both shells says it in the
+  // same words as for a single action (review `mail-aktion-nach-fehler-1`, F1).
+  if (err instanceof JunkMoveError) return mailErrorText(err.failure, t);
   if (errorText(err).includes("MAIL_BULK_UNSUPPORTED")) return t("mail.bulkReason.unsupported");
   // A mailbox renumbered since its row was read (plan `mail-einzelaktion-epoche`): the words of the bulk action.
   if (errorText(err).includes(MAIL_MAILBOX_CHANGED)) return t("mail.bulkReason.changed");

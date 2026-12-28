@@ -117,3 +117,23 @@ describe("comparison snapshot and task repair", () => {
     expect(d.files.get(path)).toBe(b);
   });
 });
+
+describe("countTransferableFiles (review of 2026-12-28, F1)", () => {
+  it("counts the files a sync would upload, by their listing, without reading one", async () => {
+    const { countTransferableFiles } = await import("../src/vault/vaultTransfer.js");
+    const tree: Record<string, Array<{ path: string; isDirectory: boolean }>> = {
+      "": [{ path: "Photos", isDirectory: true }, { path: "a.md", isDirectory: false }, { path: ".plainva", isDirectory: true }, { path: ".pvws", isDirectory: true }],
+      Photos: [{ path: "Photos/c.jpg", isDirectory: false }, { path: "Photos/Old", isDirectory: true }],
+      "Photos/Old": [{ path: "Photos/Old/d.jpg", isDirectory: false }],
+      ".plainva": [{ path: ".plainva/index.db", isDirectory: false }],
+      ".pvws": [{ path: ".pvws/genesis.pvgen", isDirectory: false }],
+    };
+    let reads = 0;
+    const adapter = {
+      listDir: async (path: string) => tree[path] ?? [],
+      readBinaryFile: async () => { reads += 1; return new Uint8Array(); },
+    } as unknown as IVaultAdapter;
+    expect(await countTransferableFiles(adapter)).toBe(3);
+    expect(reads).toBe(0);
+  });
+});

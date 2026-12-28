@@ -546,6 +546,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             device_clock::device_clock,
             clipboard_read::read_clipboard_text,
+            clipboard_read::read_clipboard_formats,
             window_retire::window_retire,
             window_retire::window_retiring,
             window_retire::window_closed_by_page,

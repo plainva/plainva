@@ -996,6 +996,42 @@ export class PimCacheRepository {
     return rows.flatMap((r) => (r.note_path ? [{ listId: r.list_id, uid: r.uid, notePath: r.note_path }] : []));
   }
 
+  /**
+   * Moves on how long a kept task deletion has waited (`confirmedDeletion`'s
+   * `waited` and `seen`), only if the row still holds what was read: the one
+   * statement compares the whole stored fields, so a reconcile that wrote the
+   * row in between - its etag, its own write, the mark itself - is never
+   * written over, on any adapter, in a transaction or not
+   * (`aufgaben-loeschung-nachzug-2`). Returns whether it wrote.
+   */
+  async advanceKeptDeletionWait(
+    accountId: string,
+    listId: string,
+    uid: string,
+    from: { waited: unknown; seen: unknown },
+    to: { waited: number; seen: number }
+  ): Promise<boolean> {
+    const key = [accountId, listId, uid];
+    const row = await this.db.queryOne<{ base_fields: string | null }>(
+      `SELECT base_fields FROM pim_task_state WHERE account_id = ? AND list_id = ? AND uid = ?`,
+      key
+    );
+    const read = row?.base_fields ?? null;
+    const base = read ? (safeJson(read) as Record<string, unknown> | null) : null;
+    const mark = base?.confirmedDeletion as Record<string, unknown> | undefined;
+    if (!read || !base || !mark || typeof mark !== "object" || mark.waited !== from.waited || mark.seen !== from.seen) return false;
+    const next = JSON.stringify({ ...base, confirmedDeletion: { ...mark, waited: to.waited, seen: to.seen } });
+    await this.db.execute(
+      `UPDATE pim_task_state SET base_fields = ? WHERE account_id = ? AND list_id = ? AND uid = ? AND base_fields = ?`,
+      [next, ...key, read]
+    );
+    const after = await this.db.queryOne<{ base_fields: string | null }>(
+      `SELECT base_fields FROM pim_task_state WHERE account_id = ? AND list_id = ? AND uid = ?`,
+      key
+    );
+    return after?.base_fields === next;
+  }
+
   async upsertTaskState(row: PimTaskStateRow): Promise<void> {
     await this.db.execute(
       `INSERT OR REPLACE INTO pim_task_state (account_id, list_id, uid, note_path, remote_etag, base_fields, last_sync_ts) VALUES (?, ?, ?, ?, ?, ?, ?)`,

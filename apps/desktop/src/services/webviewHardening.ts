@@ -1,6 +1,6 @@
 import { openContextMenu } from "./contextMenuStore";
 import { lineLinkAt } from "./editorLineLinks";
-import { findEditable, installCompositionEnterGuard, installFieldHtmlOnlyPaste, installSystemMenuFocusGuard, selectedText, wantsSystemTextMenu } from "@plainva/ui";
+import { findEditable, readOnlyEditorAt, installPageGuards, selectedText, wantsSystemTextMenu } from "@plainva/ui";
 
 /**
  * Webview hardening (2026-07-07): make the shipped app feel like a native
@@ -89,12 +89,12 @@ function onContextMenu(e: MouseEvent): void {
   if (!editable && !selection) return;
   // Over a note's editor the menu also links to the clicked line (F2).
   const lineLink = editable ? lineLinkAt(e.target, e.clientX, e.clientY) : null;
-  openContextMenu({ x: e.clientX, y: e.clientY, selection, editable, ...(lineLink ? { lineLink } : {}) });
+  // Over a note read only, Copy copies through its editor, as Ctrl+C there does.
+  const copyFrom = editable ? null : readOnlyEditorAt(e.target);
+  openContextMenu({ x: e.clientX, y: e.clientY, selection, editable, ...(lineLink ? { lineLink } : {}), ...(copyFrom ? { copyFrom } : {}) });
 }
 
-let uninstallCompositionGuard: (() => void) | null = null;
-let uninstallSystemMenuGuard: (() => void) | null = null;
-let uninstallFieldPaste: (() => void) | null = null;
+let uninstallPageGuards: (() => void) | null = null;
 
 export function initWebviewHardening(): void {
   if (installed) return;
@@ -103,29 +103,16 @@ export function initWebviewHardening(): void {
   window.addEventListener("keydown", onKeyDown, true);
   // Bubble phase so app context menus (which run first) can opt out via preventDefault.
   document.addEventListener("contextmenu", onContextMenu);
-  // The Enter that confirms a Japanese/Chinese/Korean composition is the input
-  // method's, not a "submit" (lib/compositionEnter.ts). The phone installs the
-  // same guard at start.
-  uninstallCompositionGuard = installCompositionEnterGuard();
-  // Where the system's own text menu opens over a field (above), WebKitGTK
-  // takes the focus for it, and the field ended its edit on that blur (GitHub
-  // issue 118, Linux): the field keeps it (lib/systemMenuFocus.ts). The phone
-  // installs the same guard at start.
-  uninstallSystemMenuGuard = installSystemMenuFocusGuard();
-  // A paste with HTML and no text into an input or a text area inserts its text (issue 214, lib/smartPaste.ts);
-  // the phone installs the same at start.
-  uninstallFieldPaste = installFieldHtmlOnlyPaste();
+  // The page's guards both shells install (lib/pageGuards.ts): an input method's Enter, a field under the system's
+  // text menu keeping its edit (GitHub issue 118, Linux), an HTML-only paste into a field (issue 214).
+  uninstallPageGuards = installPageGuards();
 }
 
 /** Test hook. */
 export function resetWebviewHardeningForTests(): void {
   installed = false;
-  uninstallCompositionGuard?.();
-  uninstallCompositionGuard = null;
-  uninstallSystemMenuGuard?.();
-  uninstallSystemMenuGuard = null;
-  uninstallFieldPaste?.();
-  uninstallFieldPaste = null;
+  uninstallPageGuards?.();
+  uninstallPageGuards = null;
   window.removeEventListener("keydown", onKeyDown, true);
   document.removeEventListener("contextmenu", onContextMenu);
 }
