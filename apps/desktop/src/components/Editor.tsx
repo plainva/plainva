@@ -3124,6 +3124,9 @@ export const Editor: React.FC<{
     // links style immediately instead of only after the next resolver bump.
     if (wikiResolverRef.current) session.view.dispatch({ effects: setWikiResolver.of(wikiResolverRef.current) });
     return () => {
+      // What a table cell still holds is written first, so the text read
+      // below carries it (strand zelle-offen-beim-zerstoeren, review of 28.12., F1).
+      session.leaveTableCells();
       // Flush pending debounced work with the final text so (a) the read view
       // renders fresh content immediately and (b) the last edit window is
       // never lost on file switch / unmount. persistText is the closure of

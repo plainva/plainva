@@ -2,7 +2,7 @@ import { EditorState } from "@codemirror/state";
 import { EditorView, drawSelection, keymap } from "@codemirror/view";
 import { defaultKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { markdownDecorationPlugin, tableField } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { leaveAllTableCells, markdownDecorationPlugin, tableField } from "../../../../packages/ui/src/components/LivePreviewPlugin";
 import { editorTheme, markdownTheme } from "../../../../packages/ui/src/components/MarkdownTheme";
 import { heldFieldBlur, installSystemMenuFocusGuard, releaseHeldFieldBlur } from "../../../../packages/ui/src/lib/systemMenuFocus";
 import "../../../../packages/ui/src/styles/base-colors.css";
@@ -67,6 +67,10 @@ function createProbe() {
     /** What the app does before it goes (beforeLeaving.ts). */
     leave() {
       releaseHeldFieldBlur();
+    },
+    /** What the app does before it goes for the cells of a table, without the blur (beforeLeaving.ts, the phone's appLifecycle.ts). */
+    leaveCells() {
+      leaveAllTableCells();
     },
   };
 }

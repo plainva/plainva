@@ -11,7 +11,7 @@ import { createRoot } from "react-dom/client";
 import { buildNoteEmbedCoreExtension, createEditorSession, toast, toastStore, ToastHost, type EditorSessionDeps } from "@plainva/ui";
 import { getDiagnostics, clearDiagnosticsForTests } from "../../../../packages/ui/src/services/diagnosticsLog";
 import { findCellLines, sharedLines } from "../../../../packages/ui/src/components/tableCellCarry";
-import { carriedCellNow, tellCarryOver, type CarryReading } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { carriedCellNow, leaveAllTableCells, tellCarryOver, type CarryReading } from "../../../../packages/ui/src/components/LivePreviewPlugin";
 import { language } from "@codemirror/language";
 import { Text } from "@codemirror/state";
 import { forceFullParse } from "../test-parse";
@@ -606,7 +606,9 @@ describe("an open table cell when its note changes from outside (review matrix o
     });
   }
 
-  it("another note given to the editor in the same tick as the redraw carries nothing over", async () => {
+  // What was typed is held, never dropped (strand zelle-offen-beim-zerstoeren,
+  // review of 28.12., F1; until then it went without a word).
+  it("another note given to the editor in the same tick as the redraw carries nothing over and holds what was typed", async () => {
     const s = session(NOTE);
     try {
       type(openCell(s, 0, 0, 0), "Vollkornbrot");
@@ -616,8 +618,8 @@ describe("an open table cell when its note changes from outside (review matrix o
       s.view.setState(s.view.state.update({ changes: { from: 0, to: s.view.state.doc.length, insert: "Sync\n" + NOTE } }).state);
       await flush(); await flush();
       expect(field(s)).toBeNull();
-      expect(outcome()).toBeNull();
-      expect(toastStore.get()).toEqual([]);
+      expect(outcome()).toBe("gone");
+      expect(toastStore.get()).toEqual([expect.objectContaining({ kind: "info", message: expect.stringContaining("Vollkornbrot") })]);
       expect(s.view.state.doc.toString()).toBe("Sync\n" + NOTE);
     } finally { s.destroy(); }
   });
@@ -646,15 +648,15 @@ describe("an open table cell when its note changes from outside (review matrix o
     });
   }
 
-  it("a note switched while the cell is open carries nothing over", async () => {
+  it("a note switched while the cell is open carries nothing over and holds what was typed", async () => {
     const s = session(NOTE);
     try {
       type(openCell(s, 0, 0, 0), "Vollkornbrot");
       s.view.setState(s.view.state.update({ changes: { from: 0, to: s.view.state.doc.length, insert: NOTE.replace("Cells", "Other") } }).state);
       await flush(); await flush();
       expect(field(s)).toBeNull();
-      expect(outcome()).toBeNull();
-      expect(toastStore.get()).toEqual([]);
+      expect(outcome()).toBe("gone");
+      expect(toastStore.get()).toEqual([expect.objectContaining({ kind: "info", message: expect.stringContaining("Vollkornbrot") })]);
       expect(s.view.state.doc.toString()).toBe(NOTE.replace("Cells", "Other"));
     } finally { s.destroy(); }
   });
@@ -1475,5 +1477,199 @@ describe("a waiting carrying over comes back while another cell is open (review 
     s.destroy();
     expect(where.inNote + where.inFields + where.held).toBe(1);
     expect(where.inNote).toBe(0);
+  });
+});
+
+describe("a cell's field or its carrying over never stays behind when the note is left (strand zelle-offen-beim-zerstoeren, review of 28.12., F1 and F3)", () => {
+  const prose = Array.from({ length: 10 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+  const DOC = `${prose}\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n\nEnde\n`;
+  const heldTexts = () => toastStore.get().filter((t) => t.action).map((t) => String(t.message));
+  const held = (text: string) => heldTexts().filter((m) => m.includes(text)).length;
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  const count = (doc: string, text: string) => doc.split(text).length - 1;
+  /** "Vollkornbrot" typed in "Brot", carried over by a change from outside and waiting for the tree. */
+  async function waitingCarry() {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: "Sync\n" + DOC } });
+    await Promise.resolve();
+    await Promise.resolve();
+    clock.mockRestore();
+    expect(getDiagnostics().map((d) => d.message)).toContain("table cell carrying over waits for the tree");
+    expect(field(s)).toBeNull();
+    return s;
+  }
+
+  it("the host leaves the cells before it reads the text: what the open field holds is in the note", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    s.leaveTableCells();
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    await sleep(60);
+    expect(text).toContain("| Vollkornbrot | 3 |\n| Milch | 2 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("Q4c taken down with a typed open field and nothing left first: what was typed is held, not dropped", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    s.destroy();
+    await sleep(60);
+    expect(held("Vollkornbrot")).toBe(1);
+  });
+
+  it("Q4c an open field nobody typed in goes without a notice", async () => {
+    const s = session(DOC);
+    openCell(s, 0, 0, 0);
+    s.destroy();
+    await sleep(60);
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("Q4a a change from outside and the take-down in the same tick: held", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    s.applyExternalText("Sync\n" + DOC);
+    s.destroy();
+    await sleep(60);
+    expect(held("Vollkornbrot")).toBe(1);
+  });
+
+  it("a change from outside, then the host leaves the cells in the same tick: the carrying over writes now", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    s.applyExternalText("Sync\n" + DOC);
+    s.leaveTableCells();
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    await sleep(60);
+    expect(text.startsWith("Sync\n")).toBe(true);
+    expect(count(text, "Vollkornbrot")).toBe(1);
+    expect(text).toContain("| Vollkornbrot | 3 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("Q4b a change from outside and another note given to the editor in the same tick: held", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    s.applyExternalText("Sync\n" + DOC);
+    s.view.setState(s.view.state.update({ changes: { from: 0, to: s.view.state.doc.length, insert: "Andere Notiz\n" } }).state);
+    await sleep(60);
+    s.destroy();
+    expect(held("Vollkornbrot")).toBe(1);
+  });
+
+  it("Q4d the source mode with a typed open field: written before the swap", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    s.setMode("source");
+    await sleep(60);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(text).toContain("| Vollkornbrot | 3 |\n| Milch | 2 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("the note made read-only with a typed open field: written before", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 1, 1), "zwanzig");
+    s.setEditable(false);
+    await sleep(60);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(text).toContain("| Milch | zwanzig |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("I3 the source mode while one waits and another cell is open: both texts in their cells", async () => {
+    const s = await waitingCarry();
+    forceFullParse(s.view);
+    type(openCell(s, 0, 1, 0), "Hafermilch");
+    s.setMode("source");
+    await sleep(60);
+    s.setMode("live");
+    await sleep(200);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(text).toContain("| Hafermilch | 2 |");
+    expect(count(text, "Vollkornbrot") + held("Vollkornbrot")).toBe(1);
+    expect(count(text, "Hafermilch")).toBe(1);
+    for (const line of text.split("\n").filter((l) => l.startsWith("|"))) expect(line).toMatch(/^\| [^|]* \| [^|]* \|$/);
+  });
+
+  it("F3 the app goes while one waits for the tree: it writes now, with the tree read as far as it takes", async () => {
+    const s = await waitingCarry();
+    leaveAllTableCells();
+    const text = s.view.state.doc.toString();
+    await sleep(200);
+    expect(count(s.view.state.doc.toString(), "Vollkornbrot")).toBe(1);
+    s.destroy();
+    expect(text.startsWith("Sync\n")).toBe(true);
+    expect(text).toContain("| Vollkornbrot | 3 |\n| Milch | 2 |");
+    expect(heldTexts()).toEqual([]);
+    expect(outcome()).toBe("written");
+  });
+
+  it("F3 the app goes while an open field has the text: written, once", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    leaveAllTableCells();
+    leaveAllTableCells();
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    await sleep(60);
+    expect(count(text, "Vollkornbrot")).toBe(1);
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("O3 another cell clicked from a typed field: the text is written and the cell clicked opens with the focus", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    // The click on the other cell; its field comes back in the table drawn
+    // anew after the one left wrote (carried over, a microtask later).
+    s.view.dom.querySelectorAll<HTMLTableElement>("table.cm-md-table")[0].tBodies[0].rows[1].cells[1]
+      .dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+    await sleep(60);
+    expect(s.view.dom.querySelectorAll("textarea.cm-md-table-input")).toHaveLength(1);
+    expect(field(s)?.value).toBe("2");
+    expect(document.activeElement).toBe(field(s));
+    expect(s.view.state.doc.toString()).toContain("| Vollkornbrot | 3 |");
+    type(field(s)!, "20");
+    field(s)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(text).toContain("| Vollkornbrot | 3 |\n| Milch | 20 |");
+    expect(heldTexts()).toEqual([]);
+  });
+
+  it("F3 the app goes while one waits and the tree cannot be read in time even then: held, never left waiting", async () => {
+    const s = session(DOC);
+    type(openCell(s, 0, 0, 0), "Vollkornbrot");
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    try {
+      s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: "Sync\n" + DOC } });
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(getDiagnostics().map((d) => d.message)).toContain("table cell carrying over waits for the tree");
+      // Still no tree in reach when the app goes.
+      leaveAllTableCells();
+      expect(held("Vollkornbrot")).toBe(1);
+    } finally { clock.mockRestore(); }
+    await sleep(200);
+    const text = s.view.state.doc.toString();
+    s.destroy();
+    expect(count(text, "Vollkornbrot")).toBe(0);
+    expect(held("Vollkornbrot")).toBe(1);
+  });
+
+  it("one that waited and is then taken down without being left: held once", async () => {
+    const s = await waitingCarry();
+    s.destroy();
+    await sleep(200);
+    expect(held("Vollkornbrot")).toBe(1);
   });
 });

@@ -930,6 +930,10 @@ export function EditorHost({
       window.removeEventListener("m-editor-save-confirmed", onSaveConfirmed);
       unregisterCommentEditor();
       stopObservingRounds();
+      // What a table cell still holds is written first, so the snapshot and the
+      // save below carry it (strand zelle-offen-beim-zerstoeren, review of 28.12.,
+      // F1; the desktop's editor does the same).
+      session.leaveTableCells();
       // The newest snapshot into the journal at once, then the save: leaving
       // never waits for the journal's interval (maintainer 17.11.).
       flushDraftOf(vault, path);

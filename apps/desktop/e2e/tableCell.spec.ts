@@ -136,6 +136,8 @@ const probe = (page: Page) => ({
   doc: () => page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.doc()),
   held: () => page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.held()),
   leave: () => page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.leave()),
+  leaveCells: () => page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.leaveCells()),
+  switchTo: (text: string) => page.evaluate((t) => (window as unknown as TableCellProbeWindow).tableCellProbe.switchTo(t), text),
 });
 
 /** The cell's text replaced by what the person typed, and a word of it selected. */
@@ -310,4 +312,83 @@ test("an open cell is never carried into another note the editor switches to", a
   await page.waitForTimeout(300);
   await expect(page.locator("textarea.cm-md-table-input")).toHaveCount(0);
   expect(await probe(page).doc()).toBe(before);
+});
+
+/**
+ * A field with typed text is open and the person clicks another cell (review
+ * of 28.12., O2, O3, D4; seen there only in jsdom, where the field clicked
+ * stayed in the table drawn before and never opened). The field left writes
+ * on its blur, the table is drawn anew, and the cell clicked opens with the
+ * focus in the table drawn now. In both engines (strand
+ * zelle-offen-beim-zerstoeren).
+ */
+const TWO_TABLES = [
+  "Text above",
+  "",
+  "| A | B |",
+  "| --- | --- |",
+  "| a1 | b1 |",
+  "| a2 | b2 |",
+  "",
+  "Middle",
+  "",
+  "| C | D |",
+  "| --- | --- |",
+  "| c1 | d1 |",
+  "",
+  "Text below",
+].join("\n");
+const tableCell = (page: Page, table: number, row: number, col: number) =>
+  page.locator(".cm-md-table").nth(table).locator("tbody tr").nth(row).locator("td").nth(col);
+async function typeIn(page: Page, cell: Locator, text: string) {
+  await cell.click();
+  const field = cell.locator("textarea.cm-md-table-input");
+  await expect(field).toBeFocused();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type(text);
+  return field;
+}
+const openField = (page: Page) => page.locator("textarea.cm-md-table-input");
+
+for (const [name, to] of [["O3 another cell of the same table", [0, 1, 1]], ["O2 a cell of the table below", [1, 0, 1]]] as const) {
+  test(`${name} clicked from a typed field: the text is written and the cell clicked opens`, async ({ page }) => {
+    await loadProbe(page);
+    await probe(page).switchTo(TWO_TABLES);
+    await typeIn(page, tableCell(page, 0, 0, 0), "Vollkornbrot");
+    await tableCell(page, ...to).click();
+    await expect(openField(page)).toHaveCount(1);
+    await expect(openField(page)).toBeFocused();
+    expect(await openField(page).inputValue()).toBe(to[0] === 0 ? "b2" : "d1");
+    expect(await probe(page).doc()).toContain("| Vollkornbrot | b1 |");
+    await page.keyboard.type("X");
+    await page.keyboard.press("Enter");
+    const doc = await probe(page).doc();
+    expect(doc).toContain(to[0] === 0 ? "| a2 | b2X |" : "| c1 | d1X |");
+    expect(doc.split("Vollkornbrot").length - 1).toBe(1);
+  });
+}
+
+test("D4 a second cell typed, then a third clicked: both texts written, the third open", async ({ page }) => {
+  await loadProbe(page);
+  await probe(page).switchTo(TWO_TABLES);
+  await typeIn(page, tableCell(page, 0, 0, 0), "Vollkornbrot");
+  await typeIn(page, tableCell(page, 0, 1, 0), "Hafermilch");
+  await tableCell(page, 0, 1, 1).click();
+  await expect(openField(page)).toHaveCount(1);
+  await expect(openField(page)).toBeFocused();
+  expect(await openField(page).inputValue()).toBe("b2");
+  const doc = await probe(page).doc();
+  expect(doc).toContain("| Vollkornbrot | b1 |\n| Hafermilch | b2 |");
+});
+
+test("the app going with a typed field open writes it, once, without the blur (F3)", async ({ page }) => {
+  await loadProbe(page);
+  await probe(page).switchTo(TWO_TABLES);
+  await typeIn(page, tableCell(page, 0, 0, 1), "zwanzig");
+  await probe(page).leaveCells();
+  await probe(page).leaveCells();
+  const doc = await probe(page).doc();
+  expect(doc).toContain("| a1 | zwanzig |");
+  expect(doc.split("zwanzig").length - 1).toBe(1);
+  await expect(openField(page)).toHaveCount(0);
 });

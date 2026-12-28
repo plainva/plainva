@@ -455,6 +455,54 @@ const CARRY_WAIT_MS = 10_000;
 /** The parse work one attempt of a carrying over may take, per state: the first, then each one waiting. */
 const CARRY_TREE_BUDGET_MS = 200;
 const CARRY_WAIT_TREE_BUDGET_MS = 100;
+/** The parse work a carrying over may take when the note is left and it cannot wait (`leaveTableCells`). */
+const CARRY_SETTLE_TREE_BUDGET_MS = 3_000;
+/**
+ * What is still owed to a note, per editor: each open cell field, by its
+ * leaving (it writes as when the person clicks elsewhere), and each carrying
+ * over not yet ended, by its settling (it writes now, or holds what was
+ * typed). `leaveTableCells` runs them before the note is left, read anew or
+ * shown otherwise, so nothing typed in a cell stays behind unwritten (strand
+ * zelle-offen-beim-zerstoeren, review of 28.12., F1 and F3).
+ */
+const openFieldsOf = new WeakMap<EditorView, Set<() => void>>();
+const pendingCarriesOf = new WeakMap<EditorView, Set<() => void>>();
+/** The editors that may owe something (`leaveAllTableCells`); one taken down leaves at its next look. */
+const viewsOwing = new Set<EditorView>();
+function owedOf(map: WeakMap<EditorView, Set<() => void>>, view: EditorView): Set<() => void> {
+  viewsOwing.add(view);
+  let set = map.get(view);
+  if (!set) map.set(view, (set = new Set()));
+  return set;
+}
+
+/**
+ * Writes what the open cell fields and the carryings over of `view` still
+ * hold, before the editor leaves its note, changes its mode or stops being
+ * editable: a field writes as when it is left, a carrying over writes now with
+ * the tree parsed as far as it takes, or holds what was typed in the notice.
+ * Afterwards nothing of a table cell waits. Hosts call it before they read the
+ * text they save; a take-down without it never loses what was typed silently,
+ * it holds it in the notice.
+ */
+export function leaveTableCells(view: EditorView): void {
+  for (const leave of [...(openFieldsOf.get(view) ?? [])]) leave();
+  for (const settle of [...(pendingCarriesOf.get(view) ?? [])]) settle();
+}
+
+/**
+ * `leaveTableCells` for every editor of this page that may owe something: the
+ * window or the app goes, or the phone's app goes to the background (where it
+ * may be ended without a word). An editor already taken down only leaves the
+ * list; what it owed was held when it went.
+ */
+export function leaveAllTableCells(): void {
+  for (const view of [...viewsOwing]) {
+    if (!view.dom.isConnected) { viewsOwing.delete(view); continue; }
+    leaveTableCells(view);
+    if (!openFieldsOf.get(view)?.size && !pendingCarriesOf.get(view)?.size) viewsOwing.delete(view);
+  }
+}
 const currentUpdateTracker = ViewPlugin.define((view) => {
   generations.set(view, (generations.get(view) ?? 0) + 1);
   return {
@@ -697,11 +745,16 @@ export function treeUpTo(state: EditorState, pos: number, budget = CARRY_TREE_BU
 }
 
 function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) {
+  const typed = carried.text !== tableCellToEditText(carried.shown);
   const update = currentUpdate.get(view);
-  if (!update || update.state !== view.state) return;
+  // Taken down outside an update the editor is applying: nothing tells where
+  // its cell went. What was typed is held, never dropped unseen.
+  if (!update || update.state !== view.state) {
+    if (typed) tellCarryOver("gone", carried.text);
+    return;
+  }
   const before = update.before;
   const generation = generations.get(view);
-  const typed = carried.text !== tableCellToEditText(carried.shown);
   const headLine = before.lineAt(oldFrom).number - 1;
   const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
   replaceWaitingCarry(view);
@@ -713,13 +766,34 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   let waitingSince: number | null = null;
   // How often the note was read again because something wrote meanwhile.
   let readAgain = 0;
+  // Owed until an attempt ends it (`pendingCarriesOf`); one that waits for the
+  // tree is owed again. Settling is the note being left: no waiting then.
+  let owed = true;
+  let settling = false;
+  const pending = owedOf(pendingCarriesOf, view);
+  const settle = () => {
+    if (!owed) return;
+    settling = true;
+    attempt();
+  };
+  pending.add(settle);
+  const giveUp = () => {
+    if (!owed) return;
+    owed = false;
+    pending.delete(settle);
+    hold();
+  };
   const attempt = () => {
+    if (!owed) return;
+    owed = false;
+    pending.delete(settle);
     const waited = waitingSince !== null;
     // Every update since — one or several — is in the text now. Another note
-    // given to the editor in the same tick carries nothing over (as before
-    // the waiting); one that waited holds what was typed, never silently.
+    // given to the editor, or the editor gone, before this ran: what was typed
+    // is held, never dropped unseen (strand zelle-offen-beim-zerstoeren; before,
+    // one that had not waited ended silently, review of 21.12., question 4).
     if (generations.get(view) !== generation || !view.dom.isConnected) {
-      if (waited) hold();
+      hold();
       return;
     }
     // One carried over in the same round before this one, and waiting: this
@@ -732,12 +806,17 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       hold();
       return;
     }
-    reading.budget = waited ? CARRY_WAIT_TREE_BUDGET_MS : CARRY_TREE_BUDGET_MS;
+    reading.budget = settling ? CARRY_SETTLE_TREE_BUDGET_MS : waited ? CARRY_WAIT_TREE_BUDGET_MS : CARRY_TREE_BUDGET_MS;
     const now = carriedCellNow(before, state, at, kind, colIndex, reading);
     // The tree has not reached the table yet: nothing is proven, the
     // carrying over waits for it (never "gone" for a table not yet read) —
     // up to a bound, then what was typed is held.
     if (now === "unfinished") {
+      // The note is being left: it cannot wait.
+      if (settling) {
+        hold();
+        return;
+      }
       const t = performance.now();
       waitingSince ??= t;
       if (t - waitingSince > CARRY_WAIT_MS) {
@@ -745,7 +824,9 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
         hold();
         return;
       }
-      waitForTheTree(view, attempt, hold);
+      owed = true;
+      pending.add(settle);
+      waitForTheTree(view, attempt, giveUp);
       return;
     }
     if (!now) {
@@ -767,7 +848,8 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     // writing it anew: what waited is held (F2). Otherwise what was typed is
     // written as where the field cannot have the focus, and the open field
     // goes with its table drawn anew, as with any change from elsewhere.
-    if (view.contentDOM.querySelector("textarea.cm-md-table-input")) {
+    // The note being left gets no field: what was typed is written now.
+    if (settling || view.contentDOM.querySelector("textarea.cm-md-table-input")) {
       if (!typed) return;
       if (changedElsewhere || (wrap && tableOpeners.get(wrap)?.editing(kind, row, colIndex))) {
         tellCarryOver("kept-elsewhere", carried.text);
@@ -798,6 +880,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       if (opened?.handedOver()) return;
       opened?.finish(false);
       if (++readAgain > 3) { hold(); return; }
+      owed = true;
       attempt();
       return;
     }
@@ -973,17 +1056,16 @@ class TableWidget extends WidgetType {
       cell.style.minWidth = `${cell.getBoundingClientRect().width}px`;
       setCellContent(cell, input);
       fitFieldHeight(input);
-      input.focus({ preventScroll: !!carried });
-      if (carried) input.setSelectionRange(carried.start, carried.end, carried.direction);
-      else input.select();
       let finished = false;
       let handedOver = false;
       // A table holds one open field at a time, but for a moment two: one
       // opened while another still has the focus. The one leaving takes only
       // its own entry, never the take-down of the one just opened (review of
       // 28.12., H2: the field opened then went with its table unseen).
+      const leave = () => finish(true);
       const leaveOpenCellFields = () => {
         if (openCellFields.get(wrap) === takeDown) openCellFields.delete(wrap);
+        openFieldsOf.get(view)?.delete(leave);
       };
       // The field goes with its table when the table is drawn anew — the same
       // note changed from outside, a comment frame came or went (issue 118
@@ -1006,6 +1088,16 @@ class TableWidget extends WidgetType {
         });
       };
       openCellFields.set(wrap, takeDown);
+      owedOf(openFieldsOf, view).add(leave);
+      // The focus only once the field is entered as open: taking it, the field
+      // left before writes on its blur and its table is drawn anew, and this
+      // field must then be carried over to the table drawn now. Focused first,
+      // it stayed in the table that went, and the cell clicked never opened
+      // (review of 28.12., O2, O3, D4; both engines, strand
+      // zelle-offen-beim-zerstoeren).
+      input.focus({ preventScroll: !!carried });
+      if (carried) input.setSelectionRange(carried.start, carried.end, carried.direction);
+      else input.select();
       const finish = (save: boolean) => {
         if (finished) return;
         // Chromium sends the blur of a field it is taking down with its table:
