@@ -15,8 +15,8 @@ import {
   frontmatterHidePlugin,
   tableField,
   tableLinkHandlers,
-  leaveTableCells,
 } from "./LivePreviewPlugin";
+import { leaveTableCells } from "./tableCellsOwed";
 import { imagePreviewPlugin, type ImageLookupFn } from "./ImagePreviewPlugin";
 import { selectAllBridge } from "./selectAllBridge";
 import { drawnSelectionFocus } from "./drawnSelectionFocus";

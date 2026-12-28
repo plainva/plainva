@@ -442,6 +442,7 @@ export * from "./services/placeStamp";
 export * from "./components/PlaceStampButton";
 export * from "./components/VoiceMemoButton";
 export * from "./components/LivePreviewPlugin";
+export { leaveAllTableCells, leaveTableCells } from "./components/tableCellsOwed";
 export * from "./components/MarkdownTheme";
 export * from "./components/SlashCommandIcons";
 export * from "./components/SlashCommandPlugin";
