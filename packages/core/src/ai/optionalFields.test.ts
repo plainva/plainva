@@ -157,6 +157,62 @@ describe("an optional field never costs the answer (Discussion #219)", () => {
   });
 });
 
+/** An egress that plays the given chunks for every request, refusal or answer, in the order given. */
+function scripted(chunks: (body: Record<string, unknown>) => EgressChunk[]): AiEgress & { sent: HttpRequestSpec[] } {
+  const egress = playedOpenAi({ refuses: () => null });
+  return {
+    ...egress,
+    async send(id, spec, onChunk) {
+      egress.sent.push(spec);
+      egress.ids.push(id);
+      for (const chunk of chunks(spec.body ?? {})) onChunk(chunk);
+    },
+  };
+}
+const answered: EgressChunk[] = [{ type: "open", status: 200 }, { type: "data", text: answer }, { type: "done" }];
+const carries = (body: Record<string, unknown> | undefined) => body !== undefined && "prompt_cache_retention" in body;
+
+describe("the retry asks only what it must (review round 1)", () => {
+  it("an error naming another parameter decides, even when its message quotes the field", async () => {
+    const quoted = unsupported("input", "Invalid input: 'Hello prompt_cache_retention' contains a bad token.");
+    const egress = playedOpenAi({ refuses: () => quoted });
+    const { result } = await run(egress, request("gpt-5.4"));
+    expect(result.failure).toEqual({ kind: "refused_by_provider", status: 400, message: "Invalid input: 'Hello prompt_cache_retention' contains a bad token." });
+    expect(egress.sent).toHaveLength(1);
+    // The model keeps the wish: the next request still carries it.
+    const next = playedOpenAi({ refuses: () => null });
+    await run(next, request("gpt-5.4"));
+    expect(next.sent[0]!.body!.prompt_cache_retention).toBe("in_memory");
+  });
+
+  it("a refusal after part of the answer was heard is not sent again", async () => {
+    const egress = scripted(() => [{ type: "open", status: 200 }, { type: "data", text: sse({ type: "response.output_text.delta", delta: "Part" }) }, retentionRefused]);
+    await run(egress, request("gpt-5.5"));
+    expect(egress.sent).toHaveLength(1);
+  });
+
+  it("a refusal that came with a stop is not sent again", async () => {
+    const egress = scripted(() => [retentionRefused, { type: "cancelled" }]);
+    const { result } = await run(egress, request("gpt-5.5"));
+    expect(result.stop).toBe("cancelled");
+    expect(egress.sent).toHaveLength(1);
+  });
+
+  it("the same model on another endpoint keeps the wish", async () => {
+    await run(scripted((body) => (carries(body) ? [retentionRefused] : answered)), request("gpt-5.5"));
+    const other = scripted(() => answered);
+    await runModelCall(other, { ...openai, id: "openai-2" }, request("gpt-5.5"), () => {}, { requestId: "r2" });
+    expect(other.sent[0]!.body!.prompt_cache_retention).toBe("in_memory");
+  });
+
+  it("the same endpoint at another base address keeps the wish", async () => {
+    await run(scripted((body) => (carries(body) ? [retentionRefused] : answered)), request("gpt-5.5"));
+    const other = scripted(() => answered);
+    await runModelCall(other, { ...openai, baseUrl: "https://api.openai.com/v2" }, request("gpt-5.5"), () => {}, { requestId: "r2" });
+    expect(other.sent[0]!.body!.prompt_cache_retention).toBe("in_memory");
+  });
+});
+
 describe("refusedOptionalField", () => {
   it("names a field only from a 400 or 422 whose error names it", () => {
     const body = JSON.stringify({ error: { message: "nope", param: "prompt_cache_retention" } });
@@ -165,6 +221,8 @@ describe("refusedOptionalField", () => {
     expect(refusedOptionalField(400, body, [])).toBeNull();
     expect(refusedOptionalField(404, body, ["prompt_cache_retention"])).toBeNull();
     expect(refusedOptionalField(400, JSON.stringify({ error: { message: "bad", param: "store" } }), ["prompt_cache_retention"])).toBeNull();
+    expect(refusedOptionalField(400, JSON.stringify({ error: { message: "prompt_cache_retention quoted", param: "input" } }), ["prompt_cache_retention"])).toBeNull();
+    expect(refusedOptionalField(400, JSON.stringify({ error: { message: "prompt_cache_retention unsupported", param: null } }), ["prompt_cache_retention"])).toBe("prompt_cache_retention");
     expect(refusedOptionalField(400, "prompt_cache_retention is not supported", ["prompt_cache_retention"])).toBe("prompt_cache_retention");
     expect(refusedOptionalField(400, "", ["prompt_cache_retention"])).toBeNull();
   });

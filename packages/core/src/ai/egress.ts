@@ -280,8 +280,11 @@ export function refusedOptionalField(status: number, body: string, candidates: r
   } catch {
     // not JSON: only the message can name it
   }
+  // A named parameter decides alone: a message that merely quotes the field (user text echoed back, a refusal of
+  // another parameter) must not take the wish away for a model that accepts it. Only without one does the message count.
+  if (typeof param === "string") return candidates.find((field) => param === field) ?? null;
   const message = providerErrorMessage(body);
-  return candidates.find((field) => param === field || message.includes(field)) ?? null;
+  return candidates.find((field) => message.includes(field)) ?? null;
 }
 
 /** Optional fields a provider refused, per endpoint and model, for this app session: they are not offered again. */
