@@ -7,6 +7,7 @@ vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { markdown } from "@codemirror/lang-markdown";
+import { syntaxTree } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
 import type { i18n as I18nInstance } from "i18next";
 import { undo } from "@codemirror/commands";
@@ -731,6 +732,43 @@ describe("a passage begun at the first letter of a heading takes its hidden mark
       // The tree alone says so too, without asking the drawing.
       expect(copyStart(view.state, from, line.to), `${doc} (the tree)`).toBe(doc.startsWith("$$") ? line.from : from);
     }
+  });
+
+  it("the tree is read through the heading's line, also where the first parse ran out of time (CI, 28.12.)", () => {
+    expect.hasAssertions();
+    // The editor's first parse has 20 ms: on a runner under load it ends early, and the rest comes in idle time.
+    const doc = `${Array.from({ length: 60 }, (_, i) => `Paragraph ${i} with some words.`).join("\n\n")}\n\n## Steps **now**\n`;
+    const at = doc.indexOf("Steps");
+    let clock = Date.now();
+    const spent = vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+    let view: EditorView;
+    let bare: EditorState;
+    try {
+      view = reader(doc);
+      bare = EditorState.create({ doc, extensions: [markdown(), EditorState.readOnly.of(true)] });
+    } finally {
+      spent.mockRestore();
+    }
+    // The trees as they stand end before the heading: the condition of the run on the runner.
+    expect(syntaxTree(view.state).length).toBeLessThan(at);
+    expect(syntaxTree(bare).length).toBeLessThan(at);
+    // The tree alone (the check that ran red on the runner): read through the line, it is a heading. With the view,
+    // the answer follows what the reader draws, which is the drawing's own test above.
+    expect(copyStart(view.state, at, doc.length)).toBe(at - 3);
+    expect(copyStart(bare, at, doc.length)).toBe(at - 3);
+    // The form of the run: math the parser does not know, whose `# ` the tree reads as a heading (H4).
+    const math = `${"x\n\n".repeat(60)}$$\n# m\n$$\n`;
+    clock = Date.now();
+    const again = vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+    let mathView: EditorView;
+    try {
+      mathView = reader(math);
+    } finally {
+      again.mockRestore();
+    }
+    const line = mathView.state.doc.lineAt(math.indexOf("# m"));
+    expect(syntaxTree(mathView.state).length).toBeLessThan(line.from);
+    expect(copyStart(mathView.state, line.from + 2, line.to)).toBe(line.from);
   });
 
   it("a stretch read as text shows its marks: nothing is taken there", () => {
