@@ -1541,6 +1541,34 @@ describe("a reader's copy of a heading writes its marks only where the line is t
     expect(over("Para text\nnext\n", 0, 4)).toBe("Title here\n text\nnext\n");
   });
 
+  it("the place is read through its line, also where the editor's first parse ran out of time (CI, 28.12.)", () => {
+    expect.hasAssertions();
+    const lead = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} with some words.`).join("\n\n");
+    /** A paste at `marker` of a long note whose first parse ended early (a loaded runner, a slow phone). */
+    const intoUnparsed = (clipboard: Clipboard, tail: string, offset: number) => {
+      const doc = `${lead}\n\n${tail}`;
+      let clock = Date.now();
+      const spent = vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+      let view: EditorView;
+      try {
+        view = editor(doc);
+      } finally {
+        spent.mockRestore();
+      }
+      const at = lead.length + 2 + offset;
+      expect(syntaxTree(view.state).length).toBeLessThan(at);
+      view.dispatch({ selection: EditorSelection.cursor(at) });
+      fire(view, "paste", clipboard);
+      return view.state.doc.toString().slice(lead.length + 2);
+    };
+    const heading = () => copy(reader(), title, title + "Title here".length + 1);
+    // In a fence (inLiteralBlock) and on the line an HTML block takes in (continuesHtmlBlock): text, not marks.
+    expect(intoUnparsed(heading(), "```\n\n```\n", 4)).toBe("```\nTitle here\n\n```\n");
+    expect(intoUnparsed(heading(), "<div>\n\n</div>\n", 6)).toBe("<div>\nTitle here\n\n</div>\n");
+    // Where the line is the heading's own, the marks as before.
+    expect(intoUnparsed(heading(), "Para\n\n", 5)).toBe("Para\n## Title here\n\n");
+  });
+
   it("not on a line an HTML block above takes in, nor in indented code, HTML, a comment or front matter (review 4, F-C and F-E)", () => {
     const heading = () => copy(reader(), title, title + "Title here".length + 1);
     // `<div>` runs until a blank line: what is written on that line joins the HTML (F-C).

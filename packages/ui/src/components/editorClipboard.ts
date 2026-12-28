@@ -402,7 +402,7 @@ function continuesHtmlBlock(state: EditorState, lineNumber: number): boolean {
   if (lineNumber <= 1) return false;
   const above = state.doc.line(lineNumber - 1);
   if (above.text.trim() === "") return false;
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(above.to, -1); node; node = node.parent) {
+  for (let node: SyntaxNode | null = treeThrough(state, above.to).resolveInner(above.to, -1); node; node = node.parent) {
     if (node.name === "HTMLBlock") return true;
   }
   return false;
