@@ -558,7 +558,8 @@ export const CloudAccountsWizard: React.FC<WizardProps> = ({ vaultPath, runtime,
 
       <ServiceStatusCard services={selected} status={status} waitingKey={plan.waitingKey}>
         {allDone && result.filesProvider === "webdav" && <SettingCardNote>{t("cloudAccounts.cloudFolderInUrl")}</SettingCardNote>}
-        {allDone && needsFolder && (
+        {/* Files waiting for a folder keep their way to it when another service failed (issue 231 review, F6). */}
+        {needsFolder && (allDone || (awaitingFolder && status.files?.state === "ok")) && (
           <SettingRow label={t("cloudAccounts.cloudFolder")}>
             <TextInput value={rootFolder || (defaultPicked ? shownCloudFolder(result.filesProvider ?? "", "") : "")} readOnly style={{ width: 160 }} />
             <Button variant="secondary" onClick={() => setShowFolderPicker(true)} data-testid="cloudacct-choose-folder">

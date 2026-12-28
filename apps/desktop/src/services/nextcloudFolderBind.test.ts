@@ -262,6 +262,29 @@ describe("a folder named \".\" or \"..\" never binds the root (review of 2026-12
     expect(webDavFolderAddress("https://cloud.example.com/remote.php/dav/files/", "anna")).toBeNull();
     expect(webDavFolderAddress("https://cloud.example.com/remote.php/dav/files/", "anna/Plainva")).toBe("https://cloud.example.com/remote.php/dav/files/anna/Plainva");
   });
+
+  it("refuses a dot folder below a plain WebDAV server too, where no drive's root could catch it", () => {
+    for (const folder of [".", "..", "notes/..", "notes//vault", "./notes"]) {
+      expect(webDavFolderAddress("https://dav.example.com/notes/", folder), folder).toBeNull();
+    }
+    expect(webDavFolderAddress("https://dav.example.com/notes/", "vault")).toBe("https://dav.example.com/notes/vault");
+  });
+
+  it("refuses a typed address that walks up with a dot segment, also written %2e", () => {
+    for (const url of ["https://dav.example.com/notes/../", "https://dav.example.com/notes/%2e%2e/", "https://dav.example.com/./notes", "https://dav.example.com/notes/%2E"]) {
+      expect(webDavFolderAddress(url, ""), url).toBeNull();
+      expect(webDavFolderAddress(url, "vault"), url).toBeNull();
+    }
+    // A dot inside a name is a name.
+    expect(webDavFolderAddress("https://dav.example.com/notes.v2/", "")).toBe("https://dav.example.com/notes.v2/");
+  });
+
+  it("takes an ownCloud space's root as a drive's root", () => {
+    const space = "https://cloud.example.com/remote.php/dav/spaces/a1b2c3/";
+    expect(webDavFolderAddress(space, "")).toBeNull();
+    expect(webDavFolderAddress(space, "Plainva")).toBe(`${space}Plainva`);
+    expect(webDavFolderAddress("https://cloud.example.com/remote.php/dav/spaces/", "a1b2c3")).toBeNull();
+  });
 });
 
 describe("binding a folder is confirmed and replaces every other file slot (review of 2026-12-28, F7)", () => {

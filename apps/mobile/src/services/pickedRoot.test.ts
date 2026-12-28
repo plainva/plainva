@@ -92,6 +92,15 @@ describe("every cloud drive's root and every dot folder, on the phone (review of
   const dav = (url: string) => ({ provider: "webdav", creds: { url, user: "u", pass: "p" } }) as MobileSyncProvider;
   const catalog = SUITE_PROVIDERS.flatMap((suite) => (suite.endpoints.webdavUrl ? [suite.endpoints.webdavUrl] : []));
 
+  it("never binds a dot folder, below a plain WebDAV server or a drive's root", () => {
+    for (const folder of [".", "..", "notes/..", "notes//vault"]) {
+      expect(folderIsBindable(dav("https://dav.example.com/notes/"), folder), folder).toBe(false);
+      expect(folderIsBindable(dav("https://webdav.yandex.ru"), folder), folder).toBe(false);
+    }
+    expect(folderIsBindable(dav("https://dav.example.com/notes/../"), ""), "typed ..").toBe(false);
+    expect(folderIsBindable(dav("https://dav.example.com/notes/"), "vault")).toBe(true);
+  });
+
   it("asks for the folder at each catalog drive's root and never offers the root", () => {
     expect(catalog).toHaveLength(6);
     for (const root of catalog) {
