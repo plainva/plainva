@@ -5872,6 +5872,7 @@
     "dueTimeRemindersOff": "此仓库已关闭带时间复选框的提醒。",
     "dueTimeRemindersOn": "此仓库已开启带时间复选框的提醒。",
     "dueRemoved": "已移除截止日期",
+    "dueKeptSecondDate": "未移除截止日期：任务末尾还有第二个截止日期。请在笔记中修改。",
     "priorityColumnAdded": "任务数据库现在有了“{{name}}”列。",
     "dbPriorityKey": "优先级",
     "stateProgress": "进行中",

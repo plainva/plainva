@@ -1,4 +1,4 @@
-import { applyTaskDueChanges, convertDueColumnToDateTime, offerDueTimeColumn, taskDueFailureText, toast, type TaskDueChange, type TaskDueOutcome } from "@plainva/ui";
+import { applyTaskDueChanges, convertDueColumnToDateTime, offerDueTimeColumn, taskDueFailureText, taskDueKeptText, toast, type TaskDueChange, type TaskDueOutcome } from "@plainva/ui";
 import { getMobileSettings } from "./mobileSettings";
 import { pimSyncNow } from "./pim/pimService";
 import { syncSoon } from "./syncService";
@@ -54,6 +54,9 @@ export function announceTaskDue(
   undo: (changes: readonly TaskDueChange[]) => void,
 ): void {
   if (outcome.skipped > 0) toast.warning(words.skipped(outcome.skipped));
+  // A due date kept because a second one stands on the line: said as such, as the desktop says it.
+  const kept = taskDueKeptText(outcome);
+  if (kept) toast.warning(kept);
   // A note that could not be written is not one that "changed in the
   // meantime" (finding 2026-10-12): one task says why, a section counts.
   const failed = taskDueFailureText(outcome);
