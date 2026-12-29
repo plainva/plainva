@@ -1485,6 +1485,73 @@ describe("a deletion that waits while the note at its name moves on (abgleich-ei
         expect(own(await d.files())["S/k4.md"]).toBeUndefined();
       });
 
+      // A note moved onto the name of one deleted before it went (`moved_over`):
+      // the move replaces exactly the version the deletion meant, on that
+      // version's marker, never another device's version and never without a
+      // marker — whether the moved note was at the remote (a refused move,
+      // then its upload) or never was (the move goes as an upload).
+      for (const synced of [true, false]) for (const theirs of [false, true]) {
+        it(`deleted, ${synced ? "a synced" : "a new"} note moved onto its name${theirs ? ", another device changes the deleted one" : ""}: the move replaces only the deleted version, on its marker`, async () => {
+          const srv = server(kind);
+          const real = srv.target();
+          const writes: SyncOperation[] = [];
+          const push = real.push.bind(real);
+          real.push = async (op: SyncOperation) => {
+            if (op.operation === "write" && op.file_path === "x.md") writes.push({ ...op, content: undefined });
+            return push(op);
+          };
+          const d = await device(real);
+          await d.first();
+          await d.app.writeTextFile("keep.md", "keep\n");
+          await d.app.writeTextFile("x.md", "X0\n");
+          if (synced) await d.app.writeTextFile("k.md", "K\n");
+          await d.settle();
+          const meant = (await d.db.queryOne<{ base_etag: string | null }>(`SELECT base_etag FROM sync_state WHERE path = 'x.md'`))?.base_etag;
+          expect(meant).toBeTruthy();
+          await d.app.deleteItem("x.md", false, CONFIRMED);
+          if (!synced) await d.app.writeTextFile("k.md", "K\n");
+          await d.app.renameItem("k.md", "x.md");
+          if (theirs) await srv.put("x.md", THEIRS);
+          await drain(d);
+          const there = srv.files();
+          const here = own(await d.files());
+          expect(Object.values(there)).not.toContain("X0\n");
+          expect(Object.values(here)).not.toContain("X0\n");
+          expect([...Object.values(here), ...Object.values(there)]).toContain("K\n");
+          if (theirs) expect(Object.values(there)).toContain(THEIRS);
+          else {
+            expect(there["x.md"]).toBe("K\n");
+            expect(here["x.md"]).toBe("K\n");
+            expect(there["k.md"]).toBeUndefined();
+          }
+          // The writes that replaced a version at the name carried a condition:
+          // the deleted version's marker, or "no file" after it went.
+          for (const op of writes) expect(op.expectedRemote, JSON.stringify(op.expectedRemote)).toBeTruthy();
+          if (!theirs) expect(writes.some((op) => op.expectedRemote?.kind === "marker" && op.expectedRemote.marker === meant)).toBe(true);
+        });
+      }
+
+      // What `main` does as well, with no deletion in the chain (seed 1140 of
+      // the reviewer's oracle, Drive and Dropbox, reduced): the move refused
+      // onto another device's note leaves this device's row at the new name,
+      // the next move takes that device's note at the remote without asking
+      // which version lies there (folgestrang verschieben-nur-eigene-fassung),
+      // and the listing then replaces this device's note with it. On WebDAV the
+      // note stays at its first name. Expected to fail until that strand lands.
+      (kind === "webdav" ? it : it.fails)("a move refused onto another device's note, moved on: this device's note stays here (seed 1140, reduced; not yet)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        for (const [path, body] of Object.entries({ "k1.md": "K1\n", "keep.md": "keep\n" })) await d.app.writeTextFile(path, body);
+        await d.settle();
+        await srv.put("r2.md", THEIRS);
+        await d.app.renameItem("k1.md", "r1.md");
+        await d.app.renameItem("r1.md", "r2.md");
+        await d.app.renameItem("r2.md", "r5.md");
+        await drain(d);
+        expect(Object.values(own(await d.files()))).toContain("K1\n");
+      });
+
       it("a folder moved where another device made one, a note in it deleted: the move is refused, the note goes at its old name (seed 540)", async () => {
         const { srv, d } = await start({ "S/x.md": "X\n", "S/y.md": "Y\n" });
         await d.app.renameItem("S", "S1");
@@ -1679,4 +1746,48 @@ describe("chains of operations on one note before anything went out (oracle)", (
       expect(failures).toEqual([]);
     }, Number(process.env.CHAIN_ORACLE_TIMEOUT ?? 120_000));
   }
+});
+
+describe("the rules of the marks, one at a time (abgleich-eigene-notiz-verloren, review 2)", () => {
+
+  it("an upload whose bytes were read before the deletion was queued is of the copy the deletion meant: the mark stays", async () => {
+    const d = await device(server("webdav").target());
+    await d.first();
+    await d.app.writeTextFile("x.md", "X0\n");
+    await d.settle();
+    const before = Date.now() - 1000;
+    await d.app.deleteItem("x.md", false, CONFIRMED);
+    const deletion = (await d.db.queryOne<{ id: number }>(`SELECT id FROM offline_queue WHERE operation = 'delete' AND file_path = 'x.md'`))!.id;
+    await d.queue.uploadReplacedDeleted("x.md", before);
+    expect((await d.db.queryOne<{ owed_delete_id: number | null }>(`SELECT owed_delete_id FROM sync_state WHERE path = 'x.md'`))?.owed_delete_id).toBe(deletion);
+    expect(await d.db.queryOne(`SELECT 1 FROM owed_rows WHERE delete_id = ?`, [deletion])).toBeFalsy();
+    // Read after it: a new note's bytes; the deletion keeps what it expected, the row is the new note's.
+    await d.queue.uploadReplacedDeleted("x.md", Date.now() + 1000);
+    expect((await d.db.queryOne<{ owed_delete_id: number | null }>(`SELECT owed_delete_id FROM sync_state WHERE path = 'x.md'`))?.owed_delete_id).toBeNull();
+    expect(await d.db.queryOne(`SELECT 1 FROM owed_rows WHERE delete_id = ?`, [deletion])).toBeTruthy();
+  });
+
+  it("a deletion settled as the name still here keeps the remote's version only with a marker", async () => {
+    const d = await device(server("webdav").target());
+    await d.first();
+    for (const [etag, path] of [[null, "a.md"], ["e-b", "b.md"]] as const) {
+      await d.db.execute(`INSERT INTO offline_queue (file_path, operation, queued_at, remote_known) VALUES (?, 'delete', ?, 1)`, [path, Date.now()]);
+      const id = (await d.db.queryOne<{ id: number }>(`SELECT max(id) AS id FROM offline_queue`))!.id;
+      await d.db.execute(`INSERT INTO owed_rows (delete_id, base_etag, base_sha256, pending_push_sha, moved_onto) VALUES (?, ?, 'sha-of-it', NULL, 1)`, [id, etag]);
+      await d.queue.markSynced(id, path, path, "there");
+    }
+    expect(await d.queue.movedOver("a.md")).toBeNull();
+    expect(await d.queue.movedOver("b.md")).toEqual({ base_etag: "e-b", base_sha256: "sha-of-it", pending_push_sha: null });
+  });
+
+  it("a push at the name ends what a deletion there expected of the remote", async () => {
+    const d = await device(server("webdav").target());
+    await d.first();
+    await d.app.writeTextFile("x.md", "X0\n");
+    await d.settle();
+    await d.db.execute(`INSERT INTO moved_over (path, base_etag, base_sha256, pending_push_sha) VALUES ('x.md', 'old', 'old-sha', NULL)`);
+    await d.app.writeTextFile("x.md", "X1\n");
+    await d.settle();
+    expect(await d.queue.movedOver("x.md")).toBeNull();
+  });
 });

@@ -947,6 +947,17 @@ export class SyncEngine {
             await this.stateRepo.setPendingPushSha(op.file_path, pushedSha);
           }
           try {
+            // A service whose uploads carry no condition on a version (Drive:
+            // `remoteEtag`) is asked right before, the window of one request,
+            // as for its deletions and its regular uploads (3b above): the
+            // upload replaces only the version it expects — the one this
+            // device deleted at the name (`over`), or the one its row there
+            // knows — never another device's version put there since (Drive
+            // overwrote it: a note deleted, a new note moved onto its name).
+            const expects = op.expectedRemote;
+            if (expects?.kind === "marker" && this.target.remoteEtag && (await this.target.remoteEtag(op.file_path)) !== expects.marker) {
+              throw new RemoteChangedError(op.file_path, "found before the upload");
+            }
             result = await this.target.push(op);
           } catch (err) {
             if (!isRemoteChanged(err)) throw err;

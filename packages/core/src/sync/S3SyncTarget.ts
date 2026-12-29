@@ -601,20 +601,35 @@ export class S3SyncTarget implements ISyncTarget {
       if (op.new_path.includes(".CONFLICT")) return;
       const fromKey = this.keyFor(op.file_path);
       const toKey = this.keyFor(op.new_path);
+      // The source first, as every other service answers it: a move whose
+      // source is gone goes as an upload of this device's file at the new
+      // name (`renameSourceMissing`), and that upload carries what this device
+      // knows of the new name — the version it deleted there, which it may
+      // replace, or no file. Asked about the destination first, such a move
+      // was refused, and its upload compared with the very version this
+      // device had deleted there, which then came back (move onto a deleted
+      // name, abgleich-eigene-notiz-verloren).
+      const sourceIsFile = await this.headExists(encodeS3Key(fromKey));
+      const children = sourceIsFile ? [] : await this.listAll(`${fromKey}/`);
+      // Neither an object nor a key under the prefix: the source is gone
+      // (deleted or moved by another device, or by a deletion of this one).
+      // Answered as done, the file lay under no name at the remote, and the
+      // next listing took it here (seed 392 of the reviewer's oracle).
+      if (!sourceIsFile && children.length === 0) return { renameSourceMissing: true };
+      // A source this device never knew at the remote is another device's
+      // (loeschen-ohne-basis): it stays, and the engine uploads this device's
+      // file at the new name. A folder only where it holds a file.
+      if (op.expectedRemote?.kind === "absent" && (sourceIsFile || children.some((child) => !child.key.endsWith("/")))) {
+        return { renameSourceMissing: true };
+      }
+
       // A move never replaces what lies at its destination (A1): a copy
       // writes over any object, so the store is asked right before.
       if (fromKey !== toKey && (await this.headExists(encodeS3Key(toKey)) || (await this.listAll(`${toKey}/`)).length > 0)) {
         throw new RemoteChangedError(op.new_path, "the destination exists");
       }
 
-      // A source this device never knew at the remote is another device's
-      // (loeschen-ohne-basis): it stays, and the engine uploads this device's
-      // file at the new name. A folder only where it holds a file.
-      if (op.expectedRemote?.kind === "absent" && (await this.headExists(encodeS3Key(fromKey)) || (await this.listAll(`${fromKey}/`)).some((child) => !child.key.endsWith("/")))) {
-        return { renameSourceMissing: true };
-      }
-
-      if (await this.headExists(encodeS3Key(fromKey))) {
+      if (sourceIsFile) {
         // Single file: copy + delete.
         const etag = await this.copyObject(encodeS3Key(fromKey), encodeS3Key(toKey));
         await this.deleteObject(encodeS3Key(fromKey));
@@ -622,7 +637,6 @@ export class S3SyncTarget implements ISyncTarget {
       }
 
       // Folder: copy+delete every key under the old prefix.
-      const children = await this.listAll(`${fromKey}/`);
       for (const child of children) {
         const childTo = `${toKey}/${child.key.substring(fromKey.length + 1)}`;
         await this.copyObject(encodeS3Key(child.key), encodeS3Key(childTo));
