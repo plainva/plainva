@@ -149,11 +149,26 @@ export function setViewOrder(config: BaseConfig, index: number, order: string[],
   return patchView(config, index, { order }, options);
 }
 
-/** One column's width, beside the widths the view keeps. */
-export function setViewWidth(config: BaseConfig, index: number, column: string, width: number, options: ViewEditOptions = {}): ViewEdit {
+/** Bounds for user-chosen table column widths (pixels), shared by desktop and mobile. */
+export const BASE_COL_WIDTH_MIN = 60;
+export const BASE_COL_WIDTH_MAX = 800;
+export const BASE_COL_WIDTH_DEFAULT = 180;
+
+/** Clamp a column width to the shared bounds as an integer pixel value. */
+export function clampBaseColWidth(width: number): number {
+  return Math.max(BASE_COL_WIDTH_MIN, Math.min(BASE_COL_WIDTH_MAX, Math.round(width)));
+}
+
+/** One column's width, beside the widths the view keeps (`null` removes it; the last one takes `widths` along). */
+export function setViewWidth(config: BaseConfig, index: number, column: string, width: number | null, options: ViewEditOptions = {}): ViewEdit {
   return updateView(config, index, (v) => {
-    const widths = v.widths && typeof v.widths === "object" ? v.widths : {};
-    return { ...v, widths: { ...widths, [column]: width } };
+    const view: BaseView = { ...v };
+    const widths: Record<string, number> = v.widths && typeof v.widths === "object" ? { ...v.widths } : {};
+    if (width === null || !Number.isFinite(width)) delete widths[column];
+    else widths[column] = clampBaseColWidth(width);
+    if (Object.keys(widths).length > 0) view.widths = widths;
+    else delete view.widths;
+    return view;
   }, options);
 }
 

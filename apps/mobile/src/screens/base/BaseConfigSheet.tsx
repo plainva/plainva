@@ -2,13 +2,13 @@ import { useEffect, useState } from "react";
 import { SheetGrip } from "../../components/SheetGrip";
 import { ChoiceMark } from "../../components/ChoiceMark";
 import { useTranslation } from "react-i18next";
-import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Copy, Folder, Hash, Layers, Pencil, Plus, Trash2, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, ArrowUp, ArrowUpDown, ChevronLeft, ChevronRight, Copy, Folder, Hash, Layers, MoveHorizontal, Pencil, Plus, Trash2, X } from "lucide-react";
 import { mActions, mConfirm, mPrompt, mSelect, mTargets } from "../../services/mobileDialogs";
 import { useSettingsState } from "../../hooks/useSettingsState";
 import { listPimAccounts, pimTaskListRuntime } from "../../services/pim/pimService";
 import { FolderPickerSheet } from "../../components/FolderPickerSheet";
 import { AreaBoundary, ColumnSummarySelect, useFilterRuleDraft, type ViewsChange } from "@plainva/ui";
-import { addView as addViewEdit, duplicateView as duplicateViewEdit, moveView as moveViewEdit, moveViewSortRule, patchAllViews, removeView as removeViewEdit, renameView as renameViewEdit, setViewFilters, setViewOrder, updateView, type ViewEdit } from "@plainva/ui";
+import { addView as addViewEdit, BASE_COL_WIDTH_MAX, BASE_COL_WIDTH_MIN, clampBaseColWidth, duplicateView as duplicateViewEdit, moveView as moveViewEdit, moveViewSortRule, patchAllViews, removeView as removeViewEdit, renameView as renameViewEdit, setViewFilters, setViewOrder, setViewWidth, updateView, type ViewEdit } from "@plainva/ui";
 import { baseFilterCatalog, baseFilterKind, baseFilterOperators, baseFilterOpLabels, MetadataFilterValue, Select, stripPropertyFilters, type BaseFilterField } from "@plainva/ui";
 import type { MobileVault } from "../../services/vaultService";
 import { addFilterRules, useAiModule, inferColumnType, type BaseAi } from "@plainva/ui";
@@ -343,6 +343,24 @@ export function BaseConfigSheet({
     }));
 
   const setOrder = (next: string[]) => applyViewEdit((cfg) => setViewOrder(cfg, viewIndex, ["file.name", ...next]));
+  const resizeColumn = async (col: string) => {
+    const label = col === "file.name" ? t("database.colFileName") : columnLabel(col);
+    const current = typeof view.widths?.[col] === "number" ? String(view.widths[col]) : "";
+    const answer = await mPrompt({
+      title: `${t("database.resizeColumn")} — ${label}`,
+      initial: current,
+      placeholder: t("database.columnWidthPrompt"),
+    });
+    if (answer.cancelled) return;
+    const trimmed = answer.value.trim();
+    if (!trimmed) {
+      applyViewEdit((cfg) => setViewWidth(cfg, viewIndex, col, null));
+      return;
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed)) return;
+    applyViewEdit((cfg) => setViewWidth(cfg, viewIndex, col, Math.max(BASE_COL_WIDTH_MIN, Math.min(BASE_COL_WIDTH_MAX, clampBaseColWidth(parsed)))));
+  };
 
   const moveColumn = (col: string, delta: -1 | 1) => {
     const idx = shown.indexOf(col);
@@ -998,7 +1016,17 @@ export function BaseConfigSheet({
         <SectionLabel className="m-sectionlabel--inset">{t("database.properties")}</SectionLabel>
         <p className="m-hint">{t("database.summaryHint")}</p>
         <div className="m-cfg-property">
-          <div className="m-row">{t("database.colFileName")}</div>
+          <div className="m-row m-row--split">
+            <span className="m-row-main">{t("database.colFileName")}</span>
+            {(view.type === "table" || !view.type) && (
+              <IconButton
+                label={t("database.resizeColumn")}
+                onClick={() => { void resizeColumn("file.name"); }}
+              >
+                <MoveHorizontal size={ICON.head} />
+              </IconButton>
+            )}
+          </div>
           <div className="m-cfg-property-summary">
             <span>{t("database.summary")}</span>
             <ColumnSummarySelect
@@ -1030,6 +1058,14 @@ export function BaseConfigSheet({
             >
               <Pencil size={ICON.head} />
             </IconButton>
+            {(view.type === "table" || !view.type) && (
+              <IconButton
+                label={t("database.resizeColumn")}
+                onClick={() => { void resizeColumn(c); }}
+              >
+                <MoveHorizontal size={ICON.head} />
+              </IconButton>
+            )}
             <IconButton label={t("block.moveUp")} disabled={idx === 0} onClick={() => moveColumn(c, -1)}>
               <ArrowUp size={ICON.head} />
             </IconButton>
