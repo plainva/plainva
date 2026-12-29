@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Settings2, Sparkles, Trash2, GripVertical, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import type { BaseCells } from "./useBaseCells";
 
-import { buildSubItemsTree, cappedCellStyle, ICON, IconButton, pulledColumnWidth, resizedColumnWidth, tableColumnLayout, type SubItemNode, type TableColumnLayout } from "@plainva/ui";
+import { buildSubItemsTree, cappedCellStyle, ICON, IconButton, pulledColumnWidth, resizedColumnWidth, tableColumnLayout, useStableHandler, type SubItemNode, type TableColumnLayout } from "@plainva/ui";
 import { ColumnSummaryRow } from "@plainva/ui";
 
 // Table view of the BaseViewer (structural split, plan C3), including the
@@ -249,23 +249,22 @@ export function BaseTableView({
   // Escape, or the window losing focus, gives a running pull up: it draws the
   // width it had and stores nothing, as a cancelled pointer does (review
   // 2026-12-29, F7; before, both stored the width under the pointer).
-  const cancelResizeRef = useRef(cancelColResize);
-  cancelResizeRef.current = cancelColResize;
+  const cancelResize = useStableHandler(cancelColResize);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || !colResizeRef.current) return;
       e.preventDefault();
       e.stopPropagation();
-      cancelResizeRef.current();
+      cancelResize();
     };
-    const onBlur = () => { if (colResizeRef.current) cancelResizeRef.current(); };
+    const onBlur = () => { if (colResizeRef.current) cancelResize(); };
     window.addEventListener("keydown", onKey, true);
     window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("blur", onBlur);
     };
-  }, []);
+  }, [cancelResize]);
 
   if (visibleColumns.length === 0) {
     return <div style={{ padding: '1rem', color: 'var(--text-muted)' }}>{t("database.noColumns", "No columns selected.")}</div>;
