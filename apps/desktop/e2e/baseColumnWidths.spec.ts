@@ -35,6 +35,23 @@ const probe = (page: Page) => ({
   persisted: () => page.evaluate(() => [...(window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.persisted]),
 });
 
+/**
+ * The drawn widths once the mount has drawn and holds still: every head
+ * drawn, and two reads in a row the same. Read straight after mount(), WebKit
+ * raced the first draw (review 2026-12-29, F2).
+ */
+async function settled(p: ReturnType<typeof probe>): Promise<Record<string, number>> {
+  let last = "";
+  await expect.poll(async () => {
+    const d = await p.drawn();
+    const now = JSON.stringify(d);
+    const still = Object.keys(d).length > 0 && Object.values(d).every(w => w > 0) && now === last;
+    last = now;
+    return still;
+  }).toBe(true);
+  return p.drawn();
+}
+
 test.beforeEach(async ({ page }) => { await page.setViewportSize({ width: 1200, height: 800 }); await open(page); });
 
 for (const selection of [false, true]) {
@@ -78,7 +95,7 @@ test("with one stored width the other columns keep sizing by their content and t
   // so the pane is 1200 px: 400 + 780 fit.)
   const columns = ["file.name", "status", "owner", "tags", "kunde", "due", "notes"];
   await p.mount({ widths: {}, hostWidth: 1200, columns });
-  const auto = await p.drawn();
+  const auto = await settled(p);
   await p.mount({ widths: { notes: 400 }, hostWidth: 1200, columns });
   await expect.poll(async () => (await p.drawn()).notes).toBe(400);
   const d = await p.drawn();
@@ -135,7 +152,7 @@ test("a head keeps its buttons whole, also at the narrowest width, and a resize 
 test("without a stored width the table keeps sizing columns by their content", async ({ page }) => {
   const p = probe(page);
   await p.mount({ widths: {}, hostWidth: 1000 });
-  const d = await p.drawn();
+  const d = await settled(p);
   expect(d.status).toBeLessThan(d.notes);
   expect((await p.table()).width).toBe(1000);
 });
@@ -184,7 +201,8 @@ test("the first column of sub-items keeps its disclosure whole at the narrowest 
 test("a press on a column's grip that does not pull stores no width (review 2026-12-29, F1)", async ({ page }) => {
   const p = probe(page);
   await p.mount({ widths: { "file.name": 200 }, hostWidth: 1000 });
-  const before = await p.drawn();
+  await expect.poll(async () => (await p.drawn())["file.name"]).toBe(200);
+  const before = await settled(p);
   for (const col of ["status", "file.name"]) {
     const handle = page.locator(`th[data-col="${col}"] .base-col-resize`);
     const box = (await handle.boundingBox())!;

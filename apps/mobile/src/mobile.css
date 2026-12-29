@@ -2070,6 +2070,17 @@ textarea {
   color: var(--text-muted);
   font-weight: 600;
 }
+/* A tappable e-mail, phone or URL value stays whole inside its column: it
+   ellipsizes in its own box instead of running past the cell's edge, where
+   the cell cut it off (review 2026-12-29, F6: an address 322 px wide in a
+   stored width of 60). */
+.m-basetable td .pv-web-link {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
 
 /* ---- Calendar screen (R2.3) ---- */
 

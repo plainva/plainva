@@ -165,3 +165,62 @@ test("a parent's disclosure stays whole in a first column of the narrowest width
     sql.close();
   }
 });
+
+test("in a narrow stored column a relation chip and an e-mail or phone link stay whole and are hit (review 2026-12-29, F6)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  const linked = [
+    "filters:",
+    "  and:",
+    '    - file.folder == "Projekte"',
+    "properties:",
+    "  note.kunde:",
+    "    plainva:",
+    "      input: relation",
+    "  note.mail:",
+    "    plainva:",
+    "      input: email",
+    "  note.phone:",
+    "    plainva:",
+    "      input: phone",
+    "views:",
+    "  - type: table",
+    "    name: Table",
+    "    order:",
+    "      - file.name",
+    "      - note.kunde",
+    "      - note.mail",
+    "      - note.phone",
+    "    plainva:",
+    "      widths:",
+    "        kunde: 60",
+    "        mail: 60",
+    "        phone: 60",
+    "",
+  ].join("\n");
+  try {
+    await open(page, [
+      ["vault/Links.base", linked],
+      ["vault/Kunden/ACME.md", "# ACME\n"],
+      ["vault/Kunden/Kunde mit einem sehr langen Namen GmbH.md", "# Lang\n"],
+      ["vault/Projekte/Alpha.md", '---\nkunde:\n  - "[[ACME]]"\n  - "[[Kunde mit einem sehr langen Namen GmbH]]"\nmail: ada.lovelace.with.a.long.address@example.com\nphone: "+49 30 1234 5678 90"\n---\n# Alpha\n'],
+      ["vault/Projekte/Beta.md", '---\nkunde: "[[Nobody]]"\n---\n# Beta\n'],
+    ]);
+    await page.getByText(/^Links$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"] [data-testid="cell-contact-link"]')).toHaveCount(2, { timeout: 20000 });
+    await expect.poll(async () => (await drawn(page)).mail).toBe(60);
+    const controls = await page.evaluate(() =>
+      Array.from(document.querySelectorAll<HTMLElement>('[data-testid="m-basetable"] [data-testid^="cell-link-chip"], [data-testid="m-basetable"] [data-testid="cell-contact-link"]')).map((el) => {
+        el.scrollIntoView({ block: "center", inline: "center" });
+        const c = el.closest("td")!.getBoundingClientRect();
+        const b = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
+        return { what: `${el.dataset.testid} ${el.textContent}`, inside: b.left >= c.left - 0.5 && b.right <= c.right + 0.5, hit: !!hit && (hit === el || el.contains(hit)) };
+      })
+    );
+    expect(controls).toHaveLength(5);
+    expect(controls.filter((c) => !c.inside || !c.hit)).toEqual([]);
+  } finally {
+    sql.close();
+  }
+});
