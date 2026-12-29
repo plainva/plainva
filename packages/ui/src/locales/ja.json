@@ -5865,6 +5865,7 @@
     "dueChange": "期限を変更",
     "dueMoved": "新しい期限: {{date}}",
     "dueSkipped": "その間に変更されたため移動しませんでした: {{count}} 件",
+    "dueUndoSkipped": "その後ノートが変更されたため元に戻しませんでした: {{count}} 件",
     "dueQuickWeekend": "今週末",
     "dueQuickNextWeek": "来週",
     "dueNone": "日付なし",

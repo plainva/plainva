@@ -6137,6 +6137,7 @@
     "dueChange": "Cambia scadenza",
     "dueMoved": "Nuova scadenza: {{date}}",
     "dueSkipped": "Non spostate perché nel frattempo modificate: {{count}}",
+    "dueUndoSkipped": "Non annullate perché nel frattempo la nota è stata modificata: {{count}}",
     "dueQuickWeekend": "Questo fine settimana",
     "dueQuickNextWeek": "La prossima settimana",
     "dueNone": "Nessuna data",

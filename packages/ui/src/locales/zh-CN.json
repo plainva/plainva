@@ -5865,6 +5865,7 @@
     "dueChange": "更改截止日期",
     "dueMoved": "新的截止日期：{{date}}",
     "dueSkipped": "因期间已更改而未移动：{{count}} 项",
+    "dueUndoSkipped": "因笔记此后已更改而未撤销：{{count}} 项",
     "dueQuickWeekend": "本周末",
     "dueQuickNextWeek": "下周",
     "dueNone": "无日期",

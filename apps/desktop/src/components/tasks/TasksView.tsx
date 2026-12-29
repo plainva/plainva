@@ -1012,7 +1012,7 @@ export function TasksView({ onOpenPath, onRenamed }: Props) {
     // The same words, warnings and Undo as on the phone (`announceTaskDue`).
     const words = { skipped: (count: number) => t("tasks.dueSkipped", { count }), undo: t("common.undo") };
     // Undo is the same write; what it could not put back is said as for any move.
-    const undoDue = (back: readonly TaskDueChange[]) => void applyDue(back).then((again) => { if (again) announceTaskDue(again, { ...words, moved: null }, () => undefined); });
+    const undoDue = (back: readonly TaskDueChange[]) => void applyDue(back).then((again) => { if (again) announceTaskDue(again, { ...words, skipped: (count: number) => t("tasks.dueUndoSkipped", { count }), moved: null }, () => undefined); });
     announceTaskDue(outcome, { ...words, moved: announce(outcome) }, undoDue);
   };
   const pickDue = (pick: DuePick) => {

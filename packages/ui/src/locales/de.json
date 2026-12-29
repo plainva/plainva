@@ -6001,6 +6001,7 @@
     "dueChange": "Fälligkeit ändern",
     "dueMoved": "Neue Fälligkeit: {{date}}",
     "dueSkipped": "Nicht verschoben, weil inzwischen geändert: {{count}}",
+    "dueUndoSkipped": "Nicht zurückgenommen, weil die Notiz inzwischen geändert wurde: {{count}}",
     "dueQuickWeekend": "Dieses Wochenende",
     "dueQuickNextWeek": "Nächste Woche",
     "dueNone": "Kein Datum",

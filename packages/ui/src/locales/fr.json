@@ -6137,6 +6137,7 @@
     "dueChange": "Modifier l'échéance",
     "dueMoved": "Nouvelle échéance : {{date}}",
     "dueSkipped": "Non reportées, car modifiées entre-temps : {{count}}",
+    "dueUndoSkipped": "Non annulées, car la note a été modifiée entre-temps : {{count}}",
     "dueQuickWeekend": "Ce week-end",
     "dueQuickNextWeek": "La semaine prochaine",
     "dueNone": "Pas de date",

@@ -6137,6 +6137,7 @@
     "dueChange": "Cambiar vencimiento",
     "dueMoved": "Nuevo vencimiento: {{date}}",
     "dueSkipped": "No movidas porque cambiaron entretanto: {{count}}",
+    "dueUndoSkipped": "No deshechas porque la nota cambió entretanto: {{count}}",
     "dueQuickWeekend": "Este fin de semana",
     "dueQuickNextWeek": "La próxima semana",
     "dueNone": "Sin fecha",

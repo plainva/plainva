@@ -6001,6 +6001,7 @@
     "dueChange": "Change due date",
     "dueMoved": "New due date: {{date}}",
     "dueSkipped": "Not moved because they changed in the meantime: {{count}}",
+    "dueUndoSkipped": "Not undone because the note has changed since: {{count}}",
     "dueQuickWeekend": "This weekend",
     "dueQuickNextWeek": "Next week",
     "dueNone": "No date",

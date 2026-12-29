@@ -6001,6 +6001,7 @@
     "dueChange": "Vervaldatum wijzigen",
     "dueMoved": "Nieuwe vervaldatum: {{date}}",
     "dueSkipped": "Niet verplaatst omdat ze intussen zijn gewijzigd: {{count}}",
+    "dueUndoSkipped": "Niet ongedaan gemaakt omdat de notitie intussen is gewijzigd: {{count}}",
     "dueQuickWeekend": "Dit weekend",
     "dueQuickNextWeek": "Volgende week",
     "dueNone": "Geen datum",

@@ -6273,6 +6273,7 @@
     "dueChange": "Zmień termin",
     "dueMoved": "Nowy termin: {{date}}",
     "dueSkipped": "Nie przeniesiono, bo w międzyczasie się zmieniły: {{count}}",
+    "dueUndoSkipped": "Nie cofnięto, bo notatka w międzyczasie się zmieniła: {{count}}",
     "dueQuickWeekend": "Ten weekend",
     "dueQuickNextWeek": "Przyszły tydzień",
     "dueNone": "Brak daty",

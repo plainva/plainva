@@ -138,7 +138,7 @@ export function TodayScreen({
     void moveTaskDueOnPhone(vault, taskDueKey, back)
       .then((again) => {
         setDueTick((x) => x + 1);
-        announceTaskDue(again, { ...dueWords(), moved: null }, () => undefined);
+        announceTaskDue(again, { ...dueWords(), skipped: (count: number) => t("tasks.dueUndoSkipped", { count }), moved: null }, () => undefined);
       })
       .catch((error) => toast.error(errorText(error)));
   };

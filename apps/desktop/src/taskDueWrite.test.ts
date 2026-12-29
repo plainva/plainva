@@ -628,8 +628,11 @@ describe("what a move of due dates says: one function for every view of both she
       // The kept, failed and skipped words are said by the shared function only.
       expect(source, view).not.toMatch(/taskDueKeptText\(|taskDueFailureText\(|count: outcome\.skipped/);
       // Undo is said through it too, without a success of its own (F8).
-      // An Undo of its own says its words with `moved: null`, and the move hands that Undo on.
-      expect(source, view).toMatch(/const undoDue = [\s\S]{0,400}?announceTaskDue\(again, \{ \.\.\.(?:words|dueWords\(\)), moved: null \}, \(\) => undefined\)/s);
+      // An Undo of its own says its words with `moved: null` and its own skipped sentence
+      // (`tasks.dueUndoSkipped`), and the move hands that Undo on with the move's (`tasks.dueSkipped`).
+      expect(source, view).toMatch(/const undoDue = [\s\S]{0,400}?announceTaskDue\(again, \{ \.\.\.(?:words|dueWords\(\)), skipped: \(count: number\) => t\("tasks\.dueUndoSkipped", \{ count \}\), moved: null \}, \(\) => undefined\)/s);
+      expect(source, view).toMatch(/(?:const words|const dueWords) = [^\n]*skipped: \(count: number\) => t\("tasks\.dueSkipped", \{ count \}\)/);
+      expect(source.match(/tasks\.dueUndoSkipped/g)?.length ?? 0, view).toBe(1);
       expect(source, view).toMatch(/announceTaskDue\(outcome, \{ \.\.\.(?:words|dueWords\(\)), moved: (?:announce\(outcome\)|taskDueMovedText\(pick\)) \}, undoDue\)/);
     }
     // The query blocks write one line each and say a kept due date themselves.
