@@ -457,6 +457,7 @@
     "hint": {
       "anthropicRetention": "Anthropic deletes API inputs and outputs after 30 days; some models require these 30 days.",
       "openaiStore": "Plainva switches storage at OpenAI off (store: false). For abuse monitoring OpenAI may keep data for up to 30 days.",
+      "openaiCache": "With GPT-5.5 and GPT-5.5 Pro, OpenAI keeps a conversation’s start for up to 24 hours, for faster, cheaper follow-ups. Plainva cannot shorten it.",
       "geminiFreeTier": "Meant for professional use, from 18. In the free access, inputs may be read by people and used to improve Google's products; in the EEA, Switzerland and the UK, Google provides only paid services for API programs. Your choice.",
       "gateway": "A gateway is a recipient itself: it sees what you send and passes it on to the model you chose.",
       "local": "Runs on this computer; nothing leaves it. Quality and speed depend on the device.",
@@ -3641,7 +3642,13 @@
     "slashCheckbox": "Checkbox",
     "slashBulletList": "Bullet List",
     "slashTemplate": "Insert Template",
+    "slashDate": "Date",
+    "slashTime": "Time",
+    "slashDateTime": "Date and time",
     "slashTemplateDesc": "Insert a template's content at the caret",
+    "slashDateDesc": "Insert today's date",
+    "slashTimeDesc": "Insert the current time",
+    "slashDateTimeDesc": "Insert today's date and the current time",
     "slashText": "Text",
     "slashH1": "Heading 1",
     "slashH2": "Heading 2",
@@ -6065,7 +6072,9 @@
     "renameAction": "Rename",
     "renameDone": "Renamed #{{old}} to #{{new}} in {{notes}} notes",
     "renameHint": "Right-click: rename tag",
-    "renamePartial": "Renamed #{{old}} to #{{new}} in {{notes}} notes; {{failed}} could not be written."
+    "renamePartial": "Renamed #{{old}} to #{{new}} in {{notes}} notes; {{failed}} could not be written.",
+    "renameInvalid": "#{{old}} stands in the text of a note, and there #{{name}} would not be read as a tag, so nothing was renamed. In the text, a tag is made of letters, digits, _, - and /, and not of digits alone.",
+    "renameInvalidProperties": "In the properties of a note, #{{name}} would not be read as this one tag, so nothing was renamed."
   },
   "pinboard": {
     "pinned": "Pinned",

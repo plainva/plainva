@@ -505,6 +505,7 @@
     "hint": {
       "anthropicRetention": "Anthropic usuwa dane wejściowe i wyjściowe API po 30 dniach; niektóre modele wymagają tych 30 dni.",
       "openaiStore": "Plainva wyłącza przechowywanie danych u OpenAI (store: false). W celu monitorowania nadużyć OpenAI może zachować dane do 30 dni.",
+      "openaiCache": "Przy GPT-5.5 i GPT-5.5 Pro OpenAI przechowuje początek rozmowy do 24 godzin, by kolejne pytania były szybsze i tańsze. Plainva nie może tego skrócić.",
       "geminiFreeTier": "Pomyślany do użytku zawodowego, od 18 roku życia. W bezpłatnym dostępie dane wejściowe mogą być czytane przez ludzi i wykorzystywane do ulepszania produktów Google; w EOG, Szwajcarii i Wielkiej Brytanii Google oferuje w programach API wyłącznie usługi płatne. Decyzja należy do użytkownika.",
       "gateway": "Pośrednik sam jest odbiorcą: widzi, co zostaje wysłane, i przekazuje to do wybranego modelu.",
       "local": "Działa na tym komputerze; nic go nie opuszcza. Jakość i szybkość zależą od urządzenia.",
@@ -3835,7 +3836,13 @@
     "slashCheckbox": "Pole wyboru",
     "slashBulletList": "Lista punktowana",
     "slashTemplate": "Wstaw szablon",
+    "slashDate": "Data",
+    "slashTime": "Godzina",
+    "slashDateTime": "Data i godzina",
     "slashTemplateDesc": "Wstawia zawartość szablonu w miejscu kursora",
+    "slashDateDesc": "Wstawia dzisiejszą datę",
+    "slashTimeDesc": "Wstawia bieżącą godzinę",
+    "slashDateTimeDesc": "Wstawia dzisiejszą datę i bieżącą godzinę",
     "slashText": "Tekst",
     "slashH1": "Nagłówek 1",
     "slashH2": "Nagłówek 2",
@@ -6343,7 +6350,9 @@
     "renameAction": "Zmień nazwę",
     "renameDone": "Zmieniono #{{old}} na #{{new}} w {{notes}} notatkach",
     "renameHint": "Prawy przycisk: zmień nazwę tagu",
-    "renamePartial": "Zmieniono #{{old}} na #{{new}} w {{notes}} notatkach; {{failed}} nie udało się zapisać."
+    "renamePartial": "Zmieniono #{{old}} na #{{new}} w {{notes}} notatkach; {{failed}} nie udało się zapisać.",
+    "renameInvalid": "#{{old}} występuje w tekście notatki, a tam #{{name}} nie zostałby odczytany jako tag, więc niczego nie zmieniono. W tekście tag składa się z liter, cyfr, _, - i /, i nie może składać się z samych cyfr.",
+    "renameInvalidProperties": "We właściwościach notatki #{{name}} nie zostałby odczytany jako ten jeden tag, więc niczego nie zmieniono."
   },
   "pinboard": {
     "pinned": "Przypięte",

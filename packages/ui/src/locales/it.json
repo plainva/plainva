@@ -481,6 +481,7 @@
     "hint": {
       "anthropicRetention": "Anthropic elimina input e output dell'API dopo 30 giorni; alcuni modelli richiedono questi 30 giorni.",
       "openaiStore": "Plainva disattiva la conservazione presso OpenAI (store: false). Per il monitoraggio degli abusi, OpenAI può conservare i dati fino a 30 giorni.",
+      "openaiCache": "Con GPT-5.5 e GPT-5.5 Pro, OpenAI conserva l'inizio di una conversazione fino a 24 ore, per domande successive più rapide ed economiche. Plainva non può accorciarlo.",
       "geminiFreeTier": "Pensato per uso professionale, dai 18 anni. Nell'accesso gratuito, gli input possono essere letti da persone e usati per migliorare i prodotti di Google; nello SEE, in Svizzera e nel Regno Unito, Google offre solo servizi a pagamento per i programmi API. Scelta tua.",
       "gateway": "Un gateway è esso stesso un destinatario: vede quello che invii e lo inoltra al modello che hai scelto.",
       "local": "Funziona su questo computer; nulla lo lascia. Qualità e velocità dipendono dal dispositivo.",
@@ -3738,7 +3739,13 @@
     "slashCheckbox": "Casella di controllo",
     "slashBulletList": "Elenco puntato",
     "slashTemplate": "Inserisci modello",
+    "slashDate": "Data",
+    "slashTime": "Ora",
+    "slashDateTime": "Data e ora",
     "slashTemplateDesc": "Inserisce il contenuto di un modello nella posizione di scrittura",
+    "slashDateDesc": "Inserisce la data di oggi",
+    "slashTimeDesc": "Inserisce l'ora attuale",
+    "slashDateTimeDesc": "Inserisce la data di oggi e l'ora attuale",
     "slashText": "Testo",
     "slashH1": "Titolo 1",
     "slashH2": "Titolo 2",
@@ -6204,7 +6211,9 @@
     "renameAction": "Rinomina",
     "renameDone": "#{{old}} rinominato in #{{new}} in {{notes}} note",
     "renameHint": "Clic destro: rinomina tag",
-    "renamePartial": "#{{old}} rinominato in #{{new}} in {{notes}} note; {{failed}} non è stato possibile scriverle."
+    "renamePartial": "#{{old}} rinominato in #{{new}} in {{notes}} note; {{failed}} non è stato possibile scriverle.",
+    "renameInvalid": "#{{old}} compare nel testo di una nota, e lì #{{name}} non verrebbe letto come tag, quindi non è stato rinominato nulla. Nel testo, un tag è fatto di lettere, cifre, _, - e /, e non solo di cifre.",
+    "renameInvalidProperties": "Nelle proprietà di una nota, #{{name}} non verrebbe letto come questo unico tag, quindi non è stato rinominato nulla."
   },
   "pinboard": {
     "pinned": "Fissate",

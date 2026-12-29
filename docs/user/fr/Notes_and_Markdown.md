@@ -1,6 +1,6 @@
 # Notes & Markdown
 
-Dernière mise à jour : 2026-12-21
+Dernière mise à jour : 2026-12-28
 
 Chaque note dans Plainva est un fichier Markdown ordinaire (`.md`). Cette page explique comment écrire confortablement et ce qui se retrouve réellement dans le fichier — car c'est exactement ce qui rend vos notes portables : n'importe quel éditeur de texte, Obsidian ou un diff git peut les lire.
 
@@ -31,9 +31,9 @@ L'**aperçu en direct** est le mode par défaut : le Markdown se rend au fur et 
 
 ### Le menu slash
 
-Tapez `/` en début de ligne pour ouvrir le menu d'insertion. Il est organisé en sections :
+Tapez `/` pour ouvrir le menu d’insertion : en début de ligne, après une espace, une parenthèse, un signe de ponctuation ou un emoji ; un `/` juste après une lettre ou un chiffre, comme dans `et/ou`, reste une barre oblique. Le bouton ＋ du téléphone et Ctrl+Espace ouvrent le menu partout. Il est organisé en sections :
 
-- **Blocs de base** — Texte, Titre 1–6, Liste à puces, Liste numérotée, Liste de tâches, Citation, Bloc de code, Tableau, Séparateur, **Formule (LaTeX)**, **Diagramme Mermaid**
+- **Blocs de base** — Texte, Titre 1–6, Liste à puces, Liste numérotée, Liste de tâches, Citation, Bloc de code, Tableau, Séparateur, **Date**, **Heure**, **Date et heure**, **Formule (LaTeX)**, **Diagramme Mermaid**
 - **Mise en forme** — Gras, Italique, Barré, Code en ligne, Surlignage, **Emoji**
 - **Liens & médias** — Lien, Lien interne, Image (web), Image interne, Intégration, Intégrer une base de données, Créer une base de données intégrée
 - **Document** — Icône du document, Couleur d'en-tête, Insérer un modèle
@@ -43,6 +43,7 @@ Tapez `/` en début de ligne pour ouvrir le menu d'insertion. Il est organisé e
 
 - **Barre d'outils de sélection** — sélectionnez du texte et une petite barre propose **Gras**, **Italique**, **Barré**, **Code en ligne**, **Surlignage** et **Lien**.
 - **Mentions `@`** — tapez `@` n'importe où dans le texte pour insérer une **Date** (Aujourd'hui, Demain, Hier, ou **Choisir une date…**, stockée comme date ISO), un lien vers une **Note**, ou une intégration de **Base de données**.
+- **Date et heure** — les commandes slash **Date**, **Heure** et **Date et heure** (`/date`, `/heure`, `/datetime`) écrivent la date du jour sous la forme `YYYY-MM-DD` et l’heure actuelle sous la forme `HH:mm`, la date comme `@` **Aujourd'hui**, l’heure comme le journal. C’est du texte simple : il reste tel qu’il a été écrit et n’avance pas avec l’horloge.
 - **Emoji** — la commande slash **Emoji** (`/emoji`) ouvre un sélecteur d'emoji à l'endroit du curseur ; ou tapez `:name` (par exemple `:rocket`) pour des suggestions en ligne. Dans les deux cas, Plainva insère le **caractère** emoji réel (Unicode portable), jamais un `:shortcode:` — la note reste ainsi lisible dans Obsidian, sur GitHub et partout ailleurs. (Ceci est distinct de l'**icône du document** de la note, qui est stockée dans le frontmatter.)
 - **Poignées de bloc** — une poignée apparaît à gauche de chaque paragraphe au survol : glissez-la pour déplacer le bloc, cliquez dessus pour ouvrir les **Actions de bloc** (**Transformer en** Texte/Titre/Liste/À faire/Citation/Bloc de code, **Dupliquer**, **Monter**/**Descendre**, **Supprimer le bloc**). Si vous glissez une liste à côté d'une autre liste du même type, Plainva insère une ligne de séparation invisible `<!-- -->` pour que les deux listes restent distinctes — en Markdown, des listes de même style fusionneraient sinon malgré la ligne vide (aussi dans Obsidian).
 - **Tableaux** — rendus comme un widget avec des cellules éditables en un clic. L'affichage des cellules rend la mise en forme (**gras**, *italique*, `code`, surlignage), les liens cliquables (`[[Lien interne]]`, adresses web) et `<br>` comme un saut de ligne ; en édition, vous voyez le texte brut. Le menu du tableau propose l'insertion/suppression de lignes et de colonnes ainsi que l'alignement (**Aligner à gauche**/**Centrer**/**Aligner à droite**). La cellule s’ouvre dans un champ qui grandit et se replie avec le texte : **Entrée** enregistre, **Shift+Entrée** ajoute un saut de ligne (écrit `<br>`), **Esc** annule. Un tableau peut aussi se trouver dans une citation, un callout ou un élément de liste ; l'**Aperçu en direct** l'y affiche comme un tableau, et ce que vous modifiez dans une cellule ou via le menu du tableau, Plainva l'écrit à sa place, sans toucher aux autres lignes. Laissez une ligne vide sous le tableau ; sinon, dans un élément de liste, il reste du texte.
@@ -148,6 +149,8 @@ Définissez un **Dossier de modèles** sous **Paramètres → Vault → Notes et
 | `\{{date}}` | L'espace réservé lui-même, non résolu |
 
 **Langue des dates** : les noms de jours et de mois (`dddd`, `MMMM`) suivent la langue de l'application — dans une interface allemande, `{{date:dddd, D. MMMM YYYY}}` écrit donc *Mittwoch, 29. Juli 2026*. Le **nom de fichier** d'une note quotidienne reste volontairement en anglais : il doit correspondre au format qui l'a créé, sinon Plainva ne retrouve plus les notes quotidiennes existantes.
+
+**Insérer dans une note quotidienne** : un modèle que vous insérez dans une note quotidienne remplit `{{date}}`, `{{date+1}}` et `{{daily-1}}` avec le jour de cette note, pas avec aujourd'hui — comme lorsque la note quotidienne est créée à partir de son modèle. `{{time}}` reste l'heure actuelle ; dans toute autre note, `{{date}}` est aujourd'hui.
 
 Quand un modèle demande quelque chose, Plainva pose **toutes** les questions dans une seule boîte de dialogue avant que la note soit écrite — que vous insériez ou créiez ; annuler ne crée rien. Seules les notes créées en arrière-plan (la synchronisation des tâches, par exemple) ne sont jamais interrogées : là, les réponses restent vides. Un espace réservé que Plainva ne connaît pas reste visible — ainsi, une faute de frappe ressemble à une faute de frappe.
 

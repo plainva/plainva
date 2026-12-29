@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { renameTagInText, isValidTagName, contentHasTag } from "../src/vault/renameTag.ts";
+import { renameTagInText, isValidTagName, contentHasTag, tagRenameRefusal, textRenameRefusal } from "../src/vault/renameTag.ts";
 
 describe("renameTagInText", () => {
   it("renames inline body tags and their subtags", () => {
@@ -66,6 +66,65 @@ describe("renameTagInText", () => {
     expect(isValidTagName("#job")).toBe(true);
     expect(isValidTagName("")).toBe(false);
     expect(isValidTagName("two words")).toBe(false);
+  });
+
+  it("isValidTagName takes exactly the names the reading rule reads as one whole tag", () => {
+    // What the rule reads (tagRule.ts): letters, digits, `_`, `-` and `/`, not digits alone.
+    for (const name of ["job", "Job", "a/b", "a/b/c", "y1984", "x_y", "work-2", "über", "日本", "#job"]) expect(isValidTagName(name), name).toBe(true);
+    // `#a.b` reads as the tag `a` and text, `#📚` and `#1984` as no tag: a rename to them lost the tag (finding 2026-12-28).
+    for (const name of ["📚", "books📚", "❤️", "a.b", "c++", "x©", "1984", "a#b", "##", "a,b", "a b", "\tjob\nx"]) expect(isValidTagName(name), name).toBe(false);
+  });
+
+  it("tagRenameRefusal asks the place the tag stands: the text by the rule, the properties by their own reading", () => {
+    expect.hasAssertions();
+    const inText = "---\ntags: [work]\n---\nSee #work.\n";
+    const childInText = "See #work/sub.\n";
+    const onlyProperties = "---\ntags: [work, home]\n---\nNo tag here.\n";
+    const lineForm = "---\ntags: work\n---\nNo tag here.\n";
+    // In the text, only what the rule reads as one whole tag.
+    for (const name of ["📚buecher", "2024", "a.b", "c++"]) {
+      expect(tagRenameRefusal(inText, "work", name), name).toBe("text");
+      // A child is asked for what it becomes: `#2024/sub` is read, `#a.b/sub` is not (review 2, C-F5).
+      expect(tagRenameRefusal(childInText, "work", name), name).toBe(name === "2024" ? null : "text");
+      // Only in the properties: they read the name as the tag, as they did before 2026-12-28 (review C-F2).
+      expect(tagRenameRefusal(onlyProperties, "work", name), name).toBeNull();
+    }
+    for (const name of ["job", "Work", "a/b", "über"]) expect(tagRenameRefusal(inText, "work", name), name).toBeNull();
+    // A comma in a line of properties makes two tags: not this one tag.
+    expect(tagRenameRefusal(lineForm, "work", "a,b")).toBe("properties");
+    expect(tagRenameRefusal(lineForm, "work", "a.b")).toBeNull();
+    // A note that does not carry the tag, and the unchanged name, refuse nothing.
+    expect(tagRenameRefusal("Plain #other.\n", "work", "a.b")).toBeNull();
+    expect(tagRenameRefusal(inText, "work", "work")).toBeNull();
+  });
+
+  it("blank space is refused everywhere, in the properties too (review tags-und-slash 2, C-F10)", () => {
+    expect.hasAssertions();
+    const forms = ["---\ntags: work\n---\nText.\n", "---\ntags:\n  - work\n---\nText.\n", "---\ntags: [work]\n---\nText.\n"];
+    for (const note of forms) {
+      for (const name of ["my books", "my\tbooks", "my\u00a0books", "my\u3000books"]) {
+        expect(tagRenameRefusal(note, "work", name), `${JSON.stringify(note)} → ${JSON.stringify(name)}`).toBe("properties");
+      }
+      expect(tagRenameRefusal(note, "work", "books"), note).toBeNull();
+    }
+    // A note that does not carry the tag is not asked.
+    expect(tagRenameRefusal("---\ntags: [home]\n---\nText.\n", "work", "my books")).toBeNull();
+    expect(tagRenameRefusal("See #work.\n", "work", "my books")).toBe("text");
+  });
+
+  it("the text is the body below the properties: a `#work` in a property's value is not the text (review 2, C-F12)", () => {
+    expect.hasAssertions();
+    const note = "---\ntitle: Notizen zu #work\ntags: [work]\n---\nNo tag here.\n";
+    expect(textRenameRefusal(note, "work", "a.b")).toBeNull();
+    expect(tagRenameRefusal(note, "work", "a.b")).toBeNull();
+  });
+
+  it("textRenameRefusal names the place that refuses, with the name it would be written as (review 2, C-F7)", () => {
+    expect.hasAssertions();
+    expect(textRenameRefusal("See #work/sub.\n", "work", "a.b")).toEqual({ old: "work/sub", name: "a.b/sub" });
+    expect(textRenameRefusal("See #work and #work/sub.\n", "work", "a.b")).toEqual({ old: "work", name: "a.b" });
+    expect(textRenameRefusal("See #work/sub.\n", "work", "2024")).toBeNull();
+    expect(textRenameRefusal("See #2024.\n", "work", "a.b")).toBeNull();
   });
 });
 
