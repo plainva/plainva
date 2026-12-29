@@ -230,7 +230,10 @@ async function wire(page: Page, seed: Seed = {}): Promise<Harness> {
               responses.set(id, { status: 200, url: cfg.url, body: `# ${drive.media}\n`, read: false, type: 'text/markdown', wait: released } as any);
             } else responses.set(id, { status: 200, url: cfg.url, body: JSON.stringify(drive.json), read: false });
           } else if (isDav(cfg.url)) {
-            responses.set(id, { status: cfg.method === 'PROPFIND' ? 207 : 200, url: cfg.url, body: cfg.method === 'PROPFIND' ? EMPTY_LISTING : '', read: false, type: 'application/xml' });
+            // The listing names the folder it was asked for, as a server does.
+            const asked = (() => { try { return new URL(cfg.url).pathname.replace(/\/?$/, '/'); } catch { return '/files/anna/'; } })();
+            const listing = originOf(cfg.url) === 'https://dav.example' ? EMPTY_LISTING : EMPTY_LISTING.replace('<d:href>/files/anna/</d:href>', `<d:href>${asked}</d:href>`);
+            responses.set(id, { status: cfg.method === 'PROPFIND' ? 207 : 200, url: cfg.url, body: cfg.method === 'PROPFIND' ? listing : '', read: false, type: 'application/xml' });
           } else {
             responses.set(id, { status: 200, url: cfg.url, body: JSON.stringify(otherGoogle(cfg.method)), read: false });
           }
@@ -965,9 +968,21 @@ test('Fastmail: one form for all three services, the step to create the app pass
   await evidence(page, testInfo, 'fastmail-signin');
   await connect.click();
 
-  await expect(dialog.getByTestId('cloudacct-status-files')).toHaveAttribute('data-state', 'ok', { timeout: 15_000 });
+  // Fastmail's catalog address is the root of the whole drive: signed in,
+  // bound nowhere until the vault's folder is picked (review of 2026-12-28, F5, F6).
+  await expect(dialog.getByTestId('cloudacct-status-files')).toHaveAttribute('data-state', 'awaitsFolder', { timeout: 15_000 });
   await expect(dialog.getByTestId('cloudacct-status-mail')).toHaveAttribute('data-state', 'ok', { timeout: 15_000 });
   await expect(dialog.getByTestId('cloudacct-status-calendar')).toHaveAttribute('data-state', 'error');
+  // The calendar failed, so the picker does not open by itself; the folder row stays.
+  // It opens at the drive's root and does not take the root itself.
+  await dialog.getByTestId('cloudacct-choose-folder').click();
+  const useFolder = page.getByRole('button', { name: /^(Diesen Ordner verwenden|Use this folder)$/ });
+  await expect(useFolder).toBeDisabled();
+  await page.getByPlaceholder(/^(Neuer Ordner|New folder)$/).fill('Plainva');
+  await page.getByRole('button', { name: /^(Anlegen|Erstellen|Create)$/ }).click();
+  await expect(useFolder).toBeEnabled();
+  await useFolder.click();
+  await expect(dialog.getByTestId('cloudacct-status-files')).toHaveAttribute('data-state', 'ok', { timeout: 15_000 });
   // The failure names its sender.
   await expect(dialog.getByTestId('cloudacct-status-calendar').locator('strong')).toBeVisible();
   await expect(connect).toHaveText(/Erneut versuchen|Try again/);

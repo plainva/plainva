@@ -5,10 +5,13 @@ import { EditorView } from "@codemirror/view";
 import { findEditable, insertIntoEditable } from "@plainva/ui";
 
 // Issue #214: the editor's part of the menu's paste could not be loaded. Nothing goes the platform's way instead
-// (it writes nothing in WebKitGTK), and the menu is told, so it says so.
-vi.mock("../../../packages/ui/src/lib/codeMirrorSelectAll", () => {
-  throw new Error("the part did not load");
-});
+// (it writes nothing in WebKitGTK), and the menu is told, so it says so. An editor that is no note's (the mail
+// composer) loads the part itself; a note's editor session hands it over as it is made (follow-up 2 to #209), so
+// here no part loads at all: every load fails.
+vi.mock("../../../packages/ui/src/lib/partLoad", async (original) => ({
+  ...(await original<typeof import("../../../packages/ui/src/lib/partLoad")>()),
+  loadPart: () => Promise.reject(new Error("the part did not load")),
+}));
 
 for (const proto of [Range.prototype, Element.prototype] as Array<{ getClientRects?: unknown; getBoundingClientRect?: unknown }>) {
   proto.getClientRects ??= () => [];

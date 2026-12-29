@@ -37,7 +37,7 @@ export function holdsSavedText(disk: string, document: Pick<TransferredDocument,
 }
 
 /** The main window's side of a hand-over (exported for its test): find the note, open the tab, give the editor its text. */
-export function mainTabTarget(vaultPath: string, adapter: Pick<IVaultAdapter, "exists" | "readTextFile">, adoptTab: (tab: TabItem) => void, alive: () => boolean) {
+export function mainTabTarget(vaultPath: string, adapter: Pick<IVaultAdapter, "exists" | "readTextFile" | "getFileInfo">, adoptTab: (tab: TabItem) => void, alive: () => boolean) {
   return async (snapshot: TabTransfer): Promise<void> => {
     if (!isVirtualPath(snapshot.path) && !await adapter.exists(snapshot.path)) {
       // Renamed or moved on the way (issue #209): the hand-over goes on at
@@ -45,13 +45,18 @@ export function mainTabTarget(vaultPath: string, adapter: Pick<IVaultAdapter, "e
       // note went by the changes heard since the source took the tab, never
       // where its name went before (first review, H1b: a note of the same
       // name, moved away long ago, took another note's text). A tab with a
-      // text goes on only to a file that holds what that editor last saved.
+      // text goes on only to a file that holds what that editor last saved;
+      // one without, only to a file of the size and time of change the
+      // source showed (second review, B4).
       const now = snapshot.capturedAt === undefined ? null : followNote(vaultPath, snapshot.path, { at: snapshot.capturedAt });
       const gone = () => new TabTransferError("gone", "The transferred file moved or disappeared", snapshot.path);
       if (now === null || now === snapshot.path || !await adapter.exists(now)) throw gone();
       if (snapshot.document) {
         const disk = await adapter.readTextFile(now).catch(() => null);
         if (disk === null || !holdsSavedText(disk, snapshot.document)) throw gone();
+      } else {
+        const info = await adapter.getFileInfo(now).catch(() => null);
+        if (!snapshot.stamp || !info || info.isDirectory || info.size !== snapshot.stamp.size || info.mtime !== snapshot.stamp.mtime) throw gone();
       }
       await retargetSnapshot(snapshot, now);
     }
@@ -99,9 +104,31 @@ export function transferReasonText(t: (key: string, options?: Record<string, unk
   }
 }
 
+/**
+ * What a tab takes along to the main window (exported for its test): its
+ * editor's text, or, for a tab without one (a database, a picture), the size
+ * and time of change of the file it shows - all the main window may follow it
+ * by, should the file move on the way (second review, B4).
+ */
+export async function captureTabContent(snapshot: TabTransfer, adapter: Pick<IVaultAdapter, "getFileInfo"> | null): Promise<CapturedTabDocument | undefined> {
+  const path = snapshot.path;
+  if (carriesDocument(path)) {
+    const endpoint = await waitForTabDocument(snapshot.vaultPath, path);
+    const captured = await endpoint.capture();
+    snapshot.document = captured.document;
+    return captured;
+  }
+  if (!isVirtualPath(path)) {
+    const info = await adapter?.getFileInfo(path).catch(() => null);
+    if (info && !info.isDirectory) snapshot.stamp = { size: info.size, mtime: info.mtime };
+  }
+  return undefined;
+}
+
 /** The source retains its buffer until the owner's receipt is confirmed. */
 export function useTabTransferSource(vaultPath: string | null, label: string | null, layout: Layout,
-  selectTab: (pane: number, index: number) => void, closeTab: (pane: number, index: number) => void) {
+  selectTab: (pane: number, index: number) => void, closeTab: (pane: number, index: number) => void,
+  adapter: Pick<IVaultAdapter, "getFileInfo"> | null) {
   const { t } = useTranslation();
   const [status, setStatus] = useState<TransferStatus | "preparing" | null>(null);
   const [failure, setFailure] = useState<TransferFailure | null>(null);
@@ -169,18 +196,14 @@ export function useTabTransferSource(vaultPath: string | null, label: string | n
     pending.current = current;
     try {
       selectTab(pane, index);
-      if (carriesDocument(path)) {
-        const endpoint = await waitForTabDocument(vaultPath, path);
-        current.captured = await endpoint.capture();
-        current.snapshot.document = current.captured.document;
-      }
+      current.captured = await captureTabContent(current.snapshot, adapter);
       await check();
     } catch (error) {
       // This window could not give the text away; it never left the editor.
       await current.captured?.finish(false).catch(() => {});
       pending.current = null;
       const why = transferFailureOf(error);
-      logDiagnostic("window", `tab transfer ${current.snapshot.id} not started: ${transferDiagnosis(why, [current.snapshot.path])}`);
+      logDiagnostic("window", `tab transfer ${current.snapshot.id} not started: ${transferDiagnosis(why)}`);
       if (mounted.current) { setStatus(null); toast.error(`${t("window.transferFailed")} ${t("window.transferReason.source")}`); }
     }
   });

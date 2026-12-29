@@ -7,7 +7,9 @@ import {
   startCompletion,
 } from "@codemirror/autocomplete";
 import { EditorView } from "@codemirror/view";
+import { journalTimeOf } from "@plainva/core";
 import i18n from "../i18n";
+import { calendarDay } from "../lib/today";
 import { renderSlashIcon, renderSlashDescription } from "./SlashCommandIcons";
 
 // The editor's `/` command menu (Notion-style). Each entry maps a readable name
@@ -32,6 +34,10 @@ interface SlashDef {
   // What gets inserted. A string replaces the typed `/query`; a function lets
   // us place the caret (e.g. inside `**…**`).
   apply: string | ApplyFn;
+  // Added after people had learned the menu (date and time, issue 223): it never
+  // takes the first place from an older entry on an input that only begins one
+  // of its words — only on a word written out (`filterSlashCommands`).
+  later?: true;
 }
 
 // A Completion carrying our extra render data (description + icon type).
@@ -169,6 +175,24 @@ function insertAndComplete(opener: string): ApplyFn {
   };
 }
 
+// Date and time (issue #223): what was picked is written as text, read from the
+// clock at the moment of the pick — the date as `@` Today writes it (the local
+// calendar day, `calendarDay`; "The day ends at" is the daily note's and the
+// journal's, not this), the time as a journal entry is stamped (`journalTimeOf`).
+// The same forms a template's `{{date}}` and `{{time}}` write by default, so a
+// note never carries two spellings of one day.
+function insertNow(text: (now: Date) => string): ApplyFn {
+  return (view, completion, from, to) => {
+    const insert = text(new Date());
+    view.dispatch({
+      changes: { from, to, insert },
+      selection: { anchor: from + insert.length },
+      annotations: pickedCompletion.of(completion),
+      userEvent: "input.complete",
+    });
+  };
+}
+
 const DEFS: SlashDef[] = [
   // --- Grundlagen / Basic blocks ---
   { key: "text", labelKey: "editor.slashText", descKey: "editor.slashTextDesc", section: "basics", hint: "", keywords: ["text", "plain", "paragraph", "absatz", "fliesstext", "body"], apply: toPlainText },
@@ -186,6 +210,9 @@ const DEFS: SlashDef[] = [
   { key: "table", labelKey: "editor.slashTable", descKey: "editor.slashTableDesc", section: "basics", hint: "table", keywords: ["table", "tabelle", "grid", "spalten"], apply: openTablePicker },
   { key: "hr", labelKey: "editor.slashHr", descKey: "editor.slashHrDesc", section: "basics", hint: "---", keywords: ["hr", "divider", "trennlinie", "trenner", "rule", "horizontal", "linie"], apply: "---" },
   { key: "template", labelKey: "editor.slashTemplate", descKey: "editor.slashTemplateDesc", section: "basics", hint: "template", keywords: ["template", "vorlage", "muster", "snippet", "boilerplate"], apply: openTemplateInsert },
+  { key: "date", labelKey: "editor.slashDate", descKey: "editor.slashDateDesc", section: "basics", hint: "YYYY-MM-DD", keywords: ["date", "datum", "today", "heute", "day", "tag"], apply: insertNow(calendarDay), later: true },
+  { key: "time", labelKey: "editor.slashTime", descKey: "editor.slashTimeDesc", section: "basics", hint: "HH:mm", keywords: ["time", "zeit", "uhrzeit", "now", "jetzt", "clock", "uhr"], apply: insertNow((now) => journalTimeOf(now)), later: true },
+  { key: "datetime", labelKey: "editor.slashDateTime", descKey: "editor.slashDateTimeDesc", section: "basics", hint: "YYYY-MM-DD HH:mm", keywords: ["datetime", "date", "time", "datum", "zeit", "uhrzeit", "today", "heute", "now", "jetzt", "timestamp", "zeitstempel"], apply: insertNow((now) => `${calendarDay(now)} ${journalTimeOf(now)}`), later: true },
   // Math + Mermaid (Part 2): insert the fenced/`$$` scaffold with the caret on
   // the empty middle line, so the user never has to remember the exact syntax.
   // The live/read renderers (mathMermaidLive, MarkdownReader) take over once the
@@ -267,6 +294,19 @@ export function getSlashCommands(): SlashCompletion[] {
   return DEFS.filter(isAvailable).map(defToCompletion);
 }
 
+// Words of a title that carry no meaning of their own: "Date and time" is not
+// found by "/an" or "/e" (review tags-und-slash 1, B-F1).
+const JOINING_WORDS = new Set(["and", "und", "y", "et", "e", "en", "i"]);
+
+function titleWords(def: SlashDef): string[] {
+  return i18n
+    .t(def.labelKey)
+    .toLowerCase()
+    .split(/\s+/)
+    // Only for the entries added later: the older ones are found as they always were.
+    .filter((word) => word && !(def.later && JOINING_WORDS.has(word)));
+}
+
 // True when `def` matches the (already lowercased, slash-stripped) query. We use
 // word-prefix matching (key / keywords / each word of the localized title starts
 // with the query) — that mirrors Notion and avoids accidental mid-word hits
@@ -275,25 +315,72 @@ function defMatches(def: SlashDef, query: string): boolean {
   if (!query) return true;
   if (def.key.startsWith(query)) return true;
   if (def.keywords.some((k) => k.startsWith(query))) return true;
-  return i18n
-    .t(def.labelKey)
-    .toLowerCase()
-    .split(/\s+/)
-    .some((word) => word.startsWith(query));
+  return titleWords(def).some((word) => word.startsWith(query));
+}
+
+/** The query is one of the entry's words written out, not only its beginning. */
+function namesWhole(def: SlashDef, query: string): boolean {
+  return def.key === query || def.keywords.includes(query) || titleWords(def).includes(query);
 }
 
 // Dynamically narrow the command list by what was typed after `/`.
 // Exposed for unit testing requirement #4.
+//
+// An entry added later (`later`) keeps the first place of an older one: on an
+// input that only begins its words and also finds an older entry, it is listed
+// behind the older ones of its section, or — where it would stand in a section
+// above them, which the menu shows first — not at all, until the input is its
+// own. A word written out (`/date`, `/heute`) finds it at its place.
 export function filterSlashCommands(query: string): SlashCompletion[] {
   const q = query.replace(/^\//, "").trim().toLowerCase();
-  return DEFS.filter((def) => isAvailable(def) && defMatches(def, q)).map(defToCompletion);
+  const found = DEFS.filter((def) => isAvailable(def) && defMatches(def, q));
+  const firstOlder = found.find((def) => !def.later);
+  if (!q || !firstOlder) return found.map(defToCompletion);
+  const yields = (def: SlashDef) => def.later && !namesWhole(def, q);
+  const listed = found.filter((def) => !yields(def));
+  for (const def of found.filter(yields)) {
+    if (SECTION_RANK[def.section] < SECTION_RANK[firstOlder.section]) continue;
+    let at = listed.length;
+    while (at > 0 && SECTION_RANK[listed[at - 1].section] > SECTION_RANK[def.section]) at -= 1;
+    listed.splice(at, 0, def);
+  }
+  return listed.map(defToCompletion);
 }
+
+const WORD_CHARACTER = /[\p{L}\p{N}\p{M}]$/u;
+const SCRIPT_WITHOUT_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}\u30fc]$/u;
+
+/**
+ * Whether a `/` typed after `before` opens the menu: not where it would continue
+ * a word, unless the menu was asked for (`explicit`). Shared by both shells.
+ */
+export function slashOpensAfter(before: string, explicit: boolean): boolean {
+  if (explicit) return true;
+  // A variation selector or an enclosing keycap ends an emoji or a symbol (`❤️`, `1️⃣`), never a word
+  // (review tags-und-slash 2, B-F6).
+  if (EMOJI_END.test(before)) return true;
+  // Combining marks belong to the character before them: `か` + U+3099 is still a character of a script
+  // written without spaces.
+  const chars = [...before];
+  let end = chars.length;
+  while (end > 0 && MARK.test(chars[end - 1])) end -= 1;
+  if (end < chars.length && SCRIPT_WITHOUT_SPACES.test(chars.slice(0, end).join(""))) return true;
+  return !WORD_CHARACTER.test(before) || SCRIPT_WITHOUT_SPACES.test(before);
+}
+const EMOJI_END = /[\uFE0E\uFE0F\u20E3]$/u;
+const MARK = /^\p{M}$/u;
 
 export function slashCommandCompletion(context: CompletionContext): CompletionResult | null {
   // `\p{L}` keeps umlauts (e.g. "/über") matchable; the `u` flag enables it.
   const word = context.matchBefore(/\/[\p{L}\p{N}_-]*/u);
   if (!word) return null;
   if (word.from === word.to && !context.explicit) return null;
+  // A `/` inside a word is no command: `Code/Text`, `Nacht/Tag`, `date/time`
+  // (review tags-und-slash 1, B-F2). It opens at the start of a line, after a
+  // space or a bracket — and after a character of a script written without
+  // spaces between words (Chinese, Japanese, Thai …), where every place is one.
+  // Asked for (the phone's ＋, Ctrl+Space), the menu opens anywhere.
+  if (!slashOpensAfter(context.state.sliceDoc(Math.max(0, word.from - 4), word.from), context.explicit)) return null;
 
   return {
     from: word.from,

@@ -1,6 +1,6 @@
 # Bancos de Dados (.base)
 
-Última revisão: 2026-12-03
+Última revisão: 2026-12-28
 
 Com arquivos `.base` você transforma notas em bancos de dados: tabelas, quadros, calendários — com filtros, propriedades tipadas e relações entre bancos de dados. O conceito lembra os bancos de dados do Notion, com uma diferença decisiva: **os dados não vivem no banco de dados, eles vivem nas suas notas.**
 
@@ -79,7 +79,8 @@ Relações conectam notas entre si — como no Notion, mas armazenadas como `[[w
 
 - **Criando**: adicione uma propriedade do tipo de campo **Relação**. Opcionalmente, escolha um **Banco de dados de destino (.base)** — o seletor então só sugere notas desse banco de dados (vazio = **Qualquer nota**; **Este banco de dados** habilita autorrelações). A **Cardinalidade** limita a **Exatamente 1** ou permite **Sem limite**.
 - **Definindo valores**: o seletor busca notas, exclui o item atual e pode criar um destino na hora via **Criar nova nota**. Um chip dizendo "A nota vinculada não existe" marca um link quebrado (destino excluído/renomeado fora do Plainva).
-- **Relação reversa**: a opção **Mostrar em "X"** cria uma coluna calculada no banco de dados de destino mostrando os links no sentido inverso — ela é diretamente editável (as edições gravam nas notas que fazem o link). Excluir a relação remove também sua coluna reversa. No celular, um toque nessa célula abre o seletor com as notas do banco de dados que cria o vínculo; escolher uma grava o link nessa nota.
+- **Abrir uma nota vinculada**: um clique em um chip abre a nota dele; um clique ao lado dos chips abre o seletor. No celular, um toque faz o mesmo, na tabela e em um cartão. Um valor em uma coluna do tipo e-mail ou telefone também abre com um clique ou toque, e uma URL também; no computador, a URL precisa começar com `https://`.
+- **Relação reversa**: a opção **Mostrar em "X"** cria uma coluna calculada no banco de dados de destino mostrando os links no sentido inverso — ela é diretamente editável (as edições gravam nas notas que fazem o link). Excluir a relação remove também sua coluna reversa. No celular, um toque ao lado dos chips dessa célula abre o seletor com as notas do banco de dados que cria o vínculo; escolher uma grava o link nessa nota.
 - **Subitens**: para autorrelações, você pode **Ativar subitens** — itens com uma relação de pai aparecem recolhíveis sob o item pai na tabela (ciclos são tratados; quando desativado, a lista permanece plana e os valores são mantidos).
 - **Quadro por relação**: quadros podem ser agrupados por uma relação; arrastar cartões entre colunas reescreve o link.
 - **Filtrando por relações**: contém / não contém / está vazio / não está vazio, com um seletor de notas.

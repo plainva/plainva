@@ -146,6 +146,32 @@ describe("ContextMenuHost", () => {
     delete (document as unknown as { execCommand?: unknown }).execCommand;
   });
 
+  it.each([["a field", false], ["an editor", true]])("under Linux an empty text pastes nothing into %s and says so, where it said nothing", async (_name, editor) => {
+    const host = document.body.appendChild(document.createElement("div"));
+    if (editor) host.className = "cm-editor";
+    const field = host.appendChild(document.createElement("div"));
+    if (editor) field.className = "cm-content";
+    field.setAttribute("contenteditable", "true");
+    field.textContent = "ab";
+    const refused = Object.assign(new Error("The request is not allowed by the user agent"), { name: "NotAllowedError" });
+    Object.defineProperty(navigator, "clipboard", { value: { readText: vi.fn().mockRejectedValue(refused), read: vi.fn().mockRejectedValue(refused), writeText: vi.fn() }, configurable: true });
+    // An editor reads text and HTML (`read_clipboard_formats`): an empty text with HTML that is no Plainva copy.
+    invoke.mockReset().mockImplementation(async (command: string) => (command === "read_clipboard_formats" ? { plain: "", html: "<p></p>" } : ""));
+    const execCommand = vi.fn(() => true);
+    Object.defineProperty(document, "execCommand", { value: execCommand, configurable: true });
+    const ua = vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)");
+    toast.clearAll();
+    render(<ContextMenuHost />);
+    act(() => openContextMenu({ x: 1, y: 1, selection: "", editable: findEditable(field) }));
+    act(() => items()[2].click()); // Paste
+    await vi.waitFor(() => expect(toastStore.get().map((m) => m.message)).toEqual([i18n.t("contextMenu.pasteFailed")]));
+    expect(invoke).toHaveBeenCalledWith(editor ? "read_clipboard_formats" : "read_clipboard_text");
+    expect(execCommand).not.toHaveBeenCalled();
+    expect(field.textContent).toBe("ab");
+    ua.mockRestore();
+    delete (document as unknown as { execCommand?: unknown }).execCommand;
+  });
+
   it("a read that fails on every way says so and pastes nothing (issue #214)", async () => {
     const input = Object.assign(document.createElement("input"), { type: "text", value: "ab" });
     document.body.appendChild(input);
