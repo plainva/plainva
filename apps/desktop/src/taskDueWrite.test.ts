@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import i18n from "@plainva/ui/i18n";
 import { scanTasks, VaultFileNotFoundError } from "@plainva/core";
 import {
-  applyTaskDueChanges, buildPlanner, formatPickedDay, overdueToDayChanges, plannerRowsFromDb, plannerRowsFromTasks, taskDueFailureText, taskDueMovedText, withDueDay, withDueDayAndTime,
+  applyTaskDueChanges, buildPlanner, formatPickedDay, overdueToDayChanges, plannerRowsFromDb, plannerRowsFromTasks, taskDueFailureText, taskDueKeptText, taskDueMovedText, withDueDay, withDueDayAndTime,
   type PlannerRow, type TaskDueChange, type TaskDueDeps,
 } from "@plainva/ui";
 
@@ -394,5 +394,55 @@ describe("the day a confirmation names", () => {
     expect(formatPickedDay("2026-10-09", "de", today)).toBe("Fr., 09.10.");
     expect(formatPickedDay("2027-01-04", "en", today)).toBe("Mon, 01/04/2027");
     expect(formatPickedDay("soon", "en", today)).toBe("soon");
+  });
+});
+
+describe("remove a due date, then Undo or a new day: no date of the words is lost (review 2, H3)", () => {
+  const listed = (content: string): TaskDueChange & { source: "note" } => ({ source: "note", path: "N.md", task: { ordinal: 0, text: scanTasks(content)[0].text }, day: null });
+  for (const line of ["📅 2026-01-08 Report, the field first", "Frist 🗓 2026-01-10 beachten 📅 2026-01-08", "Treffen 📆 2026-02-28 vorbereiten 📅 2026-02-20 14:30", "⌛ 2026-01-04 Puffer ⏳ 2026-01-02 📅 2026-01-08", "Report 📆 2026-01-08", "Report 🗓️ 2026-01-08 14:30 #work", "Frist 🗓 2026-01-10 beachten"]) {
+    it(`Undo writes the line back byte for byte: ${line}`, async () => {
+      expect.hasAssertions();
+      const start = `- [ ] ${line}\n`;
+      const { deps, store } = vault({ "N.md": start });
+      const removed = await applyTaskDueChanges(deps, [listed(start)]);
+      if (scanTasks(start)[0].due === null) {
+        expect(removed).toMatchObject({ moved: 0, kept: 0 });
+        return;
+      }
+      expect(removed).toMatchObject({ moved: 1, kept: 0 });
+      expect(scanTasks(store.get("N.md")!)[0].due).toBeNull();
+      const undone = await applyTaskDueChanges(deps, removed.undo);
+      expect(undone.moved).toBe(1);
+      expect(store.get("N.md")).toBe(start);
+      // And a new day instead of Undo: written as a field, every date of the words stays.
+      store.set("N.md", start);
+      await applyTaskDueChanges(deps, [listed(start)]);
+      await applyTaskDueChanges(deps, [{ ...listed(store.get("N.md")!), day: "2026-03-01" }]);
+      const after = store.get("N.md")!;
+      expect(scanTasks(after)[0].due).toBe("2026-03-01");
+      const dates = (text: string) => text.match(/\d{4}-\d{2}-\d{2}/g) ?? [];
+      for (const date of dates(line).filter((date) => date !== scanTasks(start)[0].due)) expect(dates(after), date).toContain(date);
+    });
+  }
+  it("Undo of a line changed since moves it to the day it had, as before", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Report 📅 2026-01-08\n";
+    const { deps, store } = vault({ "N.md": start });
+    const removed = await applyTaskDueChanges(deps, [listed(start)]);
+    store.set("N.md", "- [ ] Report today\n");
+    const back = removed.undo.map((change) => (change.source === "note" ? { ...change, task: { ordinal: 0, text: "Report today" } } : change));
+    await applyTaskDueChanges(deps, back);
+    expect(store.get("N.md")).toBe("- [ ] Report today 📅 2026-01-08\n");
+  });
+  it("a due date that would make a second one the due date stays, and is said as such", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Two 📅 2026-01-05 📆 2026-01-06\n";
+    const { deps, store, writes } = vault({ "N.md": start });
+    const outcome = await applyTaskDueChanges(deps, [listed(start)]);
+    expect(outcome).toMatchObject({ moved: 0, skipped: 0, kept: 1, undo: [] });
+    expect(writes).toEqual([]);
+    expect(store.get("N.md")).toBe(start);
+    expect(taskDueKeptText(outcome)).toBe("Due date not removed: the task ends with a second due date. Change it in the note.");
+    expect(taskDueKeptText({ ...outcome, kept: 0 })).toBeNull();
   });
 });

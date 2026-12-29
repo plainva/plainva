@@ -1,0 +1,96 @@
+/**
+ * How a database table draws the column widths a view stores
+ * (`views[i].plainva.widths`, read into `view.widths`). One definition for
+ * both shells: the desktop table and the phone table call this and only
+ * apply the answer.
+ *
+ * The table keeps the automatic layout (`table-layout: auto`) in every case,
+ * so a column without a width is sized by its content as before. A column
+ * with a width gets that width as its head's `width` AND `min-width`, and its
+ * body cells get it as `max-width` (measured in Chromium and WebKit,
+ * 2026-12-28):
+ *
+ * - the automatic layout gives the free space of a pane to the columns
+ *   without a width first, so a column with one keeps exactly its value, also
+ *   when several carry one;
+ * - `min-width` keeps it when the columns do not fit the pane: the table then
+ *   scrolls instead of squeezing it;
+ * - `max-width` keeps a cell's long text or chip from widening it.
+ *
+ * A column is never narrower than what its head needs for its buttons, nor
+ * than an open cell editor (a shell leaves the edited cell without the cap):
+ * the automatic layout widens it for that, rather than cutting either off
+ * (review 2026-12-28, A-H1: with `table-layout: fixed` a cell editor of 170 px
+ * was clipped in every narrower column).
+ *
+ * When every shown column has a width, the table is exactly as wide as they
+ * are ({@link TableColumnLayout.exactWidth}); asked to fill its pane it would
+ * spread the free space over them.
+ *
+ * Reading only: nothing here writes to the `.base`.
+ */
+
+/** The narrowest width a resize may set (and a stored width is drawn with). */
+export const MIN_COLUMN_WIDTH = 60;
+/** The widest a stored width is drawn with; a larger value in a hand-edited file is capped. */
+export const MAX_COLUMN_WIDTH = 4000;
+
+/**
+ * How far the pointer has to travel on a column's grip before a resize means
+ * a width (px). A press that barely moves stores nothing: it would turn a
+ * column that sizes by its content into one with a width nobody pulled
+ * (review 2026-12-29, column widths round 2, F1).
+ */
+export const RESIZE_DEAD_ZONE = 3;
+
+/** The width a resize pulls a column to: its width at the press plus the pointer's travel, never below MIN_COLUMN_WIDTH. */
+export function pulledColumnWidth(startWidth: number, travel: number): number {
+  return Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + travel));
+}
+
+/**
+ * The width a finished resize stores, or `undefined` when the pointer did not
+ * travel far enough to mean one. `drawn` is the head's width once the pulled
+ * width is laid out: a column never gets narrower than its head's buttons, so
+ * a pull below that stores what is drawn and the file says what the screen does.
+ */
+export function resizedColumnWidth(startWidth: number, travel: number, drawn: number | undefined): number | undefined {
+  if (!(Math.abs(travel) >= RESIZE_DEAD_ZONE)) return undefined;
+  const pulled = pulledColumnWidth(startWidth, travel);
+  return drawn !== undefined && Number.isFinite(drawn) ? Math.max(pulled, Math.round(drawn)) : pulled;
+}
+
+export interface TableColumnLayout {
+  /** The drawn width per shown column that has one (px). Columns without one are absent. */
+  widths: Record<string, number>;
+  /**
+   * When every shown column has a width: the table's width in px (their sum;
+   * a shell adds its own fixed columns, the selection column, on top).
+   * Otherwise `undefined`: the table fills its pane.
+   */
+  exactWidth: number | undefined;
+}
+
+/** A stored width as it is drawn, or `undefined` when the value is not a usable width. */
+export function drawnColumnWidth(value: unknown): number | undefined {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() !== "" ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n <= 0) return undefined;
+  return Math.min(MAX_COLUMN_WIDTH, Math.max(MIN_COLUMN_WIDTH, Math.round(n)));
+}
+
+export function tableColumnLayout(columns: readonly string[], stored: unknown): TableColumnLayout {
+  const source = stored && typeof stored === "object" && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
+  const widths: Record<string, number> = {};
+  let sum = 0;
+  let unset = 0;
+  for (const col of columns) {
+    const w = Object.prototype.hasOwnProperty.call(source, col) ? drawnColumnWidth(source[col]) : undefined;
+    if (w === undefined) {
+      unset += 1;
+    } else {
+      widths[col] = w;
+      sum += w;
+    }
+  }
+  return { widths, exactWidth: unset === 0 && columns.length > 0 ? sum : undefined };
+}
