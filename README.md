@@ -92,7 +92,7 @@ It covers getting started, notes & Markdown, `.base` databases, sync per provide
 
 ## Roadmap (excerpt)
 
-The iPhone and iPad app comes to the App Store after Apple's review; until then the TestFlight beta above is open. The independent review of the encrypted workspaces, a plugin system and real-time collaboration are planned post-1.0 — staging and priorities are tracked in GitHub Issues and Discussions. No feature will ever compromise the plain-Markdown rule.
+An App Store release of the iPhone and iPad app is in preparation; until then the TestFlight beta above is open. The independent review of the encrypted workspaces, a plugin system and real-time collaboration are planned post-1.0 — staging and priorities are tracked in GitHub Issues and Discussions. No feature will ever compromise the plain-Markdown rule.
 
 ## Building from source
 
