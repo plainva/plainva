@@ -2070,6 +2070,25 @@ textarea {
   color: var(--text-muted);
   font-weight: 600;
 }
+/* A column's head is a button that opens the column's sheet, where its
+   width is set (maintainer 2026-12-29). It draws as the head did: the head's
+   text, colour and weight, cut with an ellipsis inside the head's width. */
+.m-basetable th .m-th-button {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  white-space: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
 /* A tappable e-mail, phone or URL value - the cell's whole value - stays
    inside its column in its own box. In a column with a width it wraps like
    the rest of the row (cappedCellStyle), as on the desktop, so the whole

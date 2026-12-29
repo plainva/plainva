@@ -108,3 +108,54 @@ export function tableColumnLayout(columns: readonly string[], stored: unknown): 
   }
   return { widths, exactWidth: unset === 0 && columns.length > 0 ? sum : undefined };
 }
+
+/**
+ * The steps the phone offers for a column's width, in the sheet of the
+ * property ("Breite in dieser Ansicht"; maintainer 2026-12-29, after the
+ * mockup Spaltenbreite_Telefon_setzen_2026-12-29). The desktop sets any width
+ * by pulling; the phone picks one of these, or "automatic", which removes the
+ * width. A width pulled on the desktop that is none of them is shown as it is
+ * ("custom") until a step replaces it.
+ */
+export const COLUMN_WIDTH_STEPS = [
+  { step: "narrow", width: 80 },
+  { step: "medium", width: 140 },
+  { step: "wide", width: 220 },
+] as const;
+
+export type ColumnWidthStep = (typeof COLUMN_WIDTH_STEPS)[number]["step"];
+
+/** What a column's stored width is, in the words of the steps. */
+export type ColumnWidthChoice =
+  | { kind: "auto" }
+  | { kind: "step"; step: ColumnWidthStep; width: number }
+  | { kind: "custom"; width: number };
+
+const ownWidth = (stored: unknown, column: string): { has: boolean; drawn: number | undefined } => {
+  const source = stored && typeof stored === "object" && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
+  const has = Object.prototype.hasOwnProperty.call(source, column);
+  return { has, drawn: has ? drawnColumnWidth(source[column]) : undefined };
+};
+
+/**
+ * A column's width as the steps name it, read like the table draws it
+ * ({@link drawnColumnWidth}): no usable width is "auto", a drawn width equal
+ * to a step is that step, any other is "custom".
+ */
+export function columnWidthChoice(stored: unknown, column: string): ColumnWidthChoice {
+  const { drawn } = ownWidth(stored, column);
+  if (drawn === undefined) return { kind: "auto" };
+  const step = COLUMN_WIDTH_STEPS.find((s) => s.width === drawn);
+  return step ? { kind: "step", step: step.step, width: step.width } : { kind: "custom", width: drawn };
+}
+
+/**
+ * Whether picking `width` (a step's width, or `null` for "automatic") changes
+ * the file: a step the column is already drawn with writes nothing, and
+ * neither does "automatic" where the view keeps no entry for the column. An
+ * entry the table cannot draw (a hand-edited text) is removed by "automatic".
+ */
+export function columnWidthPickChanges(stored: unknown, column: string, width: number | null): boolean {
+  const { has, drawn } = ownWidth(stored, column);
+  return width === null ? has : drawn !== width;
+}

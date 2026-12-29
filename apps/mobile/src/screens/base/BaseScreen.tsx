@@ -1,5 +1,5 @@
 import { usePimTick } from "../../hooks/usePimTick";
-import { activeIn, patchView, withColumn, type ViewPatch } from "@plainva/ui";
+import { activeIn, patchView, setViewWidth, withColumn, type ViewPatch } from "@plainva/ui";
 import { BaseConfigChangeRefusedError, composeLineage, lineageBetween, readContentBinary, reportingTo, type ViewLineage, type ViewsChange, formatDate } from "@plainva/ui";
 import { AreaBoundary, baseDateProperty, clampRating, clampRatingMax, DEFAULT_RATING_GLYPH, FILE_DAY, isReadOnlyDateColumn, pinboardCache } from "@plainva/ui";
 import { useCallback, useEffect, useMemo, useState, useRef, useSyncExternalStore, type ReactNode } from "react";
@@ -75,6 +75,7 @@ import type { PinboardEntryRef } from "./pinboardEntryRef";
 import { CardChecklist } from "./CardChecklist";
 import { CellEditSheet, type CellEditTarget } from "./CellEditSheet";
 import { PropertyEditSheet } from "./PropertyEditSheet";
+import { ColumnWidthSheet } from "./ColumnWidthSection";
 import { BaseConfigSheet } from "./BaseConfigSheet";
 import { ColumnSummaryRow } from "@plainva/ui";
 import { isoOf } from "../../lib/dates";
@@ -271,6 +272,8 @@ export function BaseScreen({
   const [showTemplates, setShowTemplates] = useState(false);
   const [showExport, setShowExport] = useState(false);
   const [propEdit, setPropEdit] = useState<string | null>(null);
+  /** The name column's sheet, which holds only its width: the column has no property sheet (maintainer 2026-12-29, way A). */
+  const [nameWidthSheet, setNameWidthSheet] = useState(false);
   /** Long-press target (S20): the entry menu, shared by every view. */
   const [rowMenu, setRowMenu] = useState<{ path: string; title: string } | null>(null);
   /** The peeked entry, by path — the model is rebuilt from the live rows. */
@@ -545,6 +548,24 @@ export function BaseScreen({
     setLoaded({ ...loaded, config: next });
     void persistConfig(next, loaded.config, change);
   };
+
+  /**
+   * A column's width in the active view, picked by a step in its sheet
+   * (`null`: "automatic", the width removed). The same edit and the same
+   * place as the desktop's pull (setViewWidth, views[i].plainva.widths), and
+   * the same write as every other change of the view: nothing else in the
+   * file changes, and a database without views gets one of the type shown,
+   * as there. The sheet calls this only when the pick changes the file.
+   */
+  const pickColumnWidth = (column: string, width: number | null) => {
+    if (!loaded) return;
+    const fallback = { type: view.type ?? "table" };
+    const next = setViewWidth(loaded.config, activeIn(loaded.config, viewIndex, fallback), column, width, { fallback }).config;
+    setLoaded({ ...loaded, config: next });
+    void persistConfig(next, loaded.config);
+  };
+  /** Only a table draws widths: the width is offered while the view shown is one. */
+  const showsTable = String(view.plainva?.render ?? view.type ?? "table") === "table";
 
   /**
    * The one question a database without a storage folder needs answered
@@ -1715,9 +1736,18 @@ export function BaseScreen({
         <thead>
           <tr>
             {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
-            <th style={headWidth("file.name")} data-col="file.name">{t("mobile.baseName")}</th>
+            {/* A tap on a column's head opens its sheet, where its width is set (maintainer 2026-12-29); the name column's sheet holds only that. */}
+            <th style={headWidth("file.name")} data-col="file.name">
+              <button type="button" className="m-th-button" onClick={() => setNameWidthSheet(true)}>
+                {t("mobile.baseName")}
+              </button>
+            </th>
             {orderedColumns.map((c) => (
-              <th key={c} style={headWidth(c)} data-col={c}>{columnLabel(c)}</th>
+              <th key={c} style={headWidth(c)} data-col={c}>
+                <button type="button" className="m-th-button" onClick={() => setPropEdit(c)}>
+                  {columnLabel(c)}
+                </button>
+              </th>
             ))}
           </tr>
         </thead>
@@ -3077,7 +3107,19 @@ export function BaseScreen({
           }}
           rows={rows ?? []}
           vault={vault}
+          width={showsTable ? { widths: view.widths, onPick: (w) => pickColumnWidth(propEdit, w) } : undefined}
         />
+        </AreaBoundary>
+      )}
+      {nameWidthSheet && showsTable && (
+        <AreaBoundary area="sheet:columnWidth" size="dialog" exit={{ label: t("common.close"), onExit: () => setNameWidthSheet(false) }}>
+          <ColumnWidthSheet
+            column="file.name"
+            label={t("mobile.baseName")}
+            widths={view.widths}
+            onPick={(w) => pickColumnWidth("file.name", w)}
+            onClose={() => setNameWidthSheet(false)}
+          />
         </AreaBoundary>
       )}
     </div>

@@ -4868,7 +4868,16 @@
     "rollupFn_filled": "値あり",
     "rollupFn_unique": "異なる値",
     "existingNames": "既存のプロパティ",
-    "searchWholeVault": "保管庫全体を検索"
+    "searchWholeVault": "保管庫全体を検索",
+    "widthTitle": "このビューでの幅",
+    "widthAuto": "自動",
+    "widthNarrow": "狭い · {{width}}",
+    "widthMedium": "中 · {{width}}",
+    "widthWide": "広い · {{width}}",
+    "widthCustom": "カスタム · {{width}} px",
+    "widthHint": "このビューにのみ適用されます。「自動」では列の幅が内容に合わせて決まります。",
+    "widthCustomHint": "カスタムの幅です（デスクトップでドラッグした幅など）。段階を選ぶと置き換わり、「自動」で削除されます。",
+    "columnSheet": "列: {{column}}"
   },
   "docHeader": {
     "addIcon": "アイコンを追加",

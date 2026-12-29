@@ -394,3 +394,124 @@ test("in a column with a width a long value wraps as on the desktop, so a link b
     sql.close();
   }
 });
+
+// ── Setting a width on the phone (maintainer 2026-12-29, mockup
+// Spaltenbreite_Telefon_setzen_2026-12-29): a tap on a column's head opens its
+// sheet, whose steps write views[i].plainva.widths as the desktop's pull does.
+
+async function readText(page: Page, path: string): Promise<string | null> {
+  return page.evaluate(async (path) => {
+    const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem;
+    const file = await fs.readFile({ path, directory: "DATA" }).catch(() => null);
+    if (!file) return null;
+    if (file.data instanceof Blob) return new TextDecoder().decode(new Uint8Array(await file.data.arrayBuffer()));
+    return typeof file.data === "string" ? file.data : null;
+  }, path);
+}
+const notes: Array<[string, string]> = [
+  ["vault/Projekte/Alpha.md", "---\nstatus: active\nowner: Ada\n---\n# Alpha\n"],
+  ["vault/Projekte/Beta.md", "---\nstatus: paused\nowner: Grace\n---\n# Beta\n"],
+];
+const chip = (page: Page, name: string) => page.locator(".m-sheet .pv-chip", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) });
+
+test("a tap on a column's head opens its sheet: a step writes the width, Automatic removes it, and nothing else in the file changes", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    const before = base(["file.name: 173"]);
+    await open(page, [["vault/Breiten.base", before], ...notes]);
+    await page.getByText(/^Breiten$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+
+    await page.locator('th[data-col="status"] .m-th-button').click();
+    await expect(page.locator(".m-sheet .m-sheet-title")).toHaveText(/status/i);
+    await expect(page.locator(".m-sheet").getByText("Width in this view")).toBeVisible();
+    await expect(chip(page, "Automatic")).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".m-sheet").getByText("Applies to this view only.", { exact: false })).toBeVisible();
+
+    // A step: the width beside the one pulled on the desktop, the rest of the file as it was.
+    await chip(page, "Medium · 140").click();
+    await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base(["file.name: 173", "status: 140"]));
+    await expect(chip(page, "Medium · 140")).toHaveAttribute("aria-pressed", "true");
+    await expect.poll(() => drawn(page)).toEqual({ "file.name": 173, status: 140 });
+
+    // Another step replaces it.
+    await chip(page, "Wide · 220").click();
+    await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base(["file.name: 173", "status: 220"]));
+
+    // Automatic removes it: the file is byte for byte what it was.
+    await chip(page, "Automatic").click();
+    await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(before);
+    await expect.poll(() => drawn(page)).toEqual({ "file.name": 173 });
+    await expect(chip(page, "Automatic")).toHaveAttribute("aria-pressed", "true");
+  } finally {
+    sql.close();
+  }
+});
+
+test("the name column's head opens a sheet with only its width: a desktop width shows as its own marked chip until a step replaces it, Automatic removes the last width", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [["vault/Breiten.base", base(["file.name: 173"])], ...notes]);
+    await page.getByText(/^Breiten$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+
+    await page.locator('th[data-col="file.name"] .m-th-button').click();
+    await expect(page.locator(".m-sheet .m-sheet-title")).toHaveText("Column: Name");
+    // Only the width: no field type, no rename.
+    await expect(page.locator(".m-sheet .m-sectionlabel")).toHaveCount(1);
+    const custom = page.locator(".m-sheet").getByTestId("column-width-custom");
+    await expect(custom).toHaveText("Custom · 173 px");
+    await expect(custom).toHaveClass(/is-on/);
+    for (const name of ["Automatic", "Narrow · 80", "Medium · 140", "Wide · 220"]) await expect(chip(page, name)).toHaveAttribute("aria-pressed", "false");
+    await expect(page.locator(".m-sheet").getByText("A custom width, for example dragged on the desktop.", { exact: false })).toBeVisible();
+
+    await chip(page, "Narrow · 80").click();
+    await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base(["file.name: 80"]));
+    await expect(custom).toHaveCount(0);
+    await expect.poll(() => drawn(page)).toEqual({ "file.name": 80 });
+
+    // The last width removed: no `widths` (nor `plainva`) stays behind.
+    await chip(page, "Automatic").click();
+    await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base([]));
+    await expect.poll(() => drawn(page)).toEqual({});
+  } finally {
+    sql.close();
+  }
+});
+
+test("a pick the column already has writes nothing", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [["vault/Breiten.base", base(["status: 140"])], ...notes]);
+    await page.getByText(/^Breiten$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    // Count every write the screen hands the file system from here on.
+    await page.evaluate(() => {
+      const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem as unknown as { writeFile: (o: { path: string }) => Promise<unknown> };
+      const w = window as Window & { __writes?: string[] };
+      w.__writes = [];
+      const orig = fs.writeFile.bind(fs);
+      fs.writeFile = (o) => { w.__writes!.push(o.path); return orig(o); };
+    });
+    const closeSheet = () => page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
+    // The step the column has, and Automatic on the name column, which has no width.
+    await page.locator('th[data-col="status"] .m-th-button').click();
+    await expect(chip(page, "Medium · 140")).toHaveAttribute("aria-pressed", "true");
+    await chip(page, "Medium · 140").click();
+    await closeSheet();
+    await page.locator('th[data-col="file.name"] .m-th-button').click();
+    await chip(page, "Automatic").click();
+    await closeSheet();
+    // Then one real pick: the file system hears exactly that one write.
+    await page.locator('th[data-col="status"] .m-th-button').click();
+    await chip(page, "Wide · 220").click();
+    await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base(["status: 220"]));
+    const writes = await page.evaluate(() => (window as Window & { __writes?: string[] }).__writes ?? []);
+    expect(writes.filter((p) => p.endsWith("Breiten.base"))).toHaveLength(1);
+  } finally {
+    sql.close();
+  }
+});

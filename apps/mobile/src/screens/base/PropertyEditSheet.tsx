@@ -6,6 +6,7 @@ import { baseStemOf, sayRewriteOutcome, Button, Chip, chipPaletteIndex, type Cur
 import { mActions, mConfirm, mPrompt, mSelect } from "../../services/mobileDialogs";
 import { convertBaseDateColumn, deleteBaseProperty, fillBaseProperty, listBasePaths, renameBaseProperty, writeRelationSchema } from "../../services/baseOps";
 import { vaultOps } from "../../services/vaultService";
+import { ColumnWidthSection } from "./ColumnWidthSection";
 import type { MobileVault } from "../../services/vaultService";
 
 /**
@@ -54,7 +55,14 @@ export function PropertyEditSheet({
   onReload,
   onClose,
   fill,
+  width,
 }: {
+  /**
+   * The column's width in the active view, set by steps (maintainer
+   * 2026-12-29): the widths the view keeps and the write of one. Absent where
+   * no table shows the column.
+   */
+  width?: { widths: unknown; onPick: (width: number | null) => void };
   /**
    * The assistant can fill this column (plan KI-Harness P5-4): the door to
    * that, named with the column as the database calls it. Absent while the
@@ -372,6 +380,7 @@ export function PropertyEditSheet({
       <div className="pv-sheet m-sheet" onClick={(e) => e.stopPropagation()}>
         <SheetGrip onClose={onClose} />
         <p className="m-sheet-title">{t("properties.editColumn", { column: columnLabel(column) })}</p>
+        {width && <ColumnWidthSection column={column} widths={width.widths} onPick={width.onPick} />}
 
         {locked && <p className="m-hint">{t("properties.okfLockedHint")}</p>}
         {!locked && isRelation && !isOwning && (

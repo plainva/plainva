@@ -353,4 +353,23 @@ describe("shared view edits (R16)", () => {
     expect(setViewWipLimit(cfg, 0, "a", null).config.views[0].boardWipLimits).toBeUndefined();
     expect(setViewWipLimit(cfg, 0, "b", 3).config.views[0].boardWipLimits).toEqual({ a: 2, b: 3 });
   });
+
+  it("set one column's width beside the others, and remove it: the last one takes `widths` along (the phone's steps, 2026-12-29)", () => {
+    expect.hasAssertions();
+    const text = "views:\n  - type: table\n    name: A\n    order:\n      - file.name\n      - note.status\n    plainva:\n      widths:\n        file.name: 173\n";
+    const cfg = loadBaseConfigText(text);
+    // A step beside a width pulled on the desktop: that one stays as it was.
+    const set = setViewWidth(cfg, 0, "status", 140).config;
+    expect(set.views[0].widths).toEqual({ "file.name": 173, status: 140 });
+    // Removed: what is left is the file as it was.
+    const removed = setViewWidth(set, 0, "status", null).config;
+    expect(serializeBaseConfig(removed)).toBe(serializeBaseConfig(cfg));
+    // The last width removed: no empty `widths` stays behind, nor `plainva`.
+    const none = setViewWidth(cfg, 0, "file.name", null).config;
+    expect(none.views[0].widths).toBeUndefined();
+    expect(serializeBaseConfig(none)).not.toContain("widths");
+    expect(serializeBaseConfig(none)).not.toContain("plainva");
+    // Removing a width the view does not keep changes nothing.
+    expect(serializeBaseConfig(setViewWidth(cfg, 0, "status", null).config)).toBe(serializeBaseConfig(cfg));
+  });
 });

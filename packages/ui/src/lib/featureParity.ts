@@ -522,31 +522,29 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-08-20",
   },
   {
-    id: "base-column-width-set",
-    title: "Setting the width of a database table column",
+    id: "base-column-width-drawn",
+    title: "How a database table draws a column's stored width",
     area: "database",
-    kind: "gap",
+    kind: "decision",
     desktop: "yes",
-    mobile: null,
+    mobile: "partial",
     mobileReason:
-      "Both tables DRAW the widths a view stores (views[i].plainva.widths) " +
-      "through the same layout, tableColumnLayout. Only the desktop can SET " +
-      "one, by pulling the edge of a column head; the phone has no gesture or " +
-      "menu for it. How the phone sets a width is the maintainer's open " +
-      "decision (a contributor's pull request 227 brings a column menu). " +
-      "Found in review 2026-12-28; in the implementation plan as " +
-      "paritaet-nebenbefunde-1228, point 1. Drawn the same except below a " +
-      "column's needs: the desktop head carries sort and menu buttons, so a " +
-      "desktop column is never narrower than them (about 84 px), nor than a " +
-      "rating's marks or the disclosure of sub-items, which also set the " +
-      "floor a pull stores; it widens for an open editor, a suggested value " +
-      "or a comments button only while they are there, and stores without " +
-      "them. The phone head has no buttons and draws the stored width " +
-      "exactly, down to 60 px (review 2026-12-29, F6). In a column with a " +
-      "width a long value wraps in both tables; a column without one wraps " +
-      "on the desktop and stays one line on the phone. A shared floor would " +
-      "mean the phone drawing room for buttons it does not have; the phone's " +
-      "own way to set a width decides its floor.",
+      "Both tables draw the widths a view stores (views[i].plainva.widths) " +
+      "through the same layout, tableColumnLayout, and both set them: the " +
+      "desktop by pulling the edge of a column head, the phone by the steps " +
+      "of a column's sheet (Automatic, 80, 140, 220; a tap on the head opens " +
+      "it, the name column's sheet holds only the width; maintainer " +
+      "2026-12-29). They draw alike except below a column's needs: the " +
+      "desktop head carries sort and menu buttons, so a desktop column is " +
+      "never narrower than them (about 84 px), nor than a rating's marks or " +
+      "the disclosure of sub-items, which also set the floor a pull stores; " +
+      "it widens for an open editor, a suggested value or a comments button " +
+      "only while they are there, and stores without them. The phone head " +
+      "has no buttons and draws the stored width exactly, down to 60 px " +
+      "(review 2026-12-29, F6); a shared floor would mean the phone drawing " +
+      "room for buttons it does not have. In a column with a width a long " +
+      "value wraps in both tables; a column without one wraps on the desktop " +
+      "and stays one line on the phone, whose rows are one line high.",
     verified: "2026-12-29",
   },
   {

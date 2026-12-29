@@ -4983,7 +4983,16 @@
     "rollupFn_filled": "With a value",
     "rollupFn_unique": "Distinct values",
     "existingNames": "Known properties",
-    "searchWholeVault": "Search the entire vault"
+    "searchWholeVault": "Search the entire vault",
+    "widthTitle": "Width in this view",
+    "widthAuto": "Automatic",
+    "widthNarrow": "Narrow · {{width}}",
+    "widthMedium": "Medium · {{width}}",
+    "widthWide": "Wide · {{width}}",
+    "widthCustom": "Custom · {{width}} px",
+    "widthHint": "Applies to this view only. With “Automatic” the column is sized by its content.",
+    "widthCustomHint": "A custom width, for example dragged on the desktop. A step replaces it, “Automatic” removes it.",
+    "columnSheet": "Column: {{column}}"
   },
   "docHeader": {
     "addIcon": "Add icon",

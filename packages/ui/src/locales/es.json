@@ -5098,7 +5098,16 @@
     "rollupFn_filled": "Con valor",
     "rollupFn_unique": "Valores distintos",
     "existingNames": "Propiedades conocidas",
-    "searchWholeVault": "Buscar en toda la bóveda"
+    "searchWholeVault": "Buscar en toda la bóveda",
+    "widthTitle": "Ancho en esta vista",
+    "widthAuto": "Automático",
+    "widthNarrow": "Estrecho · {{width}}",
+    "widthMedium": "Medio · {{width}}",
+    "widthWide": "Ancho · {{width}}",
+    "widthCustom": "Personalizado · {{width}} px",
+    "widthHint": "Solo se aplica a esta vista. Con «Automático», la columna se ajusta a su contenido.",
+    "widthCustomHint": "Un ancho personalizado, por ejemplo arrastrado en el escritorio. Un nivel lo reemplaza, «Automático» lo elimina.",
+    "columnSheet": "Columna: {{column}}"
   },
   "docHeader": {
     "addIcon": "Añadir icono",
