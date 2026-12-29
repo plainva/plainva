@@ -5,6 +5,7 @@
  *   pnpm --filter @plainva/core perf:notes -- --calibrate [forms] --shell <name> [--out <file>] [--hint-factor <k>] [--safe-at <x>] [--child-ms <ms>]   # per form: where main runs out, where the budget begins (long)
  *   pnpm --filter @plainva/core perf:notes -- --check [--shell phone|desktop] [--group k/n] [--forms a,b]   # every form at its threshold and far over it (minutes)
  *   pnpm --filter @plainva/core perf:notes -- --hunt <n> [--shell <name>] [--seed <s>] [--minutes <m>]
+ *   pnpm --filter @plainva/core perf:notes -- --linear [--shell <name>]   # the scan of the fixed forms of `LINEAR_FORMS` at eight times their units (seconds)
  *   pnpm --filter @plainva/core perf:notes -- --features <forms> <units>   # what a unit of each form weighs by each weight (for a fit)
  *
  * A shell (`noteBudgetShells.json`) is a heap, the readers it reads a note
@@ -940,24 +941,63 @@ async function calibrate(args: string[]): Promise<void> {
   }
 }
 
+/** One run of the scan over `text`, in ms: each run a first scan — what a scan keeps for the next would make the second a reading back (`forgetScans`). */
+const scanRun = (text: string) => () =>
+  timed(() => {
+    forgetScans();
+    overBudgetInlineRanges(text);
+  });
+
 /**
- * Whether the scan's time grows with the note and not faster: the note and the same note eight times as long
- * (`generatedNote`), each the fastest of its runs, measured again where the first do not pass (`judgedTimes`,
- * `scanTiming.ts`), judged at the ratio of their lengths (`growsLinearlyBy`): the same blocks eight times as large are
- * a little more than eight times as long where a form's numbers gain a digit.
+ * Whether the scan's time grows with the note and not faster: `small` and `large`, each the fastest of its runs of
+ * `measure`, measured again where the first do not pass (`judgedTimes`, `scanTiming.ts`), judged at the ratio of their
+ * lengths (`growsLinearlyBy`). `null` where it does, else what it took. `measure` is the scan's run, a seam for tests.
  */
-function scanIsLinear(name: string): string | null {
-  // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
-  const time = (text: string) => () =>
-    timed(() => {
-      forgetScans();
-      overBudgetInlineRanges(text);
-    });
-  const small = noteOf(name, 0);
-  const large = noteOf(name, 0, 8);
+export function scanGrowsLinearly(small: string, large: string, measure: (text: string) => () => number = scanRun): string | null {
   const ratio = large.length / small.length;
-  const judged = judgedTimes(time(small), time(large), growsLinearlyBy(ratio));
+  const judged = judgedTimes(measure(small), measure(large), growsLinearlyBy(ratio));
   return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (${ratio.toFixed(2)} times the characters; the fastest of ${judged.runs} runs each)`;
+}
+
+/**
+ * Whether the scan of generated note `name` grows with the note and not faster: the note and the same note eight times
+ * as long (`generatedNote`: its blocks, each eight times as large), judged at the ratio of their lengths
+ * (`scanGrowsLinearly`): the same blocks eight times as large are a little more than eight times as long where a
+ * form's numbers gain a digit.
+ */
+export function scanIsLinear(name: string, measure?: (text: string) => () => number): string | null {
+  return scanGrowsLinearly(noteOf(name, 0), noteOf(name, 0, 8), measure);
+}
+
+/**
+ * The fixed forms whose scan the search times besides its drawn notes (`--linear`), each at its units and at eight
+ * times them (`scanGrowsLinearly`): a cost of the scan that grows with the square of a form is found only where it
+ * carries the time at eight times the size, and a drawn note holds a form in what amount the draw gives it. The
+ * footnote labels the block stage's parsers kept over every window until 2026-12-17 (`blockStageParsers.ts`) grew
+ * with the distinct labels a scan reads: `footnotes` has one label a unit. At that state (c5da1ebdd), at 10 000 units
+ * on the phone's budget, the scan took 595 ms and 20 767 ms at 8.39 times the length, twice its bound of 10 186 ms, in
+ * 173 s of runs; fixed, 411 ms and 3 162 ms in 7 s (measured 2026-12-29; at 5 000 units the old state was found by
+ * a third over its bound, at 2 000 not at all). Run on the phone, whose budget reads the form at a quarter of the
+ * desktop's size: the stage and its parsers are the same in both shells.
+ */
+export const LINEAR_FORMS: Readonly<Record<string, number>> = { footnotes: 10_000 };
+
+/** `--linear`: the fixed forms of `LINEAR_FORMS` judged as the hunt judges its notes; a form that does not pass fails the run. */
+export function linearForms(args: string[], env: NodeJS.ProcessEnv = process.env, forms: Readonly<Record<string, number>> = LINEAR_FORMS, measure?: (text: string) => () => number): boolean {
+  const { name: shell } = useShell(args);
+  let ok = true;
+  for (const [form, n] of Object.entries(forms)) {
+    const small = noteOf(form, n);
+    const why = scanGrowsLinearly(small, noteOf(form, 8 * n), measure);
+    console.log(`linear   ${shell}: ${form} at ${n} units (${small.length} chars): ${why ?? "the scan grows with the note"}`);
+    if (why) {
+      ok = false;
+      // The run's summary from `env`, as the searches' verdict (`reportNoteSearch`): a unit test writes none.
+      if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, `- linear ${shell}: \`${form}\` at ${n} units (${small.length} chars): ${why}\n`);
+      if (env.GITHUB_ACTIONS) console.log(`::error title=Note budget search (${shell})::${form} at ${n} units: ${why}`);
+    }
+  }
+  return ok;
 }
 
 export function hunt(args: string[], env: NodeJS.ProcessEnv = process.env): NoteSearchOutcome {
@@ -1096,7 +1136,9 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   if (args[0] === "--child") await child(args[1], Number(args[2]), Number(args[3]), args[4], args[5] === "bounded");
   else if (args.includes("--calibrate")) await calibrate(args);
   else if (args.includes("--features")) features(args);
-  else if (args.includes("--edge") || args.includes("--hunt")) {
+  else if (args.includes("--linear")) {
+    if (!linearForms(args)) process.exitCode = 1;
+  } else if (args.includes("--edge") || args.includes("--hunt")) {
     // A note that failed fails the run (1); a search the minutes cut short has no verdict (2), never a pass.
     const outcome = args.includes("--edge") ? edge(args) : hunt(args);
     if (outcome !== "pass") process.exitCode = outcome === "fail" ? 1 : 2;

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { generatedBlocks, NOTE_FORMS, noteOf } from "../scripts/perf/note-budget.ts";
+import { describe, expect, it, vi } from "vitest";
+import { generatedBlocks, LINEAR_FORMS, linearForms, NOTE_FORMS, noteOf, scanIsLinear } from "../scripts/perf/note-budget.ts";
 import { FIRST_RUNS, growsLinearly, growsLinearlyBy, judgedTimes, MORE_RUNS } from "../scripts/perf/scanTiming.ts";
 
 /**
@@ -63,6 +63,37 @@ describe("the hunt's note eight times as long", () => {
       const judged = judgedTimes(noisy(small), noisy(small * ratio * ratio), growsLinearlyBy(ratio));
       expect(judged.ok).toBe(false);
       expect(judged.runs).toBe(FIRST_RUNS + MORE_RUNS);
+    }
+  });
+
+  it("judges the hunt's two notes at the ratio of their lengths, not at eight (mix:474751:6, 8.67 times)", () => {
+    expect.hasAssertions();
+    const name = "mix:474751:6";
+    const small = noteOf(name, 0).length;
+    const ratio = noteOf(name, 0, 8).length / small;
+    expect(ratio).toBeCloseTo(8.67, 2);
+    // Fixed times for the two notes, told apart by their lengths: 1 000 ms for the note, `large` for it eight times as long.
+    const at = (large: number) => (text: string) => () => (text.length === small ? 1000 : large);
+    // 16 800 ms is over 16 times and 200 ms, within 2 x 8.669 times and 200 ms (17 538.6): the ratio's rule passes it.
+    expect(scanIsLinear(name, at(16_800))).toBeNull();
+    expect(scanIsLinear(name, at(17_538))).toBeNull();
+    expect(scanIsLinear(name, at(17_539))).toBe("the scan took 1000 ms and 17539 ms at eight times the size (8.67 times the characters; the fastest of 8 runs each)");
+  });
+
+  it("judges the fixed forms the same way, and fails the run on one that does not pass (`--linear`)", () => {
+    expect.hasAssertions();
+    expect(LINEAR_FORMS).toEqual({ footnotes: 10_000 });
+    const lines: string[] = [];
+    const log = vi.spyOn(console, "log").mockImplementation((line: string) => void lines.push(line));
+    try {
+      const small = noteOf("footnotes", 100).length;
+      // The form at 100 units and at 800, 1 000 ms and the time given for the larger.
+      const at = (large: number) => (text: string) => () => (text.length === small ? 1000 : large);
+      expect(linearForms(["--shell", "phone"], {}, { footnotes: 100 }, at(16_000))).toBe(true);
+      expect(linearForms(["--shell", "phone"], {}, { footnotes: 100 }, at(40_000))).toBe(false);
+      expect(lines.at(-1)).toMatch(/^linear {3}phone: footnotes at 100 units \(\d+ chars\): the scan took 1000 ms and 40000 ms at eight times the size/);
+    } finally {
+      log.mockRestore();
     }
   });
 });

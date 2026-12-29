@@ -1524,7 +1524,12 @@ every fourth): `mix:474751:6` 317 ms and 18 070 ms at 8.67 times, found; as it i
 drawn on held 38 921, and locally the old state passed the old rule there as well (2 972 ms and
 39 405 ms, the fix 3 120 ms and 35 961 ms). A cost that grows with the square of a rare form is found
 where the note holds enough of it — 27 of the 120 phone notes of seeds 474700 to 474711 hold 8 000 distinct footnote labels
-or more —, not where a longer note drew more of it by chance.
+or more —, not where a longer note drew more of it by chance. The search finds a part of the scan
+that grows with the square of something only where that part carries the time at eight times the
+size; a drawn note holds a form in the amount its draw gives it. The class "many distinct labels"
+therefore hangs on a fixed form: `--linear` times `footnotes` at 10 000 units against 80 000
+(`LINEAR_FORMS`), on the phone in the daily search. At the state before the fix it took 595 ms and
+20 767 ms at 8.39 times the length, twice its bound of 10 186 ms; fixed, 411 ms and 3 162 ms, in 7 s.
 
 **Quotes whose depth changes (2026-11-27).** A paragraph over the inline budget is read as written,
 and keeps the quote and list markers of its lines: the parser opens their quotes and items on every
