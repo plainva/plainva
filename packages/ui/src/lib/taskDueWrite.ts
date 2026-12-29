@@ -4,6 +4,7 @@ import { parseDueValue } from "../pim/dueTime";
 import { formatPickedDay } from "./dueLabel";
 import { DUE_TIME, type DuePick } from "./dueQuickChoices";
 import { errorText } from "./errorText";
+import { toast } from "../services/toastStore";
 import { isFileNotFound } from "./movedNote";
 import { isOpenState, type PlannerRow } from "./taskPlanner";
 import { formatMinuteOfDay } from "./dateTimeFormat";
@@ -302,10 +303,35 @@ export function taskDueFailureText(outcome: TaskDueOutcome): string | null {
 /**
  * What to say of due dates that were not taken away because a second due
  * date stands on the line (`TaskDueOutcome.kept`), or null when there is none.
- * Both shells say this next to `tasks.dueSkipped`.
+ * Said by `announceTaskDue` next to `tasks.dueSkipped`, and by the query
+ * blocks of both shells for one line (`kept: 1`).
  */
-export function taskDueKeptText(outcome: TaskDueOutcome): string | null {
+export function taskDueKeptText(outcome: Pick<TaskDueOutcome, "kept">): string | null {
   return outcome.kept > 0 ? i18n.t("tasks.dueKeptSecondDate", { count: outcome.kept }) : null;
+}
+
+/**
+ * Says what a move of due dates did, the same in every view of both shells:
+ * what could not be moved and what was kept as warnings, a note that could not
+ * be written as an error, and what moved as a notice that carries Undo — the
+ * same write, pointed back at what was there (`outcome.undo`).
+ */
+export function announceTaskDue(
+  outcome: TaskDueOutcome,
+  words: { moved: string; skipped: (count: number) => string; undo: string },
+  undo: (changes: readonly TaskDueChange[]) => void,
+): void {
+  if (outcome.skipped > 0) toast.warning(words.skipped(outcome.skipped));
+  // A due date kept because a second one stands on the line is said as such.
+  const kept = taskDueKeptText(outcome);
+  if (kept) toast.warning(kept);
+  // A note that could not be written is not one that "changed in the
+  // meantime" (finding 2026-10-12): one task says why, a section counts.
+  const failed = taskDueFailureText(outcome);
+  if (failed) toast.error(failed);
+  if (outcome.moved === 0) return;
+  const back = outcome.undo;
+  toast.success(words.moved, back.length > 0 ? { label: words.undo, run: () => undo(back) } : undefined);
 }
 
 /**

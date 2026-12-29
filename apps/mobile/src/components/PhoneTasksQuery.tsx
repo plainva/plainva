@@ -14,6 +14,7 @@ import { AreaBoundary,
   useTasksForQueries,
   useTasksPluginSettings,
   useTodayKey,
+  taskDueKeptText,
   type InlineLinkHandlers,
   type PlannerRow,
   type TaskRowSheet,
@@ -71,20 +72,31 @@ export function PhoneTasksQuery({ vault, source, notePath, onOpenNote, onEditQue
   /** Every write of a task line: through the editor for this note, else through the vault. */
   const mutateCheckbox = useCallback<MutateCheckbox>(
     async (task, mutate) => {
+      // A due date that stays because a second one would become it is said as such, as on the desktop.
+      let kept = false;
       const apply = (text: string): string | null => {
         const ordinal = resolveTaskOrdinal(text, task);
         if (ordinal < 0) return null;
         const next = mutate(text, ordinal);
+        kept = next.kept === true;
         return next.changed ? next.content : null;
       };
+      const keptText = () => taskDueKeptText({ kept: kept ? 1 : 0 });
       if (task.path === notePath) {
-        if (!changeNote(apply)) toast.info(t("tasks.promoteStale"));
+        if (!changeNote(apply)) {
+          const said = keptText();
+          if (said) toast.warning(said);
+          else toast.info(t("tasks.promoteStale"));
+        }
         return;
       }
       try {
         if ((await vaultOps.update(vault, task.path, apply)).changed) {
           syncSoon();
           window.dispatchEvent(new CustomEvent("m-vault-changed"));
+        } else {
+          const said = keptText();
+          if (said) toast.warning(said);
         }
       } catch (e) {
         toast.error(errorText(e));

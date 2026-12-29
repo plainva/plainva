@@ -1,6 +1,6 @@
 # Zadania
 
-Stan na: 2026-12-28
+Stan na: 2026-12-29
 
 Widok Zadania zbiera w jednym miejscu każde pole wyboru w Twoim vaulcie: wszystkie elementy list `- [ ]` i `- [x]` ze wszystkich Twoich notatek, pogrupowane według notatki, w której się znajdują. To widok „co jeszcze muszę zrobić?" na zwykłym Markdownie — bez wtyczki, bez specjalnego pliku.
 
@@ -226,7 +226,7 @@ Zadania z listy zadań dostawcy stają się notatkami w **Domyślnej bazie zada�
 <!-- tasks-jex-2026-09-14 -->
 ## Metadane Tasks i powtarzanie
 
-Komputer, telefon i podgląd na żywo rozpoznają ➕ utworzenie, ✅ ukończenie, 📅 termin (także 📆 lub 🗓), ⏳ zaplanowanie (także ⌛), 🛫 początek, 🆔 ID i 🔁 powtarzanie. Daty: YYYY-MM-DD. Istniejące ID pozostają po przesunięciu wiersza; nieznane dane zostają w Markdown.
+Komputer, telefon i podgląd na żywo rozpoznają ➕ utworzenie, ✅ ukończenie, 📅 termin (także 📆 lub 🗓), ⏳ zaplanowanie (także ⌛), 🛫 początek, 🆔 ID i 🔁 powtarzanie. Daty: YYYY-MM-DD. Istniejące ID pozostają po przesunięciu wiersza; nieznane dane zostają w Markdown. Tak jak wtyczka Tasks, Plainva uwzględnia 📆, 🗓 i ⌛ tylko wśród pól na końcu wiersza; w środku tekstu pozostają tekstem. Jeśli po usunięciu terminu jego miejsce zająłby drugi termin, Plainva zostawia wiersz bez zmian i o tym informuje.
 
 Automatyczne są tylko angielskie reguły `every [N] day/week/month/year[s] [when done]` (N: 1–999). Ukończenie przesuwa o jeden okres, nawet nadal zaległy; `when done` liczy od ukończenia. Odstępy dat są zachowane, z ograniczeniem do końca miesiąca. Bez daty następne zadanie też jej nie ma. Złożone reguły, zależności, ID bloków lub duplikaty, błędne daty, treść z wcięciem, natywne powtarzanie i zadania dostawców wyłączają ten generator.
 

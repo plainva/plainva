@@ -90,6 +90,11 @@ function outsideCode(text: string, offset: number, ranges: ReturnType<typeof cod
  * Written without the `u` flag, as the plugin writes them. One addition of
  * Plainva's own: a due date with the time of day Plainva writes after it
  * (`📅 2026-01-05 14:30`), so that time does not end the block it is part of.
+ * A named limit that follows from it: `Two 📅 2026-01-05 🗓 2026-01-06 09:15`
+ * reads its `🗓` with that time as a second due date, where the plugin sees
+ * words, so taking the `📅` away is refused there (`setTasksField`) though the
+ * plugin would read no due date afterwards. Refused, nothing is lost; let
+ * through, Plainva itself would read `🗓` as the due date at once.
  */
 const PLUGIN_FIELDS_FROM_END: readonly RegExp[] = [
   /(🔺|⏫|🔼|🔽|⏬)\uFE0F?$/,
@@ -262,7 +267,12 @@ export function withoutTasksDueDate(text: string): string {
  * second sign of the field would be read once the first is gone
  * (`Two 📅 2026-01-05 📆 2026-01-06`, both in the block at the end), the line
  * stays as it is. The date after it is text the task carries, and writing to
- * it next (Undo, a new date) would overwrite what was typed there.
+ * it next (Undo, a new date) would overwrite what was typed there. This holds
+ * for the same field only, by decision: a removal that brings a sign of
+ * ANOTHER field into the block (`Warte ⌛ 2026-01-10 ^x 📅 2026-01-08` loses
+ * its `📅`, and `⌛` is then scheduled) goes through. Nothing is written over
+ * there, the plugin reads the result the same way, and a refusal would keep a
+ * due date the user took away while saying nothing true of why.
  */
 export function setTasksField(text: string, field: Field, value: string | null): string {
   const found = tokens(text).filter(t => t.field === field);

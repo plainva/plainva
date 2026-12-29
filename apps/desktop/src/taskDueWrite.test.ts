@@ -1,9 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@plainva/ui/i18n";
 import { scanTasks, VaultFileNotFoundError } from "@plainva/core";
 import {
-  applyTaskDueChanges, buildPlanner, formatPickedDay, overdueToDayChanges, plannerRowsFromDb, plannerRowsFromTasks, taskDueFailureText, taskDueKeptText, taskDueMovedText, withDueDay, withDueDayAndTime,
-  type PlannerRow, type TaskDueChange, type TaskDueDeps,
+  announceTaskDue, applyTaskDueChanges, buildPlanner, formatPickedDay, overdueToDayChanges, plannerRowsFromDb, plannerRowsFromTasks, taskDueFailureText, taskDueKeptText, taskDueMovedText, toast, withDueDay, withDueDayAndTime,
+  type PlannerRow, type TaskDueChange, type TaskDueDeps, type TaskDueOutcome,
 } from "@plainva/ui";
 
 beforeEach(async () => {
@@ -444,5 +445,61 @@ describe("remove a due date, then Undo or a new day: no date of the words is los
     expect(store.get("N.md")).toBe(start);
     expect(taskDueKeptText(outcome)).toBe("Due date not removed: the task ends with a second due date. Change it in the note.");
     expect(taskDueKeptText({ ...outcome, kept: 0 })).toBeNull();
+  });
+  it("two kept due dates are counted in the words (review 3, F4)", () => {
+    expect.hasAssertions();
+    expect(taskDueKeptText({ kept: 2 })).toBe("2 due dates not removed: each of these tasks ends with a second due date. Change it in the note.");
+  });
+});
+
+describe("what a move of due dates says: one function for every view of both shells (review 3, F10)", () => {
+  const words = { moved: "moved", skipped: (count: number) => `skipped ${count}`, undo: "Undo" };
+  const outcome = (over: Partial<TaskDueOutcome>): TaskDueOutcome => ({ moved: 0, skipped: 0, kept: 0, failed: [], undo: [], notePaths: [], lines: [], ...over });
+  it("says what was kept, skipped and moved, and hands Undo the way back", () => {
+    expect.hasAssertions();
+    const warning = vi.spyOn(toast, "warning").mockImplementation((() => undefined) as never);
+    const success = vi.spyOn(toast, "success").mockImplementation((() => undefined) as never);
+    const back: TaskDueChange[] = [{ source: "note", path: "N.md", task: { ordinal: 0, text: "Report" }, day: "2026-01-08" }];
+    const undone: (readonly TaskDueChange[])[] = [];
+    announceTaskDue(outcome({ kept: 1, skipped: 2, moved: 1, undo: back }), words, (changes) => undone.push(changes));
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(["skipped 2", "Due date not removed: the task ends with a second due date. Change it in the note."]);
+    expect(success).toHaveBeenCalledTimes(1);
+    const [text, action] = success.mock.calls[0] as unknown as [string, { label: string; run: () => void }];
+    expect(text).toBe("moved");
+    action.run();
+    expect(undone).toEqual([back]);
+    warning.mockRestore();
+    success.mockRestore();
+  });
+  it("a kept due date alone is a warning, never a success", () => {
+    expect.hasAssertions();
+    const warning = vi.spyOn(toast, "warning").mockImplementation((() => undefined) as never);
+    const success = vi.spyOn(toast, "success").mockImplementation((() => undefined) as never);
+    announceTaskDue(outcome({ kept: 1 }), words, () => undefined);
+    expect(warning).toHaveBeenCalledTimes(1);
+    expect(success).not.toHaveBeenCalled();
+    warning.mockRestore();
+    success.mockRestore();
+  });
+  it("every view that moves due dates says so through announceTaskDue, and nowhere on its own", () => {
+    expect.hasAssertions();
+    const views = [
+      "src/components/tasks/TasksView.tsx",
+      "src/components/today/TodayView.tsx",
+      "../mobile/src/screens/TasksScreen.tsx",
+      "../mobile/src/screens/TodayScreen.tsx",
+    ];
+    for (const view of views) {
+      const source = readFileSync(new URL(`../${view}`, import.meta.url), "utf8");
+      expect(source.match(/announceTaskDue\(/g)?.length ?? 0, view).toBeGreaterThan(0);
+      // The kept, failed and skipped words are said by the shared function only.
+      expect(source, view).not.toMatch(/taskDueKeptText\(|taskDueFailureText\(|count: outcome\.skipped/);
+    }
+    // The query blocks write one line each and say a kept due date themselves.
+    for (const block of ["src/components/tasks/TasksQueryView.tsx", "../mobile/src/components/PhoneTasksQuery.tsx"]) {
+      const source = readFileSync(new URL(`../${block}`, import.meta.url), "utf8");
+      expect(source, block).toMatch(/taskDueKeptText\(\{ kept: kept \? 1 : 0 \}\)/);
+      expect(source.match(/toast\.warning\(said\)/g)?.length ?? 0, block).toBe(2);
+    }
   });
 });

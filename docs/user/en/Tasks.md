@@ -1,6 +1,6 @@
 # Tasks
 
-Last updated: 2026-12-28
+Last updated: 2026-12-29
 
 The Tasks view collects every checkbox in your vault into one place: all the `- [ ]` and `- [x]` list items across all your notes, grouped by the note they live in. It is the "what do I still have to do?" view over plain Markdown — no plugin, no special file.
 
@@ -226,7 +226,7 @@ Tasks from a provider's task list become notes in your **Standard task database*
 <!-- tasks-jex-2026-09-14 -->
 ## Tasks metadata and recurrence
 
-Desktop, mobile and Live Preview understand ➕ created, ✅ completed, 📅 due (also 📆 or 🗓), ⏳ scheduled (also ⌛), 🛫 start, 🆔 ID and 🔁 recurrence. Dates use YYYY-MM-DD. Existing IDs survive line moves. Unknown fields stay in the Markdown.
+Desktop, mobile and Live Preview understand ➕ created, ✅ completed, 📅 due (also 📆 or 🗓), ⏳ scheduled (also ⌛), 🛫 start, 🆔 ID and 🔁 recurrence. Dates use YYYY-MM-DD. Existing IDs survive line moves. Unknown fields stay in the Markdown. Like the Tasks plugin, Plainva counts 📆, 🗓 and ⌛ only among the fields at the end of the line; in the middle of the text they stay text. If removing a due date would make a second due date take its place, Plainva leaves the line as it is and tells you.
 
 Automatic recurrence supports only English `every [N] day/week/month/year[s] [when done]`, with N from 1 to 999. Completion advances one period, even if still overdue; `when done` counts from completion. Relative date distances survive, with month-end clamping. An undated task stays undated. Complex rules, dependencies, block IDs, duplicate IDs, invalid dates and indented content do not generate a successor. Native Plainva recurrence or provider ownership also disables the Tasks generator.
 

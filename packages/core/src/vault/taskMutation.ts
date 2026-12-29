@@ -8,7 +8,16 @@ import { htmlInputTagRanges, readHtmlCheckbox, withHtmlCheckboxChecked } from ".
 export { readHtmlCheckbox };
 
 export interface ChecklistMutationOptions { today?: string; newId?: () => string }
-export interface ChecklistMutationResult { content: string; changed: boolean }
+export interface ChecklistMutationResult {
+  content: string;
+  changed: boolean;
+  /**
+   * Set by `setChecklistTaskDue` when taking the due date away was refused:
+   * a second due date stands on the line and would become its due date
+   * (`setTasksField`), so the line keeps the one it has. Whoever writes says so.
+   */
+  kept?: true;
+}
 
 /** Explicit identities survive a line move. Duplicate IDs are ambiguous. */
 export function resolveTaskOrdinal(content: string, reference: Pick<ScannedTask, "ordinal" | "text" | "taskId">): number {
@@ -107,12 +116,17 @@ export function setChecklistTaskPriority(content: string, index: number, rank: 0
 /**
  * Sets or clears the due day (`📅 YYYY-MM-DD`) of one checkbox — the field the
  * Tasks plugin reads. A line that already carries two due dates is ambiguous
- * and stays as it is (`changed: false`), like every other field edit.
+ * and stays as it is (`changed: false`), like every other field edit. Taking
+ * the date away from a line where a second one would become the due date is
+ * refused the same way, and the result says so (`kept`).
  */
 export function setChecklistTaskDue(content: string, index: number, day: string | null, time?: string | null): ChecklistMutationResult {
   if (day !== null && tasksDayNumber(day) === null) throw new Error("invalid_task_due_day");
   // `time`: undefined keeps a written time, null removes it, `HH:MM` writes it after the date (`setTasksDue`).
-  return rewriteChecklistTaskText(content, index, (text) => setTasksDue(text, day, time));
+  const result = rewriteChecklistTaskText(content, index, (text) => setTasksDue(text, day, time));
+  if (result.changed || day !== null) return result;
+  const task = scanTasks(content)[index];
+  return task && readTasksMetadata(task.text).due !== null ? { ...result, kept: true } : result;
 }
 
 /**

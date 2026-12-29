@@ -1,6 +1,6 @@
 # Aufgaben
 
-Stand: 2026-12-28
+Stand: 2026-12-29
 
 Die Aufgabenansicht sammelt jede Checkbox Deines Vaults an einem Ort: alle `- [ ]`- und `- [x]`-Listeneinträge über alle Notizen hinweg, gruppiert nach der Notiz, in der sie stehen. Sie ist die „Was habe ich noch zu tun?"-Ansicht über reines Markdown — kein Plugin, keine Sonderdatei.
 
@@ -226,7 +226,7 @@ Aufgaben aus einer Aufgabenliste Deines Anbieters werden Notizen in Deiner **Sta
 <!-- tasks-jex-2026-09-14 -->
 ## Tasks-Metadaten und Wiederholungen
 
-Desktop, Mobil und Live-Vorschau verstehen ➕ erstellt, ✅ erledigt, 📅 fällig (auch 📆 oder 🗓), ⏳ geplant (auch ⌛), 🛫 Start, 🆔 ID und 🔁 Wiederholung. Datumswerte haben das Format YYYY-MM-DD. Vorhandene IDs bleiben bestehen; sie identifizieren die Aufgabe auch nach einem Zeilenwechsel. Unbekannte Angaben bleiben im Markdown.
+Desktop, Mobil und Live-Vorschau verstehen ➕ erstellt, ✅ erledigt, 📅 fällig (auch 📆 oder 🗓), ⏳ geplant (auch ⌛), 🛫 Start, 🆔 ID und 🔁 Wiederholung. Datumswerte haben das Format YYYY-MM-DD. Vorhandene IDs bleiben bestehen; sie identifizieren die Aufgabe auch nach einem Zeilenwechsel. Unbekannte Angaben bleiben im Markdown. 📆, 🗓 und ⌛ zählen wie im Tasks-Plugin nur in den Angaben am Ende der Zeile; mitten im Text bleiben sie Text. Würde beim Entfernen der Fälligkeit ein zweites Fälligkeitsdatum an ihre Stelle treten, lässt Plainva die Zeile unverändert und sagt es Dir.
 
 Automatisch unterstützt sind ausschließlich die englischen Regeln `every [N] day/week/month/year[s] [when done]` mit N von 1 bis 999. Ein Abschluss erzeugt genau die nächste Periode, auch wenn sie noch überfällig ist; `when done` zählt ab dem Erledigungstag. Relative Datumsabstände bleiben erhalten, Monatsenden werden begrenzt. Ohne Termin entsteht eine Folge ohne Termin. Komplexe Regeln, Abhängigkeiten, Block-IDs, doppelte IDs, ungültige Daten und eingerückte Inhalte werden nicht automatisch fortgesetzt. Notizen mit einer nativen Plainva-Wiederholung oder Anbieterbindung erhalten keine zweite Wiederholung aus Tasks.
 

@@ -1,6 +1,6 @@
 # Attività
 
-Ultimo aggiornamento: 2026-12-28
+Ultimo aggiornamento: 2026-12-29
 
 La vista Attività raccoglie in un unico posto ogni casella di controllo del tuo vault: tutte le voci di elenco `- [ ]` e `- [x]` in tutte le tue note, raggruppate per la nota in cui si trovano. È la vista "cosa devo ancora fare?" sul puro Markdown — nessun plugin, nessun file speciale.
 
@@ -226,7 +226,7 @@ Le attività di un elenco attività del tuo fornitore diventano note nel tuo **D
 <!-- tasks-jex-2026-09-14 -->
 ## Metadati Tasks e ripetizione
 
-Desktop, mobile e anteprima dal vivo riconoscono ➕ creazione, ✅ completamento, 📅 scadenza (anche 📆 o 🗓), ⏳ pianificazione (anche ⌛), 🛫 inizio, 🆔 ID e 🔁 ripetizione. Date: YYYY-MM-DD. Gli ID esistenti restano anche spostando le righe; i dati sconosciuti rimangono nel Markdown.
+Desktop, mobile e anteprima dal vivo riconoscono ➕ creazione, ✅ completamento, 📅 scadenza (anche 📆 o 🗓), ⏳ pianificazione (anche ⌛), 🛫 inizio, 🆔 ID e 🔁 ripetizione. Date: YYYY-MM-DD. Gli ID esistenti restano anche spostando le righe; i dati sconosciuti rimangono nel Markdown. Come il plugin Tasks, Plainva conta 📆, 🗓 e ⌛ solo tra i campi alla fine della riga; in mezzo al testo restano testo. Se rimuovendo una scadenza una seconda data di scadenza ne prendesse il posto, Plainva lascia la riga com'è e te lo segnala.
 
 Sono automatiche solo le regole inglesi `every [N] day/week/month/year[s] [when done]` (N: 1–999). Il completamento avanza di un periodo, anche ancora scaduto; `when done` parte dal giorno di completamento. Distanze tra date e limiti di fine mese sono rispettati. Senza data, la successiva resta senza data. Regole complesse, dipendenze, ID di blocco o duplicati, date invalide, contenuto indentato, ripetizione nativa e attività dei fornitori disattivano questo generatore.
 
