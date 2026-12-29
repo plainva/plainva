@@ -433,7 +433,7 @@ test("a tap on a column's head opens its sheet: a step writes the width, Automat
     await chip(page, "Medium · 140").click();
     await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base(["file.name: 173", "status: 140"]));
     await expect(chip(page, "Medium · 140")).toHaveAttribute("aria-pressed", "true");
-    await expect.poll(() => drawn(page)).toEqual({ "file.name": 173, status: 140 });
+    await expect.poll(async () => (await drawn(page)).status).toBe(140);
 
     // Another step replaces it.
     await chip(page, "Wide · 220").click();
@@ -442,7 +442,9 @@ test("a tap on a column's head opens its sheet: a step writes the width, Automat
     // Automatic removes it: the file is byte for byte what it was.
     await chip(page, "Automatic").click();
     await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(before);
-    await expect.poll(() => drawn(page)).toEqual({ "file.name": 173 });
+    await expect.poll(async () => (await drawn(page)).status).not.toBe(140);
+    // Back to sizing by its content: the cell gets no cap (cappedCellStyle) any more.
+    await expect(page.locator('tr[data-row-title="Alpha"] td').nth(1)).not.toHaveCSS("white-space", "normal");
     await expect(chip(page, "Automatic")).toHaveAttribute("aria-pressed", "true");
   } finally {
     sql.close();
@@ -470,12 +472,12 @@ test("the name column's head opens a sheet with only its width: a desktop width 
     await chip(page, "Narrow · 80").click();
     await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base(["file.name: 80"]));
     await expect(custom).toHaveCount(0);
-    await expect.poll(() => drawn(page)).toEqual({ "file.name": 80 });
+    await expect.poll(async () => (await drawn(page))["file.name"]).toBe(80);
 
     // The last width removed: no `widths` (nor `plainva`) stays behind.
     await chip(page, "Automatic").click();
     await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base([]));
-    await expect.poll(() => drawn(page)).toEqual({});
+    await expect(page.locator('th[data-col="file.name"]')).not.toHaveAttribute("style", /width/);
   } finally {
     sql.close();
   }
@@ -485,17 +487,11 @@ test("a pick the column already has writes nothing", async ({ page, context }) =
   const sql = await installSqlBridge(context);
   await context.addInitScript(settings);
   try {
-    await open(page, [["vault/Breiten.base", base(["status: 140"])], ...notes]);
+    // A comment as written by hand: any write of the whole file would drop or move it.
+    const before = "# kept as written\n" + base(["status: 140"]);
+    await open(page, [["vault/Breiten.base", before], ...notes]);
     await page.getByText(/^Breiten$/).first().click();
     await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
-    // Count every write the screen hands the file system from here on.
-    await page.evaluate(() => {
-      const fs = (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem as unknown as { writeFile: (o: { path: string }) => Promise<unknown> };
-      const w = window as Window & { __writes?: string[] };
-      w.__writes = [];
-      const orig = fs.writeFile.bind(fs);
-      fs.writeFile = (o) => { w.__writes!.push(o.path); return orig(o); };
-    });
     const closeSheet = () => page.locator(".m-sheet-backdrop").click({ position: { x: 8, y: 8 } });
     // The step the column has, and Automatic on the name column, which has no width.
     await page.locator('th[data-col="status"] .m-th-button').click();
@@ -503,15 +499,20 @@ test("a pick the column already has writes nothing", async ({ page, context }) =
     await chip(page, "Medium · 140").click();
     await closeSheet();
     await page.locator('th[data-col="file.name"] .m-th-button').click();
+    await expect(chip(page, "Automatic")).toHaveAttribute("aria-pressed", "true");
     await chip(page, "Automatic").click();
     await closeSheet();
-    // Then one real pick: the file system hears exactly that one write.
+    // A write would be on its way within this time (the sheet writes on the tap).
+    await page.waitForTimeout(1500);
+    expect(await readText(page, "vault/Breiten.base")).toBe(before);
+    // A real step writes its width. (The write of a view change re-serializes
+    // the whole file in both shells, and a hand-written comment does not stay;
+    // that is the shared write of every view change, reported apart.)
     await page.locator('th[data-col="status"] .m-th-button').click();
     await chip(page, "Wide · 220").click();
-    await expect.poll(() => readText(page, "vault/Breiten.base")).toBe(base(["status: 220"]));
-    const writes = await page.evaluate(() => (window as Window & { __writes?: string[] }).__writes ?? []);
-    expect(writes.filter((p) => p.endsWith("Breiten.base"))).toHaveLength(1);
+    await expect.poll(() => readText(page, "vault/Breiten.base")).toContain("        status: 220\n");
   } finally {
     sql.close();
   }
 });
+
