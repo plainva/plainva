@@ -111,6 +111,8 @@ interface Run {
   earlierDays?: number;
   expander?: CalDavExpander;
   adapter?: NodeSqliteAdapter;
+  /** Milliseconds after the cycle before that the second cycle runs: its window has moved by that much. */
+  secondAfterMs?: number;
 }
 
 /**
@@ -147,6 +149,7 @@ async function cacheAfter(s1: State, s2: State, second: "delta" | "full", run: R
   expect(scopes.length === 1 && scopes[0], "the cycle before stored a cursor").toBeTruthy();
   if (second === "full") await adapter.execute(`UPDATE pim_state SET cursor = NULL WHERE scope LIKE 'events:%'`);
   seen.wrote = false;
+  now = NOW + (run.secondAfterMs ?? 0);
   await worker.triggerImmediate();
   const errors = await adapter.query<{ last_error: string | null }>(`SELECT last_error FROM pim_state WHERE scope LIKE 'events:%'`);
   expect(errors.map((r) => r.last_error)).toEqual([null]);
@@ -379,6 +382,51 @@ describe("what a delta's replacing touches", () => {
     expect(days("o")).toEqual([1, 1, 1, 1]);
     expect(days("e")).toEqual([1, 1, 1, 1]);
     expect(days("ok")).toEqual([2, 2, 2, 2]);
+  });
+
+  it("exactly the rows that start in the window: at its start, not at its end, never before or after it", async () => {
+    const { adapter, cache } = await emptyCache();
+    const named = `${CAL}named.ics`;
+    const other = `${CAL}other.ics`;
+    const starts = { before: WINDOW_START - 2 * 3_600_000, straddle: WINDOW_START - 1_800_000, start: WINDOW_START, inside: NOW, end: WINDOW_END, after: WINDOW_END + DAY };
+    for (const href of [named, other]) await cache.applyEventDelta("a1", "c1", Object.entries(starts).map(([k, ts]) => event(`${href.slice(CAL.length)}#${k}`, href, ts)), []);
+    await cache.applyEventDelta("a1", "c1", [], [], [], { hrefs: [named], ...window });
+    const left = await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events ORDER BY uid`);
+    expect(left.map((r) => r.uid)).toEqual([
+      "named.ics#after", "named.ics#before", "named.ics#end", "named.ics#straddle",
+      "other.ics#after", "other.ics#before", "other.ics#end", "other.ics#inside", "other.ics#start", "other.ics#straddle",
+    ]);
+  });
+
+  it("a master before the window goes when no row of its own calendar points at it, also one the step itself wrote", async () => {
+    const { adapter, cache } = await emptyCache();
+    const href = `${CAL}s.ics`;
+    const before = WINDOW_START - 100 * DAY;
+    const master = (uid: string): PimEvent => ({ ...event(uid, href, before), recurrence: "RRULE:FREQ=WEEKLY" });
+    const occurrence = (of: string, h: string, ts: number): PimEvent => ({ ...event(`${of}#${ts}`, h, ts), seriesMaster: of });
+    await cache.applyEventDelta("a1", "c1", [master("kept"), occurrence("kept", href, before + 7 * DAY)], []);
+    await cache.applyEventDelta("a1", "c1", [master("elsewhere")], []);
+    // Only an occurrence in another calendar points at it: that does not keep it, as in a full refresh.
+    await cache.applyEventDelta("a1", "c2", [occurrence("elsewhere", `${CAL}t.ics`, NOW)], []);
+    // The step writes a master whose occurrences all fell away: the cleanup runs after its inserts and takes it too.
+    await cache.applyEventDelta("a1", "c1", [master("written")], [], [], { hrefs: [href], ...window });
+    const left = await adapter.query<{ cal_id: string; uid: string }>(`SELECT cal_id, uid FROM pim_events ORDER BY cal_id, uid`);
+    expect(left.map((r) => `${r.cal_id}:${r.uid}`)).toEqual(["c1:kept", `c1:kept#${before + 7 * DAY}`, `c2:elsewhere#${NOW}`]);
+  });
+
+  it("a delta minutes after the full refresh keeps what lies between the two windows' starts", async () => {
+    // Weekly from a week before the full refresh's window start plus five minutes: its second occurrence starts in
+    // that window but before the delta's, 59 minutes later. A full refresh then keeps the old version of it.
+    const series = (summary: string) =>
+      ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", "BEGIN:VEVENT", "UID:edge", "DTSTAMP:20260101T000000Z", `DTSTART:${at(WINDOW_START + 5 * 60_000 - 7 * DAY)}`, "DURATION:PT30M", "RRULE:FREQ=WEEKLY;COUNT=30", `SUMMARY:${summary}`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+    const s1: State = new Map([["/cal/edge.ics", { etag: '"1"', ics: series("A") }]]);
+    const s2: State = new Map([["/cal/edge.ics", { etag: '"2"', ics: series("B") }]]);
+    const run = { secondAfterMs: 59 * 60_000 };
+    const { rows: delta } = await cacheAfter(s1, s2, "delta", run);
+    const { rows: full } = await cacheAfter(s1, s2, "full", run);
+    const strip = delta.filter((r) => r.start_ts === WINDOW_START + 5 * 60_000);
+    expect(strip.map((r) => r.title)).toEqual(["A"]);
+    expect(delta).toEqual(full);
   });
 
   it("a delta that only takes rows away is news: the views redraw", async () => {
