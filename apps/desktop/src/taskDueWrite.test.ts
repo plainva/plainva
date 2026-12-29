@@ -425,15 +425,16 @@ describe("remove a due date, then Undo or a new day: no date of the words is los
       for (const date of dates(line).filter((date) => date !== scanTasks(start)[0].due)) expect(dates(after), date).toContain(date);
     });
   }
-  it("Undo of a line changed since moves it to the day it had, as before", async () => {
+  it("Undo of a task changed since, found by its 🆔, moves it to the day it had", async () => {
     expect.hasAssertions();
-    const start = "- [ ] Report 📅 2026-01-08\n";
+    const start = "- [ ] Report 📅 2026-01-08 🆔 r1\n";
     const { deps, store } = vault({ "N.md": start });
-    const removed = await applyTaskDueChanges(deps, [listed(start)]);
-    store.set("N.md", "- [ ] Report today\n");
-    const back = removed.undo.map((change) => (change.source === "note" ? { ...change, task: { ordinal: 0, text: "Report today" } } : change));
-    await applyTaskDueChanges(deps, back);
-    expect(store.get("N.md")).toBe("- [ ] Report today 📅 2026-01-08\n");
+    const task = scanTasks(start)[0];
+    const removed = await applyTaskDueChanges(deps, [{ source: "note", path: "N.md", task: { ordinal: 0, text: task.text, taskId: "r1" }, day: null }]);
+    store.set("N.md", "- [ ] Report today 🆔 r1\n");
+    const back = await applyTaskDueChanges(deps, removed.undo);
+    expect(back).toMatchObject({ moved: 1, skipped: 0 });
+    expect(store.get("N.md")).toBe("- [ ] Report today 🆔 r1 📅 2026-01-08\n");
   });
   it("a due date that would make a second one the due date stays, and is said as such", async () => {
     expect.hasAssertions();
@@ -449,6 +450,68 @@ describe("remove a due date, then Undo or a new day: no date of the words is los
   it("two kept due dates are counted in the words (review 3, F4)", () => {
     expect.hasAssertions();
     expect(taskDueKeptText({ kept: 2 })).toBe("2 due dates not removed: each of these tasks ends with a second due date. Change it in the note.");
+  });
+});
+
+describe("Undo writes only into the line it came from (review 3, F7)", () => {
+  const at = (content: string, ordinal: number, day: string | null = null): TaskDueChange & { source: "note" } => ({ source: "note", path: "N.md", task: { ordinal, text: scanTasks(content)[ordinal].text }, day });
+  it("the line was deleted and its twin moved up: Undo leaves the twin alone", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Report 📅 2026-01-08\n- [ ] Report\n";
+    const { deps, store } = vault({ "N.md": start });
+    const removed = await applyTaskDueChanges(deps, [at(start, 0)]);
+    expect(store.get("N.md")).toBe("- [ ] Report\n- [ ] Report\n");
+    store.set("N.md", "- [ ] Report\n");
+    const back = await applyTaskDueChanges(deps, removed.undo);
+    expect(back).toMatchObject({ moved: 0, skipped: 1 });
+    expect(store.get("N.md")).toBe("- [ ] Report\n");
+  });
+  it("two equal lines swapped since: Undo writes into neither", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Report 📅 2026-01-08\n- [ ] Report 📅 2026-02-01\n";
+    const { deps, store } = vault({ "N.md": start });
+    const removed = await applyTaskDueChanges(deps, [at(start, 0)]);
+    store.set("N.md", "- [ ] Report 📅 2026-02-01\n- [ ] Report\n");
+    const back = await applyTaskDueChanges(deps, removed.undo);
+    expect(back).toMatchObject({ moved: 0, skipped: 1 });
+    expect(store.get("N.md")).toBe("- [ ] Report 📅 2026-02-01\n- [ ] Report\n");
+  });
+  it("the line wandered: without a 🆔 Undo leaves the note alone, with one it follows", async () => {
+    expect.hasAssertions();
+    for (const [id, expected] of [["", "- [ ] Other\n- [ ] Report\n"], [" 🆔 w1", "- [ ] Other\n- [ ] Report 📅 2026-01-08 🆔 w1\n"]] as const) {
+      const start = `- [ ] Report 📅 2026-01-08${id}\n- [ ] Other\n`;
+      const { deps, store } = vault({ "N.md": start });
+      const task = scanTasks(start)[0];
+      const removed = await applyTaskDueChanges(deps, [{ source: "note", path: "N.md", task: { ordinal: 0, text: task.text, ...(task.taskId ? { taskId: task.taskId } : {}) }, day: null }]);
+      const [first, second] = store.get("N.md")!.split("\n");
+      store.set("N.md", `${second}\n${first}\n`);
+      await applyTaskDueChanges(deps, removed.undo);
+      expect(store.get("N.md"), id || "no id").toBe(expected);
+    }
+  });
+  it("Undo of the first move after a second move of the same task: the second stays", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Report 📅 2026-01-08\n";
+    const { deps, store } = vault({ "N.md": start });
+    const first = await applyTaskDueChanges(deps, [at(start, 0)]);
+    const now = store.get("N.md")!;
+    await applyTaskDueChanges(deps, [at(now, 0, "2026-03-01")]);
+    expect(store.get("N.md")).toBe("- [ ] Report 📅 2026-03-01\n");
+    const back = await applyTaskDueChanges(deps, first.undo);
+    expect(back).toMatchObject({ moved: 0, skipped: 1 });
+    expect(store.get("N.md")).toBe("- [ ] Report 📅 2026-03-01\n");
+  });
+  it("an unchanged note: Undo and Undo of Undo give the lines back, also two at once", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Report 📅 2026-01-08\n- [ ] Report 📆 2026-01-09\n";
+    const { deps, store } = vault({ "N.md": start });
+    const removed = await applyTaskDueChanges(deps, [at(start, 0), at(start, 1)]);
+    expect(removed.moved).toBe(2);
+    const back = await applyTaskDueChanges(deps, removed.undo);
+    expect(back.moved).toBe(2);
+    expect(store.get("N.md")).toBe(start);
+    await applyTaskDueChanges(deps, back.undo);
+    expect(store.get("N.md")).toBe("- [ ] Report\n- [ ] Report\n");
   });
 });
 
@@ -468,6 +531,17 @@ describe("what a move of due dates says: one function for every view of both she
     expect(text).toBe("moved");
     action.run();
     expect(undone).toEqual([back]);
+    warning.mockRestore();
+    success.mockRestore();
+  });
+  it("an Undo says what it could not put back, and no success of its own (review 3, F8)", () => {
+    expect.hasAssertions();
+    const warning = vi.spyOn(toast, "warning").mockImplementation((() => undefined) as never);
+    const success = vi.spyOn(toast, "success").mockImplementation((() => undefined) as never);
+    announceTaskDue(outcome({ skipped: 1 }), { ...words, moved: null }, () => undefined);
+    announceTaskDue(outcome({ moved: 1, undo: [{ source: "note", path: "N.md", task: { ordinal: 0, text: "Report" }, day: null }] }), { ...words, moved: null }, () => undefined);
+    expect(warning.mock.calls.map((call) => call[0])).toEqual(["skipped 1"]);
+    expect(success).not.toHaveBeenCalled();
     warning.mockRestore();
     success.mockRestore();
   });
@@ -494,6 +568,8 @@ describe("what a move of due dates says: one function for every view of both she
       expect(source.match(/announceTaskDue\(/g)?.length ?? 0, view).toBeGreaterThan(0);
       // The kept, failed and skipped words are said by the shared function only.
       expect(source, view).not.toMatch(/taskDueKeptText\(|taskDueFailureText\(|count: outcome\.skipped/);
+      // Undo is said through it too, without a success of its own (F8).
+      expect(source, view).toMatch(/moved: (?:pick === )?null/);
     }
     // The query blocks write one line each and say a kept due date themselves.
     for (const block of ["src/components/tasks/TasksQueryView.tsx", "../mobile/src/components/PhoneTasksQuery.tsx"]) {

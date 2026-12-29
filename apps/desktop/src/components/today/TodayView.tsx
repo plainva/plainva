@@ -319,7 +319,10 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     if (!change) return;
     void applyDue([change]).then((outcome) => {
       if (!outcome) return;
-      announceTaskDue(outcome, { moved: taskDueMovedText(pick), skipped: (count) => t("tasks.dueSkipped", { count }), undo: t("common.undo") }, (back) => void applyDue(back));
+      const words = { skipped: (count: number) => t("tasks.dueSkipped", { count }), undo: t("common.undo") };
+      // Undo is the same write; what it could not put back is said as for any move.
+      const undoDue = (back: readonly TaskDueChange[]) => void applyDue(back).then((again) => { if (again) announceTaskDue(again, { ...words, moved: null }, () => undefined); });
+      announceTaskDue(outcome, { ...words, moved: taskDueMovedText(pick) }, undoDue);
     });
   };
 

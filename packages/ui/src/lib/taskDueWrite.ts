@@ -52,10 +52,17 @@ export interface TaskDueLineRef {
  *
  * A checkbox's `time` follows the same three meanings: absent keeps a time
  * written after the date, `null` removes it, a time writes `📅 YYYY-MM-DD HH:MM`.
+ *
+ * `noteAfter` is what a checkbox's Undo carries besides: the note as the write
+ * left it. While the note is still exactly that, Undo finds its line where the
+ * write left it; once anything in the note changed, only the task's `🆔` finds
+ * it, and without one Undo leaves the note alone (counted as skipped). Its place
+ * and its text do not prove the line: a deleted line's twin moves up to both
+ * (review 3, F7).
  */
 export type TaskDueChange =
   | { source: "database"; path: string; day: string | null; time?: string | null; exact?: string }
-  | { source: "note"; path: string; task: TaskDueLineRef; day: string | null; time?: string | null; exact?: TaskLineBack };
+  | { source: "note"; path: string; task: TaskDueLineRef; day: string | null; time?: string | null; exact?: TaskLineBack; noteAfter?: string };
 
 /**
  * What Undo of a checkbox write carries: the text behind the box this write
@@ -213,8 +220,10 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
         const lines: TaskDueOutcome["lines"] = [];
         let skipped = 0, kept = 0;
         for (const change of list) {
-          // The ordinal comes from a listing; the note may have changed since.
-          const ordinal = resolveTaskOrdinal(content, change.task);
+          // The ordinal comes from a listing; the note may have changed since. An Undo whose note
+          // is no longer the one its write left finds its line by the task's 🆔 only.
+          const changedSince = change.noteAfter !== undefined && read !== change.noteAfter;
+          const ordinal = changedSince && !change.task.taskId ? -1 : resolveTaskOrdinal(content, change.task);
           const time = change.day === null ? undefined : change.time;
           let was = "", written = "", restored = false;
           const next = ordinal < 0 ? null : rewriteChecklistTaskText(content, ordinal, (body) => {
@@ -242,6 +251,8 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
           const had = readTasksMetadata(change.task.text);
           undo.push({ source: "note", path, task: { ordinal, text, ...(change.task.taskId ? { taskId: change.task.taskId } : {}) }, day: had.due, ...(time !== undefined || change.day === null ? { time: had.due ? had.dueTime : null } : {}), exact: { written, was } });
         }
+        // Every Undo of this note carries the note as all of these writes left it.
+        for (const back of undo) if (back.source === "note") back.noteAfter = content;
         return { content, undo, lines, skipped, kept };
       };
       const { before } = await deps.updateNoteText(path, (read) => {
@@ -314,11 +325,13 @@ export function taskDueKeptText(outcome: Pick<TaskDueOutcome, "kept">): string |
  * Says what a move of due dates did, the same in every view of both shells:
  * what could not be moved and what was kept as warnings, a note that could not
  * be written as an error, and what moved as a notice that carries Undo — the
- * same write, pointed back at what was there (`outcome.undo`).
+ * same write, pointed back at what was there (`outcome.undo`). An Undo itself
+ * is said with `moved: null`: what it could not put back is said as for any
+ * move, what it did put back shows in the row that comes back (review 3, F8).
  */
 export function announceTaskDue(
   outcome: TaskDueOutcome,
-  words: { moved: string; skipped: (count: number) => string; undo: string },
+  words: { moved: string | null; skipped: (count: number) => string; undo: string },
   undo: (changes: readonly TaskDueChange[]) => void,
 ): void {
   if (outcome.skipped > 0) toast.warning(words.skipped(outcome.skipped));
@@ -329,7 +342,7 @@ export function announceTaskDue(
   // meantime" (finding 2026-10-12): one task says why, a section counts.
   const failed = taskDueFailureText(outcome);
   if (failed) toast.error(failed);
-  if (outcome.moved === 0) return;
+  if (outcome.moved === 0 || words.moved === null) return;
   const back = outcome.undo;
   toast.success(words.moved, back.length > 0 ? { label: words.undo, run: () => undo(back) } : undefined);
 }

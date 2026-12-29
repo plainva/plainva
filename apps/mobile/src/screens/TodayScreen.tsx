@@ -135,11 +135,11 @@ export function TodayScreen({
     void moveTaskDueOnPhone(vault, taskDueKey, changes)
       .then((outcome) => {
         setDueTick((x) => x + 1);
-        // An undo is confirmed by the row coming back; it needs no second notice.
-        if (pick === null) return;
+        // An undo (`pick` null) is confirmed by the row coming back; what it could not put back is
+        // said as for any move (review 3, F8).
         announceTaskDue(
           outcome,
-          { moved: taskDueMovedText(pick), skipped: (count) => t("tasks.dueSkipped", { count }), undo: t("common.undo") },
+          { moved: pick === null ? null : taskDueMovedText(pick), skipped: (count) => t("tasks.dueSkipped", { count }), undo: t("common.undo") },
           (back) => moveDue(back, null),
         );
       })
