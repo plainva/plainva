@@ -479,3 +479,48 @@ test("beside an open editor a pull starts from the column's lasting width, not f
   await expect.poll(async () => (await p.persisted()).length).toBe(1);
   expect((await p.persisted())[0]).toEqual({ col: "notes", width: plain });
 });
+
+// A temporary part in ANOTHER column (an open editor, a proposal, a comments
+// button) is no reason for the pulled edge to leave the pointer: the measure
+// of the width a pull starts from and stores takes out only the pulled
+// column's own. Taking out the others' too let a table that fits share its
+// free room anew: an editor open in `notes`, a pull of +5 at `mail` drawn 369
+// jumped to 407 and stored it where main stored 374 (review round 1 of the
+// follow-up, F-A, the reviewer's case Y). Oracle: main, which measured the
+// column as drawn - the same number, every kind, a table that fits and one
+// wider than its pane, a column with and without a width.
+test("a temporary part in another column leaves a pull as main had it: the edge follows the pointer and the drawn width is stored (review round 1 of the follow-up, F-A)", async ({ page }) => {
+  test.setTimeout(300_000);
+  const p = probe(page);
+  type Mount = Parameters<typeof p.mount>[0];
+  const others: [string, Partial<Mount>][] = [
+    ["an editor in notes", { editing: "notes" }],
+    ["an editor in tags", { editing: "tags" }],
+    ["a proposal in notes", { extra: "proposal" }],
+    ["a comments button in notes", { extra: "comment" }],
+  ];
+  const tables: [string, Partial<Mount>][] = [
+    ["a table that fits", { widths: {}, hostWidth: 1000 }],
+    ["a table that fits, the other column with a width", { widths: { notes: 60, tags: 60 }, hostWidth: 1000 }],
+    ["a table wider than its pane", { widths: { notes: 700 }, hostWidth: 700 }],
+  ];
+  const wrong: string[] = [];
+  for (const [other, extra] of others) for (const [table, t] of tables) for (const col of ["status", "file.name"]) for (const dx of [-120, 5, 60]) {
+    const mount = { columns: ["file.name", "status", "notes", "tags"], ...t, ...extra } as Mount;
+    await p.mount(mount);
+    const before = await settled(p);
+    const during = await pull(page, p, col, dx);
+    await page.waitForTimeout(100);
+    const saved = (await p.persisted()).find((x) => x.col === col)?.width;
+    const pulled = Math.round(before[col] + dx);
+    // What main stored: the pull, but no less than what is drawn at the release.
+    const main = Math.max(60, pulled, Math.round(during));
+    const label = `${other}, ${table}, pull ${col} ${dx}: drawn ${before[col]}, during ${during}, stored ${saved}, main ${main}`;
+    // Out the edge goes with the pointer; in, it goes with it down to the
+    // column's narrowest width and never moves out (a jump showed as 5 -> 491
+    // from 362, or -120 -> 366).
+    if (dx > 0 ? Math.abs(during - pulled) > 1 : during > before[col]) wrong.push(`edge left the pointer: ${label}`);
+    if (saved !== main) wrong.push(label);
+  }
+  expect(wrong).toEqual([]);
+});
