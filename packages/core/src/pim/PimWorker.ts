@@ -193,6 +193,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
  */
 export const PIM_WINDOW_PAST_DAYS = 60;
 export const PIM_WINDOW_FUTURE_DAYS = 400;
+
+/**
+ * The window a cycle at `now` fills the cache for: whole 24-hour days, not calendar days (across a change of
+ * summer time the two differ by an hour). The one reckoning of it: the worker's `windowRange` and the entry-event
+ * reconcile (`entryEventWindow` in @plainva/ui) both read it from here.
+ */
+export function pimWindowRange(now: number, pastDays = PIM_WINDOW_PAST_DAYS, futureDays = PIM_WINDOW_FUTURE_DAYS): { startTs: number; endTs: number } {
+  return { startTs: now - pastDays * DAY_MS, endTs: now + futureDays * DAY_MS };
+}
 /** Accounts refreshed at once; each of them pulls its calendars in batches too. */
 const ACCOUNT_CONCURRENCY = 3;
 
@@ -539,9 +548,7 @@ export class PimWorker {
 
   get windowRange(): { startTs: number; endTs: number } {
     const now = this.opts.now ? this.opts.now() : Date.now();
-    const startTs = now - (this.opts.windowPastDays ?? PIM_WINDOW_PAST_DAYS) * DAY_MS;
-    const endTs = now + (this.opts.windowFutureDays ?? PIM_WINDOW_FUTURE_DAYS) * DAY_MS;
-    return { startTs, endTs };
+    return pimWindowRange(now, this.opts.windowPastDays ?? PIM_WINDOW_PAST_DAYS, this.opts.windowFutureDays ?? PIM_WINDOW_FUTURE_DAYS);
   }
 
   /** Whether the running cycle skipped a parked account: null = not decided yet. */

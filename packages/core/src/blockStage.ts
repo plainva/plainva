@@ -119,10 +119,21 @@ export interface NoteBlocks {
   readTo: number;
 }
 
-/** Of every window, what its reading may hold at first (an estimate in bytes, `lineCost`); each regrowth doubles it. */
+/** Of every window, what its reading may hold at first (an estimate in bytes, `lineCost`); each regrowth multiplies it by `WINDOW_GROWTH`. */
 const WINDOW_COST = 4_000_000;
 /** The lines a window reads at first. */
 const WINDOW_LINES = 1_000;
+/**
+ * What a window that finds no line to cut at grows by: it is read again with four times its lines (twice until
+ * 2026-12-25, `blockstufe-fenster-wachstum`). A note of one block read in windows that grow reads its lines again
+ * fewer times — the most measured 2.74 times where twice read up to 2.97 (`stageReadBound` in the search) — and up
+ * to 73 % faster (a note of 4.3 MB of one quoted table, 5 442 ms against 1 469 ms). What one reading may hold stays
+ * bound by `LINE_MOST_SHARE` whatever the factor: where that bound does not cut a reading short, the last one may be up
+ * to twice as long as before (measured 1.9 MB more of live heap on the desktop, from 3.4 to 5.3 MB, and 1.6 MB more
+ * on the phone, from 1.4 to 3.0 MB). The notes of the memory gate are cut into
+ * windows that never grow (0 of 580 readings), and read line for line alike.
+ */
+export const WINDOW_GROWTH = 4;
 /**
  * The most a window's reading may hold (the estimate, `lineCost`) at the
  * phone's budget: 32 MB of its 128 MB. The budget scales it with the note's
@@ -351,6 +362,11 @@ const STAGE_WORK = 64;
 
 interface WindowRead {
   tokens: Token[];
+  /**
+   * The reference definitions the parser read in the window's paragraphs. Where a paragraph's definitions end decides
+   * what a later line makes of it: an underline makes a heading only of text.
+   */
+  definitions: Token[];
   /** The lines of the window the parser read as lazy, by their number in the window (1-based). */
   lazy: Record<number, boolean>;
 }
@@ -373,16 +389,22 @@ function readWindow(slice: string, base: number, reading: BlockReading, first: b
   const flows = new Set<{ events: typeof events }>();
   for (const [, token] of events) if (token.type === "chunkFlow" && token._tokenizer) flows.add(token._tokenizer as never);
   const tokens: Token[] = [];
+  const definitions: Token[] = [];
+  const seen = new Set<number>();
   for (const list of [events, ...[...flows].map((flow) => flow.events)]) {
     for (const [kind, token] of list) {
       if (kind !== "enter") continue;
       const type = token.type;
       if (LEAF_OF[type] !== undefined || CONTAINER_OF[type] !== undefined || type === "listItemPrefix" || type === "blockQuoteMarker") {
         tokens.push({ type, from: token.start.offset + base, to: token.end.offset + base });
+      } else if (type === "definition" && !seen.has(token.start.offset)) {
+        // The flow's events hold the definitions its content read as well: each once.
+        seen.add(token.start.offset);
+        definitions.push({ type, from: token.start.offset + base, to: token.end.offset + base });
       }
     }
   }
-  return { tokens, lazy: parser.lazy as Record<number, boolean> };
+  return { tokens, definitions, lazy: parser.lazy as Record<number, boolean> };
 }
 
 /** Where a line begins, of the place `at` in it; the first line behind a byte order mark, which the parser skips. */
@@ -625,6 +647,22 @@ function sameFrom(at: number, a: readonly Token[], b: readonly Token[], leaf: To
   return x.length === y.length && x.every((value, k) => value === y[k]);
 }
 
+/**
+ * Whether two readings read the same definitions from `at` on (`WindowRead.definitions`). A paragraph open
+ * across a cut is read again from its first line alone (`leafReplay`): where the window read it, that line stood in
+ * the run of its definitions and its text as the line before the cut did. Alone it may not: the first line of a
+ * definition over two lines is none alone (`[a` read again in front of `[b]: c` makes a paragraph of both), and a
+ * definition in front of the text reads the definitions behind the cut as definitions again. Their end decides what
+ * a later line makes of the paragraph: an underline makes a heading only of text (seed 609601 of the block stage
+ * search; in the journal over its budget a heading read there ended its section, and an entry was written under it).
+ */
+function sameDefinitions(at: number, a: readonly Token[], b: readonly Token[]): boolean {
+  const of = (tokens: readonly Token[]) => tokens.filter((token) => token.from >= at).map((token) => `${token.type}:${token.from}:${token.to}`).sort();
+  const x = of(a);
+  const y = of(b);
+  return x.length === y.length && x.every((value, k) => value === y[k]);
+}
+
 /** What stands across the start of a line in a window's reading (`lineState`). */
 export interface LineState {
   leaves: Token[];
@@ -761,10 +799,11 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
    * list items and footnotes the replay opened (`opened`) where they began in
    * the note, the quotes it opened from the window's start on, the replayed
    * leaf (`leaf`) from where it began, nothing else of the replay; and which of
-   * its lines the parser read as lazy. `null` where the replay opened other
-   * containers, or lost its leaf.
+   * its lines the parser read as lazy; the definitions it read from the
+   * window's start on (`WindowRead.definitions`). `null` where the replay
+   * opened other containers, or lost its leaf.
    */
-  const windowTokens = (front: string, from: number, to: number, opened: readonly Opener[], leaf: Token | null): { tokens: Token[]; lazy: (index: number) => boolean } | null => {
+  const windowTokens = (front: string, from: number, to: number, opened: readonly Opener[], leaf: Token | null): { tokens: Token[]; definitions: Token[]; lazy: (index: number) => boolean } | null => {
     const start = lineStarts[from];
     const end = to < lineStarts.length ? lineStarts[to] : text.length;
     // Lines of thousands of words read their blanks as `x` (`quieted`): what the stage reads of them is the same.
@@ -790,7 +829,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     tokens = tokens.filter((token) => token.from >= start || CONTAINER_OF[token.type] !== undefined).map((token) => (token.from < start && CONTAINER_OF[token.type] === QUOTE ? { ...token, from: start } : token));
     if (merged) tokens.push(...merged);
     const lineNumber = 1 + (front.match(/\r\n|\r|\n/g) ?? []).length;
-    return { tokens, lazy: (index) => read.lazy[lineNumber + (index - from)] === true };
+    return { tokens, definitions: read.definitions.filter((token) => token.from >= start), lazy: (index) => read.lazy[lineNumber + (index - from)] === true };
   };
   /**
    * The parser marks every line lazy that does not go on with each container
@@ -819,6 +858,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   let checkFirst = 0;
   let checkLast = 0;
   let checkTokens: Token[] = [];
+  let checkDefinitions: Token[] = [];
   let checkStates: LineState[] = [];
   let checkLazy: (index: number) => boolean = () => false;
   // The cuts of the window read last that the check did not take (`REJECTIONS_A_WINDOW`).
@@ -833,7 +873,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
    */
   const agrees = (cut: number, front: string, opened: readonly Opener[], leaf: Token | null): boolean => {
     const again = windowTokens((unclosed !== "" ? unclosed : "") + front, cut, checkLast, opened, leaf);
-    const ok = again !== null && sameFrom(lineStarts[cut], checkTokens, again.tokens, leaf) && sameLines(cut, again);
+    const ok = again !== null && sameFrom(lineStarts[cut], checkTokens, again.tokens, leaf) && sameDefinitions(lineStarts[cut], checkDefinitions, again.definitions) && sameLines(cut, again);
     if (!ok) {
       stats.rejected++;
       windowRejected++;
@@ -965,6 +1005,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     checkFirst = first;
     checkLast = last;
     checkTokens = tokens;
+    checkDefinitions = tokensRead.definitions;
     checkStates = states;
     checkLazy = lazyLine;
     checkBehind = behindIndentedCode;
@@ -1072,11 +1113,11 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     if (!whole && cut < 0) {
       // A window grows while growing may read further: up to the note's end and to what one reading may hold — at
       // either, a window as large as this one reads the same lines again (a note of 422 KB once regrew one window
-      // without end, held by what one reading may hold). So a window grows at most log2 of its most lines a time.
+      // without end, held by what one reading may hold). So a window grows at most log4 of its most lines a time.
       const wantMost = Math.max(lineStarts.length - first, Number.isFinite(most) ? Math.ceil((LINE_MOST_SHARE * most * WINDOW_LINES) / WINDOW_COST) : 0);
       if (cost < LINE_MOST_SHARE * most && !tooLong && want < wantMost) {
         stats.regrows++;
-        want = Math.min(2 * want, wantMost);
+        want = Math.min(WINDOW_GROWTH * want, wantMost);
         continue;
       }
       // No window holds what stands open here: from this window's start the note is one part, its blocks unknown —

@@ -22,6 +22,13 @@ interface CalendarWidgetProps {
   onOpenDaily: (date: Date) => void;
   /** Opens the calendar tab focused on the given day. */
   onOpenCalendarDay?: (dayKey: string) => void;
+  /**
+   * What a click on a day does, where the host decides it (AppShell: the
+   * calendar tab, or the daily note while no calendar account exists). Absent:
+   * the calendar tab when there is one, else the daily note. The menu's
+   * "Open calendar" always opens the calendar.
+   */
+  onPickDay?: (date: Date, dayKey: string) => void;
   /** Opens a vault note (task rows in the peek/menu). */
   onOpenNote?: (path: string) => void;
   /** Resolves which of the given dates already have a daily note. */
@@ -41,7 +48,7 @@ interface CalendarWidgetProps {
 const sameDay = (a: Date, b: Date) =>
   a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
 
-export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onOpenCalendarDay, onOpenNote, loadMarkedDates, activeDate, refreshToken, weekRow = false }) => {
+export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onOpenCalendarDay, onPickDay, onOpenNote, loadMarkedDates, activeDate, refreshToken, weekRow = false }) => {
   const { t, i18n } = useTranslation();
   const { pimRuntime, vaultPath, vaultAdapter, queryService, fileTreeVersion } = useVault();
   const today = new Date();
@@ -207,7 +214,7 @@ export const CalendarWidget: React.FC<CalendarWidgetProps> = ({ onOpenDaily, onO
     return (
       <button
         key={key}
-        onClick={() => (onOpenCalendarDay ? onOpenCalendarDay(dayKey) : onOpenDaily(d))}
+        onClick={() => (onPickDay ? onPickDay(d, dayKey) : onOpenCalendarDay ? onOpenCalendarDay(dayKey) : onOpenDaily(d))}
         onContextMenu={(e) => {
           e.preventDefault();
           e.stopPropagation();

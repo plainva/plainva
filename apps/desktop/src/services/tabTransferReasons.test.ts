@@ -20,7 +20,7 @@ vi.mock("@plainva/ui", async (importOriginal) => ({
 }));
 
 import { TabTransferError, TabTransferManager, mainTabTransferPorts, registerTabDocument, transferFailureOf, type TabTransfer } from "./tabTransfer";
-import { mainTabTarget, transferReasonText } from "../hooks/useTabTransfer";
+import { captureTabContent, mainTabTarget, transferReasonText } from "../hooks/useTabTransfer";
 import { followNote, heardSeq, tellPathChange } from "./fileMoved";
 
 const snapshot = (path = "Notes/Offer.md", capturedAt = 0): TabTransfer => ({
@@ -78,6 +78,7 @@ describe("the main window takes a tab whose note was renamed on the way", () => 
   const disk = (paths: string[], texts: Record<string, string> = {}) => ({
     exists: async (p: string) => paths.includes(p),
     readTextFile: async (p: string) => { if (!paths.includes(p)) throw new Error(`File not found: ${p}`); return texts[p] ?? "base"; },
+    getFileInfo: async (p: string): Promise<never> => { throw new Error(`not asked: ${p}`); },
   });
 
   it("finds the note under its new name, takes the tab there, and the journalled text moves with it", async () => {
@@ -141,6 +142,7 @@ describe("a hand-over never lands in another note of the same name (first review
   const disk = (paths: string[], texts: Record<string, string> = {}) => ({
     exists: async (p: string) => paths.includes(p),
     readTextFile: async (p: string) => { if (!paths.includes(p)) throw new Error(`File not found: ${p}`); return texts[p] ?? "base"; },
+    getFileInfo: async (p: string): Promise<never> => { throw new Error(`not asked: ${p}`); },
   });
 
   it("refuses a move heard before the tab was taken: that was another note, which merely had the name", async () => {
@@ -179,6 +181,54 @@ describe("a hand-over never lands in another note of the same name (first review
     // Taken at a moment before this window's record starts.
     const sent = snapshot("Vorher.md", 0);
     await expect(mainTabTarget("/vault", disk(["Nachher.md"]), vi.fn(), () => true)(sent)).rejects.toMatchObject({ reason: "gone" });
+  });
+
+  it("follows a tab without a text (a database) only to the file the source window showed (second review, B4)", async () => {
+    expect.hasAssertions();
+    // On this window's record, which began when it loaded (a point before proves nothing).
+    const base = Date.now() + 60_000;
+    vi.useFakeTimers({ now: base });
+    const taken = { size: 812, mtime: 15_000 };
+    const sent = { ...snapshot("Tasks.base", Date.now()), document: undefined, stamp: taken };
+    sent.tab = { history: ["Tasks.base"], historyIndex: 0, pinned: false };
+    vi.setSystemTime(base + 1_000);
+    tellPathChange("/vault", { kind: "moved", from: "Tasks.base", to: "Archiv/Tasks.base" });
+    const at = (info: { size: number; mtime: number } | null) => ({
+      exists: async (p: string) => p === "Archiv/Tasks.base",
+      readTextFile: async () => { throw new Error("not asked"); },
+      getFileInfo: async (p: string) => {
+        if (p !== "Archiv/Tasks.base" || !info) throw new Error(`File not found: ${p}`);
+        return { path: p, name: "Tasks.base", isDirectory: false, ...info };
+      },
+    });
+    const adoptTab = vi.fn();
+    // Another file at the place the trail points to: not followed.
+    for (const other of [{ size: 812, mtime: 18_000 }, { size: 90, mtime: 15_000 }, null]) {
+      await expect(mainTabTarget("/vault", at(other), adoptTab, () => true)(structuredClone(sent))).rejects.toMatchObject({ reason: "gone" });
+    }
+    // A source that sent no stamp proves nothing either.
+    await expect(mainTabTarget("/vault", at(taken), adoptTab, () => true)({ ...structuredClone(sent), stamp: undefined })).rejects.toMatchObject({ reason: "gone" });
+    expect(adoptTab).not.toHaveBeenCalled();
+    // The file the source showed, under its new name: followed.
+    const following = mainTabTarget("/vault", at(taken), adoptTab, () => true)(structuredClone(sent));
+    await vi.advanceTimersByTimeAsync(200);
+    await following;
+    expect(adoptTab).toHaveBeenCalledTimes(1);
+    expect(adoptTab.mock.calls[0][0].history).toEqual(["Archiv/Tasks.base"]);
+  });
+
+  it("the source sends the size and time of change of the file a tab without a text shows (second review, B4)", async () => {
+    expect.hasAssertions();
+    const info = (p: string, isDirectory = false) => ({ path: p, name: p, isDirectory, size: 812, mtime: 15_000 });
+    const table = { ...snapshot("Tasks.base"), document: undefined };
+    expect(await captureTabContent(table, { getFileInfo: async (p) => info(p) })).toBeUndefined();
+    expect(table.stamp).toEqual({ size: 812, mtime: 15_000 });
+    // Nothing it can say: no stamp, and the main window will not follow it.
+    for (const adapter of [{ getFileInfo: async (p: string) => info(p, true) }, { getFileInfo: async (): Promise<never> => { throw new Error("gone"); } }, null]) {
+      const other = { ...snapshot("Tasks.base"), document: undefined };
+      await captureTabContent(other, adapter);
+      expect(other.stamp).toBeUndefined();
+    }
   });
 
   it("refuses a tab taken by a window that did not say when (an older source)", async () => {
@@ -235,8 +285,23 @@ describe("a reason's text never carries what a parse failure quoted, nor the not
     expect(said).toEqual([
       expect.stringMatching(/failed: other \(VaultFileNotFoundError\)$/),
       expect.stringMatching(/failed: other \(Error\)$/),
-      expect.stringMatching(/failed: other \(Error: disk full\)$/),
+      expect.stringMatching(/failed: other \(Error\)$/),
     ]);
     for (const line of said) expect(line).not.toContain("Salary");
+  });
+
+  it("keeps no name of another note or folder either, with or without a slash (second review, F12)", () => {
+    expect.hasAssertions();
+    const sent = snapshot("Notes/Offer.md");
+    for (const text of ["File not found: Salary.md", "no such dir: Finances", "Google Drive has several folders named \"Health\"", "missing Diary", "Cannot rename 'Taxes' to 'Taxes 2'"]) {
+      mainTabTransferPorts.failed!(sent, transferFailureOf(new Error(text)));
+    }
+    expect(said).toHaveLength(5);
+    for (const line of said) {
+      expect(line).toMatch(/failed: other \(Error\)$/);
+      for (const name of ["Salary", "Finances", "Health", "Diary", "Taxes"]) expect(line).not.toContain(name);
+    }
+    // The dialog, the person's own surface, still says what happened.
+    expect(transferFailureOf(new Error("missing Diary")).error).toBe("missing Diary");
   });
 });

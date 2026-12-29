@@ -1,6 +1,6 @@
 # KI-Assistent (Beta)
 
-Stand: 2026-12-18
+Stand: 2026-12-28
 
 Plainva kann Fragen zu Deinen Notizen mit einem KI-Modell Deiner Wahl beantworten. Es liest Deinen Vault, nennt die Notizen, auf die es sich stützt, öffnet Notizen und Ansichten für Dich und schlägt Änderungen vor — als Vorschläge an einer Notiz, als Entwürfe für Neues oder als Plan, den Du bestätigst. Eine Notiz ändert es nur selbst, wo Du es erlaubst (**Direkt übernehmen**). Der Assistent ist **experimentell** und aus, bis Du ihn einschaltest, auf jedem Gerät für sich.
 
@@ -11,6 +11,8 @@ Plainva kann Fragen zu Deinen Notizen mit einem KI-Modell Deiner Wahl beantworte
 ## Einen Anbieter wählen
 
 Plainva bringt keinen eigenen KI-Dienst mit: Du nutzt einen Anbieter Deiner Wahl, mit Deinem eigenen Schlüssel. Jeder Anbieter ist wählbar; Plainva nennt Bedingungen und Aufbewahrung, damit Du entscheidest — es schließt keinen aus.
+
+Bei GPT-5.5 und GPT-5.5 Pro hält OpenAI den Anfang eines Gesprächs bis zu 24 Stunden vor, damit Folgefragen schneller und günstiger sind. Nach Angabe von OpenAI ist das nicht der Text selbst, sondern daraus berechnete Daten. Für diese beiden Modelle bietet OpenAI keine kürzere Zeit an, deshalb kann Plainva sie nicht kürzen.
 
 | Art | Anbieter |
 |---|---|

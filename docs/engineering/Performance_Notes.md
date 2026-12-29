@@ -1049,7 +1049,7 @@ runs a side `gen:956860:90` again at 26 and 630 ms (run 50268754458, 2026-12-18)
 the runner's noise, and none was: each is a note that is one container block with no line to cut at
 (a table in a quote in a list item), which the block stage reads in one window at the table's budget
 and, above some 270 KB, in a window that grows: read again with twice its lines until it holds the
-note (`readNoteBlocks`), some 2.7 times the note's lines, and linear on either side of that step
+note (`readNoteBlocks`; four times since 2026-12-25, `WINDOW_GROWTH`), some 2.7 times the note's lines, and linear on either side of that step
 (`gen:956860:90`: 13 ms at 169 KB, 24 ms at 267 KB, 107 ms at 286 KB, 374 ms at 1.35 MB, 736 ms at
 2.73 MB). Judged across the step, eight times the rows took some 26 times the time and passed only by
 the 200 ms the rule allows. Nobody notices it: the editor's scan runs in its worker, whose deadline is
@@ -1066,8 +1066,10 @@ windows of about a line each, 7.8 times its lines, linear as well (`gen:956860:4
 4.3 MB in 5.7 s), where the bound allows 14.6. The bound holds for a note of one block, which is all
 the hunt makes (`stage-count.test.ts` reads the notes of four seeds: one block of more than two lines,
 and in 27 of 800 two lines of definitions after it, which the window that ends the note reads): in a note of several blocks a
-window that grows in the middle reads up to just under four times what it moves on by (four tables of
-`gen:956860:90` joined: 7 556 lines read where the bound allows 7 392). Where no factor under 64 reads
+window that grows in the middle reads up to just under f² / (f − 1) times what it moves on by, the
+strict bound (`stageStrictBound`): four at the factor 2, 16/3 at the factor 4 since 2026-12-25 (four tables of
+`gen:956860:90` joined read 7 556 lines at the factor 2, where the bound allows 7 392, and 4 156 at the
+factor 4). Where no factor under 64 reads
 both sides alike, or the step is not between the sizes the counts put it at, the hunt reports the table
 instead of measuring (until 2026-12-21 it timed the scan at 64 and 512 times the table, and passed a
 missing step). And at the step the scan is timed as well: one row more than a note read in one window
@@ -1079,6 +1081,20 @@ seeds (k 0 to 199 of 956860, 553999, 1, 202278 and 771435) 17 have such a step; 
 bound — and lists them in the job's summary (`stepLine`, `reportSteps`): a report beside the
 verdict, never judged by it; a ratio of 6 or more, or more than 60 % of the bound, is marked for a
 proposal, and the bound stays until one is decided.
+
+What no count of the hunt holds yet: the checks of a window's cut. A window that ends inside one block
+looks for a cut from its fifth line from the end back to its first, and each line it may cut at is
+read again by the parser (`agrees`); those readings are not in the stage's `lines`, so
+`stageReadBound` does not see them, and only the scan's time does (`growsLinearly`). The hunt found
+`gen:446610:119` at 735 rows, 56 ms against 1 107 ms at eight times (run 51723587845, 2026-12-25, at
+the factor 4 of `WINDOW_GROWTH`). Measured on one machine (2026-12-28, the fastest of five runs, the
+block stage alone): read in one window to its end, the table costs some 9 µs a line at every size (8 ms
+at 743 lines, 53 ms at 5 888, 107 ms at 11 768); read in the product's windows it costs 44 ms at 743
+lines and 857 ms at 5 888, with 391 and 9 927 documents of the parser (the lines counted: 1 140 and
+9 948). Of the time, 28 % is the table extension's `flushCell` and `resolveTable`. The rule found a
+cost of the stage that grows faster than the note, one `fab7b19e4` has as well (80 and 1 054 ms there,
+where the small side was slower): it is not loosened for it. Counting the readings of the checks (so that a bound without a clock holds
+them) and a check that costs less a line are a strand of their own.
 
 **What the budget costs against `origin/main`** (the fourth review, `review-tables-5/cap.mts`;
 the maintainer decided on 2026-11-15 to keep the margin of about 30 %). The table gives the most
@@ -1160,7 +1176,15 @@ span, `<`, `&`), its links, its link literals and footnote references (a `$` is 
 nothing more) —, each block (the lines between two blank lines) and each heading once
 more. A table weighs what stays of it once it is resolved: each row a row's and each cell's weight
 of its own and its content as text weighs, the heaviest table's peak (a share of its table weight)
-once on top — two tables at the table budget run 128 MB out, 101 tables of 50 rows do not. Over
+once on top — two tables at the table budget run 128 MB out, 101 tables of 50 rows do not. A line
+of fenced code weighs its characters and a line, and the quotes and items it stands in as a line of
+text weighs them: the levels in front of its fence, the item where the fence opens one, never what
+the code begins with (a block of YAML lists is no list). Until 2026-12-24 it weighed the code alone,
+and a note of fences in quotes and items took up to 1.65 times the heap its weight allowed
+(`edge:995678:2`, list items opened by a fence, ran the phone's index out of 128 MB within the
+budget); since then, at the budget, no such form takes more than 0.75 of the phone's heap or 0.67
+of the desktop's (one to six quotes, items, items in quotes, tildes, indented code), and every gate
+form reads as before. Over
 `NOTE_BUDGET` (25 710 000, below) the heaviest blocks are read as text until the note is within it; headings only
 where nothing else is left, the properties block never. The choice depends on the text alone, so
 every device makes the same.

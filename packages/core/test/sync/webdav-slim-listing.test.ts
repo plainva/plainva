@@ -74,6 +74,8 @@ const KINDS: Kind[] = [
   { name: "weak tags", options: { weakEtags: true }, timed: true },
   { name: "no infinite depth (Depth: 1 walk)", options: { refuseInfinity: true }, timed: true },
   { name: "Nextcloud's allprop, no infinite depth", options: { nextcloudProps: true, refuseInfinity: true }, timed: false },
+  { name: "no infinite depth, refused with 400 as OpenCloud does", options: { refuseInfinity: "badRequest" }, timed: true },
+  { name: "Nextcloud's allprop, infinite depth refused with 400", options: { nextcloudProps: true, refuseInfinity: "badRequest" }, timed: false },
 ];
 
 const MODES: Array<{ mode: NonNullable<ByteExactDavOptions["propRequests"]>; usable: boolean }> = [

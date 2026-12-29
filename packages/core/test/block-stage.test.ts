@@ -702,6 +702,62 @@ describe("definitions above the text a setext underline makes a heading", () => 
   });
 });
 
+describe("a paragraph read again from its first line in the run of its definitions", () => {
+  // A paragraph open across a cut is read again from its first line alone. Where that line alone stands otherwise in
+  // the run of the paragraph's definitions and its text than the line before the cut did, the windows behind it read
+  // them otherwise, and an underline at the end makes a heading of them that the note does not have, or none where it
+  // has one (seed 609601 of the block stage search in the CI, note 13671, windows of 8 lines: a definition over two
+  // lines, `[multi` alone is none). The check of a cut compares the definitions read behind it.
+  const definitions = (n: number) => Array.from({ length: n }, (_, i) => `[d${i}]: T${i}.md`).join("\n");
+  const FORMS: Record<string, (n: number) => string> = {
+    "a definition over two lines, definitions, `-`": (n) => `[multi\nline]: def.md\n${definitions(n)}\n-\n\nafter [[A]]\n`,
+    "a definition over two lines, definitions, `===`": (n) => `[multi\nline]: def.md\n${definitions(n)}\n===\n\nafter [[A]]\n`,
+    "a definition whose destination is on the next line, definitions, `-`": (n) => `[first]:\n  def.md\n${definitions(n)}\n-\n\nafter [[A]]\n`,
+    "a definition, text, definitions, `-`": (n) => `[a]: b\ntext [[T]]\n${definitions(n)}\n-\n\nafter [[A]]\n`,
+    "a definition, text, definitions, `===`": (n) => `[a]: b\ntext [[T]]\n${definitions(n)}\n===\n\nafter [[A]]\n`,
+    "a definition, a title on the next line, definitions, `-`": (n) => `[a]: b\n'title'\n${definitions(n)}\n-\n\nafter [[A]]\n`,
+    "the same in a quote": (n) => `> [multi\n> line]: def.md\n${definitions(n).split("\n").map((line) => `> ${line}`).join("\n")}\n> -\n\nafter [[A]]\n`,
+    "the same in an item": (n) => `- [a]: b\n  text [[T]]\n${definitions(n).split("\n").map((line) => `  ${line}`).join("\n")}\n  -\n\nafter [[A]]\n`,
+  };
+
+  it("reads them as the note read whole, in windows of every size", () => {
+    expect.hasAssertions();
+    const found: string[] = [];
+    for (const [name, form] of Object.entries(FORMS)) {
+      for (const n of [3, 12, 40]) {
+        for (let before = 0; before < 3; before++) {
+          const text = Array.from({ length: before }, (_, i) => `line ${i} [[P${i}]]\n\n`).join("") + form(n);
+          for (const lines of [2, 3, 5, 8, 13]) {
+            const diff = windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY });
+            if (diff) found.push(`${name}, ${n} definitions, ${before} before, windows of ${lines}: ${diff}`);
+          }
+        }
+      }
+    }
+    expect(found).toEqual([]);
+  }, 120_000);
+
+  it("reads the note the search found as read whole", () => {
+    expect.hasAssertions();
+    const r = rng(609601);
+    let text = "";
+    let reading = NOTE;
+    let lines = 0;
+    for (let k = 0; k <= 13671; k++) {
+      text = mixedNote(r);
+      reading = r() < 0.25 ? READER : NOTE;
+      lines = [2, 3, 5, 8, 13][Math.floor(r() * 5)];
+    }
+    expect([lines, reading]).toEqual([8, NOTE]);
+    expect(windowsAgainstWhole(text, reading, { lines, cost: Number.POSITIVE_INFINITY })).toBeNull();
+  }, 60_000);
+
+  it("reads them in the product's windows as read whole, a run of definitions longer than a window", () => {
+    expect.hasAssertions();
+    for (const [name, form] of Object.entries(FORMS)) expect(windowsAgainstWhole(form(1_500), NOTE, {}), name).toBeNull();
+  }, 120_000);
+});
+
 describe("the check's comparison of a line", () => {
   it("tells two readings of a line apart that differ in its laziness alone, or in any one thing that stands across it", () => {
     expect.hasAssertions();
