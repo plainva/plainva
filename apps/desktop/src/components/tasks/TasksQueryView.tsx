@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Flag } from "lucide-react";
-import { resolveTaskOrdinal, setChecklistTaskDone, setChecklistTaskDue, setChecklistTaskPriority, setChecklistTaskState, type ChecklistMutationResult, type TaskBoxState } from "@plainva/core";
+import { setChecklistTaskDone, setChecklistTaskDue, setChecklistTaskPriority, setChecklistTaskState, type ChecklistMutationResult, type TaskBoxState } from "@plainva/core";
 import {
   calendarDay,
   DateJumpPopover,
@@ -25,7 +25,7 @@ import {
   useTasksPluginSettings,
   useTodayKey,
   useWeekStartDay,
-  taskDueKeptText,
+  taskLineChange,
   type DuePick,
   type InlineLinkHandlers,
   type PlannerRow,
@@ -97,15 +97,7 @@ export function TasksQueryView({ source, notePath, readOnly, onOpenPath, onEditQ
       const line = row.line;
       if (!line) return;
       // A due date that stays because a second one would become it is said as such, not as "changed".
-      let kept = false;
-      const apply = (text: string): string | null => {
-        const ordinal = resolveTaskOrdinal(text, line);
-        if (ordinal < 0) return null;
-        const result = change(text, ordinal);
-        kept = result.kept === true;
-        return result.changed ? result.content : null;
-      };
-      const keptText = () => taskDueKeptText({ kept: kept ? 1 : 0 });
+      const { apply, keptText } = taskLineChange(line, change);
       if (row.path === notePath && changeNote) {
         if (!changeNote(apply)) {
           const said = keptText();

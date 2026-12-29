@@ -119,14 +119,6 @@ const PLUGIN_FIELDS_FROM_END: readonly RegExp[] = [
 /** The plugin's block link, taken off the body before the fields (`Task.parseTaskSignifiers`). */
 const PLUGIN_BLOCK_LINK = / \^[a-zA-Z0-9-]+$/;
 const isBlank = (char: string) => /\s/.test(char);
-/**
- * Where the field block at the end of the line starts: the plugin's loop,
- * run on offsets of the text instead of on a copy, so a sign can be asked
- * whether it stands in it. The body is trimmed and its block link taken off,
- * then every field pattern is tried in turn and its match cut away (and the
- * rest trimmed), round after round while one matched, at most 21 rounds.
- * What stays is the description; everything after it is the block.
- */
 /** The patterns of `PLUGIN_FIELDS_FROM_END` that take a due or a scheduled date off the line. */
 const PLUGIN_DATE_FIELDS: ReadonlySet<RegExp> = new Set(PLUGIN_FIELDS_FROM_END.filter((pattern) => /^\(\?:(?:📅|⏳)/u.test(pattern.source)));
 

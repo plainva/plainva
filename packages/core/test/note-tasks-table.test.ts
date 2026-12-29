@@ -162,7 +162,7 @@ describe("the task table answers as the scan of every note did", () => {
     expect(tasks.map((t) => [t.path, t.text])).toEqual([["A.md", "a"], ["C.md", "c"]]);
   });
 
-  it("over an index of a reading before (reading 1 or 2): a rule up to a field it did not know reads anew at once, and the next full pass fills it in without reading a file", async () => {
+  it("over an index of the reading before this one: a rule up to a field it did not know reads anew at once, and the next full pass fills it in without reading a file", async () => {
     const files = new MemoryVaultAdapter(1_000);
     await files.writeTextFile("Chores.md", "- [ ] Bins 🔁 every week ⏰ 2026-01-05 07:00 📅 2026-01-05\n- [ ] Plain\n");
     await writeRandomNotes(files, 31, 20);

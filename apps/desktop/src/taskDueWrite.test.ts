@@ -1,9 +1,11 @@
 import { readFileSync } from "node:fs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@plainva/ui/i18n";
-import { scanTasks, VaultFileNotFoundError } from "@plainva/core";
+import { buildVaultChain, scanTasks, setChecklistTaskDue, SyncQueue, updateVaultText, VaultFileNotFoundError } from "@plainva/core";
+import { MemoryVaultAdapter } from "../../../packages/core/test/helpers/memoryVault";
+import { realSqlite } from "../../../packages/core/test/helpers/realSqlite";
 import {
-  announceTaskDue, applyTaskDueChanges, buildPlanner, formatPickedDay, overdueToDayChanges, plannerRowsFromDb, plannerRowsFromTasks, taskDueFailureText, taskDueKeptText, taskDueMovedText, toast, withDueDay, withDueDayAndTime,
+  announceTaskDue, applyTaskDueChanges, buildPlanner, formatPickedDay, overdueToDayChanges, plannerRowsFromDb, plannerRowsFromTasks, taskDueFailureText, taskDueKeptText, taskDueMovedText, taskLineChange, toast, withDueDay, withDueDayAndTime,
   type PlannerRow, type TaskDueChange, type TaskDueDeps, type TaskDueOutcome,
 } from "@plainva/ui";
 
@@ -32,7 +34,7 @@ function vault(files: Record<string, string>) {
     if (before === undefined) throw new VaultFileNotFoundError(path);
     const next = change(before);
     if (next !== null && next !== before) { writes.push(path); store.set(path, next); }
-    return { before };
+    return { before, text: store.get(path)! };
   };
   const deps: TaskDueDeps = { updateNoteText: update, writeDbNote: update, dueKey: "due" };
   return { deps, store, writes };
@@ -515,7 +517,64 @@ describe("Undo writes only into the line it came from (review 3, F7)", () => {
   });
 });
 
+describe("Undo through the vault's chain: the note as the chain left it (follow-up review 1, F-B and F-C)", () => {
+  async function chained(text: string) {
+    const storage = new MemoryVaultAdapter(1_000);
+    const db = await realSqlite();
+    const chain = buildVaultChain({ storage, deviceId: "device-a", index: { db, queue: new SyncQueue(db) }, kind: "external-folder" });
+    await chain.files.writeTextFile("N.md", text);
+    const deps: TaskDueDeps = { updateNoteText: (path, change) => updateVaultText(chain.files, path, change), writeDbNote: (path, change) => updateVaultText(chain.files, path, change), dueKey: "due" };
+    return { storage, files: chain.files, deps };
+  }
+  const first = (content: string, day: string | null): TaskDueChange => ({ source: "note", path: "N.md", task: { ordinal: 0, text: scanTasks(content)[0].text }, day });
+
+  it("a note with carriage returns of their own: the first write turns its line ends, and Undo still takes the line back", async () => {
+    const start = "- [ ] Report 📅 2026-01-08\r- [ ] Other\r";
+    const { storage, deps } = await chained(start);
+    const moved = await applyTaskDueChanges(deps, [first(start, null)]);
+    expect(moved.moved).toBe(1);
+    const left = await storage.readTextFile("N.md");
+    expect(left).not.toContain("\r- [ ]");
+    const back = await applyTaskDueChanges(deps, moved.undo);
+    expect(back).toMatchObject({ moved: 1, skipped: 0 });
+    expect(await storage.readTextFile("N.md")).toBe(left.replace("- [ ] Report", "- [ ] Report 📅 2026-01-08"));
+  });
+
+  it("a note with an open conflict: Undo takes the line back in the file and in the user's own version", async () => {
+    const synced = "- [ ] Report 📅 2026-01-08\n- [ ] Other\n";
+    const theirs = "- [ ] Report 📅 2026-01-08\n- [ ] Other\n- [ ] Theirs\n";
+    const mine = "- [ ] Report 📅 2026-01-08\n- [ ] Other typed here\n";
+    const { storage, files, deps } = await chained(synced);
+    await storage.writeTextFile("N.md", theirs);
+    await files.writeEditorText("N.md", mine, synced);
+    const copy = (await files.getConflictSession("N.md"))!.workingCopyPath;
+    const moved = await applyTaskDueChanges(deps, [first(theirs, null)]);
+    expect(await storage.readTextFile("N.md")).toBe(theirs.replace(" 📅 2026-01-08", ""));
+    expect(await storage.readTextFile(copy)).toBe(mine.replace(" 📅 2026-01-08", ""));
+    const back = await applyTaskDueChanges(deps, moved.undo);
+    expect(back).toMatchObject({ moved: 1, skipped: 0 });
+    expect(await storage.readTextFile("N.md")).toBe(theirs);
+    expect(await storage.readTextFile(copy)).toBe(mine);
+  });
+});
+
 describe("what a move of due dates says: one function for every view of both shells (review 3, F10)", () => {
+  it("a query block's line change says a kept due date, and only then (follow-up review 1, F-F)", () => {
+    const text = "- [ ] Two 📅 2026-01-08 📆 2026-01-09\n";
+    const line = { ordinal: 0, text: scanTasks(text)[0].text };
+    const keep = taskLineChange(line, (note, ordinal) => setChecklistTaskDue(note, ordinal, null));
+    expect(keep.keptText()).toBeNull();
+    expect(keep.apply(text)).toBeNull();
+    expect(keep.keptText()).toBe(i18n.t("tasks.dueKeptSecondDate", { count: 1 }));
+    const move = taskLineChange(line, (note, ordinal) => setChecklistTaskDue(note, ordinal, "2026-02-01"));
+    expect(move.apply(text)).toBe("- [ ] Two 📅 2026-02-01 📆 2026-01-09\n");
+    expect(move.keptText()).toBeNull();
+    // A line that is not there any more is changed since, not kept.
+    const gone = taskLineChange(line, (note, ordinal) => setChecklistTaskDue(note, ordinal, null));
+    expect(gone.apply("- [ ] Other\n")).toBeNull();
+    expect(gone.keptText()).toBeNull();
+  });
+
   const words = { moved: "moved", skipped: (count: number) => `skipped ${count}`, undo: "Undo" };
   const outcome = (over: Partial<TaskDueOutcome>): TaskDueOutcome => ({ moved: 0, skipped: 0, kept: 0, failed: [], undo: [], notePaths: [], lines: [], ...over });
   it("says what was kept, skipped and moved, and hands Undo the way back", () => {
@@ -569,12 +628,14 @@ describe("what a move of due dates says: one function for every view of both she
       // The kept, failed and skipped words are said by the shared function only.
       expect(source, view).not.toMatch(/taskDueKeptText\(|taskDueFailureText\(|count: outcome\.skipped/);
       // Undo is said through it too, without a success of its own (F8).
-      expect(source, view).toMatch(/moved: (?:pick === )?null/);
+      // An Undo of its own says its words with `moved: null`, and the move hands that Undo on.
+      expect(source, view).toMatch(/const undoDue = [\s\S]{0,400}?announceTaskDue\(again, \{ \.\.\.(?:words|dueWords\(\)), moved: null \}, \(\) => undefined\)/s);
+      expect(source, view).toMatch(/announceTaskDue\(outcome, \{ \.\.\.(?:words|dueWords\(\)), moved: (?:announce\(outcome\)|taskDueMovedText\(pick\)) \}, undoDue\)/);
     }
     // The query blocks write one line each and say a kept due date themselves.
     for (const block of ["src/components/tasks/TasksQueryView.tsx", "../mobile/src/components/PhoneTasksQuery.tsx"]) {
       const source = readFileSync(new URL(`../${block}`, import.meta.url), "utf8");
-      expect(source, block).toMatch(/taskDueKeptText\(\{ kept: kept \? 1 : 0 \}\)/);
+      expect(source, block).toMatch(/const \{ apply, keptText \} = taskLineChange\(/);
       expect(source.match(/toast\.warning\(said\)/g)?.length ?? 0, block).toBe(2);
     }
   });

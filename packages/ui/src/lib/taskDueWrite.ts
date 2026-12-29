@@ -1,4 +1,4 @@
-import { deleteFrontmatterPath, readFrontmatterPath, readTasksMetadata, resolveTaskOrdinal, rewriteChecklistTaskText, scanTasks, setFrontmatterPath, setTasksDue, tasksDayNumber, type TextChange } from "@plainva/core";
+import { deleteFrontmatterPath, readFrontmatterPath, readTasksMetadata, resolveTaskOrdinal, rewriteChecklistTaskText, scanTasks, setFrontmatterPath, setTasksDue, tasksDayNumber, type ChecklistMutationResult, type TextChange } from "@plainva/core";
 import i18n from "i18next";
 import { parseDueValue } from "../pim/dueTime";
 import { formatPickedDay } from "./dueLabel";
@@ -54,7 +54,9 @@ export interface TaskDueLineRef {
  * written after the date, `null` removes it, a time writes `📅 YYYY-MM-DD HH:MM`.
  *
  * `noteAfter` is what a checkbox's Undo carries besides: the note as the write
- * left it. While the note is still exactly that, Undo finds its line where the
+ * left it — the file as the chain put it on disk (in its shape's line ends), and
+ * the working copy of an open conflict as the change left it (review 1 of the
+ * follow-up, F-B and F-C). While the note is still exactly one of these, Undo finds its line where the
  * write left it; once anything in the note changed, only the task's `🆔` finds
  * it, and without one Undo leaves the note alone (counted as skipped). Its place
  * and its text do not prove the line: a deleted line's twin moves up to both
@@ -62,7 +64,7 @@ export interface TaskDueLineRef {
  */
 export type TaskDueChange =
   | { source: "database"; path: string; day: string | null; time?: string | null; exact?: string }
-  | { source: "note"; path: string; task: TaskDueLineRef; day: string | null; time?: string | null; exact?: TaskLineBack; noteAfter?: string };
+  | { source: "note"; path: string; task: TaskDueLineRef; day: string | null; time?: string | null; exact?: TaskLineBack; noteAfter?: readonly string[] };
 
 /**
  * What Undo of a checkbox write carries: the text behind the box this write
@@ -83,7 +85,7 @@ export interface TaskLineBack {
  */
 export interface TaskDueDeps {
   /** The shell's change of a note that holds checkboxes; `null` leaves the note alone. */
-  updateNoteText(path: string, change: TextChange): Promise<{ before: string }>;
+  updateNoteText(path: string, change: TextChange): Promise<{ before: string; text: string }>;
   /** The shell's task-note write path (index, sync queue, the nudge to the provider). */
   writeDbNote(path: string, mutate: (raw: string) => string): Promise<{ before: string }>;
   /** The database's date column (`taskDbDueKey`); null: its entries cannot carry a date. */
@@ -222,7 +224,7 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
         for (const change of list) {
           // The ordinal comes from a listing; the note may have changed since. An Undo whose note
           // is no longer the one its write left finds its line by the task's 🆔 only.
-          const changedSince = change.noteAfter !== undefined && read !== change.noteAfter;
+          const changedSince = change.noteAfter !== undefined && !change.noteAfter.includes(read);
           const ordinal = changedSince && !change.task.taskId ? -1 : resolveTaskOrdinal(content, change.task);
           const time = change.day === null ? undefined : change.time;
           let was = "", written = "", restored = false;
@@ -251,16 +253,22 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
           const had = readTasksMetadata(change.task.text);
           undo.push({ source: "note", path, task: { ordinal, text, ...(change.task.taskId ? { taskId: change.task.taskId } : {}) }, day: had.due, ...(time !== undefined || change.day === null ? { time: had.due ? had.dueTime : null } : {}), exact: { written, was } });
         }
-        // Every Undo of this note carries the note as all of these writes left it.
-        for (const back of undo) if (back.source === "note") back.noteAfter = content;
         return { content, undo, lines, skipped, kept };
       };
-      const { before } = await deps.updateNoteText(path, (read) => {
+      // What the change left, once for the file and once for the working copy of an open conflict.
+      const left: string[] = [];
+      const { before, text } = await deps.updateNoteText(path, (read) => {
         const result = movedIn(read);
-        return result.lines.length > 0 ? result.content : null;
+        if (result.lines.length === 0) return null;
+        left.push(result.content);
+        return result.content;
       });
       // Which lines moved is read from the note as it was changed.
       const { undo, lines, skipped, kept } = movedIn(before);
+      // Every Undo of this note carries the note as all of these writes left it: the
+      // file as it lies on disk now, and each text the change made.
+      const noteAfter = [...new Set([text, ...left])];
+      for (const back of undo) if (back.source === "note") back.noteAfter = noteAfter;
       if (lines.length > 0) {
         out.notePaths.push(path);
         out.moved += lines.length;
@@ -319,6 +327,30 @@ export function taskDueFailureText(outcome: TaskDueOutcome): string | null {
  */
 export function taskDueKeptText(outcome: Pick<TaskDueOutcome, "kept">): string | null {
   return outcome.kept > 0 ? i18n.t("tasks.dueKeptSecondDate", { count: outcome.kept }) : null;
+}
+
+/**
+ * One change to a task's line in a query block of either shell, found again
+ * in the note as it is now: `apply` is the note's change (`null` leaves it
+ * alone), and `keptText` says afterwards whether the line stayed because a
+ * second due date would have become its due date — a warning then, not
+ * "changed since" (review 3, F3; follow-up review 1, F-F).
+ */
+export function taskLineChange(
+  line: Parameters<typeof resolveTaskOrdinal>[1],
+  change: (text: string, ordinal: number) => ChecklistMutationResult,
+): { apply: (text: string) => string | null; keptText: () => string | null } {
+  let kept = false;
+  return {
+    apply: (text) => {
+      const ordinal = resolveTaskOrdinal(text, line);
+      if (ordinal < 0) return null;
+      const result = change(text, ordinal);
+      kept = result.kept === true;
+      return result.changed ? result.content : null;
+    },
+    keptText: () => taskDueKeptText({ kept: kept ? 1 : 0 }),
+  };
 }
 
 /**

@@ -131,17 +131,22 @@ export function TodayScreen({
   const [dueTarget, setDueTarget] = useState<PlannerRow | null>(null);
   const checkboxReminders = useCheckboxReminders();
   const [dueTick, setDueTick] = useState(0);
-  const moveDue = (changes: readonly TaskDueChange[], pick: DuePick | null) => {
+  const dueWords = () => ({ skipped: (count: number) => t("tasks.dueSkipped", { count }), undo: t("common.undo") });
+  // An undo is confirmed by the row coming back; what it could not put back is
+  // said as for any move, without a success of its own (review 3, F8).
+  const undoDue = (back: readonly TaskDueChange[]) => {
+    void moveTaskDueOnPhone(vault, taskDueKey, back)
+      .then((again) => {
+        setDueTick((x) => x + 1);
+        announceTaskDue(again, { ...dueWords(), moved: null }, () => undefined);
+      })
+      .catch((error) => toast.error(errorText(error)));
+  };
+  const moveDue = (changes: readonly TaskDueChange[], pick: DuePick) => {
     void moveTaskDueOnPhone(vault, taskDueKey, changes)
       .then((outcome) => {
         setDueTick((x) => x + 1);
-        // An undo (`pick` null) is confirmed by the row coming back; what it could not put back is
-        // said as for any move (review 3, F8).
-        announceTaskDue(
-          outcome,
-          { moved: pick === null ? null : taskDueMovedText(pick), skipped: (count) => t("tasks.dueSkipped", { count }), undo: t("common.undo") },
-          (back) => moveDue(back, null),
-        );
+        announceTaskDue(outcome, { ...dueWords(), moved: taskDueMovedText(pick) }, undoDue);
       })
       .catch((error) => toast.error(errorText(error)));
   };

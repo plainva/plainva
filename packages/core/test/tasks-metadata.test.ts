@@ -281,6 +281,14 @@ describe("the second signs of the Tasks plugin: `📆` and `🗓` for due, `⌛`
     expect(readTasksMetadata("Puffer #work ⌛ 2026-01-06").scheduled).toBe("2026-01-06");
     // The first sign is read as before.
     expect(readTasksMetadata("Puffer #work/home\t📅\t2026-01-06\t#ärger").due).toBe("2026-01-06");
+    // A tag runs on over any blank but the ASCII space: a no-break or an em space swallows the sign as well.
+    expect(readTasksMetadata("Puffer #work\u00a0🗓\u00a02026-01-06").due).toBeNull();
+    // With an ASCII space before the date, the date field at the end is taken off before the tag.
+    expect(readTasksMetadata("Puffer #work\u00a0🗓 2026-01-06").due).toBe("2026-01-06");
+    expect(readTasksMetadata("Puffer #work\u2003📆\u20032026-01-06").due).toBeNull();
+    // Blanks before the description (two spaces after the box) do not move where the fields are.
+    expect(readTasksMetadata("  Report 📆 2026-01-08").due).toBe("2026-01-08");
+    expect(setTasksDue("  Report 📆 2026-01-08", null)).toBe("  Report");
     // A date field taken off before it does not make the swallowed sign a field.
     expect(readTasksMetadata("Puffer ⌛ 2026-01-04 #work\t🗓\t2026-01-06")).toMatchObject({ due: null, scheduled: "2026-01-04" });
   });

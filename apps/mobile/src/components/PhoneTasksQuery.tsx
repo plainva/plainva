@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { resolveTaskOrdinal, setChecklistTaskDone, setChecklistTaskDue } from "@plainva/core";
+import { setChecklistTaskDone, setChecklistTaskDue } from "@plainva/core";
 import { AreaBoundary,
   calendarDay,
   errorText,
@@ -14,7 +14,7 @@ import { AreaBoundary,
   useTasksForQueries,
   useTasksPluginSettings,
   useTodayKey,
-  taskDueKeptText,
+  taskLineChange,
   type InlineLinkHandlers,
   type PlannerRow,
   type TaskRowSheet,
@@ -73,15 +73,7 @@ export function PhoneTasksQuery({ vault, source, notePath, onOpenNote, onEditQue
   const mutateCheckbox = useCallback<MutateCheckbox>(
     async (task, mutate) => {
       // A due date that stays because a second one would become it is said as such, as on the desktop.
-      let kept = false;
-      const apply = (text: string): string | null => {
-        const ordinal = resolveTaskOrdinal(text, task);
-        if (ordinal < 0) return null;
-        const next = mutate(text, ordinal);
-        kept = next.kept === true;
-        return next.changed ? next.content : null;
-      };
-      const keptText = () => taskDueKeptText({ kept: kept ? 1 : 0 });
+      const { apply, keptText } = taskLineChange(task, mutate);
       if (task.path === notePath) {
         if (!changeNote(apply)) {
           const said = keptText();
