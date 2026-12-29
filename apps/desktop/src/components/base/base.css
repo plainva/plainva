@@ -55,9 +55,10 @@ button.base-cell-comments:focus-visible { outline: 2px solid var(--accent-color)
    for the text beside it. The text adds nothing to the cell's intrinsic
    width (contain: inline-size), so a long word, a title or a chip cannot
    widen the column; it fills what the column has and wraps (review
-   2026-12-29). */
-.base-cell--controls .base-cell { display: flex; align-items: center; }
-.base-cell--controls .base-cell-text { flex: 1 1 0; min-width: 0; contain: inline-size; overflow-wrap: anywhere; }
+   2026-12-29). Where the control leaves it less than a few words' room, it
+   takes a line of its own above the control (round 3). */
+.base-cell--controls .base-cell { display: flex; flex-wrap: wrap; align-items: center; }
+.base-cell--controls .base-cell-text { flex: 1 1 8em; min-width: 0; contain: inline-size; overflow-wrap: anywhere; }
 .base-cell--controls .base-cell-text:empty { display: none; }
 .base-cell-proposed { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: middle; }
 .base-cell-proposed--beside { margin-inline-start: var(--space-2); }
