@@ -148,7 +148,7 @@ Antes de instalar nada, Plainva comprueba que la descarga esté firmada con la c
 
 ### "No se pudo leer el llavero."
 
-Plainva no pudo leer tus accesos guardados del llavero del sistema operativo. En esta situación, Plainva no escribe nada en tus **Accesos guardados** ni borra nada de ellos: todo se queda donde está. Tus notas siguen siendo legibles y editables. La sincronización, el calendario y el correo se detienen hasta que el llavero responda, y un workspace cifrado cuya clave está en el llavero no se abre. Desbloquea el llavero o inicia su servicio (estado: **Configuración → App → Acerca de y diagnóstico → Llavero del sistema**); en cuanto responda, Plainva continúa sin reiniciar. En una sesión sin ningún servicio de llavero —normalmente un equipo Linux sin sesión de escritorio— por ahora no hay forma de continuar sin el llavero.
+Plainva no pudo leer tus accesos guardados del llavero del sistema operativo. En esta situación, Plainva no escribe nada en tus **Accesos guardados** ni borra nada de ellos: todo se queda donde está. Tus notas siguen siendo legibles y editables. La sincronización, el calendario y el correo se detienen hasta que el llavero responda, y un workspace cifrado cuya clave está en el llavero no se abre. Desbloquea el llavero o inicia su servicio (estado: **Configuración → App → Acerca de y diagnóstico → Llavero del sistema**); en cuanto responda, Plainva continúa sin reiniciar. Un dispositivo que hasta ahora guardaba sus accesos en el llavero lo sigue necesitando: si el llavero deja de responder del todo, por ejemplo porque su servicio falta en esta sesión, por ahora no hay forma de continuar sin el llavero. Un dispositivo que funcionó sin llavero desde el principio no se ve afectado.
 
 ### ¿Hay funciones ocultas?
 

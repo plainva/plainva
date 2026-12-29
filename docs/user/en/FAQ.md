@@ -148,7 +148,7 @@ Before anything is installed, Plainva checks that the download is signed with th
 
 ### "The keychain could not be read."
 
-Plainva could not read your stored access from the operating system's keychain. In this state Plainva writes nothing to your **Stored access** and deletes nothing from it: everything stays where it is. Your notes stay readable and editable. Sync, calendar and mail pause until the keychain answers, and an encrypted workspace whose key lies in the keychain does not open. Unlock the keychain or start its service (status: **Settings → App → About & diagnostics → OS keychain**); as soon as it answers, Plainva carries on without a restart. In a session with no keychain service at all — typically a Linux machine without a desktop session — there is currently no way to continue without the keychain.
+Plainva could not read your stored access from the operating system's keychain. In this state Plainva writes nothing to your **Stored access** and deletes nothing from it: everything stays where it is. Your notes stay readable and editable. Sync, calendar and mail pause until the keychain answers, and an encrypted workspace whose key lies in the keychain does not open. Unlock the keychain or start its service (status: **Settings → App → About & diagnostics → OS keychain**); as soon as it answers, Plainva carries on without a restart. A device that has kept its access in the keychain so far still needs it: if the keychain no longer answers at all, for example because its service is missing in this session, there is currently no way to continue without the keychain. A device that has run without a keychain from the start is not affected.
 
 ### Are there hidden features?
 
