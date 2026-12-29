@@ -4060,3 +4060,49 @@ test('Base table: formula and rollup cells open no editor and a selection does n
     await page.keyboard.press('Escape');
   }
 });
+
+test('Base table: an untyped [[link]] to a missing note is a text link, and a click creates and opens the note (review 2026-12-28)', async ({ page }) => {
+  // A column without a type draws its value as text with live links; a link
+  // to a note that does not exist creates it, as a link in a note does. The
+  // phone does the same (apps/mobile/e2e-prod/base-reference-chips.spec.ts).
+  await page.addInitScript(() => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/Lose.base'] = [
+      'filters:', '  and:', '    - file.folder == "Projekte"',
+      'views:', '  - type: table', '    name: Lose', '    order:', '      - file.name', '      - note.kunde', '',
+    ].join('\n');
+  });
+  await page.goto('/');
+  await openBase(page, 'Lose');
+  const row = page.locator('tr', { hasText: 'Gamma' });
+  const link = row.locator('.pv-web-link', { hasText: 'Nirgendwo' });
+  await expect(link).toBeVisible({ timeout: 10000 });
+  await expect(row.locator('.pv-chip')).toHaveCount(0);
+  await link.click();
+  await expect
+    .poll(async () => await page.evaluate(() => Object.keys((window as any).mockFs).filter((p) => /\/Nirgendwo\.md$/.test(p))))
+    .toHaveLength(1);
+  // Nothing was written into the row's own note.
+  expect(await page.evaluate(() => (window as any).mockFs['/test-vault/Projekte/Gamma.md'])).toBe('---\nstatus: active\nprio: 3\nkunde: "[[Nirgendwo]]"\n---\n# Gamma\n\n- [ ] Eins\n- [x] Zwei\n');
+});
+
+test('Base list: an entry shows the view\'s columns in their order, a file property among them, each with its label (review 2026-12-29, F5)', async ({ page }) => {
+  // The desktop half of apps/mobile/e2e-prod/base-list-columns.spec.ts: the
+  // list draws every column of the view's order below the title, label over
+  // value, and nothing outside the order (Alpha also carries `kunde`).
+  await page.addInitScript(() => {
+    (window as any).mockFs['/test-vault/Listing.base'] = [
+      'filters:', '  and:', '    - file.folder == "Projekte"',
+      'views:', '  - type: list', '    name: Listing', '    order:', '      - file.name', '      - note.status', '      - file.size', '      - note.prio', '',
+    ].join('\n');
+  });
+  await page.goto('/');
+  await openBase(page, 'Listing');
+  const entry = page.locator('h3', { hasText: /^Alpha$/ }).locator('xpath=../..');
+  await expect(entry).toBeVisible({ timeout: 10000 });
+  const fields = entry.locator(':scope > div:nth-child(2) > div');
+  await expect(fields.locator(':scope > span:first-child')).toHaveText([/^status$/i, /^(size|größe)$/i, /^prio$/i]);
+  await expect(fields.nth(0).locator(':scope > span:last-child')).toContainText('active');
+  await expect(fields.nth(2).locator(':scope > span:last-child')).toContainText('2');
+  await expect(fields.nth(1).locator(':scope > span:last-child')).not.toHaveText('');
+});
