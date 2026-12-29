@@ -111,10 +111,10 @@ export class CredentialManager implements ICredentialStore {
   //   which says nothing about the passwords (review of 2026-12-29, H1). Reads,
   //   writes and removals are those of the version before this one
   //   (`d35eed76b`): the keychain first, the file only where it did not answer
-  //   (`readAsBefore`, `writeAsBefore`, `removeAsBefore`). The note moves to
-  //   "keychain" only in the app process, once the keychain takes and reads
-  //   back the key (`move_to_keychain`); each window asks for it (`askForMove`),
-  //   and no entry moves with the note.
+  //   (`readAsBefore`, `writeAsBefore`; `removeSecret` throws only under
+  //   "keychain"). The note moves to "keychain" only in the app process, once
+  //   the keychain takes and reads back the key (`move_to_keychain`); each
+  //   window asks for it (`askForMove`), and no entry moves with the note.
   // - no note yet (a fresh install, before any vault opened): the app process
   //   is asked to decide it first (`askAppProcess`), exactly as at a vault open;
   //   where it cannot (marks exist and the keychain does not answer), the

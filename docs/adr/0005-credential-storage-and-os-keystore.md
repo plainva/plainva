@@ -27,17 +27,31 @@ Date: 2026-06-25
 > - no note (a fresh install before any vault): the app process decides it
 >   first, by the same rule as at a vault open.
 >
-> Named limits: (a) a device without a note whose key of the marks is damaged
-> in the file, and (b) one whose keychain held that key and never answers
-> again, cannot decide the note and read every secret as unreadable (the
-> secrets lived there too); (c) on a `file` device a slot reads as "no entry"
-> while the keychain is silent, and a dropout write lands in the file, as
-> before; (d) a device already noted `keychain` that still holds file copies
-> from older versions keeps them until the keychain answers with an empty
-> slot (follow-up `schluesselbund-klartext-reste`); (e) a device noted
-> `keychain` whose keychain is gone for good reads every secret as unreadable,
-> with no way in the app to make the file its place (a decision of the
-> maintainer).
+> Named limits (corrected after the review of 2026-12-29, second round):
+> (a) a device without a note whose key of the marks is damaged in the file
+> while the keychain holds none, and (b) one whose keychain held that key and
+> never answers again, cannot decide the note: the keychain counts as the
+> home, so every secret reads as unreadable while the keychain is silent and
+> is read as usual while it answers; such a device stays without a note, see
+> (g); (c) on a `file` device, while the keychain is silent, a slot reads the
+> file's copy or nothing and a write lands in the file; once the keychain
+> answers again, a value written in the dropout loses against the keychain's
+> older entry, and an account removed in the dropout comes back -- all as
+> before this change; (d) a device already noted `keychain` that still holds
+> file copies from older versions keeps them until the keychain answers with
+> an empty slot (follow-up `schluesselbund-klartext-reste`); (e) a device
+> noted `keychain` whose keychain is gone for good reads every secret as
+> unreadable, with no way in the app to make the file its place (a decision
+> of the maintainer); (f) under either note, taking a file copy into an empty
+> keychain slot is not under one lock with a write or removal of the same
+> slot: when they interleave (two windows), the old copy wins over the new
+> value or brings a removed account back -- as before this change (follow-up
+> `schluesselbund-klartext-reste`); (g) without a note, with marks on the
+> device and a silent keychain, every access asks the app process again, with
+> no limit; (h) the store plugin loads an unreadable `credentials.bin` as
+> empty; under `file` the app process then makes a new key of the marks and
+> saves the file over the old one. Every save did so before this change; the
+> ask of a window now can do it at the first access of a run that only reads.
 >
 > Sequencing update (2026-06-25): At the request of Phase 8, native OS keychain
 > integration is moved forward to **Phase 5.1 (A6)**. The concrete implementation
