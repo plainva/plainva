@@ -184,37 +184,14 @@ describe("S3SyncTarget", () => {
 
     expect(result).toEqual({ etag: "new-etag" });
     const seq = calls(fetchFn);
-    // The source asked first (a missing one goes as an upload), then the
-    // destination (object, then anything below it).
-    expect(seq.map((c) => c.method)).toEqual(["HEAD", "HEAD", "GET", "PUT", "DELETE"]);
-    expect(seq[0].url).toBe("http://127.0.0.1:9000/vault/old%20name.md");
-    expect(seq[1].url).toBe("http://127.0.0.1:9000/vault/new%20name.md");
+    // The destination asked first (object, then anything below it), then the source.
+    expect(seq.map((c) => c.method)).toEqual(["HEAD", "GET", "HEAD", "PUT", "DELETE"]);
+    expect(seq[0].url).toBe("http://127.0.0.1:9000/vault/new%20name.md");
     expect(seq[3].url).toBe("http://127.0.0.1:9000/vault/new%20name.md");
     expect(seq[3].init.headers["x-amz-copy-source"]).toBe("/vault/old%20name.md");
     // x-amz-* headers must be signed.
     expect(seq[3].init.headers["Authorization"]).toContain("x-amz-copy-source");
     expect(seq[4].url).toBe("http://127.0.0.1:9000/vault/old%20name.md");
-  });
-
-  it("answers a move whose source is gone as a missing source, and asks nothing of the destination", async () => {
-    const { target, fetchFn } = makeTarget(async (_url: string, init: any) => {
-      if (init.method === "HEAD") return res({ status: 404 });
-      if (init.method === "GET") return res({ body: listXml([]) });
-      return res({ status: 500 });
-    });
-    const result = await target.push({
-      id: 1,
-      file_path: "gone.md",
-      operation: "rename",
-      new_path: "new.md",
-      retry_count: 0,
-      next_retry_at: 0,
-      queued_at: 0,
-    });
-    expect(result).toEqual({ renameSourceMissing: true });
-    const seq = calls(fetchFn);
-    expect(seq.map((c) => c.method)).toEqual(["HEAD", "GET"]);
-    expect(seq.every((c) => !String(c.url).includes("new.md"))).toBe(true);
   });
 
   it("renames a folder by copy+delete of every key under the old prefix", async () => {
