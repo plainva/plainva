@@ -1,6 +1,6 @@
 # Notas y Markdown
 
-Última actualización: 2026-12-21
+Última actualización: 2026-12-28
 
 Cada nota en Plainva es un archivo Markdown normal (`.md`). Esta página explica cómo escribir cómodamente y qué termina realmente en el archivo — porque eso es exactamente lo que hace que tus notas sean portables: cualquier editor de texto, Obsidian o un diff de git pueden leerlas.
 
@@ -148,6 +148,8 @@ Configura una **Carpeta de plantillas** en **Configuración → Vault → Notas 
 | `\{{date}}` | El propio marcador de posición, sin resolver |
 
 **Idioma de las fechas**: los nombres de días y meses (`dddd`, `MMMM`) siguen el idioma de la aplicación — en una interfaz alemana, `{{date:dddd, D. MMMM YYYY}}` escribe *Mittwoch, 29. Juli 2026*. El **nombre de archivo** de una nota diaria permanece deliberadamente en inglés: debe coincidir con el formato que lo creó, o Plainva dejará de encontrar las notas diarias que ya tienes.
+
+**Insertar en una nota diaria**: una plantilla que insertas en una nota diaria rellena `{{date}}`, `{{date+1}}` y `{{daily-1}}` con el día de esa nota, no con hoy, igual que al crear la nota diaria a partir de su plantilla. `{{time}}` sigue siendo la hora actual; en cualquier otra nota `{{date}}` es hoy.
 
 Cuando una plantilla pregunta algo, Plainva hace **todas** las preguntas en un único diálogo antes de escribir la nota — tanto si insertas como si creas; cancelar no crea nada. Solo en las notas creadas en segundo plano (por ejemplo, en la sincronización de tareas) nunca se pregunta nada: allí las respuestas quedan vacías. Un marcador de posición que Plainva no conoce permanece visible — así, una errata parece una errata.
 

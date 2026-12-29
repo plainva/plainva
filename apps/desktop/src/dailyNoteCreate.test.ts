@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { dailyTemplatePath, ensureDailyNote, noteStamp, type DailyNoteCreateConfig, type DailyNoteFiles } from "@plainva/ui";
+import { applyTemplatePlaceholders, dailyTemplatePath, ensureDailyNote, noteStamp, templateTimeInNote, type DailyNoteCreateConfig, type DailyNoteFiles } from "@plainva/ui";
 
 /**
  * Plan Journal, J2: resolve-or-create for the daily note, shared by both
@@ -92,5 +92,35 @@ describe("helpers", () => {
   it("stamps the note's day with the current wall-clock time", () => {
     const stamp = noteStamp(new Date(2026, 6, 29), new Date(2026, 8, 20, 9, 30, 15));
     expect([stamp.getFullYear(), stamp.getMonth(), stamp.getDate(), stamp.getHours(), stamp.getMinutes()]).toEqual([2026, 6, 29, 9, 30]);
+  });
+});
+
+/**
+ * A template inserted into an existing note (Rückmeldung 2026-12-28 no. 10,
+ * issue #222): in the vault's daily note `{{date}}` is the note's day, in any
+ * other note today. Both shells pass this to the same template pipeline.
+ */
+describe("templateTimeInNote", () => {
+  const now = new Date(2026, 11, 28, 9, 30, 15);
+  const naming = { folder: "Tagebuch", format: "YY.MM.DD" };
+
+  it("gives a daily note's day with the current time", () => {
+    const when = templateTimeInNote("Tagebuch/26.12.24.md", naming, now);
+    expect(when.day?.toDateString()).toBe(new Date(2026, 11, 24).toDateString());
+    expect([when.now.getFullYear(), when.now.getMonth(), when.now.getDate(), when.now.getHours(), when.now.getMinutes()]).toEqual([2026, 11, 24, 9, 30]);
+    expect(applyTemplatePlaceholders("{{date:YYYY-MM-DD}} {{time}} {{date+1:YYYY-MM-DD}}", "26.12.24", when.now, { day: when.day }))
+      .toBe("2026-12-24 09:30 2026-12-25");
+  });
+
+  it("gives now in every other note, and without a naming", () => {
+    for (const [path, n] of [["Projekte/26.12.24.md", naming], ["Tagebuch/Notiz.md", naming], ["Tagebuch/26.12.24.md", null], [null, naming]] as const) {
+      const when = templateTimeInNote(path, n, now);
+      expect(when).toEqual({ now });
+      expect(applyTemplatePlaceholders("{{date:YYYY-MM-DD}}", "x", when.now)).toBe("2026-12-28");
+    }
+  });
+
+  it("reads an empty format as the default one", () => {
+    expect(templateTimeInNote("2026-12-24.md", { folder: "", format: " " }, now).day?.getDate()).toBe(24);
   });
 });

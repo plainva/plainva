@@ -1,6 +1,6 @@
 # Notities & Markdown
 
-Laatst bijgewerkt: 2026-12-21
+Laatst bijgewerkt: 2026-12-28
 
 Elke notitie in Plainva is een gewoon Markdown-bestand (`.md`). Deze pagina legt uit hoe je comfortabel schrijft en wat er daadwerkelijk in het bestand terechtkomt — want juist dat maakt je notities draagbaar: elke teksteditor, Obsidian of een git-diff kan ze lezen.
 
@@ -148,6 +148,8 @@ Stel een **Sjablonenmap** in onder **Instellingen → Vault → Notities en orde
 | `\{{date}}` | De plaatshouder zelf, onopgelost |
 
 **Taal van datums**: namen van weekdagen en maanden (`dddd`, `MMMM`) volgen de taal van de app — in een Duitse interface schrijft `{{date:dddd, D. MMMM YYYY}}` dus *Mittwoch, 29. Juli 2026*. De **bestandsnaam** van een dagnotitie blijft bewust Engels: die moet overeenkomen met het formaat waarmee hij is aangemaakt, anders vindt Plainva bestaande dagnotities niet meer terug.
+
+**Invoegen in een dagnotitie**: een sjabloon dat je in een dagnotitie invoegt, vult `{{date}}`, `{{date+1}}` en `{{daily-1}}` met de dag van die notitie, niet met vandaag — net als wanneer de dagnotitie uit haar sjabloon wordt aangemaakt. `{{time}}` blijft de huidige tijd; in elke andere notitie is `{{date}}` vandaag.
 
 Als een sjabloon iets vraagt, stelt Plainva **alle** vragen in één dialoogvenster, voordat de notitie wordt geschreven — of je nu invoegt of aanmaakt; annuleren maakt niets aan. Alleen bij notities die op de achtergrond ontstaan (bijvoorbeeld bij het synchroniseren van taken) wordt nooit iets gevraagd: daar blijven de antwoorden leeg. Een plaatshouder die Plainva niet kent, blijft zichtbaar staan — zo ziet een typefout eruit als een typefout.
 

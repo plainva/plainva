@@ -1,6 +1,6 @@
 # Notes & Markdown
 
-Last updated: 2026-12-21
+Last updated: 2026-12-28
 
 Every note in Plainva is an ordinary Markdown file (`.md`). This page explains how to write comfortably and what actually ends up in the file — because that is exactly what makes your notes portable: any text editor, Obsidian, or a git diff can read them.
 
@@ -148,6 +148,8 @@ Set a **Template Folder** under **Settings → Vault → Notes & filing** (**Cho
 | `\{{date}}` | The placeholder itself, unresolved |
 
 **Language of dates**: weekday and month names (`dddd`, `MMMM`) follow the app language — in a German interface `{{date:dddd, D. MMMM YYYY}}` writes *Mittwoch, 29. Juli 2026*. A daily note's **file name** deliberately stays English: it has to match the format that created it, or Plainva stops finding the daily notes you already have.
+
+**Inserting into a daily note**: a template you insert into a daily note fills `{{date}}`, `{{date+1}}` and `{{daily-1}}` with that note's day, not today — the same as when the daily note is created from its template. `{{time}}` stays the current time; in every other note `{{date}}` is today.
 
 When a template asks something, Plainva asks **everything** in one dialog before the note is written — whether you insert or create; cancelling creates nothing. Only notes created in the background (the task sync, for instance) are never asked about: there the answers stay empty. A placeholder Plainva does not know stays visible — so a typo looks like a typo.
 

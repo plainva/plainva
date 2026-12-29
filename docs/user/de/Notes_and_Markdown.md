@@ -1,6 +1,6 @@
 # Notizen & Markdown
 
-Stand: 2026-12-21
+Stand: 2026-12-28
 
 Jede Notiz in Plainva ist eine gewöhnliche Markdown-Datei (`.md`). Diese Seite erklärt, wie Du komfortabel schreibst und was dabei tatsächlich in der Datei landet — denn genau das macht Deine Notizen portabel: Jeder Text-Editor, Obsidian oder ein Git-Diff kann sie lesen.
 
@@ -148,6 +148,8 @@ Lege einen **Vorlagen-Ordner** in den **Einstellungen → Vault → Notizen & Ab
 | `\{{date}}` | Den Platzhalter selbst, unaufgelöst |
 
 **Sprache der Datumsangaben**: Wochentage und Monatsnamen (`dddd`, `MMMM`) erscheinen in der Sprache der App — in einer deutschen Oberfläche schreibt `{{date:dddd, D. MMMM YYYY}}` also *Mittwoch, 29. Juli 2026*. Der **Dateiname** einer Tagesnotiz bleibt bewusst englisch: er muss zu dem Format passen, mit dem er angelegt wurde, sonst findet Plainva bestehende Tagesnotizen nicht mehr wieder.
+
+**Einfügen in eine Tagesnotiz**: Eine Vorlage, die Du in eine Tagesnotiz einfügst, füllt `{{date}}`, `{{date+1}}` und `{{daily-1}}` mit dem Tag dieser Notiz, nicht mit heute — wie beim Anlegen der Tagesnotiz aus ihrer Vorlage. `{{time}}` bleibt die aktuelle Uhrzeit; in jeder anderen Notiz ist `{{date}}` heute.
 
 Fragt eine Vorlage etwas, stellt Plainva **alle** Fragen zusammen in einem Dialog, bevor die Notiz geschrieben wird — beim Einfügen wie beim Anlegen; ein Abbruch legt nichts an. Nur bei Notizen, die im Hintergrund entstehen (etwa beim Aufgaben-Abgleich), wird nicht gefragt: dort bleiben die Antworten leer. Ein Platzhalter, den Plainva nicht kennt, bleibt sichtbar stehen — so sieht ein Tippfehler wie ein Tippfehler aus.
 
