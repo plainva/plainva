@@ -4042,21 +4042,30 @@ test('Base table: formula and rollup cells open no editor and a selection does n
     await expect(tr).toBeVisible();
     const before = await note(path);
     const td = tr.locator('td:not(.pv-selcol)').nth(cell);
+    const editor = page.locator('.base-inline-editor').or(td.locator('input:not([type=checkbox]), textarea'));
     await td.click();
+    await page.waitForTimeout(300);
+    await expect(editor).toHaveCount(0);
     await td.dblclick();
-    await td.press('Enter');
-    await expect(page.locator('.base-inline-editor')).toHaveCount(0);
-    await expect(td.locator('input, textarea')).toHaveCount(0);
+    await page.waitForTimeout(300);
+    await expect(editor).toHaveCount(0);
     expect(await note(path)).toBe(before);
 
     await page.getByTestId('base-select-all').click();
-    await page.getByTestId('base-sel-setvalue').click();
-    const pop = page.getByTestId('base-bulkset');
-    await pop.getByTestId('base-bulkset-column').click();
-    const options = (await page.getByRole('option').allInnerTexts()).map((t) => t.trim());
-    if (base === 'Formeln') expect(options, 'the plain property is offered').toContain('Prio');
-    expect(options.some((t) => /doppelt|offen/i.test(t)), options.join(' | ')).toBe(false);
-    await page.keyboard.press('Escape');
+    const setValue = page.getByTestId('base-sel-setvalue');
+    if (base === 'Kundenkartei') {
+      // Nothing here can be set: a reverse relation and a rollup
+      // (isComputedCellColumn keeps the rollup out of the selection).
+      await expect(setValue).toBeDisabled();
+    } else {
+      await setValue.click();
+      const pop = page.getByTestId('base-bulkset');
+      await pop.getByTestId('base-bulkset-column').click();
+      const options = (await page.getByRole('option').allInnerTexts()).map((t) => t.trim());
+      expect(options, 'the plain property is offered').toContain('Prio');
+      expect(options.some((t) => /doppelt/i.test(t)), options.join(' | ')).toBe(false);
+      await page.keyboard.press('Escape');
+    }
     await page.keyboard.press('Escape');
   }
 });

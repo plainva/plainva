@@ -996,7 +996,7 @@ export function BaseScreen({
   const openCellEditor = (r: Row, col: string) => {
     // A computed column opens no editor - a file fact, a formula, a rollup;
     // the desktop's cell is read-only for the same (isComputedCellColumn,
-    // review 2026-12-29, F6: "Done" here wrote `formula.dbl` into the note).
+    // review 2026-12-29, F6: its OK wrote `formula.dbl` into the note).
     if (isComputedCellColumn(col, config?.columns?.[col])) return;
     // A computed reverse column lives in the counterpart notes (Sammelplan
     // § 3.71 no. 3): its cell is the relation's picker over the notes of the
