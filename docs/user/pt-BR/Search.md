@@ -1,6 +1,6 @@
 # Busca
 
-Última revisão: 2026-11-20
+Última revisão: 2026-12-28
 
 O Plainva oferece três formas de buscar: busca de texto completo em todo o vault, o alternador rápido para abrir arquivos, e localizar e substituir dentro de uma nota.
 
@@ -81,7 +81,7 @@ A visualização da barra lateral **Tags** lista todas as `#tags` do vault com u
 
 Na nota, uma tag é desenhada como uma pequena pílula — enquanto você escreve e enquanto lê; o texto em si continua sendo `#projeto/site`. Um clique na pílula (no telefone: um toque no modo de leitura) abre as notas que carregam a tag. O que conta como tag é igual em todo lugar — na lista de tags, em uma tarefa e ao renomear: um `#` no início da linha ou depois de um espaço, seguido de letras, dígitos, `_`, `-` ou `/`. Apenas dígitos não são uma tag (`#42` continua sendo um número), nem o que está dentro de código ou de um link. **Colorir tags** em **Configurações → App → Aparência** dá a cada tag uma cor que decorre do nome; tags aninhadas compartilham a cor da tag de nível superior. A configuração pertence a este dispositivo e não salva nada nas suas notas.
 
-**Renomear uma tag** em todo o vault: clique com o botão direito em uma tag na visualização **Tags** e digite um novo nome. O Plainva reescreve a tag em todos os lugares — no corpo das notas (`#tag` e suas subtags `#tag/child`) e no frontmatter (`tags:`) — gravando de volta cada nota afetada pelo mesmo caminho seguro. Tags não relacionadas que apenas contêm o nome (por exemplo, `#area/tag`) permanecem intocadas.
+**Renomear uma tag** em todo o vault: clique com o botão direito em uma tag na visualização **Tags** e digite um novo nome. O Plainva reescreve a tag em todos os lugares — no corpo das notas (`#tag` e suas subtags `#tag/child`) e no frontmatter (`tags:`) — gravando de volta cada nota afetada pelo mesmo caminho seguro. Tags não relacionadas que apenas contêm o nome (por exemplo, `#area/tag`) permanecem intocadas. Se a tag aparece no texto de uma nota, o novo nome precisa ser um que o Plainva leia ali como tag: letras, dígitos, `_`, `-` e `/`, e não só dígitos. Uma tag que aparece só nas propriedades aceita qualquer nome sem espaços que as propriedades leiam como essa única tag. Com qualquer outro nome, o Plainva avisa e não renomeia nada.
 
 ## Navegando dentro de uma nota
 

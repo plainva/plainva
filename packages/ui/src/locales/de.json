@@ -457,6 +457,7 @@
     "hint": {
       "anthropicRetention": "Anthropic löscht Ein- und Ausgaben der API nach 30 Tagen; manche Modelle verlangen diese 30 Tage zwingend.",
       "openaiStore": "Plainva schaltet die Speicherung bei OpenAI ab (store: false). Zur Missbrauchserkennung darf OpenAI Daten bis zu 30 Tage aufbewahren.",
+      "openaiCache": "Bei GPT-5.5 und GPT-5.5 Pro hält OpenAI den Gesprächsanfang bis zu 24 Stunden vor, für schnellere, günstigere Folgefragen. Plainva kann das nicht kürzen.",
       "geminiFreeTier": "Gedacht für berufliche Nutzung, ab 18. Im kostenlosen Zugang dürfen Eingaben von Menschen gelesen und zur Verbesserung von Googles Produkten genutzt werden; in EWR, Schweiz und Vereinigtem Königreich sieht Google für API-Programme nur bezahlte Dienste vor. Deine Entscheidung.",
       "gateway": "Ein Vermittler ist selbst Empfänger: er sieht, was Du sendest, und reicht es an das gewählte Modell weiter.",
       "local": "Läuft auf diesem Rechner; nichts verlässt ihn. Qualität und Tempo hängen am Gerät.",
@@ -3620,7 +3621,13 @@
     "slashCheckbox": "Checkbox",
     "slashBulletList": "Aufzählung",
     "slashTemplate": "Vorlage einfügen",
+    "slashDate": "Datum",
+    "slashTime": "Uhrzeit",
+    "slashDateTime": "Datum und Uhrzeit",
     "slashTemplateDesc": "Inhalt einer Vorlage an der Schreibposition einfügen",
+    "slashDateDesc": "Heutiges Datum einfügen",
+    "slashTimeDesc": "Aktuelle Uhrzeit einfügen",
+    "slashDateTimeDesc": "Heutiges Datum und aktuelle Uhrzeit einfügen",
     "slashText": "Text",
     "slashH1": "Überschrift 1",
     "slashH2": "Überschrift 2",
@@ -6065,7 +6072,9 @@
     "renameAction": "Umbenennen",
     "renameDone": "#{{old}} in {{notes}} Notizen zu #{{new}} umbenannt",
     "renameHint": "Rechtsklick: Tag umbenennen",
-    "renamePartial": "#{{old}} in {{notes}} Notizen zu #{{new}} umbenannt; {{failed}} konnten nicht geschrieben werden."
+    "renamePartial": "#{{old}} in {{notes}} Notizen zu #{{new}} umbenannt; {{failed}} konnten nicht geschrieben werden.",
+    "renameInvalid": "#{{old}} steht im Text einer Notiz, und dort würde #{{name}} nicht als Tag gelesen, deshalb wurde nichts umbenannt. Im Text besteht ein Tag aus Buchstaben, Ziffern, _, - und /, und nicht nur aus Ziffern.",
+    "renameInvalidProperties": "In den Eigenschaften einer Notiz würde #{{name}} nicht als dieser eine Tag gelesen, deshalb wurde nichts umbenannt."
   },
   "pinboard": {
     "pinned": "Angepinnt",

@@ -31,9 +31,9 @@ Die **Live-Vorschau** ist der Standard-Modus: Markdown wird beim Tippen gerender
 
 ### Das Slash-Menü
 
-Tippe `/` am Zeilenanfang, um das Einfüge-Menü zu öffnen. Es ist in Sektionen gegliedert:
+Tippe `/`, um das Einfüge-Menü zu öffnen: am Zeilenanfang, nach einem Leerzeichen, einer Klammer, einem Satzzeichen oder einem Emoji; ein `/` direkt hinter einem Buchstaben oder einer Ziffer, wie in `und/oder`, bleibt ein Schrägstrich. Der Knopf ＋ am Telefon und Strg+Leertaste öffnen das Menü überall. Es ist in Sektionen gegliedert:
 
-- **Grundlagen** — Text, Überschrift 1–6, Aufzählung, Nummerierte Liste, Aufgabenliste, Zitat, Code-Block, Tabelle, Trennlinie, **Formel (LaTeX)**, **Mermaid-Diagramm**
+- **Grundlagen** — Text, Überschrift 1–6, Aufzählung, Nummerierte Liste, Aufgabenliste, Zitat, Code-Block, Tabelle, Trennlinie, **Datum**, **Uhrzeit**, **Datum und Uhrzeit**, **Formel (LaTeX)**, **Mermaid-Diagramm**
 - **Text formatieren** — Fett, Kursiv, Durchgestrichen, Inline-Code, Markierung, **Emoji**
 - **Verknüpfen & Einbetten** — Link, Interner Link, Bild (Web), Internes Bild, Einbettung, Datenbank einbetten, Inline-Datenbank erstellen
 - **Dokument** — Dokument-Icon, Header-Farbe, Vorlage einfügen
@@ -43,6 +43,7 @@ Tippe `/` am Zeilenanfang, um das Einfüge-Menü zu öffnen. Es ist in Sektionen
 
 - **Auswahl-Toolbar** — markiere Text, und eine kleine Leiste bietet **Fett**, **Kursiv**, **Durchgestrichen**, **Inline-Code**, **Markierung** und **Link** an.
 - **`@`-Mentions** — tippe `@` mitten im Text: fügt **Datum** (Heute, Morgen, Gestern oder **Datum wählen…**, gespeichert als ISO-Datum), Links auf **Notizen** oder **Datenbanken** ein.
+- **Datum und Uhrzeit** — die Slash-Befehle **Datum**, **Uhrzeit** und **Datum und Uhrzeit** (`/datum`, `/uhrzeit`, `/datetime`) schreiben das heutige Datum als `YYYY-MM-DD` und die aktuelle Uhrzeit als `HH:mm`, das Datum wie `@` **Heute**, die Uhrzeit wie das Journal. Es ist reiner Text: Er bleibt, wie er geschrieben wurde, und läuft nicht mit der Uhr mit.
 - **Emoji** — der Slash-Befehl **Emoji** (`/emoji`) öffnet an der Schreibmarke einen Emoji-Picker; oder tippe `:name` (zum Beispiel `:rocket`) für Inline-Vorschläge. In beiden Fällen fügt Plainva das echte Emoji-**Zeichen** ein (portables Unicode), nie einen `:shortcode:` — so bleibt die Notiz in Obsidian, auf GitHub und überall sonst lesbar. (Das ist unabhängig vom **Dokument-Icon** der Notiz, das im Frontmatter liegt.)
 - **Block-Griffe** — links neben jedem Absatz erscheint beim Überfahren ein Griff: per Drag verschiebst Du den Block, per Klick öffnet sich das Menü **Block-Aktionen** (**Umwandeln in** Text/Überschrift/Liste/Aufgabe/Zitat/Code-Block, **Duplizieren**, **Nach oben**/**Nach unten**, **Block löschen**). Ziehst Du eine Liste neben eine gleichartige Liste, fügt Plainva eine unsichtbare Trennzeile `<!-- -->` ein, damit beide Listen getrennt bleiben — in Markdown verschmelzen gleichartige Listen sonst trotz Leerzeile (auch in Obsidian).
 - **Tabellen** — als Widget mit Klick-Editing in jeder Zelle. Die Zellen-Anzeige rendert Formatierung (**fett**, *kursiv*, `Code`, Markierung), klickbare Links (`[[Interner Link]]`, Web-Adressen) und `<br>` als Zeilenumbruch; beim Bearbeiten siehst Du den Rohtext. Das Tabellen-Menü bietet Zeilen/Spalten einfügen und löschen sowie die Ausrichtung (**Linksbündig**/**Zentriert**/**Rechtsbündig**). Die Zelle öffnet sich in einem Feld, das mit dem Text wächst und umbricht: **Eingabe** speichert, **Umschalt+Eingabe** setzt einen Zeilenumbruch (geschrieben als `<br>`), **Esc** verwirft. Eine Tabelle darf auch in einem Zitat, einem Callout oder einem Listenpunkt stehen; die **Live-Vorschau** zeichnet sie dort als Tabelle, und was Du in einer Zelle oder über das Tabellen-Menü änderst, schreibt Plainva an ihren Platz, ohne die übrigen Zeilen anzufassen. Lass unter der Tabelle eine Leerzeile, sonst bleibt sie in einem Listenpunkt Text.
