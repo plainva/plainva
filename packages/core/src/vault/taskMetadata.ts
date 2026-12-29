@@ -100,11 +100,15 @@ const PLUGIN_FIELDS_FROM_END: readonly RegExp[] = [
   /(?:⏳|⌛)\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
   /🛫\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
   /➕\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
-  /🔁\uFE0F? *([a-zA-Z0-9, !]+)$/,
+  // The plugin writes ` *([a-zA-Z0-9, !]+)`; the class holds the blank, so ` *` adds nothing, and
+  // without it the pattern cannot backtrack over a long line.
+  /🔁\uFE0F?[a-zA-Z0-9, !]+$/,
   /🏁\uFE0F? *([a-zA-Z]+)$/,
   /(^|\s)#[^ !@#$%^&*(),.?":{}|<>]+$/,
   /🆔\uFE0F? *([a-zA-Z0-9-_]+)$/,
-  /⛔\uFE0F? *([a-zA-Z0-9-_]+( *, *[a-zA-Z0-9-_]+ *)*)$/,
+  // The plugin writes ` *(id( *, *id *)*)`; on the trimmed body (no blank at its end) that is the
+  // same set of lines as ` *id( *, *id)*`, which cannot backtrack.
+  /⛔\uFE0F? *[a-zA-Z0-9_-]+(?: *, *[a-zA-Z0-9_-]+)*$/,
 ];
 /** The plugin's block link, taken off the body before the fields (`Task.parseTaskSignifiers`). */
 const PLUGIN_BLOCK_LINK = / \^[a-zA-Z0-9-]+$/;
