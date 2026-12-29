@@ -5864,6 +5864,7 @@
     "dueTimeRemindersOff": "この保管庫では時刻付きチェックボックスの通知がオフです。",
     "dueTimeRemindersOn": "この保管庫では時刻付きチェックボックスの通知がオンです。",
     "dueRemoved": "期限を削除しました",
+    "dueKeptSecondDate": "期限を削除しませんでした: タスクの末尾に2つ目の期限があります。ノートで変更してください。",
     "priorityColumnAdded": "タスクデータベースに「{{name}}」列を追加しました。",
     "dbPriorityKey": "優先度",
     "stateProgress": "進行中",

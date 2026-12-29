@@ -6136,6 +6136,7 @@
     "dueTimeRemindersOff": "I promemoria per le caselle con orario sono disattivati per questo vault.",
     "dueTimeRemindersOn": "I promemoria per le caselle con orario sono attivati per questo vault.",
     "dueRemoved": "Scadenza rimossa",
+    "dueKeptSecondDate": "Scadenza non rimossa: l'attività termina con una seconda data di scadenza. Modificala nella nota.",
     "priorityColumnAdded": "Il database delle attività ora ha una colonna «{{name}}».",
     "dbPriorityKey": "priorità",
     "stateProgress": "In corso",

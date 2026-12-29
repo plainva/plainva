@@ -6136,6 +6136,7 @@
     "dueTimeRemindersOff": "Les rappels des cases à cocher avec une heure sont désactivés pour ce vault.",
     "dueTimeRemindersOn": "Les rappels des cases à cocher avec une heure sont activés pour ce vault.",
     "dueRemoved": "Échéance supprimée",
+    "dueKeptSecondDate": "Échéance non supprimée : la tâche se termine par une seconde date d'échéance. Modifiez-la dans la note.",
     "priorityColumnAdded": "La base de données des tâches a maintenant une colonne « {{name}} ».",
     "dbPriorityKey": "priorité",
     "stateProgress": "En cours",

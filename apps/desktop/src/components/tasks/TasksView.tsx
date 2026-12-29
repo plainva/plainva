@@ -42,7 +42,7 @@ import { buildPlanner, doneTasksOnDay, isOpenState, plannerRowsForTree, plannerR
 import { openExternalUrl as openUrl } from "../../services/openExternal";
 import { openLink } from "../../services/openLink";
 import { useWikiResolver } from "../../hooks/useWikiResolver";
-import { applyTaskDueChanges, DateJumpPopover, DuePicker, dueTimeOf, offerDueTimeColumn, overdueToDayChanges, TaskCheckButton, taskDueFailureText, taskDueMovedText, useWeekStartDay, type DuePick, type TaskDueChange, type TaskDueOutcome } from "@plainva/ui";
+import { applyTaskDueChanges, DateJumpPopover, DuePicker, dueTimeOf, offerDueTimeColumn, overdueToDayChanges, TaskCheckButton, taskDueFailureText, taskDueKeptText, taskDueMovedText, useWeekStartDay, type DuePick, type TaskDueChange, type TaskDueOutcome } from "@plainva/ui";
 import { TimeBlockModal } from "../pimcal/TimeBlockModal";
 
 /** Task line without the `#tags` and `📅 date` — those already render as chips
@@ -1010,6 +1010,8 @@ export function TasksView({ onOpenPath, onRenamed }: Props) {
     const outcome = await applyDue(changes);
     if (!outcome) return;
     if (outcome.skipped > 0) toast.warning(t("tasks.dueSkipped", { count: outcome.skipped }));
+    const kept = taskDueKeptText(outcome);
+    if (kept) toast.warning(kept);
     // A note that could not be written is not one that "changed in the
     // meantime" (finding 2026-10-12): one task says why, a section counts.
     const failed = taskDueFailureText(outcome);

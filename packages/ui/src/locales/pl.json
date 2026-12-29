@@ -6272,6 +6272,7 @@
     "dueTimeRemindersOff": "Przypomnienia dla pól wyboru z godziną są wyłączone w tym vaulcie.",
     "dueTimeRemindersOn": "Przypomnienia dla pól wyboru z godziną są włączone w tym vaulcie.",
     "dueRemoved": "Termin usunięty",
+    "dueKeptSecondDate": "Termin nie został usunięty: zadanie kończy się drugim terminem. Zmień go w notatce.",
     "priorityColumnAdded": "Baza zadań ma teraz kolumnę „{{name}}”.",
     "dbPriorityKey": "priorytet",
     "stateProgress": "W toku",

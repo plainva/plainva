@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readTasksMetadata, nextTasksDates, readTasksInvalidDates, setTasksDue, setTasksField, tasksDescription, withoutTasksDueDate } from "../src/vault/taskMetadata.js";
 import { tasksQueryDescription } from "../src/tasksQuery/evaluate.js";
 import { scanTasks } from "../src/vault/taskScan.js";
-import { resolveTaskOrdinal, setChecklistTaskDone } from "../src/vault/taskMutation.js";
+import { resolveTaskOrdinal, setChecklistTaskDone, setChecklistTaskDue } from "../src/vault/taskMutation.js";
 
 const options = { today: "2026-09-14", newId: () => "test-origin" };
 describe("Tasks emoji metadata and source edits", () => {
@@ -213,6 +213,47 @@ describe("the second signs of the Tasks plugin: `📆` and `🗓` for due, `⌛`
     expect(withoutTasksDueDate("Code `📆 2026-01-10` review")).toBe("Code `📆 2026-01-10` review");
     expect(withoutTasksDueDate("Two 📅 2026-01-05 📅 2026-01-06")).toBe("Two 📅 2026-01-05 📅 2026-01-06");
     expect(withoutTasksDueDate("Report 🗓️ 2026-08-01 14:30")).toBe("Report  14:30");
+  });
+  it("is a field only in the field block at the end of the line, where the Tasks plugin reads it (review 2, H3)", () => {
+    expect.hasAssertions();
+    // In a sentence a dated second sign is words: the plugin reads no due date there, and neither does Plainva.
+    expect(readTasksMetadata("Frist 🗓 2026-01-10 beachten")).toMatchObject({ due: null, unsafeRecurrence: false });
+    expect(readTasksMetadata("Meeting 🗓️ 2026-03-31 14:30 Raum 2").due).toBeNull();
+    expect(readTasksMetadata("⌛ 2026-01-04 Puffer").scheduled).toBeNull();
+    // At the end, behind it only what the plugin takes off the end too: fields, priorities, tags, the block link.
+    expect(readTasksMetadata("Report 🗓 2026-01-10 #work ^abc-1").due).toBe("2026-01-10");
+    expect(readTasksMetadata("Report 📆 2026-01-10 ⏫ 🔁 every week ➕ 2026-01-01").due).toBe("2026-01-10");
+    expect(readTasksMetadata("Report ⌛ 2026-01-04 🆔 abc ⛔ def, ghi").scheduled).toBe("2026-01-04");
+    // Plainva's time after a due date is part of the block, as Plainva writes it.
+    expect(readTasksMetadata("Report 🗓 2026-01-10 14:30 ⌛ 2026-01-04")).toMatchObject({ due: "2026-01-10", dueTime: "14:30", scheduled: "2026-01-04" });
+    // A field the plugin does not know ends the block, as in the plugin: the Reminder plugin's ⏰ behind it.
+    expect(readTasksMetadata("Report 🗓 2026-01-10 ⏰ 2026-01-10 07:00").due).toBeNull();
+    // The first sign is read anywhere in the line, as before.
+    expect(readTasksMetadata("Frist 📅 2026-01-10 beachten").due).toBe("2026-01-10");
+  });
+  it("taking a due date away never makes another sign the due date; the date in the words stays as typed (review 2, H3)", () => {
+    expect.hasAssertions();
+    // The H2 form: removing 📅 leaves the words, and they read no due date.
+    const frist = "Frist 🗓 2026-01-10 beachten 📅 2026-01-08";
+    expect(setTasksField(frist, "due", null)).toBe("Frist 🗓 2026-01-10 beachten");
+    expect(readTasksMetadata(setTasksField(frist, "due", null)).due).toBeNull();
+    // A new date after that is written behind the words; the typed date stays.
+    expect(setTasksDue("Frist 🗓 2026-01-10 beachten", "2026-03-01")).toBe("Frist 🗓 2026-01-10 beachten 📅 2026-03-01");
+    // Remove, then put the day back (with its time): the line it started as.
+    for (const [line, day, time] of [[frist, "2026-01-08", null], ["Treffen 📆 2026-02-28 vorbereiten 📅 2026-02-20 14:30", "2026-02-20", "14:30"], ["Report 📅 2026-01-08", "2026-01-08", null]] as const) {
+      const removed = setChecklistTaskDue(`- [ ] ${line}\n`, 0, null);
+      expect(removed.changed, line).toBe(true);
+      expect(scanTasks(removed.content)[0].due, line).toBeNull();
+      expect(setChecklistTaskDue(removed.content, 0, day, time).content, line).toBe(`- [ ] ${line}\n`);
+    }
+    // Where a second sign of the field would be read once the first is gone, the line stays as it is.
+    for (const line of ["Two 📅 2026-01-05 📆 2026-01-06", "Two 📆 2026-01-06 📅 2026-01-05", "Frist 🗓 2026-01-10 📅 2026-01-08", "Two ⏳ 2026-01-05 ⌛ 2026-01-06"]) {
+      const field = line.includes("⏳") ? "scheduled" : "due";
+      expect(setTasksField(line, field, null), line).toBe(line);
+    }
+    expect(setChecklistTaskDue("- [ ] Two 📅 2026-01-05 📆 2026-01-06\n", 0, null)).toEqual({ content: "- [ ] Two 📅 2026-01-05 📆 2026-01-06\n", changed: false });
+    // A first sign alone is taken away as before.
+    expect(setTasksField("Report 📅 2026-01-05 📅 2026-02-30", "due", null)).toBe("Report 📅 2026-02-30");
   });
   it("a changed value keeps the sign it was written with; nothing else on the line moves", () => {
     expect.hasAssertions();

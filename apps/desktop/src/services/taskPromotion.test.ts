@@ -180,6 +180,18 @@ describe("promoteTask", () => {
     expect(note).toContain("2026-01-10");
   });
 
+  it("a database without a date column keeps the due date in the title, the only place left for it (review 2, follow-up 2)", async () => {
+    expect.hasAssertions();
+    const noDate = 'columns:\n  erledigt:\n    input: checkbox\nfilters:\n  and:\n    - file.folder == "Aufgaben"\nviews:\n  - type: table\n    name: Tabelle\n';
+    for (const text of ["Report 📆 2026-01-10", "Report 📅 2026-01-10"]) {
+      const { adapter, files } = memoryAdapter({ "Aufgaben.base": noDate, "Notes/Plan.md": `- [ ] ${text}\n` });
+      const task = scanTasks(`- [ ] ${text}\n`)[0];
+      const res = await promoteTask(promoteOpts({ adapter, task: { ordinal: 0, text, tags: [], due: task.due, done: false } }));
+      expect(res, text).toMatchObject({ ok: true, title: text });
+      expect([...files.values()].join("\n"), text).toContain("2026-01-10");
+    }
+  });
+
   it("does not guess a status for a done checkbox and dedupes colliding names", async () => {
     const { adapter, files } = memoryAdapter({
       "Aufgaben.base": db.content,

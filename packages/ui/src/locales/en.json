@@ -6000,6 +6000,7 @@
     "dueTimeRemindersOff": "Reminders for checkboxes with a time are off for this vault.",
     "dueTimeRemindersOn": "Reminders for checkboxes with a time are on for this vault.",
     "dueRemoved": "Due date removed",
+    "dueKeptSecondDate": "Due date not removed: the task ends with a second due date. Change it in the note.",
     "priorityColumnAdded": "The task database now has a “{{name}}” column.",
     "dbPriorityKey": "priority",
     "stateProgress": "In progress",

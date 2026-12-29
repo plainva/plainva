@@ -6136,6 +6136,7 @@
     "dueTimeRemindersOff": "Los recordatorios de casillas con hora están desactivados en este vault.",
     "dueTimeRemindersOn": "Los recordatorios de casillas con hora están activados en este vault.",
     "dueRemoved": "Vencimiento quitado",
+    "dueKeptSecondDate": "Vencimiento no quitado: la tarea termina con una segunda fecha de vencimiento. Cámbiala en la nota.",
     "priorityColumnAdded": "La base de datos de tareas ahora tiene una columna «{{name}}».",
     "dbPriorityKey": "prioridad",
     "stateProgress": "En curso",

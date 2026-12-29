@@ -32,13 +32,17 @@ const symbols: Record<string, Field> = { "➕": "created", "✅": "completed", "
  * Read as the field; a new field is written with the first sign, as the
  * plugin writes it.
  *
- * A second sign is a field only when a valid date follows it and the line
- * carries no other sign of the same field outside code (neither the first
- * sign nor another second one). Otherwise every second sign of that field is
- * text, as it was before Plainva read them: `🗓` and `⌛` are common as
- * decoration (`🗓 Wochenplanung`, `Frist 🗓 2026-01-10 beachten 📅 …`), and a
- * decoration must neither stop a recurrence (it is no unknown directive) nor
- * count as a second due date (which reads as none).
+ * A second sign is a field only when it stands in the field block at the end
+ * of the line (`fieldBlockStart`, where the plugin reads its fields), a valid
+ * date follows it, and the line carries no other sign of the same field
+ * outside code (neither the first sign nor another second one). Otherwise
+ * every second sign of that field is text, as it was before Plainva read
+ * them: `🗓` and `⌛` are common as decoration and in sentences
+ * (`🗓 Wochenplanung`, `Frist 🗓 2026-01-10 beachten`), and a decoration must
+ * neither stop a recurrence (it is no unknown directive), nor count as a
+ * second due date (which reads as none), nor become the due date once Plainva
+ * takes another one away. The first sign `📅` is read anywhere in the line,
+ * as before.
  */
 const ALIASES: Record<string, Field> = { "📆": "due", "🗓": "due", "⌛": "scheduled" };
 const fieldOf = (sign: string): Field => symbols[sign] ?? ALIASES[sign];
@@ -79,16 +83,73 @@ function outsideCode(text: string, offset: number, ranges: ReturnType<typeof cod
   return !(low < ranges.length && ranges[low].from <= offset) && (offset === 0 || text[offset - 1] !== "\\");
 }
 /**
+ * The fields the Tasks plugin takes from the end of a line, in the order it
+ * tries them (`DefaultTaskSerializer.deserialize` and `DEFAULT_SYMBOLS` in
+ * obsidian-tasks, src/TaskSerializer/DefaultTaskSerializer.ts, read at commit
+ * 6d8e41cf; the tag pattern is `hashTagsFromEnd`, src/Task/TaskRegularExpressions.ts).
+ * Written without the `u` flag, as the plugin writes them. One addition of
+ * Plainva's own: a due date with the time of day Plainva writes after it
+ * (`📅 2026-01-05 14:30`), so that time does not end the block it is part of.
+ */
+const PLUGIN_FIELDS_FROM_END: readonly RegExp[] = [
+  /(🔺|⏫|🔼|🔽|⏬)\uFE0F?$/,
+  /✅\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
+  /❌\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
+  /(?:📅|📆|🗓)\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
+  /(?:📅|📆|🗓)\uFE0F? *(\d{4}-\d{2}-\d{2})[ \t]+(?:[01]\d|2[0-3]):[0-5]\d$/,
+  /(?:⏳|⌛)\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
+  /🛫\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
+  /➕\uFE0F? *(\d{4}-\d{2}-\d{2})$/,
+  /🔁\uFE0F? *([a-zA-Z0-9, !]+)$/,
+  /🏁\uFE0F? *([a-zA-Z]+)$/,
+  /(^|\s)#[^ !@#$%^&*(),.?":{}|<>]+$/,
+  /🆔\uFE0F? *([a-zA-Z0-9-_]+)$/,
+  /⛔\uFE0F? *([a-zA-Z0-9-_]+( *, *[a-zA-Z0-9-_]+ *)*)$/,
+];
+/** The plugin's block link, taken off the body before the fields (`Task.parseTaskSignifiers`). */
+const PLUGIN_BLOCK_LINK = / \^[a-zA-Z0-9-]+$/;
+const isBlank = (char: string) => /\s/.test(char);
+/**
+ * Where the field block at the end of the line starts: the plugin's loop,
+ * run on offsets of the text instead of on a copy, so a sign can be asked
+ * whether it stands in it. The body is trimmed and its block link taken off,
+ * then every field pattern is tried in turn and its match cut away (and the
+ * rest trimmed), round after round while one matched, at most 21 rounds.
+ * What stays is the description; everything after it is the block.
+ */
+function fieldBlockStart(text: string): number {
+  let from = 0, to = text.length;
+  const trim = () => {
+    while (from < to && isBlank(text[from])) from++;
+    while (to > from && isBlank(text[to - 1])) to--;
+  };
+  trim();
+  const link = PLUGIN_BLOCK_LINK.exec(text.slice(from, to));
+  if (link) { to = from + link.index; trim(); }
+  let runs = 0, matched: boolean;
+  do {
+    matched = false;
+    for (const pattern of PLUGIN_FIELDS_FROM_END) {
+      const match = pattern.exec(text.slice(from, to));
+      if (match) { to = from + match.index; trim(); matched = true; }
+    }
+    runs++;
+  } while (matched && runs <= 20);
+  return to;
+}
+/**
  * The signs of a line that are fields, outside code: every first sign, and a
- * second sign only as `ALIASES` describes (a valid date after it, no other
- * sign of its field on the line). Everything that reads a line reads these.
+ * second sign only as `ALIASES` describes (in the field block at the end, a
+ * valid date after it, no other sign of its field on the line). Everything
+ * that reads a line reads these.
  */
 function fieldMarks(text: string, ranges: ReturnType<typeof codeSpanRanges>): RegExpExecArray[] {
   const marks = [...text.matchAll(markers)].filter((match) => outsideCode(text, match.index, ranges));
   if (!marks.some((match) => match[1] in ALIASES)) return marks;
   const signsOf = new Map<Field, number>();
   for (const match of marks) signsOf.set(fieldOf(match[1]), (signsOf.get(fieldOf(match[1])) ?? 0) + 1);
-  return marks.filter((match) => !(match[1] in ALIASES) || (signsOf.get(ALIASES[match[1]]) === 1 && tasksDayNumber(text.slice(match.index + match[0].length).match(/^\S+/)?.[0] ?? "") !== null));
+  const block = fieldBlockStart(text);
+  return marks.filter((match) => !(match[1] in ALIASES) || (match.index >= block && signsOf.get(ALIASES[match[1]]) === 1 && tasksDayNumber(text.slice(match.index + match[0].length).match(/^\S+/)?.[0] ?? "") !== null));
 }
 function tokens(text: string, ranges = codeSpanRanges(text)): Token[] {
   const out: Token[] = [];
@@ -192,6 +253,12 @@ export function withoutTasksDueDate(text: string): string {
  * A new due date keeps the time written after the old one (a task due at 14:30
  * moved to Friday is due Friday at 14:30); taking the date away takes its time
  * along, which would otherwise stand in the text as a bare `14:30`.
+ *
+ * Taking a field away never makes another sign of it the field: where a
+ * second sign of the field would be read once the first is gone
+ * (`Two 📅 2026-01-05 📆 2026-01-06`, both in the block at the end), the line
+ * stays as it is. The date after it is text the task carries, and writing to
+ * it next (Undo, a new date) would overwrite what was typed there.
  */
 export function setTasksField(text: string, field: Field, value: string | null): string {
   const found = tokens(text).filter(t => t.field === field);
@@ -200,7 +267,8 @@ export function setTasksField(text: string, field: Field, value: string | null):
   if (found.length) {
     const token = found[0];
     const start = value === null && token.from > 0 && text[token.from - 1] === " " ? token.from - 1 : token.from;
-    return text.slice(0, start) + (value === null ? "" : token.mark + " " + value) + text.slice(value === null ? token.timeTo ?? token.to : token.to);
+    const next = text.slice(0, start) + (value === null ? "" : token.mark + " " + value) + text.slice(value === null ? token.timeTo ?? token.to : token.to);
+    return value === null && tokens(next).some((other) => other.field === field) ? text : next;
   }
   if (value === null) return text;
   const tail = text.trimEnd(), block = TRAILING_BLOCK_ID.exec(tail);
