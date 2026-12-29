@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { entryEventWindow, loadAnchoredNotes, runEntryEventSync } from "@plainva/ui";
-import type { PimEventRow } from "@plainva/core";
+import { ENTRY_EVENT_EDGE_DAYS, entryEventWindow, loadAnchoredNotes, runEntryEventSync } from "@plainva/ui";
+import { PIM_WINDOW_FUTURE_DAYS, PIM_WINDOW_PAST_DAYS, WALL_CLOCK_SPREAD_MS, type PimEventRow } from "@plainva/core";
 
 /**
  * The write-back of the writing connection (S19). Every assertion here is a way
@@ -342,7 +342,34 @@ describe("runEntryEventSync — the task reconciler stays untouched", () => {
 });
 
 describe("entryEventWindow", () => {
-  it("is the window the PIM worker fills its cache for, as local days", () => {
-    expect(entryEventWindow(new Date(2026, 9, 30, 12))).toEqual({ startDay: "2026-08-31", endDay: "2027-12-04" });
+  it("is the window the PIM worker fills its cache for, as local days, without its edges", () => {
+    // The worker's window: 2026-08-31 13:00 to 2027-12-04 12:00 local (whole 24-hour days, across summer time).
+    // The reckoning in the comment of `ENTRY_EVENT_EDGE_DAYS`: the first day judged starts (n - 1) * 24 - 1 hours
+    // or more inside the window, which must exceed the spread, and one day fewer would not.
+    const HOUR = 3_600_000;
+    expect((ENTRY_EVENT_EDGE_DAYS - 1) * 24 * HOUR - HOUR).toBeGreaterThan(WALL_CLOCK_SPREAD_MS);
+    expect((ENTRY_EVENT_EDGE_DAYS - 2) * 24 * HOUR - HOUR).toBeLessThanOrEqual(WALL_CLOCK_SPREAD_MS);
+    expect(ENTRY_EVENT_EDGE_DAYS).toBe(3);
+    expect(entryEventWindow(new Date(2026, 9, 30, 12))).toEqual({ startDay: "2026-09-03", endDay: "2027-12-01" });
+  });
+
+  it("judges only days whose first moment lies more than any two readings of a wall clock inside the worker's window (review 2026-12-29, F-B)", () => {
+    const DAY = 86_400_000;
+    const midnight = (key: string) => {
+      const [y, m, d] = key.split("-").map(Number);
+      return new Date(y!, m! - 1, d!).getTime();
+    };
+    const nextDay = (key: string) => {
+      const [y, m, d] = key.split("-").map(Number);
+      return new Date(y!, m! - 1, d! + 1).getTime();
+    };
+    // Every hour of a year, summer time both ways included, in the pinned test zone.
+    for (let at = Date.UTC(2026, 0, 1); at < Date.UTC(2027, 0, 1); at += 3_600_000 + 60_000) {
+      const startTs = at - PIM_WINDOW_PAST_DAYS * DAY;
+      const endTs = at + PIM_WINDOW_FUTURE_DAYS * DAY;
+      const { startDay, endDay } = entryEventWindow(new Date(at));
+      expect(midnight(startDay) - WALL_CLOCK_SPREAD_MS, new Date(at).toISOString()).toBeGreaterThan(startTs);
+      expect(nextDay(endDay) + WALL_CLOCK_SPREAD_MS, new Date(at).toISOString()).toBeLessThan(endTs);
+    }
   });
 });

@@ -6008,6 +6008,7 @@
     "dueTimeRemindersOff": "Herinneringen voor selectievakjes met een tijd staan uit voor deze vault.",
     "dueTimeRemindersOn": "Herinneringen voor selectievakjes met een tijd staan aan voor deze vault.",
     "dueRemoved": "Vervaldatum verwijderd",
+    "dueKeptSecondDate": "Vervaldatum niet verwijderd: de taak eindigt met een tweede vervaldatum. Wijzig die in de notitie.",
     "priorityColumnAdded": "De takendatabase heeft nu een kolom ‘{{name}}’.",
     "dbPriorityKey": "prioriteit",
     "stateProgress": "Bezig",

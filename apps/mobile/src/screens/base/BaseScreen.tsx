@@ -48,7 +48,7 @@ import { BaseExportDialog } from "@plainva/ui";
 import { shareVaultText } from "../../services/shareFile";
 import { applyNewItemFolder, newItemFolderMode, resolveNewItemTarget, suggestNewItemFolder } from "@plainva/ui";
 import { getLastActiveView, resolveViewIndex, setLastActiveView, viewStateName } from "@plainva/ui";
-import { errorText, isFileNotFound, pinboardLabelProperty, useStableHandler } from "@plainva/ui";
+import { errorText, isFileNotFound, pinboardLabelProperty, tableColumnLayout, useStableHandler } from "@plainva/ui";
 import {
   commitBulkValue,
   commitCellValue,
@@ -983,7 +983,7 @@ export function BaseScreen({
     }
     const href = contactHrefOf(col, r[col]);
     if (href) {
-      return tapSpan("contact", "pv-web-link", String(r[col]).trim(), () => void getPlatformServices().openExternal(href).catch(() => undefined), "cell-contact-link");
+      return tapSpan("contact", "pv-web-link m-cell-contact", String(r[col]).trim(), () => void getPlatformServices().openExternal(href).catch(() => undefined), "cell-contact-link");
     }
     const raw = inlineLinkText(col, r[col]);
     if (raw) {
@@ -1697,15 +1697,23 @@ export function BaseScreen({
           resolveRef: linkLookup ? (fromPath, target) => wikiTargetPath(target, linkLookup, fromPath) : undefined,
         })
       : rows!.map((row) => ({ row, depth: 0, hasChildren: false, childCount: 0, isExpanded: false }));
+    // The widths the view stores (views[i].plainva.widths), drawn through the
+    // SAME layout the desktop table uses: a column with a width is exactly
+    // that wide (its head's width and minimum, its cells' cap); the others
+    // keep sizing by their content.
+    const layout = tableColumnLayout(["file.name", ...orderedColumns], view.widths);
+    const exactWidth = layout.exactWidth === undefined ? undefined : rowSel.active ? `calc(${layout.exactWidth}px + var(--touch-sm))` : `${layout.exactWidth}px`;
+    const headWidth = (c: string) => (layout.widths[c] !== undefined ? { width: layout.widths[c], minWidth: layout.widths[c], maxWidth: layout.widths[c] } : undefined);
+    const cellWidth = (c: string) => (layout.widths[c] !== undefined ? { maxWidth: layout.widths[c] } : undefined);
     return (
     <div className="m-basetable-wrap">
-      <table className="m-basetable">
+      <table className="m-basetable" style={exactWidth ? { width: exactWidth } : undefined} data-testid="m-basetable">
         <thead>
           <tr>
             {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
-            <th>{t("mobile.baseName")}</th>
+            <th style={headWidth("file.name")} data-col="file.name">{t("mobile.baseName")}</th>
             {orderedColumns.map((c) => (
-              <th key={c}>{columnLabel(c)}</th>
+              <th key={c} style={headWidth(c)} data-col={c}>{columnLabel(c)}</th>
             ))}
           </tr>
         </thead>
@@ -1719,7 +1727,7 @@ export function BaseScreen({
                   <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />
                 </td>
               )}
-              <td onClick={() => openOrSelect(rowPath(r))} style={n.depth > 0 ? { paddingLeft: `calc(var(--pad-cell) + ${n.depth} * var(--space-4))` } : undefined}>
+              <td onClick={() => openOrSelect(rowPath(r))} style={{ ...cellWidth("file.name"), ...(n.depth > 0 ? { paddingLeft: `calc(var(--pad-cell) + ${n.depth} * var(--space-4))` } : {}) }}>
                 {n.hasChildren && (
                   <IconButton
                     label={t("database.subItemsCountTooltip", { count: n.childCount })}
@@ -1734,7 +1742,7 @@ export function BaseScreen({
                 {rowTitle(r)}
               </td>
               {orderedColumns.map((c) => (
-                <td key={c} onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, c))}>
+                <td key={c} style={cellWidth(c)} onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, c))}>
                   {cellContent(r, c)}
                   {proposedChip(r, c)}
                   {commentDot(rowPath(r), c)}

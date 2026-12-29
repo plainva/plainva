@@ -794,6 +794,7 @@ export function useBaseCells({
 
     return (
       <div
+        className="base-cell"
         // The row menu, told WHICH column was clicked (finding 2026-09-04): a
         // property is remarked on from the cell that shows it, not from a menu
         // that only knows the entry.
@@ -813,9 +814,13 @@ export function useBaseCells({
           renderEditor()
         ) : (
           <>
-            {col === 'file.name' ? <span style={{ fontWeight: 500, cursor: "pointer", color: "var(--accent-color)", textDecoration: "underline" }} onClick={(e) => { e.stopPropagation(); onOpenNote?.(path, e); }}>{displayVal}</span>
-              // A cell that says nothing shows the proposal in place of its dash.
-              : proposedChip && isEmptyPropertyValue(val) ? null : displayVal}
+            {/* The cell's text apart from its controls: where a table cell has
+                no cap, the text does not widen the column (base.css). */}
+            <span className="base-cell-text">
+              {col === 'file.name' ? <span style={{ fontWeight: 500, cursor: "pointer", color: "var(--accent-color)", textDecoration: "underline" }} onClick={(e) => { e.stopPropagation(); onOpenNote?.(path, e); }}>{displayVal}</span>
+                // A cell that says nothing shows the proposal in place of its dash.
+                : proposedChip && isEmptyPropertyValue(val) ? null : displayVal}
+            </span>
             {proposedChip}
             {commentDot}
           </>
@@ -824,9 +829,24 @@ export function useBaseCells({
     );
   };
 
+  /**
+   * Whether a cell draws a control that is pressed where it stands, without
+   * the edit mode: the rating's marks, a proposed value's chip, the button to
+   * a cell's comments. A table never caps such a cell to its column's width:
+   * a control cut off is a control that cannot be pressed (review 2026-12-29,
+   * column widths round 2, H1). Text, links and chips wrap or shrink instead.
+   */
+  const cellDrawsControl = (row: any, col: string, val: unknown): boolean => {
+    const path = row['file.path'];
+    if (cellInput(col, val) === 'rating') return true;
+    if (proposedCells?.get(path)?.get(col)) return true;
+    return (commentedProperties?.get(path)?.get(col) ?? 0) > 0;
+  };
+
   return {
     onRowContextMenu,
     editingCell,
+    cellDrawsControl,
     columnLabel,
     getColumnInput,
     getColumnOptions,
