@@ -4115,3 +4115,47 @@ test('Base list: an entry shows the view\'s columns in their order, a file prope
   await expect(fields.nth(2).locator(':scope > span:last-child')).toContainText('2');
   await expect(fields.nth(1).locator(':scope > span:last-child')).not.toHaveText('');
 });
+
+// The drags write too: a board grouped by a rollup writes nothing, the card
+// stays where the note puts it (review 2026-12-29, F6 follow-up). A timeline
+// placed by a rollup's date writes through the same handleCellSave; this
+// fixture's index cannot compute a date rollup, so that case is in
+// useBaseCells.computed.test.tsx. The phone's twins: base-computed-columns.spec.ts.
+const rollupViewsYaml = (view: string[]) => [
+  'filters:', '  and:', '    - file.folder == "Projekte"',
+  'properties:',
+  '  note.kunde:', '    plainva:', '      input: relation', '      relationBase: Kundenkartei.base', '      relationLimit: one',
+  '  note.anzahl:', '    plainva:', '      rollup:', '        through: kunde', '        of: seit', '        fn: count',
+  '  note.kseit:', '    plainva:', '      rollup:', '        through: kunde', '        of: seit', '        fn: earliest',
+  '  note.ende:', '    plainva:', '      input: date',
+  'views:', '  - type: table', '    name: Tabelle', '    order:', '      - file.name', '      - note.anzahl', '      - note.kseit', '      - note.ende',
+  '    plainva:', ...view.map((l) => `      ${l}`), '',
+].join('\n');
+
+test('Base board grouped by a rollup: a card carried to another column goes back and the note is not written', async ({ page }) => {
+  await page.addInitScript((yaml) => {
+    const fs = (window as any).mockFs;
+    fs['/test-vault/RollupBoard.base'] = yaml;
+    fs['/test-vault/Kunden/ACME.md'] = '---\nbranche: tech\nseit: 2026-11-09\n---\n# ACME';
+  }, rollupViewsYaml(['render: board', 'groupBy: anzahl']));
+  await page.goto('/');
+  await openBase(page, 'RollupBoard');
+  const before = await page.evaluate(() => (window as any).mockFs['/test-vault/Projekte/Alpha.md']);
+  const card = page.locator('[data-tip="Alpha"]');
+  await expect(card).toBeVisible({ timeout: 10000 });
+  const one = page.getByTestId('board-col-count-1');
+  const zero = page.getByTestId('board-col-count-0');
+  await expect(one).toHaveText('1');
+  const zeroBefore = await zero.innerText();
+  const target = page.getByTestId('board-col-header-0');
+  const cardBox = (await card.boundingBox())!;
+  const targetBox = (await target.boundingBox())!;
+  await page.mouse.move(cardBox.x + cardBox.width / 2, cardBox.y + cardBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(targetBox.x + targetBox.width / 2, targetBox.y + targetBox.height / 2, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(1000);
+  await expect(one).toHaveText('1');
+  await expect(zero).toHaveText(zeroBefore);
+  expect(await page.evaluate(() => (window as any).mockFs['/test-vault/Projekte/Alpha.md'])).toBe(before);
+});

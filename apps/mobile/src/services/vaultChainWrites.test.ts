@@ -13,7 +13,7 @@ import {
   type TextFileUpdate,
 } from "@plainva/core";
 import {
-  TaskMutationGate, assertFileStillThere, bulkSetProperty, combineFilters, createEntryEvent, createInlineBase, createTaskDatabase, createTemplateIn,
+  TaskMutationGate, isComputedCellColumn, assertFileStillThere, bulkSetProperty, combineFilters, createEntryEvent, createInlineBase, createTaskDatabase, createTemplateIn,
   errorText, importAttachment, keepTextBeside, loadBaseConfigText, saveNoteAsTemplateIn, serializeBaseConfig, toggleTaskAtIndex, writeBaseConfigChange, assertBaseConfigPath, writeNoteProperty, type BulkSetResult,
 } from "@plainva/ui";
 import { LocalVaultAdapter } from "../../../../packages/core/src/vault/LocalVaultAdapter";
@@ -249,7 +249,7 @@ const surface = {
 /** One cell, the way the database screen writes it: its own callback, with what it names there. */
 function writeCell(path: string, col: string, value: unknown): Promise<boolean> {
   return run<(path: string, col: string, value: unknown) => Promise<boolean>>(cellCode, "writeCell", {
-    commitCellValue: writers.commitCellValue, vault, errorText, ...surface,
+    commitCellValue: writers.commitCellValue, vault, errorText, isComputedCellColumn, config: undefined, ...surface,
   })(path, col, value);
 }
 /** A tick in the task list: the screen's two callbacks, with what they name there. */

@@ -444,6 +444,11 @@ export function BaseScreen({
   // only after a write that landed, so a cell goes on showing the note's value.
   const writeCell = useCallback(
     async (notePath: string, col: string, value: unknown): Promise<boolean> => {
+      // Every write of this screen ends here (a cell, a board card, a
+      // timeline edge): a computed column is never written, and the row keeps
+      // what the note says - no requery, so a card or bar goes back
+      // (isComputedCellColumn, review 2026-12-29, F6).
+      if (isComputedCellColumn(col, config?.columns?.[col])) return false;
       try {
         await commitCellValue(vault, notePath, col, value);
         return true;
@@ -452,7 +457,7 @@ export function BaseScreen({
         return false;
       }
     },
-    [vault, t],
+    [vault, t, config],
   );
 
   useEffect(() => {

@@ -261,6 +261,11 @@ export function useBaseCells({
   // why; every view reads dbData, so a card goes back to its column as well.
   const commitCellValue = async (path: string, col: string, newValue: any): Promise<boolean> => {
     if (!vaultAdapter) return false;
+    // Every write of the database views ends here (a cell, a board card, a
+    // calendar or timeline drag, a relation regrouped): a computed column is
+    // never written, and the cell, card or bar keeps what the note says
+    // (isComputedCellColumn, review 2026-12-29, F6).
+    if (isComputedCellColumn(col, getColumnSchema(col))) return false;
     const cell = JSON.stringify([path, col]);
     const shown = dbData.find(row => row['file.path'] === path);
     const settled = settledRef.current.get(cell) ?? { had: !!shown && col in shown, value: shown?.[col], pending: 0 };
