@@ -1,9 +1,9 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Settings2, Sparkles, Trash2, GripVertical, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import type { BaseCells } from "./useBaseCells";
 
-import { buildSubItemsTree, ICON, IconButton, pulledColumnWidth, resizedColumnWidth, tableColumnLayout, type SubItemNode, type TableColumnLayout } from "@plainva/ui";
+import { buildSubItemsTree, cappedCellStyle, ICON, IconButton, pulledColumnWidth, resizedColumnWidth, tableColumnLayout, type SubItemNode, type TableColumnLayout } from "@plainva/ui";
 import { ColumnSummaryRow } from "@plainva/ui";
 
 // Table view of the BaseViewer (structural split, plan C3), including the
@@ -28,7 +28,7 @@ function cellWidthStyle(width: number | undefined, uncapped: boolean): React.CSS
   // The text beside the control does not widen the column (`.base-cell--controls`).
   // Its proposal chip is bounded by the column's width (`--base-col-w`, base.css).
   if (uncapped) return { "--base-col-w": `${width}px` } as React.CSSProperties;
-  return { maxWidth: width, overflow: "hidden", overflowWrap: "anywhere" };
+  return cappedCellStyle(width);
 }
 
 export function BaseTableView({
@@ -172,7 +172,14 @@ export function BaseTableView({
         if (td.dataset.col !== col) continue;
         // A cell that holds something to press keeps no cap (cellWidthStyle).
         const uncapped = w !== undefined && td.dataset.uncapped === "true";
-        td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : uncapped ? "" : `${w}px`;
+        // All of cellWidthStyle, not only the cap: a capped cell clips and
+        // wraps from the first move on, not only once React draws it (review
+        // 2026-12-29, F4).
+        const capped = w !== undefined && !uncapped ? cappedCellStyle(w) : undefined;
+        td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : capped ? `${capped.maxWidth}px` : "";
+        td.style.overflow = capped?.overflow ?? "";
+        td.style.overflowWrap = capped?.overflowWrap ?? "";
+        td.style.whiteSpace = capped?.whiteSpace ?? "";
         td.classList.toggle("base-cell--controls", uncapped && td.dataset.editing !== "true");
         if (uncapped) td.style.setProperty("--base-col-w", `${w}px`);
         else td.style.removeProperty("--base-col-w");
@@ -186,8 +193,11 @@ export function BaseTableView({
     e.preventDefault();
     e.stopPropagation();
     try { (e.currentTarget as Element).setPointerCapture(e.pointerId); } catch { /* unsupported */ }
-    const el = thEls.current[col];
-    const startW = el ? el.getBoundingClientRect().width : 120;
+    // The pull starts from the width that lasts, not from one an open editor
+    // or a proposal widens for now: from a column drawn at 296 for its editor
+    // a pull of -120 stored 176 where the same pull without it stored 84
+    // (review 2026-12-29, F1, head-against-main oracle).
+    const startW = lastingWidth(col) ?? 120;
     colResizeRef.current = { col, startX: e.clientX, startW };
   };
   const onColResizeMove = (e: React.PointerEvent) => {
@@ -209,14 +219,53 @@ export function BaseTableView({
     // Persist what is drawn: a column is never narrower than its head's
     // buttons, so a pull below that keeps the width the head needs.
     applyLayoutToDom(tableColumnLayout(visibleColumns, { ...colWidths, [d.col]: pulledColumnWidth(d.startW, travel) }));
-    const el = thEls.current[d.col];
-    const width = resizedColumnWidth(d.startW, travel, el ? el.getBoundingClientRect().width : undefined);
+    const width = resizedColumnWidth(d.startW, travel, lastingWidth(d.col));
     if (width !== undefined) onPersistColumnWidth(d.col, width);
+  };
+  /**
+   * The width the column's head is drawn at when only what the column always
+   * carries counts: its head's buttons, a rating's marks, the disclosure of
+   * sub-items. A proposal, a comments button and an open editor widen what is
+   * drawn while they are there, never what is stored: a pull to 60 beside a
+   * proposal stored 184 and kept it once the proposal was decided (review
+   * 2026-12-29, F1). A pull starts from this width and stores no less than
+   * it. Measured in one synchronous layout, never painted.
+   */
+  const lastingWidth = (col: string): number | undefined => {
+    const table = tableEl.current;
+    const el = thEls.current[col];
+    if (!table || !el) return undefined;
+    table.classList.add("base-table--lasting");
+    try {
+      return el.getBoundingClientRect().width;
+    } finally {
+      table.classList.remove("base-table--lasting");
+    }
   };
   const cancelColResize = () => {
     if (colResizeRef.current) applyLayoutToDom(layout);
     colResizeRef.current = null;
   };
+  // Escape, or the window losing focus, gives a running pull up: it draws the
+  // width it had and stores nothing, as a cancelled pointer does (review
+  // 2026-12-29, F7; before, both stored the width under the pointer).
+  const cancelResizeRef = useRef(cancelColResize);
+  cancelResizeRef.current = cancelColResize;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !colResizeRef.current) return;
+      e.preventDefault();
+      e.stopPropagation();
+      cancelResizeRef.current();
+    };
+    const onBlur = () => { if (colResizeRef.current) cancelResizeRef.current(); };
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, []);
 
   if (visibleColumns.length === 0) {
     return <div style={{ padding: '1rem', color: 'var(--text-muted)' }}>{t("database.noColumns", "No columns selected.")}</div>;

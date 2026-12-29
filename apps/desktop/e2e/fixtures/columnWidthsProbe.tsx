@@ -41,13 +41,13 @@ const textCell = (d: string, extra: Extra) => (
       : extra === "proposal" ? <span className="base-cell-proposed base-cell-proposed--beside"><button type="button" style={{ width: 120, flexShrink: 0 }}>Proposed</button></span> : null}
   </div>
 );
-const cellsFor = (editing: string | undefined, extra: Extra = undefined) => ({
+const cellsFor = (editing: string | undefined, extra: Extra = undefined, ratingMax = 5) => ({
   editingCell: editing ? { path: "Projekte/Alpha.md", col: editing } : null,
   columnLabel: (c: string) => c,
   formatValueForDisplay: (v: unknown) => ({ displayVal: Array.isArray(v) ? v.join(", ") : String(v ?? ""), isMissing: v === undefined }),
   cellDrawsControl: (_r: Record<string, unknown>, c: string) => c === "score" || (!!extra && c === "notes"),
   renderEditableCell: (r: Record<string, unknown>, c: string, v: unknown, d: string) =>
-    c === "score" ? <Rating label="score" max={5} value={Number(v) || 0} onChange={(n) => rated.push(n)} />
+    c === "score" ? <Rating label="score" max={ratingMax} value={Number(v) || 0} onChange={(n) => rated.push(n)} />
     : !editing || c !== editing || r["file.path"] !== "Projekte/Alpha.md" ? textCell(d, c === "notes" ? extra : undefined)
     : c === "tags" ? <InlineMultiSelect value={v} options={[{ value: "four" }, { value: "a much longer option" }]} onCommit={() => {}} onClose={() => {}} t={t} />
     : <InlineRelationEditor value={v} search={async () => [{ title: "Initech Industries", path: "Kunden/Initech.md" }]} onCommit={() => {}} onClose={() => {}} t={t} />,
@@ -58,9 +58,9 @@ const cellsFor = (editing: string | undefined, extra: Extra = undefined) => ({
 let root: Root | undefined;
 const persisted: { col: string; width: number }[] = [];
 
-function Probe({ initial, selection, columns, editing, nested, extra, title, shortText }: { initial: Record<string, number>; selection: boolean; columns: string[]; editing?: string; nested: boolean; extra: Extra; title?: string; shortText?: boolean }) {
+function Probe({ initial, selection, columns, editing, nested, extra, title, shortText, emptyNotes, ratingMax }: { initial: Record<string, number>; selection: boolean; columns: string[]; editing?: string; nested: boolean; extra: Extra; title?: string; shortText?: boolean; emptyNotes?: boolean; ratingMax?: number }) {
   const [widths, setWidths] = useState(initial);
-  const first = { ...rows[0], ...(title ? { "file.name": title } : {}), ...(extra && !shortText ? { notes: LONG_PARAGRAPH } : {}) };
+  const first = { ...rows[0], ...(title ? { "file.name": title } : {}), ...(extra && !shortText ? { notes: LONG_PARAGRAPH } : {}), ...(emptyNotes ? { notes: "" } : {}) };
   const data = [first, ...rows.slice(1)];
   return (
     <BaseTableView
@@ -68,7 +68,7 @@ function Probe({ initial, selection, columns, editing, nested, extra, title, sho
       subItems={nested ? { property: "parent", expandedKeys: new Set(["Projekte/Alpha.md"]), onToggleExpand: () => {} } : undefined}
       visibleColumns={columns}
       colWidths={widths}
-      cells={cellsFor(editing, extra)}
+      cells={cellsFor(editing, extra, ratingMax)}
       getSortState={() => null}
       onToggleHeaderSort={() => {}}
       onReorderColumns={() => {}}
@@ -83,7 +83,7 @@ function Probe({ initial, selection, columns, editing, nested, extra, title, sho
 const probe = {
   persisted,
   rated,
-  mount(options: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean; extra?: Extra; title?: string; shortText?: boolean }) {
+  mount(options: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean; extra?: Extra; title?: string; shortText?: boolean; emptyNotes?: boolean; ratingMax?: number }) {
     persisted.length = 0;
     rated.length = 0;
     document.documentElement.dataset.theme = "light";
@@ -91,7 +91,7 @@ const probe = {
     host.style.width = `${options.hostWidth}px`;
     root?.unmount();
     root = createRoot(host);
-    root.render(<Probe key={Math.random()} initial={options.widths} selection={!!options.selection} columns={options.columns ?? defaultColumns} editing={options.editing} nested={!!options.subItems} extra={options.extra} title={options.title} shortText={options.shortText} />);
+    root.render(<Probe key={Math.random()} initial={options.widths} selection={!!options.selection} columns={options.columns ?? defaultColumns} editing={options.editing} nested={!!options.subItems} extra={options.extra} title={options.title} shortText={options.shortText} emptyNotes={options.emptyNotes} ratingMax={options.ratingMax} />);
   },
   /** The drawn width of every column head, by column. */
   drawn(): Record<string, number> {

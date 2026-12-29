@@ -537,12 +537,16 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "Found in review 2026-12-28; in the implementation plan as " +
       "paritaet-nebenbefunde-1228, point 1. Drawn the same except below a " +
       "column's needs: the desktop head carries sort and menu buttons, so a " +
-      "desktop column is never narrower than them (about 84 px) and widens " +
-      "for an open editor or a rating's marks, while the phone head has no " +
-      "buttons and draws the stored width exactly, down to 60 px (review " +
-      "2026-12-29, F6). A shared floor would mean the phone drawing room for " +
-      "buttons it does not have; the phone's own way to set a width decides " +
-      "its floor.",
+      "desktop column is never narrower than them (about 84 px), nor than a " +
+      "rating's marks or the disclosure of sub-items, which also set the " +
+      "floor a pull stores; it widens for an open editor, a suggested value " +
+      "or a comments button only while they are there, and stores without " +
+      "them. The phone head has no buttons and draws the stored width " +
+      "exactly, down to 60 px (review 2026-12-29, F6). In a column with a " +
+      "width a long value wraps in both tables; a column without one wraps " +
+      "on the desktop and stays one line on the phone. A shared floor would " +
+      "mean the phone drawing room for buttons it does not have; the phone's " +
+      "own way to set a width decides its floor.",
     verified: "2026-12-29",
   },
   {

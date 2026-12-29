@@ -12,6 +12,16 @@ import { waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
  */
 
 const settings = () => localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" }));
+/** Records what a tap hands to the system browser (as base-reference-chips.spec.ts). */
+const captureOpen = () => {
+  const w = window as Window & { __opened?: string[] };
+  w.__opened = [];
+  window.open = ((url?: string | URL) => {
+    w.__opened!.push(String(url));
+    return null;
+  }) as typeof window.open;
+};
+const opened = (page: Page) => page.evaluate(() => (window as Window & { __opened?: string[] }).__opened ?? []);
 
 async function open(page: Page, files: Array<[string, string]>) {
   await page.goto("/");
@@ -166,9 +176,10 @@ test("a parent's disclosure stays whole in a first column of the narrowest width
   }
 });
 
-test("in a narrow stored column a relation chip and an e-mail or phone link stay whole and are hit (review 2026-12-29, F6)", async ({ page, context }) => {
+test("in a narrow stored column a relation chip stays whole, and an e-mail or phone value wraps as on the desktop: all of it visible, inside its cell, and a tap opens it (review 2026-12-29, F6, F7)", async ({ page, context }) => {
   const sql = await installSqlBridge(context);
   await context.addInitScript(settings);
+  await context.addInitScript(captureOpen);
   const linked = [
     "filters:",
     "  and:",
@@ -212,14 +223,56 @@ test("in a narrow stored column a relation chip and an e-mail or phone link stay
     const controls = await page.evaluate(() =>
       Array.from(document.querySelectorAll<HTMLElement>('[data-testid="m-basetable"] [data-testid^="cell-link-chip"], [data-testid="m-basetable"] [data-testid="cell-contact-link"]')).map((el) => {
         el.scrollIntoView({ block: "center", inline: "center" });
-        const c = el.closest("td")!.getBoundingClientRect();
+        const td = el.closest("td")!;
+        const c = td.getBoundingClientRect();
         const b = el.getBoundingClientRect();
         const hit = document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2);
-        return { what: `${el.dataset.testid} ${el.textContent}`, inside: b.left >= c.left - 0.5 && b.right <= c.right + 0.5, hit: !!hit && (hit === el || el.contains(hit)) };
+        const lh = parseFloat(getComputedStyle(el).lineHeight) || 18;
+        return {
+          what: `${el.dataset.testid} ${el.textContent}`,
+          contact: el.dataset.testid === "cell-contact-link",
+          inside: b.left >= c.left - 0.5 && b.right <= c.right + 0.5 && b.bottom <= c.bottom + 0.5,
+          hit: !!hit && (hit === el || el.contains(hit)),
+          // Nothing of the value is cut: its box holds all of its text.
+          whole: el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1,
+          lines: Math.round(b.height / lh),
+        };
       })
     );
     expect(controls).toHaveLength(5);
     expect(controls.filter((c) => !c.inside || !c.hit)).toEqual([]);
+    const contacts = controls.filter((c) => c.contact);
+    expect(contacts.filter((c) => !c.whole)).toEqual([]);
+    // The long address takes more lines in 60 px, as on the desktop.
+    expect(contacts.find((c) => c.what.includes("ada.lovelace"))!.lines).toBeGreaterThan(1);
+    // A tap opens it.
+    await page.locator('tr[data-row-title="Alpha"] [data-testid="cell-contact-link"]', { hasText: "ada.lovelace" }).click();
+    await expect.poll(() => opened(page)).toContain("mailto:ada.lovelace.with.a.long.address@example.com");
+  } finally {
+    sql.close();
+  }
+});
+
+test("in a column without a width an e-mail value stays one line and ellipsizes inside its cell, as before (review 2026-12-29, F6, F7)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  const text = ["filters:", "  and:", '    - file.folder == "Projekte"', "properties:", "  note.mail:", "    plainva:", "      input: email",
+    "views:", "  - type: table", "    name: Table", "    order:", "      - file.name", "      - note.mail", ""].join("\n");
+  try {
+    await open(page, [
+      ["vault/Ohne.base", text],
+      ["vault/Projekte/Alpha.md", `---\nmail: ${"ada.lovelace.with.an.address.longer.than.forty.percent".repeat(2)}@example.com\n---\n# Alpha\n`],
+    ]);
+    await page.getByText(/^Ohne$/).first().click();
+    const link = page.locator('tr[data-row-title="Alpha"] [data-testid="cell-contact-link"]');
+    await expect(link).toHaveCount(1, { timeout: 20000 });
+    const m = await link.evaluate((el) => {
+      const td = el.closest("td")!;
+      const c = td.getBoundingClientRect();
+      const b = el.getBoundingClientRect();
+      return { right: b.right <= c.right + 0.5, cut: el.scrollWidth > el.clientWidth + 1, ellipsis: getComputedStyle(el).textOverflow, oneLine: b.height < parseFloat(getComputedStyle(el).fontSize) * 2 };
+    });
+    expect(m).toEqual({ right: true, cut: true, ellipsis: "ellipsis", oneLine: true });
   } finally {
     sql.close();
   }
@@ -266,6 +319,76 @@ test("a link inside a text value draws as on main: inline in its line, visible a
       expect(l.display, l.what ?? "").toBe("inline");
       expect(l.visible, l.what ?? "").toBeGreaterThan(10);
       expect(l.hit, l.what ?? "").toBe(true);
+    }
+  } finally {
+    sql.close();
+  }
+});
+
+test("in a column with a width a long value wraps as on the desktop, so a link behind text stays visible and hit; a column without one stays one line (review 2026-12-29, F7)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  const text = [
+    "filters:",
+    "  and:",
+    '    - file.folder == "Projekte"',
+    "views:",
+    "  - type: table",
+    "    name: Table",
+    "    order:",
+    "      - file.name",
+    "      - note.status",
+    "      - note.owner",
+    "    plainva:",
+    "      widths:",
+    "        status: 60",
+    "",
+  ].join("\n");
+  try {
+    await open(page, [
+      ["vault/Umbruch.base", text],
+      ["vault/Projekte/Alpha.md", "---\nstatus: Siehe https://ex.com dort\nowner: Siehe https://example.com/a/rather/long/path/that/runs/past/the/cell dort\n---\n# Alpha\n"],
+      ["vault/Projekte/Beta.md", "---\nstatus: Siehe [[Alpha]] dort\nowner: kurz\n---\n# Beta\n"],
+    ]);
+    await page.getByText(/^Umbruch$/).first().click();
+    await expect(page.locator('tr[data-row-title="Beta"] .pv-web-link')).toHaveCount(1, { timeout: 20000 });
+    const m = await page.evaluate(() => {
+      const out: Record<string, { visible: number; hit: boolean; lines: number }> = {};
+      for (const tr of Array.from(document.querySelectorAll<HTMLElement>('[data-testid="m-basetable"] tbody tr[data-row-title]'))) {
+        const tds = Array.from(tr.querySelectorAll<HTMLElement>("td"));
+        tds.forEach((td, i) => {
+          const el = td.querySelector<HTMLElement>(".pv-web-link");
+          if (!el) return;
+          const c = td.getBoundingClientRect();
+          const inner = { left: c.left + parseFloat(getComputedStyle(td).paddingLeft), right: c.right - parseFloat(getComputedStyle(td).paddingRight) };
+          const rects = Array.from(el.getClientRects());
+          const visible = rects.reduce((sum, b) => sum + Math.max(0, Math.min(b.right, inner.right) - Math.max(b.left, inner.left)), 0);
+          const first = rects.find((b) => Math.min(b.right, inner.right) - Math.max(b.left, inner.left) > 2) ?? rects[0];
+          const x = Math.max(first.left, inner.left) + 2;
+          const hit = document.elementFromPoint(x, first.top + first.height / 2);
+          // The lines of the cell's own text: a cell is as tall as its row, so its height says nothing.
+          const range = document.createRange();
+          range.selectNodeContents(td);
+          const tops = Array.from(range.getClientRects()).filter((r) => r.width > 0).map((r) => r.top).sort((a, b) => a - b);
+          const lines = tops.filter((t, j) => j === 0 || t - tops[j - 1] > 6).length;
+          const text = td.textContent ?? "";
+          out[`${tr.dataset.rowTitle}#${i}:${text.slice(0, 5)}`] = { visible: Math.round(visible), hit: !!hit && (hit === el || el.contains(hit)), lines };
+        });
+      }
+      return out;
+    });
+    const entries = Object.entries(m);
+    // Alpha's status (width 60) and owner (no width), Beta's status (width 60).
+    expect(entries.length, JSON.stringify(m)).toBe(3);
+    for (const [k, v] of entries) {
+      if (k.startsWith("Alpha#2")) {
+        // Without a width the cell stays one line, as before.
+        expect(v.lines, k).toBe(1);
+        continue;
+      }
+      expect(v.visible, k).toBeGreaterThan(10);
+      expect(v.hit, k).toBe(true);
+      expect(v.lines, k).toBeGreaterThan(1);
     }
   } finally {
     sql.close();
