@@ -1498,6 +1498,34 @@ under 4 GB, a quarter of an hour each, and passes it where the branch takes at m
 `main`'s time or `main` does not finish. A note the hunt or the edge search fails is named, with its
 seed, in the run's summary on GitHub.
 
+**The scan's time against the note eight times as long (2026-12-29).** The hunt also times the scan
+of each note against the same note eight times as long (`scanIsLinear` in `note-budget.ts`): the
+note's own blocks, each eight times as large, in the same order and joined alike, judged at the
+ratio of the two lengths — twice the time a character and 200 ms (`growsLinearlyBy`). Until
+2026-12-29 the larger note drew more blocks of the generator instead, up to eight times the lines
+and 80 MB: it was another note, of other forms, and as much longer as the 10 MB cut the note at one
+size and not at the other. The daily run 52507457072 failed `mix:474751:3` so, 8 645 961 characters
+against 79 897 911 (9.24 times; 145 blocks against 1 557), 3 714 ms against 63 062 ms. Measured
+again on both: the scan was as fast on v0.9.4 as on `main` (2 452 ms and 35 683 ms locally, `main`
+2 514 ms and 35 618 ms); the note's own 145 blocks and the 1 412 drawn after them, scanned apart,
+took 2.5 s and 29.5 s, within a ninth of the whole; their profiles have the same shape, and what
+grows besides is the collector's share (12 % of the time to 18 %). The blocks drawn after were
+dearer a character (0.41 µs against 0.29 µs: entities, references with destinations, escapes, quote
+depths, footnotes): the rule that holds two sizes of one note to twice the time a character held
+two notes to it. Each scan here runs in the hunt's own process, without the heap of the readers.
+What the same note eight times as long still finds, measured with the hunt's judgement locally: the
+footnote labels the block stage did not let go before 2026-12-17 (`blockStageParsers.ts`), at that
+state, in `mix:474705:1` (21 908 distinct labels): 3 789 ms and 104 893 ms at 8.22 times the length,
+found; after the fix 2 998 ms and 23 660 ms. A scan made quadratic besides (a look from every line at
+every fourth): `mix:474751:6` 317 ms and 18 070 ms at 8.67 times, found; as it is, 244 ms and
+1 895 ms. Not `mix:822017:0`, the note that found the labels on the desktop's runner (4 422 ms and
+71 590 ms, 16.2 times, by 1 %): with its 1 209 distinct labels the same note eight times as long holds
+9 672, and the old state takes 2 836 ms and 22 061 ms as the fix takes 2 986 ms and 22 077 ms; the note
+drawn on held 38 921, and locally the old state passed the old rule there as well (2 972 ms and
+39 405 ms, the fix 3 120 ms and 35 961 ms). A cost that grows with the square of a rare form is found
+where the note holds enough of it — 27 of the 120 phone notes of seeds 474700 to 474711 hold 8 000 distinct footnote labels
+or more —, not where a longer note drew more of it by chance.
+
 **Quotes whose depth changes (2026-11-27).** A paragraph over the inline budget is read as written,
 and keeps the quote and list markers of its lines: the parser opens their quotes and items on every
 line as anywhere else. Its lines weigh their markers in the note's budget as well (`markerCost`);

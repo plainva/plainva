@@ -56,13 +56,13 @@
  * between them — from a tenth to five times the shell's budget, each read as
  * the app reads it under the shell's heap — the reading view up to 5 MB of note
  * at 128 MB, the index and the note parse up to 10 MB —, in time
- * (`HUNT_PARSE_MS`), and with a scan whose time grows with the note (eight
- * times the note, at most sixteen times the time). A note that does not pass
+ * (`HUNT_PARSE_MS`), and with a scan whose time grows with the note (the same
+ * note eight times as long, at most twice the time a character). A note that does not pass
  * prints its seed and number.
  */
 import { bundleSides, compareSides, dependencyFault, FINE_STEP_MB, NOISE_MB, noteFile, probeSides, type Probe, SEEDS, type Sides } from "./heapSides.ts";
 import { checkGroups, type FormResult, resultsJson } from "./noteBudgetVerdict.ts";
-import { growsLinearly, judgedTimes, type JudgedTimes, timed } from "./scanTiming.ts";
+import { growsLinearlyBy, judgedTimes, type JudgedTimes, timed } from "./scanTiming.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -238,13 +238,17 @@ function random(...keys: number[]): () => number {
   };
 }
 
-/** Generated note `k` of `seed` at `scale` (a scale of 8 makes it eight times as long): blocks of every kind, mixed. */
-function generatedNote(seed: number, k: number, scale = 1, every = false): string {
+/**
+ * The blocks of generated note `k` of `seed`, each its form and its size, in order, and what joins them: blocks of
+ * every kind, mixed, drawn for the note as the hunt reads it. The note at a larger scale is drawn from the same
+ * blocks (`generatedNote`).
+ */
+export function generatedBlocks(seed: number, k: number, every = false): { blocks: [kind: string, size: number][]; joiner: string } {
   const r = random(seed, k);
   const kinds = Object.keys(NOTE_FORMS).filter((kind) => every || !LATER_FORMS.has(kind));
   // From a tenth to five times the note's budget, at a weight of about 500 a line.
-  const lines = Math.floor(((0.1 + r() * 4.9) * NOTE_BUDGET * budgetFactor) / 500) * scale;
-  const blocks: string[] = [];
+  const lines = Math.floor(((0.1 + r() * 4.9) * NOTE_BUDGET * budgetFactor) / 500);
+  const blocks: [string, number][] = [];
   let made = 0;
   let chars = 0;
   while (made < lines) {
@@ -252,14 +256,34 @@ function generatedNote(seed: number, k: number, scale = 1, every = false): strin
     // A unit of a table form is a whole table (of 50 or 1 200 rows): a few of them make a note of megabytes.
     const most = TABLE_FORMS.has(kind) ? 4 : r() < 0.1 ? 20_000 : 200;
     const size = 1 + Math.floor(r() * most);
-    const block = kind === "xwords" || kind === "xbrackets" ? NOTE_FORMS[kind](size * 20) : NOTE_FORMS[kind](size);
-    // At most the 10 MB the note's budget is measured for (`FAR_CHARS`), at `scale` times that for the scan's time.
-    if (chars + block.length > FAR_CHARS * scale) break;
-    blocks.push(block);
-    chars += block.length + 2;
+    // At most the 10 MB the note's budget is measured for (`FAR_CHARS`).
+    const length = generatedBlock(kind, size).length;
+    if (chars + length > FAR_CHARS) break;
+    blocks.push([kind, size]);
+    chars += length + 2;
     made += size;
   }
-  return wrap(blocks.join(r() < 0.3 ? "\n" : "\n\n"));
+  return { blocks, joiner: r() < 0.3 ? "\n" : "\n\n" };
+}
+
+/** A block of a generated note: `size` units of the form `kind` (twenty words a unit of `xwords` and `xbrackets`). */
+function generatedBlock(kind: string, size: number): string {
+  return kind === "xwords" || kind === "xbrackets" ? NOTE_FORMS[kind](size * 20) : NOTE_FORMS[kind](size);
+}
+
+/**
+ * Generated note `k` of `seed` at `scale`: its blocks (`generatedBlocks`), each `scale` times as large, in the same
+ * order and joined alike — the same note, `scale` times as long, for the scan's time (`scanIsLinear`). Until
+ * 2026-12-29 a scale drew more blocks of the generator instead, up to `scale` times the lines and the 10 MB: the note
+ * eight times as long was another note, of other forms, and as much longer as the 10 MB cut the note at one size and
+ * not at the other — mix:474751:3, 8 645 961 characters and 79 897 911 (9.24 times) of 145 blocks and of 1 557, whose
+ * scan took 3 714 ms and 63 062 ms in the daily run 52507457072. Measured again (2026-12-29), the scan was as fast on
+ * v0.9.4 as on main, and the note's first 145 blocks and its other 1 412 scanned apart took within a ninth of the time
+ * of the whole: no part of the scan grew faster than its note; the two notes differed.
+ */
+function generatedNote(seed: number, k: number, scale = 1, every = false): string {
+  const { blocks, joiner } = generatedBlocks(seed, k, every);
+  return wrap(blocks.map(([kind, size]) => generatedBlock(kind, size * scale)).join(joiner));
 }
 
 /**
@@ -917,8 +941,10 @@ async function calibrate(args: string[]): Promise<void> {
 }
 
 /**
- * Whether the scan's time grows with the note and not faster: the note and the same note eight times as long, each the
- * fastest of its runs, measured again where the first do not pass (`judgedTimes`, `scanTiming.ts`).
+ * Whether the scan's time grows with the note and not faster: the note and the same note eight times as long
+ * (`generatedNote`), each the fastest of its runs, measured again where the first do not pass (`judgedTimes`,
+ * `scanTiming.ts`), judged at the ratio of their lengths (`growsLinearlyBy`): the same blocks eight times as large are
+ * a little more than eight times as long where a form's numbers gain a digit.
  */
 function scanIsLinear(name: string): string | null {
   // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).
@@ -927,8 +953,11 @@ function scanIsLinear(name: string): string | null {
       forgetScans();
       overBudgetInlineRanges(text);
     });
-  const judged = judgedTimes(time(noteOf(name, 0)), time(noteOf(name, 0, 8)), growsLinearly);
-  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (the fastest of ${judged.runs} runs each)`;
+  const small = noteOf(name, 0);
+  const large = noteOf(name, 0, 8);
+  const ratio = large.length / small.length;
+  const judged = judgedTimes(time(small), time(large), growsLinearlyBy(ratio));
+  return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (${ratio.toFixed(2)} times the characters; the fastest of ${judged.runs} runs each)`;
 }
 
 export function hunt(args: string[], env: NodeJS.ProcessEnv = process.env): NoteSearchOutcome {
