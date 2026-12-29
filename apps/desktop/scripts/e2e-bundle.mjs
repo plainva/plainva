@@ -37,6 +37,8 @@ export const TEST_HOOK_MODULES = ["src/services/syncStatusStore.ts", "src/servic
 
 /** Specs built on probe pages: a bare page that imports one fixture module from the dev server. */
 export const PROBE_SPECS = [
+  "baseColumnWidths.spec.ts",
+  "baseRealCellWidths.spec.ts",
   "dateTimeJoint.spec.ts",
   "floatingLayer.spec.ts",
   "listGeometry.spec.ts",

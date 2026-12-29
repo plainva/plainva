@@ -50,6 +50,22 @@ button.base-cell-comments { font-family: inherit; cursor: pointer; }
 button.base-cell-comments:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
 /* A proposed value in its cell (AI harness P5-4): the Chip primitive in its `proposed` tone; this only places it
    beside what the cell says now. */
+/* A table cell that holds something to press carries no cap of its own
+   (BaseTableView, cellWidthStyle): the column widens for the control, never
+   for the text beside it. The text adds nothing to the cell's intrinsic
+   width (contain: inline-size), so a long word, a title or a chip cannot
+   widen the column; it fills what the column has and wraps (review
+   2026-12-29). Where the control leaves it less than a few words' room, it
+   takes a line of its own above the control (round 3). */
+.base-cell--controls .base-cell { display: flex; flex-wrap: wrap; align-items: center; }
+.base-cell--controls .base-cell-text { flex: 1 1 8em; min-width: 0; contain: inline-size; overflow-wrap: anywhere; }
+.base-cell--controls .base-cell-text:empty { display: none; }
+/* A proposal chip keeps its words on one line, so in a cell without a cap it
+   would make the column as wide as the whole value. It is bounded by the
+   column's stored width less the widest cell padding (2 x 14px) and its own
+   margin, but never below 160px for its glyph and a few letters; the value
+   ends in the chip's ellipsis, the chip stays whole (round 3). */
+.base-cell--controls .base-cell-proposed { max-width: calc(max(calc(var(--base-col-w, 160px) - 28px), 160px) - var(--space-2)); }
 .base-cell-proposed { display: inline-flex; max-width: 100%; min-width: 0; vertical-align: middle; }
 .base-cell-proposed--beside { margin-inline-start: var(--space-2); }
 /* On a board card: the value proposed for the property the board groups by, which no cell of the card shows. */

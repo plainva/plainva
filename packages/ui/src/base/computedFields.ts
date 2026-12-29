@@ -83,6 +83,24 @@ export function isPropertyColumn(column: string, schema: ColumnSchemaLike | null
   return !column.startsWith("file.") && !column.startsWith("formula.") && computedFieldKind(column, schema) === null;
 }
 
+/**
+ * Whether a database column's cells may never be edited or written - a value
+ * the view COMPUTES, or one only another path owns: a file fact, a formula,
+ * a rollup, the OKF version. Its cell opens no editor, a selection does not
+ * offer it to set, and nothing writes its key into a note (review 2026-12-29,
+ * F6: a tap on a formula or rollup cell opened the phone's editor, and the
+ * selection of both shells offered them to set). A reverse relation is NOT
+ * one: its editor writes the owning property of the other notes.
+ *
+ * Both shells ask this one function, so "may this cell be written" cannot
+ * mean two things.
+ */
+export function isComputedCellColumn(column: string, schema: ColumnSchemaLike | null | undefined): boolean {
+  const bare = column.replace(/^note\./, "");
+  if (bare.startsWith("file.") || bare.startsWith("formula.") || bare === "okf_version") return true;
+  return computedFieldKind(bare, schema) === "rollup";
+}
+
 function isMissing(value: unknown): boolean {
   return value === undefined || value === null || value === "" || (Array.isArray(value) && value.length === 0);
 }

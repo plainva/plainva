@@ -3,12 +3,34 @@ import { useTranslation } from "react-i18next";
 import { Settings2, Sparkles, Trash2, GripVertical, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import type { BaseCells } from "./useBaseCells";
 
-import { buildSubItemsTree, ICON, IconButton, type SubItemNode } from "@plainva/ui";
+import { buildSubItemsTree, ICON, IconButton, pulledColumnWidth, resizedColumnWidth, tableColumnLayout, type SubItemNode, type TableColumnLayout } from "@plainva/ui";
 import { ColumnSummaryRow } from "@plainva/ui";
 
 // Table view of the BaseViewer (structural split, plan C3), including the
 // pointer-driven column reorder and column resize. Persistence stays in the
 // BaseViewer: the view reports the final column order / width upward.
+
+/** The cap of a body cell in a column without a width (as before stored widths were drawn). */
+const UNSET_CELL_MAX = 420;
+
+/**
+ * A body cell's width rules (tableColumnLayout): in a column with a width its
+ * content wraps anywhere and is capped at the width, so long text or a chip
+ * never widens the column. A cell that holds something to press has no cap
+ * and does not clip, so the column widens for it instead of cutting it off:
+ * the cell being edited (its editor, review 2026-12-28, A-H1), a cell that
+ * draws a control in place (`cellDrawsControl`: rating, proposal, comments)
+ * and the first column of sub-items (its disclosure toggle and count, review
+ * 2026-12-29, H1).
+ */
+function cellWidthStyle(width: number | undefined, uncapped: boolean): React.CSSProperties {
+  if (width === undefined) return { maxWidth: UNSET_CELL_MAX };
+  // The text beside the control does not widen the column (`.base-cell--controls`).
+  // Its proposal chip is bounded by the column's width (`--base-col-w`, base.css).
+  if (uncapped) return { "--base-col-w": `${width}px` } as React.CSSProperties;
+  return { maxWidth: width, overflow: "hidden", overflowWrap: "anywhere" };
+}
+
 export function BaseTableView({
   dbData,
   visibleColumns,
@@ -61,7 +83,7 @@ export function BaseTableView({
   };
 }) {
   const { t } = useTranslation();
-  const { editingCell, columnLabel, formatValueForDisplay, renderEditableCell, resolveTarget, linksReady } = cells;
+  const { editingCell, cellDrawsControl, columnLabel, formatValueForDisplay, renderEditableCell, resolveTarget, linksReady } = cells;
 
   const displayRows: SubItemNode<any>[] = subItems
     ? buildSubItemsTree(dbData, {
@@ -126,7 +148,39 @@ export function BaseTableView({
   };
   const cancelColDrag = () => { colDragRef.current = null; setColDragId(null); setColOverId(null); };
 
-  // --- Column width resize (point 2); widths persist per view under views[i].widths. ---
+  // --- Column widths: drawn from views[i].plainva.widths through the shared
+  // layout (tableColumnLayout — the phone table calls the same): a column with
+  // a width is exactly that wide, also when several carry one; the others keep
+  // sizing by their content. ---
+  const layout = tableColumnLayout(visibleColumns, colWidths);
+  const tableEl = useRef<HTMLTableElement | null>(null);
+  // While a resize runs the table draws the width under the pointer through
+  // the same layout, applied to the DOM (no re-render per pointer move): the
+  // head of each column and the cap of its body cells.
+  const applyLayoutToDom = (l: TableColumnLayout) => {
+    const table = tableEl.current;
+    if (!table) return;
+    table.style.width = tableWidth(l);
+    for (const col of visibleColumns) {
+      const w = l.widths[col];
+      const el = thEls.current[col];
+      if (el) {
+        el.style.width = w !== undefined ? `${w}px` : "";
+        el.style.minWidth = w !== undefined ? `${w}px` : "";
+      }
+      for (const td of Array.from(table.querySelectorAll<HTMLElement>("td[data-col]"))) {
+        if (td.dataset.col !== col) continue;
+        // A cell that holds something to press keeps no cap (cellWidthStyle).
+        const uncapped = w !== undefined && td.dataset.uncapped === "true";
+        td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : uncapped ? "" : `${w}px`;
+        td.classList.toggle("base-cell--controls", uncapped && td.dataset.editing !== "true");
+        if (uncapped) td.style.setProperty("--base-col-w", `${w}px`);
+        else td.style.removeProperty("--base-col-w");
+      }
+    }
+  };
+  const tableWidth = (l: TableColumnLayout): string =>
+    l.exactWidth === undefined ? "100%" : selection ? `calc(${l.exactWidth}px + var(--control-md))` : `${l.exactWidth}px`;
   const colResizeRef = useRef<{ col: string; startX: number; startW: number } | null>(null);
   const beginColResize = (col: string, e: React.PointerEvent) => {
     e.preventDefault();
@@ -140,17 +194,29 @@ export function BaseTableView({
     const d = colResizeRef.current;
     if (!d) return;
     const el = thEls.current[d.col];
-    if (el) el.style.width = `${Math.max(60, Math.round(d.startW + (e.clientX - d.startX)))}px`;
+    if (!el) return;
+    const w = pulledColumnWidth(d.startW, e.clientX - d.startX);
+    applyLayoutToDom(tableColumnLayout(visibleColumns, { ...colWidths, [d.col]: w }));
   };
   const endColResize = (e: React.PointerEvent) => {
     const d = colResizeRef.current;
     colResizeRef.current = null;
     try { (e.currentTarget as Element).releasePointerCapture(e.pointerId); } catch { /* unsupported */ }
     if (!d) return;
-    const finalW = Math.max(60, Math.round(d.startW + (e.clientX - d.startX)));
-    onPersistColumnWidth(d.col, finalW);
+    const travel = e.clientX - d.startX;
+    // A press that barely moved stores nothing (RESIZE_DEAD_ZONE).
+    if (resizedColumnWidth(d.startW, travel, undefined) === undefined) { applyLayoutToDom(layout); return; }
+    // Persist what is drawn: a column is never narrower than its head's
+    // buttons, so a pull below that keeps the width the head needs.
+    applyLayoutToDom(tableColumnLayout(visibleColumns, { ...colWidths, [d.col]: pulledColumnWidth(d.startW, travel) }));
+    const el = thEls.current[d.col];
+    const width = resizedColumnWidth(d.startW, travel, el ? el.getBoundingClientRect().width : undefined);
+    if (width !== undefined) onPersistColumnWidth(d.col, width);
   };
-  const cancelColResize = () => { colResizeRef.current = null; };
+  const cancelColResize = () => {
+    if (colResizeRef.current) applyLayoutToDom(layout);
+    colResizeRef.current = null;
+  };
 
   if (visibleColumns.length === 0) {
     return <div style={{ padding: '1rem', color: 'var(--text-muted)' }}>{t("database.noColumns", "No columns selected.")}</div>;
@@ -163,7 +229,12 @@ export function BaseTableView({
     // per-cell max width). The former 100px bottom padding was a workaround for
     // the absolute-positioned date popover, which is fixed-positioned now.
     <div className="custom-scrollbar" style={{ overflowX: 'auto' }}>
-      <table className={selection && selection.selected.size > 0 ? "is-selecting" : undefined} style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--text-md)' }}>
+      <table
+        ref={tableEl}
+        data-testid="base-table"
+        className={selection && selection.selected.size > 0 ? "is-selecting" : undefined}
+        style={{ width: tableWidth(layout), borderCollapse: 'collapse', textAlign: 'left', fontSize: 'var(--text-md)' }}
+      >
         <thead>
           <tr>
             {selection && (
@@ -190,14 +261,17 @@ export function BaseTableView({
                 key={col}
                 ref={(el) => { if (el) thEls.current[col] = el; }}
                 className={colOverId === col && colDragId && colDragId !== col ? "base-col-drop" : undefined}
-                style={{ borderBottom: '2px solid var(--border-color)', padding: 'var(--pad-cell)', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: "var(--z-popover)" as unknown as number, opacity: colDragId === col ? 0.5 : 1, width: colWidths[col] }}
+                style={{ borderBottom: '2px solid var(--border-color)', padding: 'var(--pad-cell)', fontWeight: 600, color: 'var(--text-main)', whiteSpace: 'nowrap', background: 'var(--bg-secondary)', position: 'sticky', top: 0, zIndex: "var(--z-popover)" as unknown as number, opacity: colDragId === col ? 0.5 : 1, width: layout.widths[col], minWidth: layout.widths[col] }}
+                data-col={col}
               >
                 <div
                   onClick={() => onToggleHeaderSort(col)}
                   data-tip={t("database.sortByColumn", "Nach dieser Spalte sortieren")}
                   style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", cursor: "pointer" }}
                 >
-                  <span style={{ display: "flex", alignItems: "center", gap: "4px", minWidth: 0 }}>
+                  {/* With a width, the label never widens the column: it takes
+                      what the head's buttons leave and ends in an ellipsis. */}
+                  <span style={{ display: "flex", alignItems: "center", gap: "4px", minWidth: 0, ...(layout.widths[col] !== undefined ? { flex: "1 1 0", width: 0 } : {}) }}>
                     <span
                       className="base-col-grip"
                       onPointerDown={(e) => { if (e.button === 0) beginColDrag(col, e); }}
@@ -287,11 +361,16 @@ export function BaseTableView({
                 // the disclosure toggle (or an equal-width spacer) and the
                 // child-count badge (P10).
                 const nested = subItems && colIdx === 0;
+                const uncapped = isEditing || nested || cellDrawsControl(row, col, val);
 
                 return (
                   <td
                     key={col}
-                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', maxWidth: 420 }}
+                    data-col={col}
+                    data-editing={isEditing ? "true" : undefined}
+                    data-uncapped={uncapped ? "true" : undefined}
+                    className={uncapped && !isEditing && layout.widths[col] !== undefined ? "base-cell--controls" : undefined}
+                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', ...cellWidthStyle(layout.widths[col], uncapped) }}
                   >
                     {nested ? (
                       <div style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: depth * 18 }}>

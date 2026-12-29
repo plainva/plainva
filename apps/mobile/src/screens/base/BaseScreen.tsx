@@ -48,7 +48,7 @@ import { BaseExportDialog } from "@plainva/ui";
 import { shareVaultText } from "../../services/shareFile";
 import { applyNewItemFolder, newItemFolderMode, resolveNewItemTarget, suggestNewItemFolder } from "@plainva/ui";
 import { getLastActiveView, resolveViewIndex, setLastActiveView, viewStateName } from "@plainva/ui";
-import { errorText, isFileNotFound, pinboardLabelProperty, useStableHandler } from "@plainva/ui";
+import { errorText, isFileNotFound, pinboardLabelProperty, tableColumnLayout, useStableHandler } from "@plainva/ui";
 import {
   commitBulkValue,
   commitCellValue,
@@ -79,7 +79,7 @@ import { BaseConfigSheet } from "./BaseConfigSheet";
 import { ColumnSummaryRow } from "@plainva/ui";
 import { isoOf } from "../../lib/dates";
 import { usePullToRefresh } from "../../lib/usePullToRefresh";
-import { buildMonthCells, useRowSelection, isLargeBulkChange, BULK_SETTABLE_INPUTS, findPropertyCommentThread, requestCommentJump } from "@plainva/ui";
+import { buildMonthCells, useRowSelection, isLargeBulkChange, BULK_SETTABLE_INPUTS, findPropertyCommentThread, requestCommentJump, isComputedCellColumn } from "@plainva/ui";
 import { buildProposedCells, decideProposedCells, flushPendingSave, listProposedCells, proposalColumns, proposedBy, proposedCellComments, proposedCellView, proposedOutcomeWords, ProposedValueChip, ProposedValuesBar, type ProposedCell, type ProposedColumn } from "@plainva/ui";
 import { fillPlanLines, FillProgressBanner, inferColumnType, useAiModule, useBaseAi } from "@plainva/ui";
 import type { FillColumn } from "@plainva/ui/ai";
@@ -444,6 +444,11 @@ export function BaseScreen({
   // only after a write that landed, so a cell goes on showing the note's value.
   const writeCell = useCallback(
     async (notePath: string, col: string, value: unknown): Promise<boolean> => {
+      // Every write of this screen ends here (a cell, a board card, a
+      // timeline edge): a computed column is never written, and the row keeps
+      // what the note says - no requery, so a card or bar goes back
+      // (isComputedCellColumn, review 2026-12-29, F6).
+      if (isComputedCellColumn(col, config?.columns?.[col])) return false;
       try {
         await commitCellValue(vault, notePath, col, value);
         return true;
@@ -452,7 +457,7 @@ export function BaseScreen({
         return false;
       }
     },
-    [vault, t],
+    [vault, t, config],
   );
 
   useEffect(() => {
@@ -978,7 +983,7 @@ export function BaseScreen({
     }
     const href = contactHrefOf(col, r[col]);
     if (href) {
-      return tapSpan("contact", "pv-web-link", String(r[col]).trim(), () => void getPlatformServices().openExternal(href).catch(() => undefined), "cell-contact-link");
+      return tapSpan("contact", "pv-web-link m-cell-contact", String(r[col]).trim(), () => void getPlatformServices().openExternal(href).catch(() => undefined), "cell-contact-link");
     }
     const raw = inlineLinkText(col, r[col]);
     if (raw) {
@@ -994,7 +999,10 @@ export function BaseScreen({
   };
 
   const openCellEditor = (r: Row, col: string) => {
-    if (col.startsWith("file.")) return;
+    // A computed column opens no editor - a file fact, a formula, a rollup;
+    // the desktop's cell is read-only for the same (isComputedCellColumn,
+    // review 2026-12-29, F6: its OK wrote `formula.dbl` into the note).
+    if (isComputedCellColumn(col, config?.columns?.[col])) return;
     // A computed reverse column lives in the counterpart notes (Sammelplan
     // § 3.71 no. 3): its cell is the relation's picker over the notes of the
     // database the links come from, and a pick writes the OTHER note's owning
@@ -1196,7 +1204,7 @@ export function BaseScreen({
     if (paths.length === 0 || !rows) return;
 
     const settable = orderedColumns.filter(
-      (c) => !c.startsWith("file.") && !isReverse(c) && BULK_SETTABLE_INPUTS.has(columnInput(c, rows[0]?.[c]))
+      (c) => !isComputedCellColumn(c, config?.columns?.[c]) && !isReverse(c) && BULK_SETTABLE_INPUTS.has(columnInput(c, rows[0]?.[c]))
     );
     if (settable.length === 0) {
       toast.info(t("database.bulkSetNoColumns"));
@@ -1689,15 +1697,23 @@ export function BaseScreen({
           resolveRef: linkLookup ? (fromPath, target) => wikiTargetPath(target, linkLookup, fromPath) : undefined,
         })
       : rows!.map((row) => ({ row, depth: 0, hasChildren: false, childCount: 0, isExpanded: false }));
+    // The widths the view stores (views[i].plainva.widths), drawn through the
+    // SAME layout the desktop table uses: a column with a width is exactly
+    // that wide (its head's width and minimum, its cells' cap); the others
+    // keep sizing by their content.
+    const layout = tableColumnLayout(["file.name", ...orderedColumns], view.widths);
+    const exactWidth = layout.exactWidth === undefined ? undefined : rowSel.active ? `calc(${layout.exactWidth}px + var(--touch-sm))` : `${layout.exactWidth}px`;
+    const headWidth = (c: string) => (layout.widths[c] !== undefined ? { width: layout.widths[c], minWidth: layout.widths[c], maxWidth: layout.widths[c] } : undefined);
+    const cellWidth = (c: string) => (layout.widths[c] !== undefined ? { maxWidth: layout.widths[c] } : undefined);
     return (
     <div className="m-basetable-wrap">
-      <table className="m-basetable">
+      <table className="m-basetable" style={exactWidth ? { width: exactWidth } : undefined} data-testid="m-basetable">
         <thead>
           <tr>
             {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
-            <th>{t("mobile.baseName")}</th>
+            <th style={headWidth("file.name")} data-col="file.name">{t("mobile.baseName")}</th>
             {orderedColumns.map((c) => (
-              <th key={c}>{columnLabel(c)}</th>
+              <th key={c} style={headWidth(c)} data-col={c}>{columnLabel(c)}</th>
             ))}
           </tr>
         </thead>
@@ -1711,7 +1727,7 @@ export function BaseScreen({
                   <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />
                 </td>
               )}
-              <td onClick={() => openOrSelect(rowPath(r))} style={n.depth > 0 ? { paddingLeft: `calc(var(--pad-cell) + ${n.depth} * var(--space-4))` } : undefined}>
+              <td onClick={() => openOrSelect(rowPath(r))} style={{ ...cellWidth("file.name"), ...(n.depth > 0 ? { paddingLeft: `calc(var(--pad-cell) + ${n.depth} * var(--space-4))` } : {}) }}>
                 {n.hasChildren && (
                   <IconButton
                     label={t("database.subItemsCountTooltip", { count: n.childCount })}
@@ -1726,7 +1742,7 @@ export function BaseScreen({
                 {rowTitle(r)}
               </td>
               {orderedColumns.map((c) => (
-                <td key={c} onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, c))}>
+                <td key={c} style={cellWidth(c)} onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, c))}>
                   {cellContent(r, c)}
                   {proposedChip(r, c)}
                   {commentDot(rowPath(r), c)}
