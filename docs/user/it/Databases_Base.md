@@ -1,6 +1,6 @@
 # Database (.base)
 
-Ultimo aggiornamento: 2026-12-28
+Ultimo aggiornamento: 2026-12-29
 
 Con i file `.base` trasformi le note in database: tabelle, bacheche, calendari — con filtri, proprietà tipizzate e relazioni tra database. Il concetto ricorda i database di Notion, con una differenza decisiva: **i dati non vivono nel database, vivono nelle tue note.**
 
@@ -35,7 +35,7 @@ Un database può avere un numero qualsiasi di viste; ognuna ha un **Tipo di vist
 | Vista | A cosa serve |
 |---|---|
 | **Tabella** | Griglia classica, ordinabile, con modifica in linea e sottoelementi opzionali |
-| **Elenco** | Elenco compatto di righe |
+| **Elenco** | Un blocco per voce: il titolo e, sotto, ogni colonna visibile con etichetta e valore, andando a capo, sul computer e sul telefono. Sul telefono mancano ancora le proprietà del file, come dimensione e data di modifica. |
 | **Galleria** | Schede con un'**Immagine di copertina** opzionale |
 | **Bacheca** | Colonne stile Kanban raggruppate per una proprietà (**Raggruppa per**) — trascinare le schede tra le colonne cambia il valore; trascinare un'**intestazione di colonna** riordina le colonne |
 | **Calendario** | Voci per **Campo data** in **Mese**, **Settimana** o **Giorno**, trascinabili |
@@ -79,7 +79,7 @@ Le relazioni collegano le note tra loro — come in Notion, ma memorizzate come 
 
 - **Creazione**: aggiungi una proprietà di tipo di campo **Relazione**. Facoltativamente scegli un **Database di destinazione (.base)** — il selettore allora suggerisce solo note di quel database (vuoto = **Qualsiasi nota**; **Questo database** abilita le auto-relazioni). La **Cardinalità** limita a **Esattamente 1** o consente **Nessun limite**.
 - **Impostare i valori**: il selettore cerca le note, esclude la voce corrente e può creare una destinazione al volo tramite **Crea nuova nota**. Un'etichetta con "La nota collegata non esiste" segnala un link interrotto (destinazione eliminata/rinominata al di fuori di Plainva).
-- **Aprire una nota collegata**: un clic su un chip apre la sua nota; un clic accanto ai chip apre il selettore. Sul telefono un tocco fa lo stesso, nella tabella e su una scheda. Anche un valore in una colonna di tipo e-mail o telefono si apre con un clic o un tocco, e così un URL; sul computer l'URL deve iniziare con `https://`.
+- **Aprire una nota collegata**: un clic su un chip apre la sua nota; un clic accanto ai chip apre il selettore. Sul telefono un tocco fa lo stesso, nella tabella e su una scheda. Anche un valore in una colonna di tipo e-mail o telefono si apre con un clic o un tocco, e così un URL; sul computer l'URL deve iniziare con `http://` o `https://`.
 - **Relazione inversa**: l'opzione **Mostra su "X"** crea una colonna calcolata nel database di destinazione che mostra i link in senso inverso — è direttamente modificabile (le modifiche vengono scritte nelle note che collegano). Eliminare la relazione rimuove anche la sua colonna inversa. Sul telefono un tocco accanto ai chip di una cella di questo tipo apre il selettore con le note del database che crea il collegamento; una scelta scrive il collegamento in quella nota.
 - **Sottoelementi**: per le auto-relazioni puoi **Abilitare i sottoelementi** — le voci con una relazione genitore appaiono comprimibili sotto la loro voce genitore nella tabella (i cicli sono gestiti; disattivato, l'elenco resta piatto e i valori vengono mantenuti).
 - **Bacheca per relazione**: le bacheche possono raggruppare per una relazione; trascinare le schede tra le colonne riscrive il link.
