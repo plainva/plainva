@@ -35,7 +35,7 @@ Een database kan willekeurig veel weergaven hebben; elke heeft een **Weergavetyp
 | Weergave | Waarvoor |
 |---|---|
 | **Tabel** | Klassiek raster, sorteerbaar, met inline-editing en optionele subitems |
-| **Lijst** | Eén blok per item: de titel, daaronder elke getoonde kolom met label en waarde, doorlopend over regels, op de computer en op de telefoon Op de telefoon ontbreken de bestandseigenschappen, zoals grootte en wijzigingsdatum, nog. |
+| **Lijst** | Eén blok per item: de titel, daaronder elke getoonde kolom met label en waarde, doorlopend over regels, op de computer en op de telefoon. Op de telefoon ontbreken de bestandseigenschappen, zoals grootte en wijzigingsdatum, nog. |
 | **Galerij** | Kaarten met optionele **Omslagafbeelding** |
 | **Bord** | Kanban-kolommen, gegroepeerd op een eigenschap (**Groeperen op**) — kaarten tussen kolommen slepen wijzigt de waarde; een **kolomkop** slepen herschikt de kolommen |
 | **Kalender** | Items op **Datumveld** in **Maand**, **Week** of **Dag**, versleepbaar |

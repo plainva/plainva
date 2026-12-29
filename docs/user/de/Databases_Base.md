@@ -35,7 +35,7 @@ Eine Datenbank kann beliebig viele Ansichten haben; jede hat einen **Ansichtstyp
 | Ansicht | Wofür |
 |---|---|
 | **Tabelle** | Klassisches Raster, sortierbar, mit Inline-Editing und optionalen Unterelementen |
-| **Liste** | Ein Eintrag je Block: der Titel, darunter jede sichtbare Spalte mit Beschriftung und Wert, umbrechend, am Computer und am Telefon Am Telefon fehlen dabei noch die Datei-Eigenschaften, etwa Größe und Änderungsdatum. |
+| **Liste** | Ein Eintrag je Block: der Titel, darunter jede sichtbare Spalte mit Beschriftung und Wert, umbrechend, am Computer und am Telefon. Am Telefon fehlen dabei noch die Datei-Eigenschaften, etwa Größe und Änderungsdatum. |
 | **Galerie** | Karten mit optionalem **Titelbild** |
 | **Board** | Kanban-Spalten, gruppiert nach einer Eigenschaft (**Gruppieren nach**) — Karten per Drag verschieben ändert den Wert; eine **Spaltenüberschrift** per Drag ordnet die Spalten um |
 | **Kalender** | Einträge nach **Datumsfeld** in **Monat**, **Woche** oder **Tag**, Einträge per Drag verschiebbar |
