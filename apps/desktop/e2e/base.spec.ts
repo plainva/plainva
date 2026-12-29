@@ -4043,3 +4043,24 @@ test('Base table: an untyped [[link]] to a missing note is a text link, and a cl
   // Nothing was written into the row's own note.
   expect(await page.evaluate(() => (window as any).mockFs['/test-vault/Projekte/Gamma.md'])).toBe('---\nstatus: active\nprio: 3\nkunde: "[[Nirgendwo]]"\n---\n# Gamma\n\n- [ ] Eins\n- [x] Zwei\n');
 });
+
+test('Base list: an entry shows the view\'s columns in their order, a file property among them, each with its label (review 2026-12-29, F5)', async ({ page }) => {
+  // The desktop half of apps/mobile/e2e-prod/base-list-columns.spec.ts: the
+  // list draws every column of the view's order below the title, label over
+  // value, and nothing outside the order (Alpha also carries `kunde`).
+  await page.addInitScript(() => {
+    (window as any).mockFs['/test-vault/Listing.base'] = [
+      'filters:', '  and:', '    - file.folder == "Projekte"',
+      'views:', '  - type: list', '    name: Listing', '    order:', '      - file.name', '      - note.status', '      - file.size', '      - note.prio', '',
+    ].join('\n');
+  });
+  await page.goto('/');
+  await openBase(page, 'Listing');
+  const entry = page.locator('h3', { hasText: /^Alpha$/ }).locator('xpath=../..');
+  await expect(entry).toBeVisible({ timeout: 10000 });
+  const fields = entry.locator(':scope > div:nth-child(2) > div');
+  await expect(fields.locator(':scope > span:first-child')).toHaveText([/^status$/i, /^(size|größe)$/i, /^prio$/i]);
+  await expect(fields.nth(0).locator(':scope > span:last-child')).toContainText('active');
+  await expect(fields.nth(2).locator(':scope > span:last-child')).toContainText('2');
+  await expect(fields.nth(1).locator(':scope > span:last-child')).not.toHaveText('');
+});

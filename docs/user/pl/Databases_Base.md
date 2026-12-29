@@ -1,6 +1,6 @@
 # Bazy danych (.base)
 
-Stan na: 2026-12-28
+Stan na: 2026-12-29
 
 Dzięki plikom `.base` zamieniasz notatki w bazy danych: tabele, tablice, kalendarze — z filtrami, typowanymi właściwościami i relacjami między bazami danych. Koncepcja przypomina bazy danych Notion, z jedną decydującą różnicą: **dane nie znajdują się w bazie danych, lecz w Twoich notatkach.**
 
@@ -35,7 +35,7 @@ Baza danych może mieć dowolną liczbę widoków; każdy ma **typ widoku**:
 | Widok | Do czego służy |
 |---|---|
 | **Tabela** | Klasyczna siatka, sortowalna, z edycją inline i opcjonalnymi elementami podrzędnymi |
-| **Lista** | Jeden blok na wpis: tytuł, a pod nim każda widoczna kolumna z etykietą i wartością, z zawijaniem, na komputerze i na telefonie |
+| **Lista** | Jeden blok na wpis: tytuł, a pod nim każda widoczna kolumna z etykietą i wartością, z zawijaniem, na komputerze i na telefonie Na telefonie brakuje jeszcze właściwości pliku, takich jak rozmiar i data modyfikacji. |
 | **Galeria** | Karty z opcjonalną **okładką** |
 | **Tablica** | Kolumny kanban zgrupowane według właściwości (**Grupuj według**) — przeciąganie kart między kolumnami zmienia wartość; przeciągnięcie **nagłówka kolumny** zmienia kolejność kolumn |
 | **Kalendarz** | Wpisy według **pola daty** w widoku **Miesiąc**, **Tydzień** lub **Dzień**, przeciągalne |

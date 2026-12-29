@@ -1,6 +1,6 @@
 # Database (.base)
 
-Ultimo aggiornamento: 2026-12-28
+Ultimo aggiornamento: 2026-12-29
 
 Con i file `.base` trasformi le note in database: tabelle, bacheche, calendari — con filtri, proprietà tipizzate e relazioni tra database. Il concetto ricorda i database di Notion, con una differenza decisiva: **i dati non vivono nel database, vivono nelle tue note.**
 
@@ -35,7 +35,7 @@ Un database può avere un numero qualsiasi di viste; ognuna ha un **Tipo di vist
 | Vista | A cosa serve |
 |---|---|
 | **Tabella** | Griglia classica, ordinabile, con modifica in linea e sottoelementi opzionali |
-| **Elenco** | Un blocco per voce: il titolo e, sotto, ogni colonna visibile con etichetta e valore, andando a capo, sul computer e sul telefono |
+| **Elenco** | Un blocco per voce: il titolo e, sotto, ogni colonna visibile con etichetta e valore, andando a capo, sul computer e sul telefono Sul telefono mancano ancora le proprietà del file, come dimensione e data di modifica. |
 | **Galleria** | Schede con un'**Immagine di copertina** opzionale |
 | **Bacheca** | Colonne stile Kanban raggruppate per una proprietà (**Raggruppa per**) — trascinare le schede tra le colonne cambia il valore; trascinare un'**intestazione di colonna** riordina le colonne |
 | **Calendario** | Voci per **Campo data** in **Mese**, **Settimana** o **Giorno**, trascinabili |

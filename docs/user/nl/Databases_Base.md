@@ -1,6 +1,6 @@
 # Databases (.base)
 
-Laatst bijgewerkt: 2026-12-28
+Laatst bijgewerkt: 2026-12-29
 
 Met `.base`-bestanden verander je notities in databases: tabellen, borden, kalenders — met filters, getypeerde eigenschappen en relaties tussen databases. Het concept lijkt op Notion-databases, met één beslissend verschil: **de data leeft niet in de database, maar in je notities.**
 
@@ -35,7 +35,7 @@ Een database kan willekeurig veel weergaven hebben; elke heeft een **Weergavetyp
 | Weergave | Waarvoor |
 |---|---|
 | **Tabel** | Klassiek raster, sorteerbaar, met inline-editing en optionele subitems |
-| **Lijst** | Eén blok per item: de titel, daaronder elke getoonde kolom met label en waarde, doorlopend over regels, op de computer en op de telefoon |
+| **Lijst** | Eén blok per item: de titel, daaronder elke getoonde kolom met label en waarde, doorlopend over regels, op de computer en op de telefoon Op de telefoon ontbreken de bestandseigenschappen, zoals grootte en wijzigingsdatum, nog. |
 | **Galerij** | Kaarten met optionele **Omslagafbeelding** |
 | **Bord** | Kanban-kolommen, gegroepeerd op een eigenschap (**Groeperen op**) — kaarten tussen kolommen slepen wijzigt de waarde; een **kolomkop** slepen herschikt de kolommen |
 | **Kalender** | Items op **Datumveld** in **Maand**, **Week** of **Dag**, versleepbaar |

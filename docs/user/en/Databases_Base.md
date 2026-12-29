@@ -1,6 +1,6 @@
 # Databases (.base)
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 With `.base` files you turn notes into databases: tables, boards, calendars — with filters, typed properties and relations between databases. The concept resembles Notion databases, with one decisive difference: **the data does not live in the database, it lives in your notes.**
 
@@ -35,7 +35,7 @@ A database can have any number of views; each has a **View type**:
 | View | What for |
 |---|---|
 | **Table** | Classic grid, sortable, with inline editing and optional sub-items |
-| **List** | One block per entry: the title, below it every shown column with its label and value, wrapping, on the computer and on the phone |
+| **List** | One block per entry: the title, below it every shown column with its label and value, wrapping, on the computer and on the phone On the phone the file properties, such as size and modified date, are still missing. |
 | **Gallery** | Cards with an optional **Cover image** |
 | **Board** | Kanban columns grouped by a property (**Group by**) — dragging cards between columns changes the value; dragging a **column header** reorders the columns |
 | **Calendar** | Entries by **Date field** in **Month**, **Week** or **Day**, draggable |

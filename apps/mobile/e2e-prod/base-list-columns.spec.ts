@@ -84,3 +84,77 @@ test("a list entry shows every shown column with its label, wrapping, and a fiel
     sql.close();
   }
 });
+
+const LONG_TITLE = "Projektdokumentation_Kundenportal_Relaunch_2026_mit_Anhang";
+const LONG_NAME = "dokumentenverwaltungsverantwortung";
+const NO_SPACES = "Einlangerwertohneleerzeichendernichtumbrechenkannwennnichtjedeszeichenumbrechendarfundderweitergehtalsderbildschirm";
+
+test("only the view's columns show; a long name, a value and a title without a space wrap inside the screen; a link in a field follows itself (review 2026-12-29, F2, F4, F7)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  const listed = base.replace("      - note.due\n", `      - note.due\n      - note.${LONG_NAME}\n      - note.ref\n`);
+  try {
+    await open(page, [
+      ["vault/Liste.base", listed],
+      ["vault/Kunden/ACME.md", "# ACME\n\nThe customer note, reached from a list field.\n"],
+      [`vault/Projekte/${LONG_TITLE}.md`, `---\nstatus: active\nnotes: ${NO_SPACES}\n${LONG_NAME}: x\nref: "[[ACME]]"\nhidden: not in the order\n---\n# Long\n`],
+    ]);
+    await page.getByText(/^Liste$/).first().click();
+    const row = page.locator(`[data-row-title="${LONG_TITLE}"]`);
+    await expect(row).toBeVisible({ timeout: 20000 });
+    // A property of the note outside the view's order is not a field (M4).
+    await expect(row.locator('[data-col="hidden"]')).toHaveCount(0);
+    await expect(row.locator(".m-baselist-field")).toHaveCount(6);
+    const screen = page.viewportSize()!.width;
+    // The title, the long name and the value without a space stay inside the screen (F7, F2, M9).
+    const rights = await row.evaluate((el, name) => {
+      const r = (q: string) => Math.round(el.querySelector(q)!.getBoundingClientRect().right);
+      const field = el.querySelector<HTMLElement>(`[data-col="${name}"]`)!;
+      return {
+        title: r(".m-baselist-title"),
+        label: Math.round(field.querySelector(".m-baselist-label")!.getBoundingClientRect().right),
+        labelField: Math.round(field.getBoundingClientRect().right),
+        value: r('[data-col="notes"] .m-baselist-value'),
+        page: document.documentElement.scrollWidth,
+      };
+    }, LONG_NAME);
+    expect(rights.title).toBeLessThanOrEqual(screen);
+    expect(rights.label).toBeLessThanOrEqual(rights.labelField + 1);
+    expect(rights.value).toBeLessThanOrEqual(screen);
+    expect(rights.page, "the page does not scroll sideways").toBeLessThanOrEqual(screen);
+    // A field with a link is not a button around a link (M13); the link follows itself.
+    const ref = row.locator('[data-col="ref"]');
+    expect(await ref.evaluate((el) => [el.tagName, el.getAttribute("role")])).toEqual(["DIV", "button"]);
+    await ref.locator(".pv-web-link", { hasText: "ACME" }).click();
+    await expect(page.locator(".cm-content")).toContainText("The customer note, reached from a list field.", { timeout: 15000 });
+  } finally {
+    sql.close();
+  }
+});
+
+test("while rows are selected, a tap on a field selects its row instead of opening the editor (review 2026-12-29, M12)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [
+      ["vault/Liste.base", base],
+      ["vault/Projekte/Alpha.md", "---\nstatus: active\nowner: Ada\n---\n# Alpha\n"],
+      ["vault/Projekte/Beta.md", "---\nstatus: paused\nowner: Grace\n---\n# Beta\n"],
+    ]);
+    await page.getByText(/^Liste$/).first().click();
+    const alpha = page.locator('[data-row-title="Alpha"]');
+    await expect(alpha).toBeVisible({ timeout: 20000 });
+    const box = (await alpha.locator(".m-row-main").boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.waitForTimeout(800);
+    await page.mouse.up();
+    await page.getByTestId("base-sheet-select-many").click();
+    await expect(page.getByText("1 selected")).toBeVisible();
+    await page.locator('[data-row-title="Beta"] [data-col="status"]').click();
+    await expect(page.getByText("2 selected")).toBeVisible();
+    await expect(page.locator(".m-sheet").filter({ hasText: "status" })).toHaveCount(0);
+  } finally {
+    sql.close();
+  }
+});

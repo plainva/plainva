@@ -1,6 +1,6 @@
 # Bases de données (.base)
 
-Dernière mise à jour : 2026-12-28
+Dernière mise à jour : 2026-12-29
 
 Avec les fichiers `.base`, vous transformez des notes en bases de données : tableaux, boards, calendriers — avec des filtres, des propriétés typées et des relations entre bases de données. Le concept ressemble aux bases de données Notion, avec une différence décisive : **les données ne vivent pas dans la base de données, elles vivent dans vos notes.**
 
@@ -35,7 +35,7 @@ Une base de données peut avoir un nombre quelconque de vues ; chacune a un **Ty
 | Vue | À quoi ça sert |
 |---|---|
 | **Tableau** | Grille classique, triable, avec édition en ligne et sous-éléments facultatifs |
-| **Liste** | Un bloc par entrée : le titre, puis chaque colonne affichée avec son libellé et sa valeur, avec retour à la ligne, sur l’ordinateur et sur le téléphone |
+| **Liste** | Un bloc par entrée : le titre, puis chaque colonne affichée avec son libellé et sa valeur, avec retour à la ligne, sur l’ordinateur et sur le téléphone Sur le téléphone, les propriétés du fichier, comme la taille et la date de modification, manquent encore. |
 | **Galerie** | Cartes avec une **Image de couverture** facultative |
 | **Kanban** | Colonnes Kanban groupées par une propriété (**Regrouper par**) — glisser des cartes entre les colonnes modifie la valeur ; glisser un **en-tête de colonne** réordonne les colonnes |
 | **Calendrier** | Entrées par **Champ de date** en **Mois**, **Semaine** ou **Jour**, déplaçables |

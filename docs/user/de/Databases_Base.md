@@ -1,6 +1,6 @@
 # Datenbanken (.base)
 
-Stand: 2026-12-28
+Stand: 2026-12-29
 
 Mit `.base`-Dateien verwandelst Du Notizen in Datenbanken: Tabellen, Boards, Kalender — mit Filtern, typisierten Eigenschaften und Relationen zwischen Datenbanken. Das Konzept ähnelt Notion-Datenbanken, mit einem entscheidenden Unterschied: **Die Daten liegen nicht in der Datenbank, sondern in Deinen Notizen.**
 
@@ -35,7 +35,7 @@ Eine Datenbank kann beliebig viele Ansichten haben; jede hat einen **Ansichtstyp
 | Ansicht | Wofür |
 |---|---|
 | **Tabelle** | Klassisches Raster, sortierbar, mit Inline-Editing und optionalen Unterelementen |
-| **Liste** | Ein Eintrag je Block: der Titel, darunter jede sichtbare Spalte mit Beschriftung und Wert, umbrechend, am Computer und am Telefon |
+| **Liste** | Ein Eintrag je Block: der Titel, darunter jede sichtbare Spalte mit Beschriftung und Wert, umbrechend, am Computer und am Telefon Am Telefon fehlen dabei noch die Datei-Eigenschaften, etwa Größe und Änderungsdatum. |
 | **Galerie** | Karten mit optionalem **Titelbild** |
 | **Board** | Kanban-Spalten, gruppiert nach einer Eigenschaft (**Gruppieren nach**) — Karten per Drag verschieben ändert den Wert; eine **Spaltenüberschrift** per Drag ordnet die Spalten um |
 | **Kalender** | Einträge nach **Datumsfeld** in **Monat**, **Woche** oder **Tag**, Einträge per Drag verschiebbar |

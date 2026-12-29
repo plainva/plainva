@@ -1,6 +1,6 @@
 # Bancos de Dados (.base)
 
-Última revisão: 2026-12-28
+Última revisão: 2026-12-29
 
 Com arquivos `.base` você transforma notas em bancos de dados: tabelas, quadros, calendários — com filtros, propriedades tipadas e relações entre bancos de dados. O conceito lembra os bancos de dados do Notion, com uma diferença decisiva: **os dados não vivem no banco de dados, eles vivem nas suas notas.**
 
@@ -35,7 +35,7 @@ Um banco de dados pode ter qualquer número de visualizações; cada uma tem um 
 | Visualização | Para que serve |
 |---|---|
 | **Tabela** | Grade clássica, ordenável, com edição inline e subitens opcionais |
-| **Lista** | Um bloco por entrada: o título e, abaixo, cada coluna visível com rótulo e valor, com quebra de linha, no computador e no celular |
+| **Lista** | Um bloco por entrada: o título e, abaixo, cada coluna visível com rótulo e valor, com quebra de linha, no computador e no celular No celular ainda faltam as propriedades do arquivo, como tamanho e data de modificação. |
 | **Galeria** | Cartões com uma **Imagem de capa** opcional |
 | **Quadro** | Colunas Kanban agrupadas por uma propriedade (**Agrupar por**) — arrastar cartões entre colunas altera o valor; arrastar um **cabeçalho de coluna** reordena as colunas |
 | **Calendário** | Itens por **Campo de data** em **Mês**, **Semana** ou **Dia**, arrastáveis |

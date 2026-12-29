@@ -522,6 +522,24 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-08-20",
   },
   {
+    id: "base-file-columns-phone",
+    title: "File properties and the default columns in a database view",
+    area: "database",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "The phone's table and list leave out every file.* column of a view " +
+      "(size, modified, created, folder, extension), and a view without an " +
+      "order shows only the title, where the desktop shows the file " +
+      "properties read-only in the view's order and, without an order, the " +
+      "properties the entries share. Inherited from main (orderedColumns " +
+      "in BaseScreen.tsx drops file.*); found in review 2026-12-29 of the " +
+      "phone list (issue 243). Built for 0.9.6 as db-telefon-datei-spalten, " +
+      "both phone views, read-only as on the desktop.",
+    verified: "2026-12-29",
+  },
+  {
     id: "base-peek-depth",
     title: "Peek preview of a database entry",
     area: "database",
@@ -534,6 +552,23 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "opens a bottom sheet with the row's fields and prev/next. Rendering a full " +
       "editor inside a sheet would nest two scroll surfaces on a small screen.",
     verified: "2026-08-19",
+  },
+  {
+    id: "base-rating-press-in-cell",
+    title: "A rating in a database cell is pressed where it stands",
+    area: "database",
+    kind: "decision",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "On the desktop the marks of a rating are pressed in the table cell " +
+      "itself, under a pointer that hits one mark. On the phone the cell " +
+      "shows the marks as text and a tap opens the cell's sheet, where the " +
+      "rating is set with marks of a touch size: five touch targets do not " +
+      "fit a table cell or a list field, and a tap while scrolling would " +
+      "write a value. The same value is written the same way (decided in " +
+      "review 2026-12-29 of the phone list).",
+    verified: "2026-12-29",
   },
   {
     id: "base-url-cell-one-tap",

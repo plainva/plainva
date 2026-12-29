@@ -1792,7 +1792,7 @@ export function BaseScreen({
         <div className="m-baselist-row" data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
           <button className="m-row-main" onClick={() => openOrSelect(rowPath(r))}>
             {rowSel.active && <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />}
-            <span>{rowTitle(r)}</span>
+            <span className="m-baselist-title">{rowTitle(r)}</span>
           </button>
           {orderedColumns.length > 0 && <div className="m-baselist-fields">{orderedColumns.map((c) => listField(r, c))}</div>}
         </div>
