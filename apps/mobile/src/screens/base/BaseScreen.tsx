@@ -79,7 +79,7 @@ import { BaseConfigSheet } from "./BaseConfigSheet";
 import { ColumnSummaryRow } from "@plainva/ui";
 import { isoOf } from "../../lib/dates";
 import { usePullToRefresh } from "../../lib/usePullToRefresh";
-import { buildMonthCells, useRowSelection, isLargeBulkChange, BULK_SETTABLE_INPUTS, findPropertyCommentThread, requestCommentJump } from "@plainva/ui";
+import { buildMonthCells, useRowSelection, isLargeBulkChange, BULK_SETTABLE_INPUTS, findPropertyCommentThread, requestCommentJump, isComputedCellColumn } from "@plainva/ui";
 import { buildProposedCells, decideProposedCells, flushPendingSave, listProposedCells, proposalColumns, proposedBy, proposedCellComments, proposedCellView, proposedOutcomeWords, ProposedValueChip, ProposedValuesBar, type ProposedCell, type ProposedColumn } from "@plainva/ui";
 import { fillPlanLines, FillProgressBanner, inferColumnType, useAiModule, useBaseAi } from "@plainva/ui";
 import type { FillColumn } from "@plainva/ui/ai";
@@ -986,7 +986,10 @@ export function BaseScreen({
   };
 
   const openCellEditor = (r: Row, col: string) => {
-    if (col.startsWith("file.")) return;
+    // A computed column opens no editor - a file fact, a formula, a rollup;
+    // the desktop's cell is read-only for the same (isComputedCellColumn,
+    // review 2026-12-29, F6: "Done" here wrote `formula.dbl` into the note).
+    if (isComputedCellColumn(col, config?.columns?.[col])) return;
     // A computed reverse column lives in the counterpart notes (Sammelplan
     // § 3.71 no. 3): its cell is the relation's picker over the notes of the
     // database the links come from, and a pick writes the OTHER note's owning
@@ -1188,7 +1191,7 @@ export function BaseScreen({
     if (paths.length === 0 || !rows) return;
 
     const settable = orderedColumns.filter(
-      (c) => !c.startsWith("file.") && !isReverse(c) && BULK_SETTABLE_INPUTS.has(columnInput(c, rows[0]?.[c]))
+      (c) => !isComputedCellColumn(c, config?.columns?.[c]) && !isReverse(c) && BULK_SETTABLE_INPUTS.has(columnInput(c, rows[0]?.[c]))
     );
     if (settable.length === 0) {
       toast.info(t("database.bulkSetNoColumns"));

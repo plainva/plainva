@@ -4018,3 +4018,45 @@ test('An unreadable filter is marked as not applied; deleting a view leaves the 
   expect(written).toContain('type: cards');
   expect(written).not.toContain('limit: 7');
 });
+
+// A computed column is never edited and never written (review 2026-12-29,
+// F6): a formula cell and a rollup cell open no editor on a click or a double
+// click, the note keeps every byte, and a selection does not offer either
+// column to set. The phone's twin: apps/mobile/e2e-prod/base-computed-columns.spec.ts.
+test('Base table: formula and rollup cells open no editor and a selection does not offer them', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).mockFs['/test-vault/Formeln.base'] = [
+      'filters:', '  and:', '    - file.folder == "Projekte"', 'formulas:', "  doppelt: 'prio * 2'",
+      'views:', '  - type: table', '    name: Tabelle', '    order:', '      - file.name', '      - note.prio', '      - formula.doppelt', '',
+    ].join('\n');
+  });
+  await page.goto('/');
+  const note = (path: string) => page.evaluate((p) => (window as any).mockFs[p], path);
+
+  for (const [base, row, cell, path] of [
+    ['Formeln', 'Alpha', 2, '/test-vault/Projekte/Alpha.md'],
+    ['Kundenkartei', 'ACME', 2, '/test-vault/Kunden/ACME.md'],
+  ] as const) {
+    await openBase(page, base);
+    const tr = page.locator('table tbody tr').filter({ hasText: row }).first();
+    await expect(tr).toBeVisible();
+    const before = await note(path);
+    const td = tr.locator('td:not(.pv-selcol)').nth(cell);
+    await td.click();
+    await td.dblclick();
+    await td.press('Enter');
+    await expect(page.locator('.base-inline-editor')).toHaveCount(0);
+    await expect(td.locator('input, textarea')).toHaveCount(0);
+    expect(await note(path)).toBe(before);
+
+    await page.getByTestId('base-select-all').click();
+    await page.getByTestId('base-sel-setvalue').click();
+    const pop = page.getByTestId('base-bulkset');
+    await pop.getByTestId('base-bulkset-column').click();
+    const options = (await page.getByRole('option').allInnerTexts()).map((t) => t.trim());
+    if (base === 'Formeln') expect(options, 'the plain property is offered').toContain('Prio');
+    expect(options.some((t) => /doppelt|offen/i.test(t)), options.join(' | ')).toBe(false);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+  }
+});

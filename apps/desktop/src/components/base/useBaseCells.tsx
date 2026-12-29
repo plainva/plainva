@@ -14,7 +14,7 @@ import { formatBytes, columnLabel as sharedColumnLabel } from "./baseViewerShare
 import { InlineTextLinks, safeHref, tagColorAttrs } from "@plainva/ui";
 import { FILE_DAY, parseBaseConfig } from "@plainva/ui";
 import { resolveNewItemTarget } from "@plainva/ui";
-import { isWikiTargetResolved, wikiTargetPath } from "@plainva/ui";
+import { isWikiTargetResolved, wikiTargetPath, isComputedCellColumn } from "@plainva/ui";
 import { useWikiResolver } from "../../hooks/useWikiResolver";
 import { editReverseRelation, sayReverseRelationOutcome } from "@plainva/ui";
 import { buildNewNoteContent, getConfiguredNoteType } from "../../services/newNote";
@@ -187,7 +187,6 @@ export function useBaseCells({
 
   /** Rollup spec of a computed column, or null. */
   const getRollup = (col: string) => (getColumnSchema(col) as any)?.rollup ?? null;
-  const isRollupColumn = (col: string): boolean => getRollup(col) !== null;
 
   // Reverse relations contain lists of links, but their editor must write the
   // owning notes rather than treating the derived value as local frontmatter.
@@ -295,6 +294,8 @@ export function useBaseCells({
 
   const handleCellSave = async (path: string, col: string, rawValue: any): Promise<boolean> => {
     if (!vaultAdapter) return false;
+    // A computed column is never written (isComputedCellColumn, review 2026-12-29, F6).
+    if (isComputedCellColumn(col, getColumnSchema(col))) { setEditingCell(null); return false; }
     const newValue = coerceValue(col, rawValue);
     const row = dbData.find(r => r['file.path'] === path);
     if (row && row[col] === newValue) { setEditingCell(null); return true; }
@@ -455,7 +456,8 @@ export function useBaseCells({
   };
 
   const startEditing = (path: string, col: string, currentValue: any) => {
-    if (col.startsWith('file.')) return;
+    // Every view's editor starts here: a computed column opens none.
+    if (isComputedCellColumn(col, getColumnSchema(col))) return;
     setEditingCell({ path, col });
 
     let strVal = "";
@@ -622,9 +624,10 @@ export function useBaseCells({
     const isEditing = editingCell?.path === path && editingCell?.col === col;
     // okf_version is display-only everywhere (P7, parity with the markdown
     // panel's locked value) — the OKF write path owns that field.
-    // A rollup is derived: there is nothing in this note to edit. Typing into
-    // it would suggest the number lives here, which is exactly what it does not.
-    const isReadOnly = col.startsWith('file.') || col === 'okf_version' || isRollupColumn(col);
+    // A rollup or a formula is derived: there is nothing in this note to edit.
+    // Typing into it would suggest the value lives here, which is exactly what
+    // it does not (on main a formula cell wrote `formula.x` into the note).
+    const isReadOnly = isComputedCellColumn(col, getColumnSchema(col));
     const input = cellInput(col, val);
     // Checkboxes toggle on click; they have no separate edit mode.
     const isCheckbox = input === 'checkbox' || typeof val === 'boolean';
