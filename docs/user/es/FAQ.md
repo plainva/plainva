@@ -1,6 +1,6 @@
 # FAQ y solución de problemas
 
-Última actualización: 2026-12-24
+Última actualización: 2026-12-29
 
 Respuestas a las preguntas más frecuentes — desde la compatibilidad con Obsidian hasta los archivos en conflicto y las copias de seguridad.
 
@@ -145,6 +145,10 @@ Mientras no haya releases públicas todavía, la búsqueda de actualizaciones in
 ### "Plainva ha rechazado la actualización"
 
 Antes de instalar nada, Plainva comprueba que la descarga esté firmada con la clave del proyecto Plainva y precisamente para la versión ofrecida. Si la comprobación falla, la actualización se rechaza: no se instala nada y tu versión sigue funcionando como está. Si el rechazo se repite, la descarga se modificó por el camino; infórmalo como issue.
+
+### "No se pudo leer el llavero."
+
+Plainva no pudo leer tus accesos guardados del llavero del sistema operativo. En esta situación, Plainva no escribe nada en tus **Accesos guardados** ni borra nada de ellos: todo se queda donde está. Tus notas siguen siendo legibles y editables. La sincronización, el calendario y el correo se detienen hasta que el llavero responda, y un workspace cifrado cuya clave está en el llavero no se abre. Desbloquea el llavero o inicia su servicio (estado: **Configuración → App → Acerca de y diagnóstico → Llavero del sistema**); en cuanto responda, Plainva continúa sin reiniciar. En una sesión sin ningún servicio de llavero —normalmente un equipo Linux sin sesión de escritorio— por ahora no hay forma de continuar sin el llavero.
 
 ### ¿Hay funciones ocultas?
 

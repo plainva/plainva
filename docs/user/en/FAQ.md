@@ -1,6 +1,6 @@
 # FAQ & Troubleshooting
 
-Last reviewed: 2026-12-24
+Last reviewed: 2026-12-29
 
 Answers to the most common questions — from Obsidian compatibility to conflict files and backups.
 
@@ -145,6 +145,10 @@ As long as there are no public releases yet, the update check reports: "No publi
 ### "Plainva refused the update"
 
 Before anything is installed, Plainva checks that the download is signed with the Plainva project's key and for exactly the version offered. If that check fails, the update is refused: nothing is installed and your version keeps running as it is. A refusal that keeps coming back points to a changed download on the way to you; please report it as an issue.
+
+### "The keychain could not be read."
+
+Plainva could not read your stored access from the operating system's keychain. In this state Plainva writes nothing to your **Stored access** and deletes nothing from it: everything stays where it is. Your notes stay readable and editable. Sync, calendar and mail pause until the keychain answers, and an encrypted workspace whose key lies in the keychain does not open. Unlock the keychain or start its service (status: **Settings → App → About & diagnostics → OS keychain**); as soon as it answers, Plainva carries on without a restart. In a session with no keychain service at all — typically a Linux machine without a desktop session — there is currently no way to continue without the keychain.
 
 ### Are there hidden features?
 

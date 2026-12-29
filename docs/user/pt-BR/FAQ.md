@@ -1,6 +1,6 @@
 # FAQ e Solução de Problemas
 
-Última revisão: 2026-12-24
+Última revisão: 2026-12-29
 
 Respostas para as perguntas mais comuns — da compatibilidade com o Obsidian a arquivos de conflito e backups.
 
@@ -145,6 +145,10 @@ Enquanto ainda não houver versões públicas (releases), a verificação de atu
 ### "O Plainva recusou a atualização"
 
 Antes de instalar qualquer coisa, o Plainva verifica se o download está assinado com a chave do projeto Plainva e exatamente para a versão oferecida. Se a verificação falhar, a atualização é recusada: nada é instalado e sua versão continua funcionando como está. Se a recusa se repetir, o download foi alterado no caminho; informe isso em uma issue.
+
+### "Não foi possível ler o chaveiro."
+
+O Plainva não conseguiu ler seus acessos salvos do chaveiro do sistema operacional. Nessa situação, o Plainva não grava nada nos seus **Acessos salvos** nem apaga nada deles: tudo fica onde está. Suas notas continuam legíveis e editáveis. A sincronização, o calendário e o e-mail ficam parados até o chaveiro responder, e um workspace criptografado cuja chave está no chaveiro não abre. Desbloqueie o chaveiro ou inicie o serviço dele (status: **Configurações → App → Sobre e diagnóstico → Chaveiro do sistema**); assim que ele responder, o Plainva continua sem reiniciar. Numa sessão sem nenhum serviço de chaveiro — normalmente um computador Linux sem sessão de desktop — por enquanto não há como continuar sem o chaveiro.
 
 ### Existem recursos ocultos?
 
