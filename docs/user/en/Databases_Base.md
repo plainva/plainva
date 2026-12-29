@@ -1,6 +1,6 @@
 # Databases (.base)
 
-Last reviewed: 2026-12-28
+Last reviewed: 2026-12-29
 
 With `.base` files you turn notes into databases: tables, boards, calendars — with filters, typed properties and relations between databases. The concept resembles Notion databases, with one decisive difference: **the data does not live in the database, it lives in your notes.**
 
@@ -35,7 +35,7 @@ A database can have any number of views; each has a **View type**:
 | View | What for |
 |---|---|
 | **Table** | Classic grid, sortable, with inline editing and optional sub-items |
-| **List** | Compact row list |
+| **List** | One block per entry: the title, below it every shown column with its label and value, wrapping, on the computer and on the phone. On the phone the file properties, such as size and modified date, are still missing. |
 | **Gallery** | Cards with an optional **Cover image** |
 | **Board** | Kanban columns grouped by a property (**Group by**) — dragging cards between columns changes the value; dragging a **column header** reorders the columns |
 | **Calendar** | Entries by **Date field** in **Month**, **Week** or **Day**, draggable |
@@ -79,7 +79,7 @@ Relations link notes to each other — like in Notion, but stored as perfectly n
 
 - **Creating**: add a property of field type **Relation**. Optionally pick a **Target database (.base)** — the picker then only suggests notes from that database (empty = **Any note**; **This database** enables self-relations). The **Cardinality** limits to **Exactly 1** or allows **No limit**.
 - **Setting values**: the picker searches notes, excludes the current entry, and can create a target on the fly via **Create new note**. A chip saying "Linked note does not exist" marks a broken link (target deleted/renamed outside Plainva).
-- **Opening a linked note**: a click on a chip opens its note; a click beside the chips opens the picker. On the phone a tap does the same, in the table and on a card. A value in a column of type email or phone opens with one click or tap as well, and so does a URL; on the computer a URL needs to start with `https://`.
+- **Opening a linked note**: a click on a chip opens its note; a click beside the chips opens the picker. On the phone a tap does the same, in the table and on a card. A value in a column of type email or phone opens with one click or tap as well, and so does a URL; on the computer a URL needs to start with `http://` or `https://`.
 - **Reverse relation**: the option **Show on "X"** creates a computed column in the target database showing the links in reverse — it is directly editable (edits write into the linking notes). Deleting the relation removes its reverse column too. On the phone a tap beside the chips of such a cell opens the picker over the notes of the linking database; a pick writes the link into that note.
 - **Sub-items**: for self-relations you can **Enable sub-items** — entries with a parent relation appear collapsible under their parent entry in the table (cycles are handled; switched off, the list stays flat and the values are kept).
 - **Board by relation**: boards can group by a relation; dragging cards between columns rewrites the link.
