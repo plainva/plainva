@@ -3,11 +3,11 @@ import { Scissors, Copy, ClipboardPaste, Download, FilePlus2, Sparkles, TextSele
 import { ICON, MenuItem, MenuSeparator, MenuSurface } from "@plainva/ui";
 import { useImageExplainer } from "@plainva/ui";
 import { useContextMenu, closeContextMenu, type ImageContextTarget } from "../services/contextMenuStore";
-import { copyFromEditable, editableIsEditor, insertIntoEditable, deleteEditableSelection, selectAllInEditable, type ClipboardText } from "@plainva/ui";
+import { copyFromEditable, copyOnClipboard, editableIsEditor, insertIntoEditable, deleteEditableSelection, selectAllInEditable, type ClipboardText, type EditableTarget } from "@plainva/ui";
 import { toast } from "@plainva/ui";
 import { loadPart } from "@plainva/ui/partLoad";
 import { errorText } from "@plainva/ui";
-import { readClipboardFormats, readClipboardText } from "../services/clipboardRead";
+import { readClipboardFormats, readClipboardTextForMenu } from "../services/clipboardRead";
 
 /**
  * The app's own right-click menu (webview hardening, 2026-07-07). The native
@@ -25,11 +25,15 @@ export function ContextMenuHost() {
   const hasSelection = selection.length > 0;
   const place = image?.place;
 
-  // Over an editor the editor copies itself (issue #209): the Markdown comes back on a paste in Plainva.
-  // Anything else writes the selected text at once, inside the click (a web view may need its gesture).
+  // Over an editor the editor copies itself (issue #209): the Markdown comes back on a paste in Plainva, and never the
+  // text the menu shows instead (follow-up 2, FP1). A note's editor gives the menu its way in as it is made, so this
+  // runs inside the click (`provideEditorMenu`). Anything else writes the selected text at once, inside the click.
+  const editorCopies = (target: EditableTarget | null | undefined = editable): boolean => !!target && editableIsEditor(target);
   const onCopy = () => {
-    if (editable && editableIsEditor(editable)) {
-      copyFromEditable(editable, false)
+    // A note read only copies through its editor too (review 3, F3): the keyboard's copy there is the editor's.
+    const source = editable ?? state.copyFrom;
+    if (source && editorCopies(source)) {
+      copyFromEditable(source, false)
         .then((done) => (done ? undefined : writeClipboard(selection)))
         .catch(() => toast.error(t("contextMenu.copyFailed")));
       return;
@@ -48,27 +52,30 @@ export function ContextMenuHost() {
     if (!editable) return;
     // Delete only after the copy succeeds, so a clipboard failure never loses text.
     // An editor cuts itself (it deletes only once its copy went out).
-    if (editableIsEditor(editable)) {
+    if (editorCopies(editable)) {
       copyFromEditable(editable, true)
         // An editor that left the page meanwhile (another note opened) keeps its text: only the copy goes out.
         .then((done) => (done ? undefined : writeClipboard(selection).then(() => (editable.el.isConnected ? deleteEditableSelection(editable) : undefined))))
         .catch(() => toast.error(t("contextMenu.copyFailed")));
       return;
     }
+    // A field (or an editor) that left the page while the clipboard waited keeps its text: the delete would land in
+    // whatever holds the focus now.
     writeClipboard(selection)
-      .then(() => deleteEditableSelection(editable))
+      .then(() => (editable.el.isConnected ? deleteEditableSelection(editable) : undefined))
       .catch(() => toast.error(t("contextMenu.copyFailed")));
   };
   const onPaste = () => {
     if (!editable) return;
     // An editor reads the clipboard's HTML too, and pastes with the decision of a paste from the keyboard: a copy
     // out of Plainva as its Markdown (issue #209). Every other field takes the text.
-    const read: Promise<string | ClipboardText> = editableIsEditor(editable) ? readClipboardFormats() : readClipboardText();
+    const read: Promise<string | ClipboardText> = editableIsEditor(editable) ? readClipboardFormats() : readClipboardTextForMenu();
     read
       // The read can take until its deadline: a field that left the page by then (another
       // note opened) gets nothing, or the insert would land in whatever has the focus now.
       // A field that took nothing is said, as a refused read is.
-      .then((data) => ((typeof data === "string" ? data : data.plain) && editable.el.isConnected ? insertIntoEditable(editable, data) : undefined))
+      // A copy out of Plainva of an empty line has no text and still pastes (as its Markdown, review 3 of #209).
+      .then((data) => ((typeof data === "string" ? data : data.plain || copyOnClipboard(data)) && editable.el.isConnected ? insertIntoEditable(editable, data) : undefined))
       .catch(() => toast.error(t("contextMenu.pasteFailed")));
   };
 

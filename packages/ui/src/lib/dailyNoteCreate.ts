@@ -24,7 +24,7 @@
 import { trimEndChars, checkedContentPath } from "@plainva/core";
 import { applyTemplatePlaceholders } from "../base/templateFiles";
 import type { TemplateContext } from "../base/templateEngine";
-import { buildDailyNotePath } from "./dailyNotePath";
+import { buildDailyNotePath, parseDailyNoteDate } from "./dailyNotePath";
 import { DEFAULT_DAILY_NOTE_FORMAT } from "./dailyNotes";
 import { templateAsNewNote, templateLeavesNothing } from "./newNoteContent";
 import { dailyPathFrom, withVaultContext } from "./templateContext";
@@ -88,6 +88,25 @@ export function noteStamp(date: Date, now: Date = new Date()): Date {
   const stamp = new Date(date);
   stamp.setHours(now.getHours(), now.getMinutes(), now.getSeconds(), now.getMilliseconds());
   return stamp;
+}
+
+/**
+ * The time a template inserted INTO an existing note interpolates against
+ * (Rückmeldung 2026-12-28 no. 10, issue #222): in the vault's daily note for
+ * a day, that day — `{{date}}`, `{{date+N}}` and `{{daily±N}}` follow the
+ * note, as they do when the daily note is created from its template
+ * ({@link ensureDailyNote}); `{{time}}` keeps the current wall-clock time. In
+ * every other note: now, as before. The rule which note is a daily note is
+ * the one that highlights the open daily note (`parseDailyNoteDate`); both
+ * shells call this, the desktop's template picker and the phone's editor.
+ */
+export function templateTimeInNote(
+  hostPath: string | null | undefined,
+  naming: Pick<DailyNoteCreateConfig, "folder" | "format"> | null | undefined,
+  now: Date = new Date(),
+): { now: Date; day?: Date } {
+  const day = hostPath && naming ? parseDailyNoteDate(hostPath, naming.format.trim() || DEFAULT_DAILY_NOTE_FORMAT, naming.folder.trim()) : null;
+  return day ? { now: noteStamp(day, now), day } : { now };
 }
 
 /** Path of the template file a config names, or "" when it names none. */

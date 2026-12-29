@@ -1,6 +1,7 @@
 import { selectAll } from "@codemirror/commands";
 import { EditorView } from "@codemirror/view";
-import { copyFromView, pasteClipboardText, type ClipboardText } from "../components/editorClipboard";
+import { copyFromView, pasteClipboardText } from "../components/editorClipboard";
+import type { ClipboardText } from "./editorCopyStore";
 
 /**
  * "Select all" in a CodeMirror editor through the editor's own command (Sammelplan § 3.141 Nr. 1): the platform's

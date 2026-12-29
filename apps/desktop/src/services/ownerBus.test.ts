@@ -68,6 +68,9 @@ vi.mock("./draftJournal", () => ({
   clearDraft: async (_v: string, notePath: string, upToRevision: number) => {
     drafts.push({ kind: "clear", notePath, revision: upToRevision });
   },
+  relocateDrafts: async (_v: string, moves: Array<{ from: string; to: string }>) => {
+    for (const move of moves) drafts.push({ kind: "relocate", notePath: `${move.from}->${move.to}` });
+  },
 }));
 
 const flushed: string[] = [];
@@ -87,7 +90,9 @@ import { createWindowBus, OWNER_LABEL, type BusTransport } from "./windowBus";
 import { readFullTextDamage } from "@plainva/core";
 import { isFirstPullPending, syncStatusStore } from "./syncStatusStore";
 import { applyMirroredSyncStatus, askSyncStatus, installOwnerAppBus, installOwnerBus, installSyncStatusMirror } from "./ownerBus";
+import { stampPathChange } from "./pathChangeOrder";
 import { resetVaultRuntimes, setHolderVault } from "./vaultRuntimes";
+import { noteChainRelocated } from "./fileMoved";
 import { consumePendingTreeReveal } from "@plainva/ui";
 import {
   findWindowForContent,
@@ -606,6 +611,25 @@ describe("delegated mutations", () => {
     dispose();
   });
 
+  it("moves the journal once for a move an auxiliary window asked for, which the chain already took along (second review, F4b)", async () => {
+    expect.hasAssertions();
+    const { aux, dispose } = await setup();
+    try {
+      // The auxiliary window's rename landed through this window's chain, whose
+      // port moved the entries (`vaultChainPorts.ts`) - then the auxiliary
+      // window's own file operation asks for the same move.
+      noteChainRelocated("/vault", "A.md", "B.md");
+      await aux.request("draft-relocate", { vaultPath: "/vault", moves: [{ from: "A.md", to: "B.md" }, { from: "C.md", to: "D.md" }] });
+      expect(drafts).toEqual([{ kind: "relocate", notePath: "C.md->D.md" }]);
+      // A move the chain never told (another vault, or told once already) moves.
+      noteChainRelocated("/other", "E.md", "F.md");
+      await aux.request("draft-relocate", { vaultPath: "/vault", moves: [{ from: "A.md", to: "B.md" }, { from: "E.md", to: "F.md" }] });
+      expect(drafts.slice(1)).toEqual([{ kind: "relocate", notePath: "A.md->B.md" }, { kind: "relocate", notePath: "E.md->F.md" }]);
+    } finally {
+      dispose();
+    }
+  });
+
   it("flushes a pending save in this window before the other one writes", async () => {
     const { aux, dispose } = await setup();
     await aux.request("flush-pending", { path: "Shared.md" });
@@ -931,6 +955,25 @@ describe("the sync status the other windows see", () => {
     expect(isFirstPullPending(syncStatusStore.get("/client"))).toBe(false);
     stop();
     off();
+    dispose();
+  });
+
+  it("says how many path changes it told for the vault, for a window that began to listen late (first review of the follow-up, H1)", async () => {
+    const { aux, dispose } = await setup();
+    const before = await aux.request("path-change-count", {}, { vaultPath: "/vault" });
+    stampPathChange("/vault", { kind: "moved", from: "A.md", to: "B.md" });
+    stampPathChange("/vault", { kind: "moved", from: "B.md", to: "C.md" });
+    const after = await aux.request("path-change-count", {}, { vaultPath: "/vault" });
+    expect(after).toEqual({ epoch: before.epoch, n: before.n + 2 });
+    dispose();
+  });
+
+  it("says whether a path changes told since a number touched it, for a write across a gap (third review of the follow-up, O1)", async () => {
+    const { aux, dispose } = await setup();
+    const { epoch, n } = await aux.request("path-change-count", {}, { vaultPath: "/vault" });
+    stampPathChange("/vault", { kind: "moved", from: "Doc.md", to: "Archiv.md" });
+    const ask = (path: string) => aux.request("path-untouched-since", { path, epoch, n }, { vaultPath: "/vault" });
+    expect([await ask("Other.md"), await ask("Doc.md")]).toEqual([true, false]);
     dispose();
   });
 

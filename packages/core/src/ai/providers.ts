@@ -28,8 +28,9 @@ export interface ProviderEndpoint {
   needsKey: boolean;
   /**
    * The official OpenAI API: `store: false` and in-memory prompt-cache
-   * retention are sent. Other OpenAI-compatible servers may reject unknown
-   * fields, so they get the plain protocol.
+   * retention are sent (the retention only as a wish, `OPTIONAL_BODY_FIELDS`).
+   * Other OpenAI-compatible servers may reject unknown fields, so they get the
+   * plain protocol.
    */
   officialOpenAi?: boolean;
 }
@@ -91,6 +92,31 @@ export const BUILTIN_ENDPOINTS: readonly ProviderEndpoint[] = [
   { id: "apple", api: "platform", baseUrl: "platform://apple", needsKey: false },
   { id: "gemini-nano", api: "platform", baseUrl: "platform://gemini-nano", needsKey: false },
 ];
+
+/**
+ * Top-level body fields a request carries only as a wish: the answer is the same without them, so a provider that
+ * refuses one by name must never cost the person the answer (Discussion #219 reports a refusal of
+ * `prompt_cache_retention: "in_memory"`; OpenAI's prompt-caching guide lists `"24h"` only for GPT-5.5 and GPT-5.5 Pro
+ * and names no error; caching itself stays automatic). `runModelCall` sends such a request once more without the named field and leaves it out for that endpoint and model from then on. A field the
+ * answer depends on (`store: false`, the tools, the token limit) never goes here. Each listed field can cost one
+ * refused try, so N fields for one protocol mean up to N+1 sends of a request: keep it at one, or bound the retries
+ * in `runModelCall` before a second one is added.
+ */
+export const OPTIONAL_BODY_FIELDS: Readonly<Record<ProviderApi, readonly string[]>> = {
+  "anthropic-messages": [],
+  "openai-responses": ["prompt_cache_retention"],
+  "openai-chat": [],
+  gemini: [],
+  platform: [],
+};
+
+/** The same request without the named top-level body fields. */
+export function withoutBodyFields(spec: HttpRequestSpec, fields: Iterable<string>): HttpRequestSpec {
+  if (!spec.body) return spec;
+  const body = { ...spec.body };
+  for (const field of fields) delete body[field];
+  return { ...spec, body };
+}
 
 function checkTools(request: ModelRequest): void {
   const names = request.tools.map((t) => t.name);
@@ -203,6 +229,7 @@ function buildOpenAiResponses(endpoint: ProviderEndpoint, request: ModelRequest)
       // travels back encrypted instead of by server-side reference.
       store: false,
       include: ["reasoning.encrypted_content"],
+      // The shortest retention, where the model offers it; a model that refuses it caches with its own (optional).
       ...(endpoint.officialOpenAi && request.cache ? { prompt_cache_retention: "in_memory" } : {}),
     },
     auth: endpoint.needsKey ? { header: "authorization", scheme: "Bearer" } : null,
