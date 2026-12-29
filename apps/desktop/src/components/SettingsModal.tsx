@@ -25,7 +25,7 @@ import {
 import { credentialManager } from "../services/CredentialManager";
 import { firstSettingsArea, settingsArea, revealSetting, securityArea as securityAreaDef, type SettingsSearchHit, hasCloudService, parseFolderTemplateRules, parseTypeTemplateRules, type SettingsWorld, type CloudAccountRecord, type CloudServiceId, type SecurityAreaId, type FolderTemplateRule, type TypeTemplateRule } from "@plainva/ui";
 import { SyncFolderPickerModal } from "./SyncFolderPickerModal";
-import { CLOUD_ACCOUNTS_EVENT, loadCloudAccounts, observeSyncSlot } from "../services/cloudAccounts";
+import { CLOUD_ACCOUNTS_EVENT, loadCloudAccounts, shownSyncProvider } from "../services/cloudAccounts";
 import { listMailAccounts } from "@plainva/ui/mail";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { useVault, dailyNotesFolderKey, dailyNotesFormatKey, templateFolderKey, folderTemplatesKey, typeTemplatesKey, inboxFolderKey, attachmentFolderKey, dailyNoteTemplateKey, extendedDatabasesKey, commentAnchorsKey, taskDatabaseKey, textFileExtensionsKey, SHOW_COMPATIBILITY_WARNING_KEY, defaultNoteTypeKey, dailyNoteTypeKey, journalHeadingKey, dayEndsAtKey, journalMoodPropertyKey, DEFAULT_NOTE_TYPE, DEFAULT_DAILY_NOTE_TYPE, verifierNameKey } from "../contexts/VaultContext";
@@ -186,6 +186,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
   // slots (connect/disconnect itself moved to the Cloud-Konten area; this
   // modal only reflects the state for the slim sync page + nav gating).
   const [activeProvider, setActiveProvider] = useState<SyncProvider>("none");
+  // The sync slots could not be read at the last look: the sync page stays, it may well be configured.
+  const [syncSlotUnreadable, setSyncSlotUnreadable] = useState(false);
   // Cloud-account registry + mailbox count of the SHOWN vault (nav gating:
   // service areas disappear while no account carries the service).
   const [cloudRecords, setCloudRecords] = useState<CloudAccountRecord[]>([]);
@@ -410,13 +412,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
   // load its cloud-account registry + mailbox count (nav gating, slim pages).
   const reloadAccountState = React.useCallback(async (target: string) => {
     // A slot nobody could read says nothing about the provider (finding
-    // 2026-12-28): the navigation keeps what it showed instead of "none".
-    const sync = await observeSyncSlot(target).then((observed) => ({ observed }), () => null);
-    if (sync) setActiveProvider(sync.observed?.provider ?? "none");
+    // 2026-12-28): the navigation keeps what it showed and the sync page,
+    // and the dialog says the keychain could not be read (F9).
+    const sync = await shownSyncProvider(target);
+    setSyncSlotUnreadable("unreadable" in sync);
+    if ("provider" in sync) setActiveProvider(sync.provider);
+    else toast.error(t("settings.storedAccessFailed"));
     setCloudRecords(await loadCloudAccounts(target).catch(() => []));
     setMailCount((await listMailAccounts(target).catch(() => [])).length);
     setGatingReady(true);
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     if (section === GENERAL) return;
@@ -786,11 +791,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ onClose, initialPr
   // (empty registry) still show what is demonstrably configured.
   const hiddenVaultAreas = React.useMemo(() => {
     const hidden: string[] = [];
-    if (activeProvider === "none" && !hasCloudService(cloudRecords, "files")) hidden.push("sync");
+    if (activeProvider === "none" && !syncSlotUnreadable && !hasCloudService(cloudRecords, "files")) hidden.push("sync");
     if (!hasCloudService(cloudRecords, "calendar")) hidden.push("pim");
     if (mailCount === 0 && !hasCloudService(cloudRecords, "mail")) hidden.push("mail");
     return hidden;
-  }, [activeProvider, cloudRecords, mailCount]);
+  }, [activeProvider, syncSlotUnreadable, cloudRecords, mailCount]);
 
   // Never strand the user on a hidden page (e.g. its last account was removed).
   useEffect(() => {

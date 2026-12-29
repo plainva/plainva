@@ -21,13 +21,21 @@ type Keychain = {
   writes: string[];
   /** Sets the keychain takes before it stops answering; -1: no limit. */
   setsBeforeSilence: number;
-  /** Awaited before each set: a test holds one window's move here. */
+  /** Awaited before each set: a test lets the app process move the note here. */
   beforeSet?: (key: string) => Promise<void>;
+  /** Reads of these slots do not answer, the others do. */
+  silentWhen?: (key: string) => boolean;
 };
 const state = vi.hoisted(() => ({
   keychain: null as unknown as Keychain,
   files: new Map<string, Map<string, unknown>>(),
   failSettingsSave: false,
+  failSettingsLoad: false,
+  failCredentialsLoad: false,
+  /** The app process (`mark_key_moving`): whether a move of the note it tries succeeds, its tries and the asks it got. */
+  appProcess: { moves: false, tries: 0, asks: 0, fails: false } as { moves: boolean; tries: number; asks: number; fails: boolean; onAsk?: () => void },
+  /** Awaited inside a keychain delete: a test lets the app process move the note here. */
+  beforeDelete: undefined as undefined | ((key: string) => Promise<void>),
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({
@@ -40,6 +48,15 @@ vi.mock("@tauri-apps/api/core", () => ({
       // where marks exist, and otherwise makes the file the home.
       const settings = state.files.get("plainva-settings.json") ?? new Map<string, unknown>();
       state.files.set("plainva-settings.json", settings);
+      const app = state.appProcess;
+      app.asks += 1;
+      app.onAsk?.();
+      if (app.fails) throw new Error("the app process did not answer");
+      // With the note "file": the move as `MoveGate` allows it (three tries a run), done when the keychain answers.
+      if (settings.get("settingsSyncSecretsMarkKeyHome") === "file" && app.tries < 3) {
+        app.tries += 1;
+        if (app.moves && !k.silent) settings.set("settingsSyncSecretsMarkKeyHome", "keychain");
+      }
       if (!settings.has("settingsSyncSecretsMarkKeyHome")) {
         if (!k.silent) settings.set("settingsSyncSecretsMarkKeyHome", "keychain");
         else if (args.marksOnDevice) throw new Error("keychain does not answer");
@@ -48,6 +65,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       return args.fresh;
     }
     if (command === "keychain_get") {
+      if (k.silentWhen?.(args.key!)) throw new Error("Platform secure storage failure: locked");
       if (k.silent) throw new Error("Platform secure storage failure: org.freedesktop.DBus.Error.ServiceUnknown");
       if (k.silentReads > 0) {
         k.silentReads -= 1;
@@ -65,6 +83,7 @@ vi.mock("@tauri-apps/api/core", () => ({
       return undefined;
     }
     if (command === "keychain_delete") {
+      await state.beforeDelete?.(args.key!);
       if (k.silent) throw new Error("Platform secure storage failure: org.freedesktop.DBus.Error.ServiceUnknown");
       k.slots.delete(args.key!);
       return undefined;
@@ -91,14 +110,19 @@ vi.mock("@tauri-apps/plugin-store", () => {
       },
     };
   };
-  return { load: vi.fn(async (path: string) => storeOf(path)), Store: { load: vi.fn(async (path: string) => storeOf(path)) } };
+  const loadOf = async (path: string) => {
+    if (path === "plainva-settings.json" && state.failSettingsLoad) throw new Error("failed to load /home/someone/.local/share/plainva-settings.json");
+    if (path === "credentials.bin" && state.failCredentialsLoad) throw new Error("failed to load /home/someone/.local/share/credentials.bin");
+    return storeOf(path);
+  };
+  return { load: vi.fn(loadOf), Store: { load: vi.fn(loadOf) } };
 });
 
 vi.mock("./cloudAccounts", () => ({ loadCloudAccounts: vi.fn(async () => []) }));
 
 const { credentialManager, CredentialManager, SECRETS_NOTE_FILE } = await import("./CredentialManager");
 const { STORE_KEY } = await import("./settingsStore");
-const { errorText, SecretStoreUnreadableError, setPlatformServices } = await import("@plainva/ui");
+const { errorText, parseStoredSecret, SecretStoreUnreadableError, setPlatformServices } = await import("@plainva/ui");
 const { default: i18n } = await import("i18next");
 const { SignInLookupError } = await import("@plainva/core");
 const { mailSecretKey, mailAccountsKey, saveMailAccount } = await import("@plainva/ui/mail");
@@ -122,6 +146,10 @@ function device(): void {
   state.keychain = { slots: new Map(), silentReads: 0, silent: false, writes: [], setsBeforeSilence: -1 };
   state.files = new Map();
   state.failSettingsSave = false;
+  state.failSettingsLoad = false;
+  state.failCredentialsLoad = false;
+  state.appProcess = { moves: false, tries: 0, asks: 0, fails: false };
+  state.beforeDelete = undefined;
   settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
   setPlatformServices({
     loadSettings: async () => {
@@ -240,135 +268,293 @@ describe("the credential manager tells a keychain that does not answer from an e
   });
 });
 
-describe("the note moves from file to keychain: the file's entries win, once", () => {
-  it("an older entry left in the keychain never wins over the file's, the device's truth while it was the home", async () => {
-    settings().set("settingsSyncSecretsMarkKeyHome", "file");
-    // An older version put P1 into the keychain; a removal there did not arrive.
-    state.keychain.slots.set("k", JSON.stringify({ pass: "P1-older" }));
-    state.keychain.silent = true;
-    await credentialManager.writeSecret("k", { pass: "P2-typed-later" });
-    expect(credentialsFile().get("k")).toEqual({ pass: "P2-typed-later" });
-    credentialsFile().set("settingsSyncSecretsMarkKey", "c".repeat(64));
-    // The app process moved the key and the note (`move_to_keychain`).
-    state.keychain.silent = false;
-    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
-    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "P2-typed-later" });
-    expect(inKeychain("k")).toEqual({ pass: "P2-typed-later" });
-    expect(credentialsFile().has("k")).toBe(false);
-    // The key of the marks is the app process's to move.
-    expect(credentialsFile().get("settingsSyncSecretsMarkKey")).toBe("c".repeat(64));
-    expect(settings().has("settingsSyncSecretsFileWasHome")).toBe(false);
-  });
-
-  it("a keychain that does not answer during the move stops it: nothing removed from the file, the read is an error, the next one moves", async () => {
-    settings().set("settingsSyncSecretsMarkKeyHome", "file");
-    await credentialManager.writeSecret("k", { pass: "P2" });
-    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
-    state.keychain.silent = true;
-    await expect(credentialManager.readSecret("k")).rejects.toBeInstanceOf(SecretStoreUnreadableError);
-    expect(credentialsFile().get("k")).toEqual({ pass: "P2" });
-    expect(settings().get("settingsSyncSecretsFileWasHome")).toBe(true);
-    state.keychain.silent = false;
-    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "P2" });
-    expect(credentialsFile().has("k")).toBe(false);
-  });
-
-  it("a move that stopped midway removes nothing from the file, and a later write of a slot is never overwritten by its old copy", async () => {
-    settings().set("settingsSyncSecretsMarkKeyHome", "file");
-    await credentialManager.writeSecret("a", { pass: "A-file" });
-    await credentialManager.writeSecret("b", { pass: "B-file" });
-    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
-    // The keychain takes the first entry and stops answering at the second.
-    state.keychain.setsBeforeSilence = 1;
-    await expect(credentialManager.writeSecret("a", { pass: "A-new" })).rejects.toBeInstanceOf(SecretStoreUnreadableError);
-    // Half a move: nothing left the file, the mark stands, and the write never reached the keychain.
-    expect(credentialsFile().get("a")).toEqual({ pass: "A-file" });
-    expect(credentialsFile().get("b")).toEqual({ pass: "B-file" });
-    expect(settings().get("settingsSyncSecretsFileWasHome")).toBe(true);
-    expect(inKeychain("a")).toEqual({ pass: "A-file" });
-    // The keychain answers again: the move finishes first, then the write lands over it.
-    state.keychain.silent = false;
-    state.keychain.setsBeforeSilence = -1;
-    await credentialManager.writeSecret("a", { pass: "A-new" });
-    expect(inKeychain("a")).toEqual({ pass: "A-new" });
-    expect(inKeychain("b")).toEqual({ pass: "B-file" });
-    expect([...credentialsFile().keys()]).toEqual([]);
-    // And a later access does not bring the old copy back.
-    await expect(credentialManager.readSecret("a")).resolves.toEqual({ pass: "A-new" });
-  });
-
-  it("two windows: one takes the file in while the other writes the same slot; the write lands last", async () => {
-    // One lock for every window of the app, as Web Locks are.
-    let held: Promise<void> = Promise.resolve();
-    vi.stubGlobal("navigator", {
-      locks: {
-        request: async (_name: string, run: () => Promise<unknown>) => {
-          const before = held;
-          let release!: () => void;
-          held = new Promise<void>((r) => (release = r));
-          await before;
-          try {
-            return await run();
-          } finally {
-            release();
-          }
-        },
-      },
-    });
+/**
+ * The secret primitives of `d35eed76b` (the version before this fix),
+ * transcribed with only the imports and `secretsLiveInFile` inlined: under
+ * the note "file" the head reads, writes and removes exactly as they did
+ * (review of 2026-12-29, H1 and H2). Run against the same stand-ins for
+ * Tauri, so both see the same keychain and files.
+ */
+class BeforeThisFix {
+  private async store() {
+    const { load } = await import("@tauri-apps/plugin-store");
+    return load("credentials.bin");
+  }
+  private async keychainGet(key: string): Promise<string | null | undefined> {
+    const { invoke } = await import("@tauri-apps/api/core");
     try {
-      settings().set("settingsSyncSecretsMarkKeyHome", "file");
-      await credentialManager.writeSecret("k", { pass: "from-the-file" });
-      settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
-      const windowA = new CredentialManager();
-      const windowB = new CredentialManager();
-      // Window A's move is held at its first set into the keychain.
-      let letGo!: () => void;
-      const gate = new Promise<void>((r) => (letGo = r));
-      let reached!: () => void;
-      const atGate = new Promise<void>((r) => (reached = r));
-      state.keychain.beforeSet = async (key) => {
-        if (key === "k" && state.keychain.beforeSet) {
-          state.keychain.beforeSet = undefined;
-          reached();
-          await gate;
+      return await invoke<string | null>("keychain_get", { key });
+    } catch {
+      return undefined;
+    }
+  }
+  private async keychainSet(key: string, value: string): Promise<boolean> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    try {
+      await invoke("keychain_set", { key, value });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  private async keychainDelete(key: string): Promise<void> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    try {
+      await invoke("keychain_delete", { key });
+    } catch {
+      /* keychain unavailable: store-only cleanup below still runs */
+    }
+  }
+  private async storeDelete(key: string): Promise<void> {
+    const store = await this.store();
+    await store.delete(key);
+    await store.save();
+  }
+  async readSecret<T>(key: string): Promise<T | null> {
+    const fromKeychain = await this.keychainGet(key);
+    if (fromKeychain !== undefined) {
+      if (fromKeychain) return parseStoredSecret<T>(fromKeychain);
+      const legacy = await (await this.store()).get<T>(key);
+      if (legacy) {
+        const migrated = await this.keychainSet(key, JSON.stringify(legacy));
+        if (migrated) await this.storeDelete(key);
+        return legacy;
+      }
+      return null;
+    }
+    const value = await (await this.store()).get<T>(key);
+    return value || null;
+  }
+  async readSecretStrict<T>(key: string): Promise<T | null> {
+    const { invoke } = await import("@tauri-apps/api/core");
+    let fromKeychain: string | null;
+    try {
+      fromKeychain = await invoke<string | null>("keychain_get", { key });
+    } catch (error) {
+      const inFile = await (await this.store()).get<T>(key);
+      if (inFile) return inFile;
+      if ((await (await import("@tauri-apps/plugin-store")).load("plainva-settings.json").then((s) => s.get<string>("settingsSyncSecretsMarkKeyHome"))) === "file") return null;
+      throw error;
+    }
+    if (fromKeychain) return parseStoredSecret<T>(fromKeychain);
+    return ((await (await this.store()).get<T>(key)) ?? null) as T | null;
+  }
+  async writeSecret<T>(key: string, value: T): Promise<void> {
+    const ok = await this.keychainSet(key, JSON.stringify(value));
+    if (ok) {
+      await this.storeDelete(key);
+      return;
+    }
+    const store = await this.store();
+    await store.set(key, value);
+    await store.save();
+  }
+  async removeSecret(key: string): Promise<void> {
+    await this.keychainDelete(key);
+    await this.storeDelete(key);
+  }
+}
+
+/** A small deterministic generator, so a failing sequence can be run again by its seed. */
+function rng(seed: number): () => number {
+  let x = seed >>> 0 || 1;
+  return () => {
+    x ^= x << 13;
+    x ^= x >>> 17;
+    x ^= x << 5;
+    return (x >>> 0) / 2 ** 32;
+  };
+}
+
+type World = { keychain: Keychain; files: Map<string, Map<string, unknown>> };
+const newWorld = (): World => ({
+  keychain: { slots: new Map(), silentReads: 0, silent: false, writes: [], setsBeforeSilence: -1 },
+  files: new Map([["plainva-settings.json", new Map<string, unknown>([["settingsSyncSecretsMarkKeyHome", "file"]])]]),
+});
+const shown = (w: World) =>
+  JSON.stringify({
+    keychain: [...w.keychain.slots.entries()].sort(),
+    file: [...(w.files.get("credentials.bin") ?? new Map()).entries()].sort(),
+  });
+
+describe("under the note \"file\", reads, writes and removals are those of d35eed76b", () => {
+  it("oracle: random reads, writes, removals and dropouts leave keychain and file as d35eed76b left them, after every step", async () => {
+    const SEQUENCES = 400;
+    const STEPS = 40;
+    for (let seed = 1; seed <= SEQUENCES; seed += 1) {
+      const next = rng(seed);
+      const head = { world: newWorld(), manager: new CredentialManager() };
+      const before = { world: newWorld(), manager: new BeforeThisFix() };
+      // Copies an older version left: in the file from a dropout, in the keychain from a write.
+      for (const side of [head, before]) {
+        side.world.files.set("credentials.bin", new Map<string, unknown>([["a", { v: "file-copy" }]]));
+        side.world.keychain.slots.set("b", JSON.stringify({ v: "keychain-copy" }));
+      }
+      const trail: string[] = [];
+      for (let step = 0; step < STEPS; step += 1) {
+        const r = next();
+        const key = next() < 0.5 ? "a" : "b";
+        const value = { v: `s${seed}-${step}` };
+        type Op = { name: string; run: (m: InstanceType<typeof CredentialManager> | BeforeThisFix) => Promise<unknown>; world?: (w: World) => void };
+        const op: Op =
+          r < 0.25 ? { name: `read ${key}`, run: (m) => m.readSecret(key) }
+          : r < 0.35 ? { name: `strict ${key}`, run: (m) => m.readSecretStrict(key) }
+          : r < 0.6 ? { name: `write ${key}`, run: (m) => m.writeSecret(key, value) }
+          : r < 0.72 ? { name: `remove ${key}`, run: (m) => m.removeSecret(key) }
+          : r < 0.82 ? { name: "silent", run: async () => undefined, world: (w) => void (w.keychain.silent = true) }
+          : r < 0.94 ? { name: "answers", run: async () => undefined, world: (w) => void (w.keychain.silent = false) }
+          : { name: "one silent read", run: async () => undefined, world: (w) => void (w.keychain.silentReads = 1) };
+        trail.push(op.name);
+        const outcomes: string[] = [];
+        for (const side of [head, before]) {
+          state.keychain = side.world.keychain;
+          state.files = side.world.files;
+          op.world?.(side.world);
+          outcomes.push(await op.run(side.manager).then((v) => JSON.stringify(v ?? null), (e: unknown) => `threw ${(e as Error).name}`));
         }
-      };
-      const moving = windowA.readSecret("k");
-      await atGate;
-      const writing = windowB.writeSecret("k", { pass: "typed-in-window-b" });
-      await new Promise((r) => setTimeout(r, 20));
-      letGo();
-      await Promise.all([moving, writing]);
-      expect(inKeychain("k")).toEqual({ pass: "typed-in-window-b" });
-      expect([...credentialsFile().keys()]).toEqual([]);
-      await expect(windowA.readSecret("k")).resolves.toEqual({ pass: "typed-in-window-b" });
-    } finally {
-      vi.unstubAllGlobals();
+        const where = `seed ${seed}: ${trail.join(", ")}`;
+        expect(outcomes[0], where).toBe(outcomes[1]);
+        expect(shown(head.world), where).toBe(shown(before.world));
+      }
     }
   });
 
-  it("a write that began while the file was the home and ended after another window's move is taken in at the next access", async () => {
+  it("R1: a write while the keychain answers goes into the keychain, never into the file", async () => {
     settings().set("settingsSyncSecretsMarkKeyHome", "file");
-    await credentialManager.writeSecret("k", { pass: "old" });
-    // Another window took the file in (the note moved, the mark lifted) ...
-    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
-    await credentialManager.readSecret("k");
-    expect(settings().has("settingsSyncSecretsFileWasHome")).toBe(false);
-    // ... while this window's write, begun under "file", lands in the file, and its removal in the keychain does not arrive.
-    settings().set("settingsSyncSecretsMarkKeyHome", "file");
-    state.keychain.silent = true;
-    await credentialManager.writeSecret("k", { pass: "newer" });
-    state.keychain.silent = false;
-    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
-    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "newer" });
-    expect(inKeychain("k")).toEqual({ pass: "newer" });
+    state.keychain.slots.set("k", JSON.stringify({ pass: "TESTVALUE-old" }));
+    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "TESTVALUE-old" });
+    await credentialManager.writeSecret("k", { pass: "TESTVALUE-new" });
+    expect(credentialsFile().has("k")).toBe(false);
+    expect(inKeychain("k")).toEqual({ pass: "TESTVALUE-new" });
   });
 
-  it("a device whose keychain was always the home takes nothing over: a file copy moves only into an empty slot, as before", async () => {
+  it("R2/R3: the note moves while a write under \"file\" is under way; the slot keeps the written value", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    await credentialManager.writeSecret("k", { pass: "TESTVALUE-old" });
+    const windowA = new CredentialManager();
+    const windowB = new CredentialManager();
+    // At the write's set into the keychain the app process moves the note, and another window reads.
+    state.keychain.beforeSet = async (key) => {
+      if (key === "k" && state.keychain.beforeSet) {
+        state.keychain.beforeSet = undefined;
+        settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
+        await windowB.readSecret("other");
+      }
+    };
+    await windowA.writeSecret("k", { pass: "TESTVALUE-new" });
+    expect(inKeychain("k")).toEqual({ pass: "TESTVALUE-new" });
+    expect(credentialsFile().has("k")).toBe(false);
+    await expect(windowA.readSecret("k")).resolves.toEqual({ pass: "TESTVALUE-new" });
+    await expect(windowB.readSecret("k")).resolves.toEqual({ pass: "TESTVALUE-new" });
+  });
+
+  it("R4: the note moves while a removal under \"file\" is under way; the removed slot does not come back", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    await credentialManager.writeSecret("k", { pass: "TESTVALUE-old" });
+    const windowA = new CredentialManager();
+    const windowB = new CredentialManager();
+    state.beforeDelete = async (key) => {
+      if (key === "k" && state.beforeDelete) {
+        state.beforeDelete = undefined;
+        settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
+        await windowB.readSecret("k");
+      }
+    };
+    await windowA.removeSecret("k");
+    expect(inKeychain("k")).toBeUndefined();
+    expect(credentialsFile().has("k")).toBe(false);
+    await expect(windowA.readSecret("k")).resolves.toBeNull();
+    await expect(windowB.readSecret("k")).resolves.toBeNull();
+  });
+
+  it("no entry moves with the note: a copy the file holds goes only into an empty keychain slot, as before", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
     state.keychain.slots.set("k", JSON.stringify({ pass: "in-the-keychain" }));
     credentialsFile().set("k", { pass: "left-in-the-file" });
-    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "in-the-keychain" });
-    expect(inKeychain("k")).toEqual({ pass: "in-the-keychain" });
+    credentialsFile().set("e", { pass: "only-in-the-file" });
+    state.appProcess.moves = true;
+    const window = new CredentialManager();
+    await expect(window.readSecret("k")).resolves.toEqual({ pass: "in-the-keychain" });
+    expect(settings().get("settingsSyncSecretsMarkKeyHome")).toBe("keychain");
+    expect(credentialsFile().get("k")).toEqual({ pass: "left-in-the-file" });
+    await expect(window.readSecret("e")).resolves.toEqual({ pass: "only-in-the-file" });
+    expect(inKeychain("e")).toEqual({ pass: "only-in-the-file" });
+    expect(credentialsFile().has("e")).toBe(false);
+  });
+});
+
+describe("under the note \"file\", each window asks the app process for the move of the note", () => {
+  it("the first access asks; a keychain that answers takes the note, and from then on a dropout is an error", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    state.appProcess.moves = true;
+    const window = new CredentialManager();
+    await expect(window.readSecret("k")).resolves.toBeNull();
+    expect(state.appProcess.asks).toBe(1);
+    expect(settings().get("settingsSyncSecretsMarkKeyHome")).toBe("keychain");
+    state.keychain.silent = true;
+    await expect(window.readSecret("k")).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+    await expect(window.writeSecret("k", { pass: "p" })).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+    expect([...credentialsFile().keys()]).toEqual([]);
+    expect(state.appProcess.asks).toBe(1);
+  });
+
+  it("asks again only after the keychain answered since, and at most three times in a window", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    state.keychain.silent = true;
+    const window = new CredentialManager();
+    await window.readSecret("k");
+    await window.readSecret("k");
+    // Silent all along: one ask, no answer since.
+    expect(state.appProcess.asks).toBe(1);
+    state.keychain.silent = false;
+    for (let i = 0; i < 6; i += 1) await window.readSecret("k");
+    expect(state.appProcess.asks).toBe(3);
+    // Nothing moved (the app process could not), so the reads were those of before.
+    expect(settings().get("settingsSyncSecretsMarkKeyHome")).toBe("file");
+  });
+
+  it("an ask the app process does not answer changes nothing: the access goes on as before", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    state.appProcess.fails = true;
+    state.keychain.silent = true;
+    await credentialManager.writeSecret("k", { pass: "p" });
+    expect(credentialsFile().get("k")).toEqual({ pass: "p" });
+    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "p" });
+  });
+
+  it("a credentials file that cannot be loaded is an unreadable store of secrets, never the plugin's text, and is loaded again next time", async () => {
+    state.failCredentialsLoad = true;
+    const window = new CredentialManager();
+    const error = await window.readSecret("k").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SecretStoreUnreadableError);
+    expect(errorText(error)).toBe(i18n.t("settings.storedAccessFailed"));
+    state.failCredentialsLoad = false;
+    credentialsFile().set("k", { pass: "p" });
+    await expect(window.readSecret("k")).resolves.toEqual({ pass: "p" });
+  });
+
+  it("a settings store that cannot be read again after the ask is \"file\": the access goes on as before, without the plugin's text", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    state.keychain.silent = true;
+    credentialsFile().set("k", { pass: "p" });
+    state.appProcess.onAsk = () => void (state.failSettingsLoad = true);
+    const window = new CredentialManager();
+    await expect(window.readSecret("k")).resolves.toEqual({ pass: "p" });
+    expect(state.appProcess.asks).toBe(1);
+  });
+
+  it("a settings store that cannot be loaded is no \"file\": the keychain counts, and its silence is the app's sentence, never the plugin's text", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    state.keychain.slots.set("k", JSON.stringify({ pass: "p" }));
+    state.failSettingsLoad = true;
+    const window = new CredentialManager();
+    await expect(window.readSecret("k")).resolves.toEqual({ pass: "p" });
+    state.keychain.silent = true;
+    const error = await window.readSecret("k").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SecretStoreUnreadableError);
+    expect(errorText(error)).toBe(i18n.t("settings.storedAccessFailed"));
+    await expect(window.writeSecret("k", { pass: "q" })).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+    expect([...credentialsFile().keys()]).toEqual([]);
   });
 });
 
@@ -407,6 +593,14 @@ describe("S2: the device's OAuth choice is never replaced on a read that did not
     await expect(readDeviceAccess("google", VAULT)).rejects.toBeDefined();
     const stored = [...state.keychain.slots.entries()].find(([key]) => key.includes("google"));
     expect(stored && JSON.parse(stored[1])).toEqual(own);
+  });
+
+  it("takes over no Dropbox app key while the vault's Dropbox sign-in cannot be read", async () => {
+    // The device has no choice yet; the vault's sign-in is what would tell an own app key.
+    state.keychain.silentWhen = (key) => /Files|_credentials_/.test(key);
+    await expect(readDeviceAccess("dropbox", VAULT)).rejects.toBeDefined();
+    expect(state.keychain.writes).toEqual([]);
+    expect([...credentialsFile().keys()]).toEqual([]);
   });
 });
 

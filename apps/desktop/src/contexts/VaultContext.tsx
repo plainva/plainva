@@ -1,6 +1,6 @@
 import { afterTaskSyncResume, clearPinboardCache, confirmationEndpoint, decideHeldFolder, encryptedRemoteFactFor, encryptedRemoteFilePorts, filesRunState, heldFolderMessageKey, holdBackStartersAtFirstListing, markEncryptedRemoteDeparted, markEncryptedRemoteJoined, plainWorkspaceListed, sayFirstSyncConflictCopies, settingsOnlyFolderCheck, filesStoppedStatus, InlineSuggestProvider, readStoredSignIn, rootCreationAllowed, syncStateBindingFor, workspaceDeparture, type EncryptedRemoteFact } from "@plainva/ui";
 import { countWrites, uncounted } from "../services/inflightWrites";
-import { errorText, isStepNoticeError, isUnreadableSecret, reportBackground, reportingTo, waitForClosingVault, type SyncStateBinding, reportTaskListsBlocked, resetTaskDbHint, taskSyncHasNews, parseFolderTemplateRules, parseTypeTemplateRules, templateNotesOf, followTemplateNotes, type TemplateNoteSettings } from "@plainva/ui";
+import { errorText, isStepNoticeError, reportBackground, reportingTo, waitForClosingVault, type SyncStateBinding, reportTaskListsBlocked, resetTaskDbHint, taskSyncHasNews, parseFolderTemplateRules, parseTypeTemplateRules, templateNotesOf, followTemplateNotes, type TemplateNoteSettings } from "@plainva/ui";
 import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeaturesRelay";
 import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseRebuildOffered, indexDatabaseWorkspace, type IndexDatabaseFailureKind, type IndexDatabaseWorkspace } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
@@ -89,7 +89,7 @@ import type { PreparedPersonalWorkspace } from "../services/workspaceSecurity/wo
 import { workspaceProviderName } from "../services/workspaceSecurity/workspaceProvider";
 const workspaceLifecycle = () => loadPart(() => import("../services/workspaceSecurity/workspaceLifecycle"));
 import { WORKSPACE_MINIMUM_CLIENT_VERSION, changeWorkspaceFallbackPassphrase, clearPublicationRuntimes, clearWorkspaceRuntime, persistPublicationRuntime, readPublicationRuntime, describeWorkspaceKeyStorage, getWorkspaceSecurityStatus, scrubWorkspaceSecurityStatus, readWorkspaceRuntime, beginWorkspaceLock, lockWorkspaceRuntime, persistWorkspaceRuntime, saveWorkspaceSecurityStatus, unlockWorkspaceRuntime, updateWorkspaceRuntime, type WorkspaceKeyStorage, type WorkspaceSecurityPublicStatus } from "../services/workspaceSecurity/workspaceKeychain";
-import { WORKSPACE_KEY_BUNDLE_MISSING } from "../services/workspaceSecurity/workspaceClosed";
+import { readWorkspaceAccess, workspaceWithoutRuntime } from "../services/workspaceSecurity/workspaceKeyUnreadable";
 import { beginWorkspaceJoin as beginWorkspaceJoinFlow, cancelWorkspaceJoin, completeWorkspaceJoin, detectRemoteWorkspace, hasPendingWorkspaceJoin, type PendingJoin, type WorkspaceInvite } from "../services/workspaceSecurity/workspacePairing";
 import { startBackupScheduler } from "../services/backupScheduler";
 import { REMINDER_SOURCES_CHANGED, startReminderScheduler } from "../services/reminderScheduler";
@@ -961,14 +961,9 @@ export const VaultProvider: React.FC<{
       // A key bundle nobody could read is neither missing nor locked (finding
       // 2026-12-28): the vault says the keychain could not be read, and the
       // saved status stays as it was.
-      let workspaceKeyUnreadable = false;
-      const workspaceAccess = workspaceSecurityStatus
-        ? await readWorkspaceRuntime(path).catch((error: unknown) => {
-            if (!isUnreadableSecret(error)) throw error;
-            workspaceKeyUnreadable = true;
-            return null;
-          })
-        : null;
+      const { access: workspaceAccess, unreadable: workspaceKeyUnreadable } = workspaceSecurityStatus
+        ? await readWorkspaceAccess(() => readWorkspaceRuntime(path))
+        : { access: null, unreadable: false };
       const workspaceRuntime = workspaceAccess?.state === "unlocked" ? workspaceAccess.runtime : null;
       // The module before the runtime: whatever reads the runtime from here on finds the module loaded.
       if (workspaceSecurityStatus) await workspaceModule();
@@ -1687,22 +1682,11 @@ export const VaultProvider: React.FC<{
               // A locked workspace can be opened with what is on this device; a missing key
               // bundle cannot, and offering "enter your passphrase" for a bundle that is not
               // there sends the user looking for the wrong thing (finding 2026-08-25, B6).
-              const missing = workspaceAccess?.state === "absent";
-              if (workspaceKeyUnreadable) {
-                resolvedWorkspaceSecurityStatus = workspaceSecurityStatus;
-                syncStatusStore.set(path, { status: "error", message: i18n.t("settings.storedAccessFailed"), provider: syncProvider });
-              } else {
-                const nextStatus: WorkspaceSecurityPublicStatus = missing
-                  ? { ...workspaceSecurityStatus, phase: "error", lastError: WORKSPACE_KEY_BUNDLE_MISSING }
-                  : { ...workspaceSecurityStatus, phase: "locked" };
-                resolvedWorkspaceSecurityStatus = nextStatus;
-                await saveWorkspaceSecurityStatus(path, nextStatus);
-                syncStatusStore.set(path, {
-                  status: "error",
-                  message: i18n.t(missing ? "workspaceSecurity.keyBundleMissingMessage" : "workspaceSecurity.lockedMessage"),
-                  provider: syncProvider,
-                });
-              }
+              // One nobody could read is neither (finding 2026-12-28).
+              const outcome = workspaceWithoutRuntime(workspaceSecurityStatus, workspaceAccess, workspaceKeyUnreadable);
+              resolvedWorkspaceSecurityStatus = outcome.resolved;
+              if (outcome.save) await saveWorkspaceSecurityStatus(path, outcome.save);
+              syncStatusStore.set(path, { status: "error", message: i18n.t(outcome.messageKey), provider: syncProvider });
             } else {
               if (runtime.workspaceId !== workspaceSecurityStatus.workspaceId) {
                 throw new Error("The stored workspace key bundle does not match this vault.");

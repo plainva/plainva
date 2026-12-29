@@ -4,30 +4,40 @@ Status: Accepted
 
 Date: 2026-06-25
 
-> Update (2026-12-28, finding of the same day): "no entry" and "the keychain
-> did not answer" are two answers. The store fallback below is narrowed: the
-> credentials file is where secrets live only on a device noted as keeping
-> them there (`settingsSyncSecretsMarkKeyHome` = `file`, a system without a
-> keychain, set by the app process at every vault open). Everywhere else a
-> keychain that does not answer makes a read throw
-> `SecretStoreUnreadableError` (an entry the file still holds is still
-> returned), and a write or removal fail with it — a dropout never puts a
-> secret into the file in plain text. Callers decide by the type
-> (`isUnreadableSecret`), never by a text, and no write follows such a read
-> (guard `apps/desktop/src/secretReadFailures.test.ts`).
+> Update (2026-12-28, finding of the same day; corrected after the review of
+> 2026-12-29): "no entry" and "the keychain did not answer" are two answers.
+> How a device takes them is its note, kept by the app process with the key
+> of the secrets marks (`settingsSyncSecretsMarkKeyHome`), never an error text.
 >
-> While the file is the home, writes go to the file only. When the app
-> process moves the note to `keychain` (once the keychain takes and reads
-> back the key), the file's entries win once: at the next access every entry
-> of the file is written into the keychain over what stands there, one
-> window at a time, and only then removed from the file
-> (`settingsSyncSecretsFileWasHome`). Named limits: a device whose key of the
-> marks is damaged in the file, or whose keychain held the key and never
-> answers again, gets no note and reads every secret as unreadable (the
-> secrets lived there too); on a `file` device a slot an older version wrote
-> only into a keychain that is silent now reads as "no entry", as before; and
-> a file copy that a version before this one failed to remove after writing
-> the keychain (a failed save) wins at that move.
+> - `keychain`: only the keychain counts. When it does not answer, a read
+>   throws `SecretStoreUnreadableError` without reading the file, and a write
+>   or removal fails with it; a dropout never puts a secret into the file in
+>   plain text. A copy the file holds moves in only once the keychain answers
+>   and the slot there is empty, as before. Callers decide by the type
+>   (`isUnreadableSecret`), never by a text, and no write follows such a read
+>   (guard `apps/desktop/src/secretReadFailures.test.ts`).
+> - `file`: it says only that the keychain did not answer when the key of the
+>   marks was made (D-Bus not ready at login, a cancelled prompt), not that the
+>   device has none. Reads, writes and removals are those of the version
+>   before (`d35eed76b`): the keychain first, the file only where it did not
+>   answer. The note moves to `keychain` only in the app process
+>   (`move_to_keychain`, as `MoveGate` allows); each window asks for it at its
+>   first access and again after the keychain answered since, at most three
+>   times. No entry moves with the note.
+> - no note (a fresh install before any vault): the app process decides it
+>   first, by the same rule as at a vault open.
+>
+> Named limits: (a) a device without a note whose key of the marks is damaged
+> in the file, and (b) one whose keychain held that key and never answers
+> again, cannot decide the note and read every secret as unreadable (the
+> secrets lived there too); (c) on a `file` device a slot reads as "no entry"
+> while the keychain is silent, and a dropout write lands in the file, as
+> before; (d) a device already noted `keychain` that still holds file copies
+> from older versions keeps them until the keychain answers with an empty
+> slot (follow-up `schluesselbund-klartext-reste`); (e) a device noted
+> `keychain` whose keychain is gone for good reads every secret as unreadable,
+> with no way in the app to make the file its place (a decision of the
+> maintainer).
 >
 > Sequencing update (2026-06-25): At the request of Phase 8, native OS keychain
 > integration is moved forward to **Phase 5.1 (A6)**. The concrete implementation

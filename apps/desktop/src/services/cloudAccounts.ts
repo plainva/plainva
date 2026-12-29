@@ -65,6 +65,22 @@ export async function saveCloudAccounts(vaultPath: string, records: CloudAccount
 }
 
 /**
+ * The provider the settings show for a vault (`SettingsModal`): `unreadable`
+ * where a sync slot could not be read, which says nothing about the provider
+ * -- never "none" (finding 2026-12-28; review of 2026-12-29, F9).
+ */
+export async function shownSyncProvider(vaultPath: string): Promise<{ provider: NonNullable<ObservedCloudState["sync"]>["provider"] | "none" } | { unreadable: true }> {
+  let observed: ObservedCloudState["sync"];
+  try {
+    observed = await observeSyncSlot(vaultPath);
+  } catch {
+    // silent: the answer is `unreadable`; the dialog says it and hides nothing on it.
+    return { unreadable: true };
+  }
+  return { provider: observed?.provider ?? "none" };
+}
+
+/**
  * Reads the vault's sync slots and derives the active provider (same
  * precedence as the settings form: drive > onedrive > dropbox > s3 > webdav)
  * plus whatever identity/extra data is derivable WITHOUT network calls.

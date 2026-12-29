@@ -20,8 +20,13 @@ vi.mock("@capacitor/core", () => ({
       if (native.silent) throw new Error("secure store read failed");
       return { value: native.value };
     },
-    set: async () => { native.moved += 1; },
-    remove: async () => {},
+    set: async () => {
+      if (native.silent) throw new Error("secure store write failed");
+      native.moved += 1;
+    },
+    remove: async () => {
+      if (native.silent) throw new Error("secure store remove failed");
+    },
   }),
 }));
 vi.mock("@capacitor/preferences", () => ({
@@ -30,7 +35,8 @@ vi.mock("@capacitor/preferences", () => ({
 vi.mock("./capacitorPlatform", () => ({ capacitorCredentialStore: {} }));
 
 const { secureCredentialStore } = await import("./secureStore");
-const { StoredSecretDamagedError } = await import("@plainva/ui");
+const { errorText, isUnreadableSecret, SecretStoreUnreadableError, StoredSecretDamagedError } = await import("@plainva/ui");
+const { default: i18n } = await import("i18next");
 
 const consoleLines: string[] = [];
 beforeEach(() => {
@@ -57,9 +63,18 @@ describe("a damaged entry in the phone's secure store", () => {
     for (const text of [String(first), String(second), ...consoleLines]) expect(text).not.toContain(SECRET.slice(0, 6));
   });
 
-  it("a store that does not answer throws, never null", async () => {
+  it("a store that does not answer throws SecretStoreUnreadableError, as the desktop's keychain does, never null", async () => {
     native.silent = true;
-    await expect(secureCredentialStore.readSecret("k")).rejects.toBeDefined();
-    native.silent = false;
+    try {
+      const read = await secureCredentialStore.readSecret("k").catch((e: unknown) => e);
+      expect(read).toBeInstanceOf(SecretStoreUnreadableError);
+      expect(isUnreadableSecret(read)).toBe(true);
+      expect(errorText(read)).toBe(i18n.t("settings.storedAccessFailed"));
+      expect(String((read as Error).message)).not.toContain("secure store read failed");
+      await expect(secureCredentialStore.writeSecret("k", { pass: "p" })).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+      await expect(secureCredentialStore.removeSecret("k")).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+    } finally {
+      native.silent = false;
+    }
   });
 });
