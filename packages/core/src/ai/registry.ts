@@ -63,7 +63,12 @@ export const BUILTIN_PROVIDERS: readonly ProviderInfo[] = [
     kind: "cloud",
     keyUrl: "https://platform.openai.com/api-keys",
     termsUrl: "https://openai.com/policies/business-terms/",
-    hints: ["ai.hint.openaiStore"],
+    // `openaiCache` states what OpenAI's prompt-caching guide says (read
+    // 2026-12-28): GPT-5.5 and GPT-5.5 Pro accept only a 24-hour cache
+    // retention, so the wish for a shorter one cannot hold there (Discussion
+    // #219; ADR 0018, decision 8). Check the sentence again whenever OpenAI
+    // changes the retention values for these models.
+    hints: ["ai.hint.openaiStore", "ai.hint.openaiCache"],
   },
   {
     id: "gemini",

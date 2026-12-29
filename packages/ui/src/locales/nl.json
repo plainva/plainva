@@ -457,6 +457,7 @@
     "hint": {
       "anthropicRetention": "Anthropic verwijdert API-invoer en -uitvoer na 30 dagen; sommige modellen vereisen deze 30 dagen verplicht.",
       "openaiStore": "Plainva schakelt opslag bij OpenAI uit (store: false). Voor misbruikdetectie mag OpenAI gegevens tot 30 dagen bewaren.",
+      "openaiCache": "Bij GPT-5.5 en GPT-5.5 Pro bewaart OpenAI het begin van een gesprek tot 24 uur, voor snellere, goedkopere vervolgvragen. Plainva kan dat niet inkorten.",
       "geminiFreeTier": "Bedoeld voor professioneel gebruik, vanaf 18 jaar. Bij de gratis toegang mogen invoergegevens door mensen worden gelezen en gebruikt om Googles producten te verbeteren; in de EER, Zwitserland en het Verenigd Koninkrijk biedt Google voor API-programma's alleen betaalde diensten aan. Jouw keuze.",
       "gateway": "Een gateway is zelf ook een ontvanger: hij ziet wat je verstuurt en geeft het door aan het model dat je gekozen hebt.",
       "local": "Draait op deze computer; niets verlaat hem. Kwaliteit en snelheid hangen af van het apparaat.",

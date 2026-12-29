@@ -481,6 +481,7 @@
     "hint": {
       "anthropicRetention": "Anthropic supprime les entrées et sorties de l'API après 30 jours ; certains modèles exigent ces 30 jours.",
       "openaiStore": "Plainva désactive le stockage chez OpenAI (store: false). Pour la détection des abus, OpenAI peut conserver les données jusqu'à 30 jours.",
+      "openaiCache": "Avec GPT-5.5 et GPT-5.5 Pro, OpenAI conserve le début d'une conversation jusqu'à 24 heures, pour des questions de suivi plus rapides et moins chères. Plainva ne peut pas raccourcir ce délai.",
       "geminiFreeTier": "Destiné à un usage professionnel, à partir de 18 ans. Dans l'accès gratuit, les entrées peuvent être lues par des personnes et utilisées pour améliorer les produits de Google ; dans l'EEE, en Suisse et au Royaume-Uni, Google ne propose que des services payants pour les programmes API. À vous de choisir.",
       "gateway": "Une passerelle est elle-même un destinataire : elle voit ce que vous envoyez et le transmet au modèle que vous avez choisi.",
       "local": "S'exécute sur cet ordinateur ; rien n'en sort. La qualité et la vitesse dépendent de l'appareil.",
