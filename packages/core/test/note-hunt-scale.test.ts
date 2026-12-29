@@ -90,6 +90,7 @@ describe("the hunt's note eight times as long", () => {
       // The form at 100 units and at 800, 1 000 ms and the time given for the larger.
       const at = (large: number) => (text: string) => () => (text.length === small ? 1000 : large);
       expect(linearForms(["--shell", "phone"], {}, { footnotes: 100 }, at(16_000))).toBe(true);
+      expect(lines.at(-1)).toMatch(/^linear {3}phone: footnotes at 100 units \(\d+ chars\): the scan grows with the note \(1000 ms and 16000 ms at \d\.\d\d times the length, bound \d+ ms, the fastest of 2 runs each\)$/);
       expect(linearForms(["--shell", "phone"], {}, { footnotes: 100 }, at(40_000))).toBe(false);
       expect(lines.at(-1)).toMatch(/^linear {3}phone: footnotes at 100 units \(\d+ chars\): the scan took 1000 ms and 40000 ms at eight times the size/);
     } finally {

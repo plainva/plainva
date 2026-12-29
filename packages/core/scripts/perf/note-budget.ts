@@ -953,9 +953,10 @@ const scanRun = (text: string) => () =>
  * `measure`, measured again where the first do not pass (`judgedTimes`, `scanTiming.ts`), judged at the ratio of their
  * lengths (`growsLinearlyBy`). `null` where it does, else what it took. `measure` is the scan's run, a seam for tests.
  */
-export function scanGrowsLinearly(small: string, large: string, measure: (text: string) => () => number = scanRun): string | null {
+export function scanGrowsLinearly(small: string, large: string, measure: (text: string) => () => number = scanRun, heard?: (times: { a: number; b: number; ratio: number; bound: number; runs: number }) => void): string | null {
   const ratio = large.length / small.length;
   const judged = judgedTimes(measure(small), measure(large), growsLinearlyBy(ratio));
+  heard?.({ a: judged.a, b: judged.b, ratio, bound: 2 * ratio * judged.a + 200, runs: judged.runs });
   return judged.ok ? null : `the scan took ${Math.round(judged.a)} ms and ${Math.round(judged.b)} ms at eight times the size (${ratio.toFixed(2)} times the characters; the fastest of ${judged.runs} runs each)`;
 }
 
@@ -988,8 +989,10 @@ export function linearForms(args: string[], env: NodeJS.ProcessEnv = process.env
   let ok = true;
   for (const [form, n] of Object.entries(forms)) {
     const small = noteOf(form, n);
-    const why = scanGrowsLinearly(small, noteOf(form, 8 * n), measure);
-    console.log(`linear   ${shell}: ${form} at ${n} units (${small.length} chars): ${why ?? "the scan grows with the note"}`);
+    // The times also where they pass: how far under its bound the form is on the runner, which scatters more.
+    let times = "";
+    const why = scanGrowsLinearly(small, noteOf(form, 8 * n), measure, (t) => (times = `${Math.round(t.a)} ms and ${Math.round(t.b)} ms at ${t.ratio.toFixed(2)} times the length, bound ${Math.round(t.bound)} ms, the fastest of ${t.runs} runs each`));
+    console.log(`linear   ${shell}: ${form} at ${n} units (${small.length} chars): ${why ?? `the scan grows with the note (${times})`}`);
     if (why) {
       ok = false;
       // The run's summary from `env`, as the searches' verdict (`reportNoteSearch`): a unit test writes none.
