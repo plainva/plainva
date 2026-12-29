@@ -7917,8 +7917,10 @@
     "highlight2": "Quando você renomeia ou move uma nota no computador, ela continua aberta em todas as janelas que a mostram, e “Voltar à janela principal” a encontra de novo.",
     "highlight3Title": "Excluir com alterações não salvas",
     "highlight3": "Quando você exclui uma nota em que ainda está escrevendo, o Plainva salva primeiro. Quando um arquivo é excluído em outro lugar, seu texto fica na aba, e o Plainva nunca escreve em outro arquivo que depois assuma esse nome.",
-    "highlight4Title": "Melhorias e correções",
-    "highlight4": "O Plainva 0.9.5 traz correções e atualizações de segurança; os detalhes estão nas notas da versão.",
+    "highlight4Title": "Data e hora pelo menu de barra",
+    "highlight4": "No menu de barra, “Data”, “Hora” e “Data e hora” escrevem a data de hoje e a hora atual na nota, como texto simples no formato que os modelos e o diário também usam.",
+    "highlight5Title": "Melhorias e correções",
+    "highlight5": "O Plainva 0.9.5 traz correções e atualizações de segurança; os detalhes estão nas notas da versão.",
     "readBlog": "Ler a publicação do blog",
     "readReleaseNotes": "Ler as notas da versão",
     "understand": "Entendido"

@@ -98,6 +98,7 @@ export const WHATS_NEW_CATALOG: WhatsNewItem[] = [
       { icon: "clipboard" },
       { icon: "windows" },
       { icon: "trash" },
+      { icon: "calendar" },
       { icon: "shield" },
     ],
   },

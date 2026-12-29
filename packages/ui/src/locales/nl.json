@@ -7753,8 +7753,10 @@
     "highlight2": "Als je op de desktop een notitie hernoemt of verplaatst, blijft ze open in elk venster dat haar toont, en “Terug naar het hoofdvenster” vindt haar terug.",
     "highlight3Title": "Verwijderen met niet-opgeslagen wijzigingen",
     "highlight3": "Verwijder je een notitie waarin je nog schrijft, dan slaat Plainva eerst op. Wordt een bestand elders verwijderd, dan blijft je tekst in het tabblad, en Plainva schrijft nooit in een ander bestand dat daarna die naam krijgt.",
-    "highlight4Title": "Verbeteringen en oplossingen",
-    "highlight4": "Plainva 0.9.5 brengt correcties en beveiligingsupdates; de details staan in de release-opmerkingen.",
+    "highlight4Title": "Datum en tijd uit het slash-menu",
+    "highlight4": "In het slash-menu schrijven “Datum”, “Tijd” en “Datum en tijd” de datum van vandaag en de huidige tijd in de notitie, als platte tekst in de vorm die ook sjablonen en het journaal schrijven.",
+    "highlight5Title": "Verbeteringen en oplossingen",
+    "highlight5": "Plainva 0.9.5 brengt correcties en beveiligingsupdates; de details staan in de release-opmerkingen.",
     "readBlog": "Lees het blogbericht",
     "readReleaseNotes": "Lees de release-opmerkingen",
     "understand": "Begrepen"

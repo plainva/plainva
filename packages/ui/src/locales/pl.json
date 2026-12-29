@@ -8081,8 +8081,10 @@
     "highlight2": "Gdy na komputerze zmienisz nazwę notatki lub ją przeniesiesz, pozostaje otwarta w każdym oknie, które ją pokazuje, a „Wróć do głównego okna” znów ją znajduje.",
     "highlight3Title": "Usuwanie z niezapisanymi zmianami",
     "highlight3": "Gdy usuwasz notatkę, w której jeszcze piszesz, Plainva najpierw zapisuje. Gdy plik zostanie usunięty gdzie indziej, Twój tekst zostaje w karcie, a Plainva nigdy nie zapisuje do innego pliku, który potem przejmie tę nazwę.",
-    "highlight4Title": "Ulepszenia i poprawki",
-    "highlight4": "Plainva 0.9.5 przynosi poprawki i aktualizacje bezpieczeństwa; szczegóły są w informacjach o wydaniu.",
+    "highlight4Title": "Data i godzina z menu slash",
+    "highlight4": "W menu slash polecenia „Data”, „Godzina” i „Data i godzina” wpisują do notatki dzisiejszą datę i bieżącą godzinę jako zwykły tekst, w tej samej postaci co szablony i dziennik.",
+    "highlight5Title": "Ulepszenia i poprawki",
+    "highlight5": "Plainva 0.9.5 przynosi poprawki i aktualizacje bezpieczeństwa; szczegóły są w informacjach o wydaniu.",
     "readBlog": "Przeczytaj wpis na blogu",
     "readReleaseNotes": "Przeczytaj informacje o wydaniu",
     "understand": "Zrozumiano"

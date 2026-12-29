@@ -7753,8 +7753,10 @@
     "highlight2": "Benennst Du am Desktop eine Notiz um oder verschiebst sie, bleibt sie in jedem Fenster offen, in dem sie steht, und „Zurück ins Hauptfenster“ findet sie wieder.",
     "highlight3Title": "Löschen mit ungespeicherten Änderungen",
     "highlight3": "Löschst Du eine Notiz, an der Du noch schreibst, speichert Plainva zuerst. Wird eine Datei woanders gelöscht, bleibt Dein Text im Tab, und Plainva schreibt nie in eine andere Datei, die danach unter dem Namen liegt.",
-    "highlight4Title": "Verbesserungen und Fehlerbehebungen",
-    "highlight4": "Plainva 0.9.5 bringt Korrekturen und Sicherheits-Updates; die Einzelheiten stehen in den Release-Notizen.",
+    "highlight4Title": "Datum und Uhrzeit aus dem Slash-Menü",
+    "highlight4": "Im Slash-Menü schreiben „Datum“, „Uhrzeit“ und „Datum und Uhrzeit“ das heutige Datum und die aktuelle Uhrzeit in die Notiz, als reinen Text in der Form, die auch Vorlagen und das Journal schreiben.",
+    "highlight5Title": "Verbesserungen und Fehlerbehebungen",
+    "highlight5": "Plainva 0.9.5 bringt Korrekturen und Sicherheits-Updates; die Einzelheiten stehen in den Release-Notizen.",
     "readBlog": "Blogpost lesen",
     "readReleaseNotes": "Release-Notizen lesen",
     "understand": "Verstanden"

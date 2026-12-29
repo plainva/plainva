@@ -7917,8 +7917,10 @@
     "highlight2": "Si vous renommez ou déplacez une note sur l'ordinateur, elle reste ouverte dans chaque fenêtre qui l'affiche, et « Revenir à la fenêtre principale » la retrouve.",
     "highlight3Title": "Supprimer avec des modifications non enregistrées",
     "highlight3": "Si vous supprimez une note dans laquelle vous écrivez encore, Plainva enregistre d'abord. Si un fichier est supprimé ailleurs, votre texte reste dans l'onglet, et Plainva n'écrit jamais dans un autre fichier qui prend ensuite ce nom.",
-    "highlight4Title": "Améliorations et corrections",
-    "highlight4": "Plainva 0.9.5 apporte des corrections et des mises à jour de sécurité ; les détails figurent dans les notes de version.",
+    "highlight4Title": "Date et heure depuis le menu slash",
+    "highlight4": "Dans le menu slash, « Date », « Heure » et « Date et heure » écrivent la date du jour et l'heure actuelle dans la note, en texte brut, sous la forme qu'utilisent aussi les modèles et le journal.",
+    "highlight5Title": "Améliorations et corrections",
+    "highlight5": "Plainva 0.9.5 apporte des corrections et des mises à jour de sécurité ; les détails figurent dans les notes de version.",
     "readBlog": "Lire l'article de blog",
     "readReleaseNotes": "Lire les notes de version",
     "understand": "Compris"

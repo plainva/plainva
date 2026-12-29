@@ -7917,8 +7917,10 @@
     "highlight2": "Si en el escritorio cambias el nombre de una nota o la mueves, sigue abierta en todas las ventanas que la muestran, y «Volver a la ventana principal» la vuelve a encontrar.",
     "highlight3Title": "Eliminar con cambios sin guardar",
     "highlight3": "Si eliminas una nota en la que todavía estás escribiendo, Plainva guarda primero. Si un archivo se elimina en otro lugar, tu texto se queda en la pestaña, y Plainva nunca escribe en otro archivo que después ocupe ese nombre.",
-    "highlight4Title": "Mejoras y correcciones",
-    "highlight4": "Plainva 0.9.5 trae correcciones y actualizaciones de seguridad; los detalles están en las notas de la versión.",
+    "highlight4Title": "Fecha y hora desde el menú de barra",
+    "highlight4": "En el menú de barra, «Fecha», «Hora» y «Fecha y hora» escriben la fecha de hoy y la hora actual en la nota, como texto simple con el formato que también usan las plantillas y el diario.",
+    "highlight5Title": "Mejoras y correcciones",
+    "highlight5": "Plainva 0.9.5 trae correcciones y actualizaciones de seguridad; los detalles están en las notas de la versión.",
     "readBlog": "Leer la entrada del blog",
     "readReleaseNotes": "Leer las notas de la versión",
     "understand": "Entendido"

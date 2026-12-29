@@ -7589,8 +7589,10 @@
     "highlight2": "在桌面端重命名或移动笔记后，它在每个显示它的窗口中保持打开，“移回主窗口” 也能再次找到它。",
     "highlight3Title": "删除时保留未保存的更改",
     "highlight3": "删除一篇你仍在编写的笔记时，Plainva 会先保存。如果文件在别处被删除，你的文本会留在标签页中，Plainva 绝不会写入之后占用该名称的另一个文件。",
-    "highlight4Title": "改进与问题修复",
-    "highlight4": "Plainva 0.9.5 带来了修复和安全更新，详情见发行说明。",
+    "highlight4Title": "从斜杠菜单插入日期和时间",
+    "highlight4": "在斜杠菜单中，“日期”、“时间”和“日期和时间”会把今天的日期和当前时间以纯文本写入笔记，格式与模板和日志相同。",
+    "highlight5Title": "改进与问题修复",
+    "highlight5": "Plainva 0.9.5 带来了修复和安全更新，详情见发行说明。",
     "readBlog": "阅读博客文章",
     "readReleaseNotes": "阅读发行说明",
     "understand": "知道了"
