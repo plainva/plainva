@@ -428,10 +428,51 @@ pub(crate) fn mark_key_moving(places: &impl MarkKeyPlaces, fresh: &str, marks_on
     Ok(key)
 }
 
+/// The refusal of a save over a file the store plugin did not read (review of
+/// 2026-12-29, N1). Fixed texts, without a path: `CredentialManager` names
+/// them as a store of secrets that did not answer (`SecretStoreUnreadableError`).
+pub(crate) const CREDENTIALS_UNREAD: &str = "the credentials file was not read; nothing was written";
+pub(crate) const SETTINGS_UNREAD: &str = "the settings file was not read; nothing was written";
+
+/// Whether saving a store whose cache is empty over the file at `path` would
+/// throw away what the store plugin did not read (review of 2026-12-29, N1).
+///
+/// The plugin loads a store once per run and takes a file it cannot read or
+/// parse as empty, silently (`let _ = store_inner.load()`, plugin-store 2.5).
+/// A save then writes that empty cache, with what is set into it, over the
+/// file. So a save into an empty cache is refused while the file on disk
+/// holds anything the plugin's own loader would not have read as empty:
+/// - no file (a fresh install) and a file of no bytes: nothing to lose;
+/// - a file the plugin's loader reads as an empty map (`{}`, what a save of
+///   an empty store writes): nothing to lose;
+/// - any other file, or one that cannot be read: refused. Such a file is
+///   either unreadable now or was when the plugin loaded it; its content is
+///   not looked into beyond the loader's own answer.
+/// A cache that is not empty was read, or has been written to since: that is
+/// not decided here (the general class, follow-up `schluesselbund-datei-geraete`).
+/// The refusal holds for the run: the plugin keeps its empty cache until the
+/// next start loads the file again; nothing here reloads it.
+pub(crate) fn unread_on_disk(cache_is_empty: bool, path: &std::path::Path) -> bool {
+    if !cache_is_empty {
+        return false;
+    }
+    match std::fs::read(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(_) => true,
+        Ok(bytes) if bytes.is_empty() => false,
+        Ok(bytes) => !matches!(
+            serde_json::from_slice::<std::collections::HashMap<String, serde_json::Value>>(&bytes),
+            Ok(map) if map.is_empty()
+        ),
+    }
+}
+
 struct AppMarkKeyPlaces<'a, R: tauri::Runtime> {
     app: &'a tauri::AppHandle<R>,
     settings: std::sync::Arc<tauri_plugin_store::Store<R>>,
+    settings_path: std::path::PathBuf,
     credentials: std::sync::Arc<tauri_plugin_store::Store<R>>,
+    credentials_path: std::path::PathBuf,
 }
 
 impl<R: tauri::Runtime> MarkKeyPlaces for AppMarkKeyPlaces<'_, R> {
@@ -443,6 +484,9 @@ impl<R: tauri::Runtime> MarkKeyPlaces for AppMarkKeyPlaces<'_, R> {
         })
     }
     fn note(&self, place: MarkKeyPlace) -> Result<(), String> {
+        if unread_on_disk(self.settings.is_empty(), &self.settings_path) {
+            return Err(SETTINGS_UNREAD.into());
+        }
         self.settings.set(MARK_KEY_HOME, place.name());
         self.settings.save().map_err(|e| e.to_string())
     }
@@ -463,12 +507,18 @@ impl<R: tauri::Runtime> MarkKeyPlaces for AppMarkKeyPlaces<'_, R> {
                 write(&entry_of(self.app, MARK_KEY_SLOT)?, Some(&text))
             }
             MarkKeyPlace::File => {
+                if unread_on_disk(self.credentials.is_empty(), &self.credentials_path) {
+                    return Err(CREDENTIALS_UNREAD.into());
+                }
                 self.credentials.set(MARK_KEY_SLOT, key);
                 self.credentials.save().map_err(|e| e.to_string())
             }
         }
     }
     fn forget_file(&self) -> Result<(), String> {
+        if unread_on_disk(self.credentials.is_empty(), &self.credentials_path) {
+            return Err(CREDENTIALS_UNREAD.into());
+        }
         self.credentials.delete(MARK_KEY_SLOT);
         self.credentials.save().map_err(|e| e.to_string())
     }
@@ -484,10 +534,12 @@ pub async fn secrets_mark_key(app: tauri::AppHandle, fresh: String, marks_on_dev
     off_main(move || {
         let settings = app.store(SETTINGS_STORE).map_err(|e| e.to_string())?;
         let credentials = app.store(CREDENTIALS_STORE).map_err(|e| e.to_string())?;
+        let settings_path = tauri_plugin_store::resolve_store_path(&app, SETTINGS_STORE).map_err(|e| e.to_string())?;
+        let credentials_path = tauri_plugin_store::resolve_store_path(&app, CREDENTIALS_STORE).map_err(|e| e.to_string())?;
         // Under the lock: of two windows starting at once, one tries.
         let answers = || KEYCHAIN_ANSWERS.load(std::sync::atomic::Ordering::SeqCst);
         let refusals = || KEYCHAIN_REFUSALS.load(std::sync::atomic::Ordering::SeqCst);
-        mark_key_moving(&AppMarkKeyPlaces { app: &app, settings, credentials }, &fresh, marks_on_device, &MOVE_GATE, &KeychainCounts { answers: &answers, refusals: &refusals })
+        mark_key_moving(&AppMarkKeyPlaces { app: &app, settings, settings_path, credentials, credentials_path }, &fresh, marks_on_device, &MOVE_GATE, &KeychainCounts { answers: &answers, refusals: &refusals })
     })
     .await
 }
@@ -1559,5 +1611,236 @@ mod tests {
             .filter(|v| *v)
             .count();
         assert_eq!(successes, 1);
+    }
+}
+
+/// A save over a file the store plugin did not read (review of 2026-12-29, N1).
+#[cfg(test)]
+mod unread_file_tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+
+    /// A store as the plugin keeps one: loaded once, a file it cannot read taken as empty, saved whole.
+    struct PluginStore {
+        path: PathBuf,
+        cache: Mutex<HashMap<String, serde_json::Value>>,
+        saves: Mutex<u32>,
+    }
+
+    impl PluginStore {
+        fn load(path: PathBuf) -> Self {
+            let cache = std::fs::read(&path)
+                .ok()
+                .and_then(|bytes| serde_json::from_slice::<HashMap<String, serde_json::Value>>(&bytes).ok())
+                .unwrap_or_default();
+            PluginStore { path, cache: Mutex::new(cache), saves: Mutex::new(0) }
+        }
+        fn save(&self) -> Result<(), String> {
+            *self.saves.lock().unwrap() += 1;
+            std::fs::write(&self.path, serde_json::to_vec_pretty(&*self.cache.lock().unwrap()).unwrap()).map_err(|e| e.to_string())
+        }
+        fn is_empty(&self) -> bool {
+            self.cache.lock().unwrap().is_empty()
+        }
+    }
+
+    /// The places as `AppMarkKeyPlaces` has them, with the two files real and the keychain made up.
+    struct FilePlaces {
+        settings: PluginStore,
+        credentials: PluginStore,
+        keychain: Mutex<Option<String>>,
+        keychain_silent: bool,
+        keychain_refuses: bool,
+    }
+
+    impl MarkKeyPlaces for FilePlaces {
+        fn noted(&self) -> Result<Option<MarkKeyPlace>, String> {
+            Ok(match self.settings.cache.lock().unwrap().get(MARK_KEY_HOME).and_then(|v| v.as_str()) {
+                Some("keychain") => Some(MarkKeyPlace::Keychain),
+                Some("file") => Some(MarkKeyPlace::File),
+                _ => None,
+            })
+        }
+        fn note(&self, place: MarkKeyPlace) -> Result<(), String> {
+            if unread_on_disk(self.settings.is_empty(), &self.settings.path) {
+                return Err(SETTINGS_UNREAD.into());
+            }
+            self.settings.cache.lock().unwrap().insert(MARK_KEY_HOME.into(), place.name().into());
+            self.settings.save()
+        }
+        fn read(&self, place: MarkKeyPlace) -> Result<Option<serde_json::Value>, String> {
+            match place {
+                MarkKeyPlace::Keychain if self.keychain_silent => Err("keychain does not answer".into()),
+                MarkKeyPlace::Keychain => Ok(self.keychain.lock().unwrap().clone().map(serde_json::Value::String)),
+                MarkKeyPlace::File => Ok(self.credentials.cache.lock().unwrap().get(MARK_KEY_SLOT).cloned()),
+            }
+        }
+        fn write(&self, place: MarkKeyPlace, key: &str) -> Result<(), String> {
+            match place {
+                MarkKeyPlace::Keychain if self.keychain_silent || self.keychain_refuses => Err("keychain does not take it".into()),
+                MarkKeyPlace::Keychain => {
+                    *self.keychain.lock().unwrap() = Some(key.into());
+                    Ok(())
+                }
+                MarkKeyPlace::File => {
+                    if unread_on_disk(self.credentials.is_empty(), &self.credentials.path) {
+                        return Err(CREDENTIALS_UNREAD.into());
+                    }
+                    self.credentials.cache.lock().unwrap().insert(MARK_KEY_SLOT.into(), key.into());
+                    self.credentials.save()
+                }
+            }
+        }
+        fn forget_file(&self) -> Result<(), String> {
+            if unread_on_disk(self.credentials.is_empty(), &self.credentials.path) {
+                return Err(CREDENTIALS_UNREAD.into());
+            }
+            self.credentials.cache.lock().unwrap().remove(MARK_KEY_SLOT);
+            self.credentials.save()
+        }
+    }
+
+    fn fresh(n: usize) -> String {
+        format!("{:064x}", n + 1)
+    }
+
+    /// The bytes of a file the plugin cannot parse: a test value cut off in the middle.
+    const DAMAGED: &[u8] = b"{\"TESTVALUE-slot\": {\"pass\": \"TESTVALUE-pass";
+    const SETTINGS_NOTED_FILE: &[u8] = b"{\"settingsSyncSecretsMarkKeyHome\": \"file\", \"TESTVALUE-theme\": \"dark\"}";
+
+    struct Device {
+        _dir: tempfile::TempDir,
+        places: FilePlaces,
+    }
+
+    /// A device whose settings and credentials files hold these bytes (`None`: no file), loaded as the plugin loads them.
+    fn device(settings: Option<&[u8]>, credentials: Option<&[u8]>) -> Device {
+        let dir = tempfile::tempdir().unwrap();
+        let (settings_path, credentials_path) = (dir.path().join("plainva-settings.json"), dir.path().join("credentials.bin"));
+        if let Some(bytes) = settings {
+            std::fs::write(&settings_path, bytes).unwrap();
+        }
+        if let Some(bytes) = credentials {
+            std::fs::write(&credentials_path, bytes).unwrap();
+        }
+        let places = FilePlaces {
+            settings: PluginStore::load(settings_path),
+            credentials: PluginStore::load(credentials_path),
+            keychain: Mutex::new(None),
+            keychain_silent: false,
+            keychain_refuses: false,
+        };
+        Device { _dir: dir, places }
+    }
+
+    fn bytes(path: &Path) -> Option<Vec<u8>> {
+        std::fs::read(path).ok()
+    }
+
+    #[test]
+    fn an_unreadable_credentials_file_gets_no_new_key_and_keeps_its_bytes() {
+        // The three ways `mark_key` makes a key in the file.
+        for case in ["noted file", "no note, silent keychain", "no note, keychain refuses"] {
+            let mut d = match case {
+                "noted file" => device(Some(SETTINGS_NOTED_FILE), Some(DAMAGED)),
+                _ => device(Some(b"{\"TESTVALUE-theme\": \"dark\"}"), Some(DAMAGED)),
+            };
+            d.places.keychain_silent = case == "no note, silent keychain";
+            d.places.keychain_refuses = case == "no note, keychain refuses";
+            let settings_before = bytes(&d.places.settings.path);
+            assert_eq!(mark_key(&d.places, &fresh(0), false, true), Err(CREDENTIALS_UNREAD.to_string()), "{case}");
+            assert_eq!(bytes(&d.places.credentials.path).as_deref(), Some(DAMAGED), "{case}: the file is byte for byte what it was");
+            assert_eq!(*d.places.credentials.saves.lock().unwrap(), 0, "{case}");
+            assert_eq!(bytes(&d.places.settings.path), settings_before, "{case}: nothing noted");
+            assert_eq!(*d.places.keychain.lock().unwrap(), None, "{case}");
+        }
+    }
+
+    #[test]
+    fn a_file_readable_now_but_loaded_as_empty_is_refused_too() {
+        // Unreadable when the plugin loaded it, readable since: the cache is still empty.
+        let d = device(Some(SETTINGS_NOTED_FILE), Some(DAMAGED));
+        let good = b"{\"TESTVALUE-slot\": {\"pass\": \"TESTVALUE-pass\"}}";
+        std::fs::write(&d.places.credentials.path, good).unwrap();
+        assert_eq!(mark_key(&d.places, &fresh(0), false, true), Err(CREDENTIALS_UNREAD.to_string()));
+        assert_eq!(bytes(&d.places.credentials.path).as_deref(), Some(&good[..]));
+    }
+
+    #[test]
+    fn a_path_that_cannot_be_read_at_all_is_refused() {
+        let d = device(Some(SETTINGS_NOTED_FILE), None);
+        std::fs::create_dir(&d.places.credentials.path).unwrap();
+        assert_eq!(mark_key(&d.places, &fresh(0), false, true), Err(CREDENTIALS_UNREAD.to_string()));
+        assert!(d.places.credentials.path.is_dir());
+    }
+
+    #[test]
+    fn an_empty_file_and_no_file_get_their_key_as_before() {
+        for (case, credentials) in [("no file", None), ("no bytes", Some(&b""[..])), ("an empty store", Some(&b"{}"[..])), ("an empty store, pretty", Some(&b"{\n}"[..]))] {
+            let d = device(Some(SETTINGS_NOTED_FILE), credentials);
+            assert_eq!(mark_key(&d.places, &fresh(3), false, true), Ok(fresh(3)), "{case}");
+            let saved: HashMap<String, serde_json::Value> = serde_json::from_slice(&bytes(&d.places.credentials.path).unwrap()).unwrap();
+            assert_eq!(saved.get(MARK_KEY_SLOT), Some(&serde_json::Value::String(fresh(3))), "{case}");
+        }
+    }
+
+    #[test]
+    fn a_readable_file_keeps_its_entries_and_gets_the_key() {
+        let d = device(Some(SETTINGS_NOTED_FILE), Some(b"{\"TESTVALUE-slot\": {\"pass\": \"TESTVALUE-pass\"}}"));
+        assert_eq!(mark_key(&d.places, &fresh(4), false, true), Ok(fresh(4)));
+        let saved: HashMap<String, serde_json::Value> = serde_json::from_slice(&bytes(&d.places.credentials.path).unwrap()).unwrap();
+        assert_eq!(saved.get("TESTVALUE-slot"), Some(&serde_json::json!({ "pass": "TESTVALUE-pass" })));
+        assert_eq!(saved.get(MARK_KEY_SLOT), Some(&serde_json::Value::String(fresh(4))));
+    }
+
+    #[test]
+    fn a_fresh_install_without_any_file_makes_and_notes_its_key() {
+        let mut d = device(None, None);
+        d.places.keychain_silent = true;
+        assert_eq!(mark_key(&d.places, &fresh(5), false, true), Ok(fresh(5)));
+        assert_eq!(d.places.noted(), Ok(Some(MarkKeyPlace::File)));
+    }
+
+    #[test]
+    fn an_unreadable_settings_file_is_not_saved_over_with_the_note() {
+        let d = device(Some(DAMAGED), None);
+        // The keychain answers and takes the key; noting it would save the empty settings over the file.
+        assert_eq!(mark_key(&d.places, &fresh(6), false, true), Err(SETTINGS_UNREAD.to_string()));
+        assert_eq!(bytes(&d.places.settings.path).as_deref(), Some(DAMAGED));
+    }
+
+    #[test]
+    fn a_cache_that_is_not_empty_is_not_decided_here() {
+        // Named limit: a cache written to since the empty load is the general class of the follow-up.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("credentials.bin");
+        std::fs::write(&path, DAMAGED).unwrap();
+        assert!(unread_on_disk(true, &path));
+        assert!(!unread_on_disk(false, &path));
+    }
+
+    #[test]
+    fn every_save_of_the_app_s_places_is_checked_first() {
+        // `AppMarkKeyPlaces` needs a running app, so the tests above run `FilePlaces`, which has the same
+        // steps; this holds the real one to them: each of its saves is preceded by the check, in the same arm.
+        let source = include_str!("secure_store.rs");
+        let start = source.find("impl<R: tauri::Runtime> MarkKeyPlaces for AppMarkKeyPlaces").expect("the app's places");
+        let block = &source[start..start + source[start..].find("\n}\n").expect("its end")];
+        let saves: Vec<_> = block.match_indices(".save()").map(|(at, _)| at).collect();
+        assert_eq!(saves.len(), 3, "the note, a key in the file, removing the file's copy");
+        for at in saves {
+            let arm = &block[..at];
+            let arm = &arm[arm.rfind("fn ").unwrap().max(arm.rfind("=> {").unwrap_or(0))..];
+            assert!(arm.contains("if unread_on_disk("), "a save without the check: {arm}");
+        }
+    }
+
+    #[test]
+    fn the_refusals_are_the_texts_the_web_view_names() {
+        let manager = include_str!("../../src/services/CredentialManager.ts");
+        assert!(manager.contains(&format!("\"{CREDENTIALS_UNREAD}\"")));
+        assert!(manager.contains(&format!("\"{SETTINGS_UNREAD}\"")));
     }
 }

@@ -17,6 +17,11 @@ const SETTINGS_STORE_FILE = SECRETS_NOTE_FILE;
 const MARK_KEY_HOME = "settingsSyncSecretsMarkKeyHome";
 /** The most asks of one window for the move of the note (`askForMove`); the app process's `MoveGate` counts its own tries. */
 const MOVE_ASKS = 3;
+/** The app process's refusals of a save over a file it did not read (`CREDENTIALS_UNREAD`, `SETTINGS_UNREAD` in `secure_store.rs`). */
+const FILE_NOT_READ = {
+  credentials: "the credentials file was not read; nothing was written",
+  settings: "the settings file was not read; nothing was written",
+} as const;
 
 /**
  * BYO Google Drive credentials as entered/stored on the desktop. clientId/clientSecret
@@ -261,10 +266,19 @@ export class CredentialManager implements ICredentialStore {
   /** The key of the secrets marks (F67): the app process looks for it, makes
    * it from `fresh` where there is none and notes its one place, under the
    * lock every window shares (round fourteen, `secure_store.rs`). Throws when
-   * the keychain where it lives does not answer.
+   * the keychain where it lives does not answer, and with
+   * `SecretStoreUnreadableError` when the app process refused to save over a
+   * credentials or settings file the store plugin did not read (review of
+   * 2026-12-29, N1: `unread_on_disk`): nothing was written, and the person
+   * reads the same sentence as for a silent keychain.
    */
-  public secretsMarkKey(fresh: string, marksOnDevice: boolean): Promise<string> {
-    return invoke<string>("secrets_mark_key", { fresh, marksOnDevice });
+  public async secretsMarkKey(fresh: string, marksOnDevice: boolean): Promise<string> {
+    try {
+      return await invoke<string>("secrets_mark_key", { fresh, marksOnDevice });
+    } catch (error) {
+      if (error === FILE_NOT_READ.credentials || error === FILE_NOT_READ.settings) throw new SecretStoreUnreadableError("read");
+      throw error;
+    }
   }
 
   /**

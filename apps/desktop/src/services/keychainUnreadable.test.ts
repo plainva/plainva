@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 /**
@@ -33,7 +35,7 @@ const state = vi.hoisted(() => ({
   failSettingsLoad: false,
   failCredentialsLoad: false,
   /** The app process (`mark_key_moving`): whether a move of the note it tries succeeds, its tries and the asks it got. */
-  appProcess: { moves: false, tries: 0, asks: 0, fails: false } as { moves: boolean; tries: number; asks: number; fails: boolean; onAsk?: () => void },
+  appProcess: { moves: false, tries: 0, asks: 0, fails: false } as { moves: boolean; tries: number; asks: number; fails: boolean; onAsk?: () => void; refusal?: string },
   /** Awaited inside a keychain delete: a test lets the app process move the note here. */
   beforeDelete: undefined as undefined | ((key: string) => Promise<void>),
 }));
@@ -52,6 +54,8 @@ vi.mock("@tauri-apps/api/core", () => ({
       app.asks += 1;
       app.onAsk?.();
       if (app.fails) throw new Error("the app process did not answer");
+      // A command's Err arrives in the web view as the bare string.
+      if (app.refusal) throw app.refusal;
       // With the note "file": the move as `MoveGate` allows it (three tries a run), done when the keychain answers.
       if (settings.get("settingsSyncSecretsMarkKeyHome") === "file" && app.tries < 3) {
         app.tries += 1;
@@ -612,5 +616,38 @@ describe("S4: a failed mailbox save never removes the password it could not read
     state.failSettingsSave = true;
     await expect(saveMailAccount(VAULT, MAILBOX, "P2-new", "edit")).rejects.toBeDefined();
     expect(inKeychain(mailSecretKey(VAULT, MAILBOX.id))).toEqual({ pass: "P1-old" });
+  });
+});
+
+describe("N1: the app process refuses to save over a file the store plugin did not read", () => {
+  // The texts as the app process has them, read from its source: a change on one side fails here.
+  const rust = readFileSync(resolve(__dirname, "../../src-tauri/src/secure_store.rs"), "utf8");
+  const refusal = (name: string): string => {
+    const found = new RegExp(`const ${name}: &str = "([^"]+)";`).exec(rust);
+    if (!found) throw new Error(`${name} not in secure_store.rs`);
+    return found[1];
+  };
+
+  it.each(["CREDENTIALS_UNREAD", "SETTINGS_UNREAD"])("%s is a store of secrets that did not answer, said with the app's sentence", async (name) => {
+    state.appProcess.refusal = refusal(name);
+    const window = new CredentialManager();
+    const error = await window.secretsMarkKey("a".repeat(64), false).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SecretStoreUnreadableError);
+    expect(errorText(error)).toBe(i18n.t("settings.storedAccessFailed"));
+  });
+
+  it("any other answer of the app process is passed on as it came", async () => {
+    state.appProcess.refusal = "secrets mark key could not be stored";
+    const window = new CredentialManager();
+    await expect(window.secretsMarkKey("a".repeat(64), false)).rejects.toBe("secrets mark key could not be stored");
+  });
+
+  it("a refusal before any note leaves a silent keychain an error and writes nothing", async () => {
+    state.appProcess.refusal = refusal("CREDENTIALS_UNREAD");
+    state.keychain.silent = true;
+    const window = new CredentialManager();
+    await expect(window.readSecret("TESTVALUE-slot")).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+    await expect(window.writeSecret("TESTVALUE-slot", { pass: "TESTVALUE-pass" })).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+    expect(credentialsFile().has("TESTVALUE-slot")).toBe(false);
   });
 });

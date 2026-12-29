@@ -52,6 +52,20 @@ Date: 2026-06-25
 > empty; under `file` the app process then makes a new key of the marks and
 > saves the file over the old one. Every save did so before this change; the
 > ask of a window now can do it at the first access of a run that only reads.
+> Since the follow-up of 2026-12-29 (N1) the app process refuses that: before
+> it saves the credentials or the settings store (`mark_key`: a new key in the
+> file, the note, removing the file's copy after a move) it checks
+> `unread_on_disk`; a store whose cache is empty is not saved while the file
+> on disk holds anything the plugin's own loader would not read as empty (no
+> file, no bytes and `{}` are saved as before). Nothing is written, the web
+> view names the refusal as a store of secrets that did not answer
+> (`SecretStoreUnreadableError`, the sentence `settings.storedAccessFailed`),
+> and it holds until the next start, which loads the file again. Still open
+> of the class "an empty load saved over a full file" (follow-up
+> `schluesselbund-datei-geraete`): every save from the web view
+> (`CredentialManager`'s writes into the file and `storeDelete`, every
+> settings save), and a save in the app process into a cache that is no
+> longer empty because something was set into it after the empty load.
 >
 > Sequencing update (2026-06-25): At the request of Phase 8, native OS keychain
 > integration is moved forward to **Phase 5.1 (A6)**. The concrete implementation
