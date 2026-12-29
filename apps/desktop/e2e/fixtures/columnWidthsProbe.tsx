@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { BaseTableView } from "../../src/components/base/BaseTableView";
 import { InlineMultiSelect, InlineRelationEditor } from "../../src/components/BaseInlineEditors";
@@ -37,18 +37,18 @@ type Extra = "comment" | "proposal" | undefined;
 const textCell = (d: string, extra: Extra) => (
   <div className="base-cell">
     <span className="base-cell-text">{d}</span>
-    {extra === "comment" ? <button type="button" className="base-cell-comments">3</button>
+    {extra === "comment" ? <button type="button" className="base-cell-comments">123</button>
       : extra === "proposal" ? <span className="base-cell-proposed base-cell-proposed--beside"><button type="button" style={{ width: 120, flexShrink: 0 }}>Proposed</button></span> : null}
   </div>
 );
-const cellsFor = (editing: string | undefined, extra: Extra = undefined, ratingMax = 5) => ({
+const cellsFor = (editing: string | undefined, extra: Extra = undefined, ratingMax = 5, extraCol = "notes") => ({
   editingCell: editing ? { path: "Projekte/Alpha.md", col: editing } : null,
   columnLabel: (c: string) => c,
   formatValueForDisplay: (v: unknown) => ({ displayVal: Array.isArray(v) ? v.join(", ") : String(v ?? ""), isMissing: v === undefined }),
-  cellDrawsControl: (_r: Record<string, unknown>, c: string) => c === "score" || (!!extra && c === "notes"),
+  cellDrawsControl: (_r: Record<string, unknown>, c: string) => c === "score" || (!!extra && c === extraCol),
   renderEditableCell: (r: Record<string, unknown>, c: string, v: unknown, d: string) =>
     c === "score" ? <Rating label="score" max={ratingMax} value={Number(v) || 0} onChange={(n) => rated.push(n)} />
-    : !editing || c !== editing || r["file.path"] !== "Projekte/Alpha.md" ? textCell(d, c === "notes" ? extra : undefined)
+    : !editing || c !== editing || r["file.path"] !== "Projekte/Alpha.md" ? textCell(d, c === extraCol ? extra : undefined)
     : c === "tags" ? <InlineMultiSelect value={v} options={[{ value: "four" }, { value: "a much longer option" }]} onCommit={() => {}} onClose={() => {}} t={t} />
     : <InlineRelationEditor value={v} search={async () => [{ title: "Initech Industries", path: "Kunden/Initech.md" }]} onCommit={() => {}} onClose={() => {}} t={t} />,
   resolveTarget: () => undefined,
@@ -56,10 +56,13 @@ const cellsFor = (editing: string | undefined, extra: Extra = undefined, ratingM
 }) as unknown as BaseCells;
 
 let root: Root | undefined;
+/** Stores widths into the mounted table as a saved config would, e.g. in the middle of a pull. */
+let setStoredWidths: ((w: Record<string, number>) => void) | undefined;
 const persisted: { col: string; width: number }[] = [];
 
-function Probe({ initial, selection, columns, editing, nested, extra, title, shortText, emptyNotes, ratingMax }: { initial: Record<string, number>; selection: boolean; columns: string[]; editing?: string; nested: boolean; extra: Extra; title?: string; shortText?: boolean; emptyNotes?: boolean; ratingMax?: number }) {
+function Probe({ initial, selection, columns, editing, nested, extra, extraCol, title, shortText, emptyNotes, ratingMax }: { initial: Record<string, number>; selection: boolean; columns: string[]; editing?: string; nested: boolean; extra: Extra; extraCol?: string; title?: string; shortText?: boolean; emptyNotes?: boolean; ratingMax?: number }) {
   const [widths, setWidths] = useState(initial);
+  useEffect(() => { setStoredWidths = setWidths; }, []);
   const first = { ...rows[0], ...(title ? { "file.name": title } : {}), ...(extra && !shortText ? { notes: LONG_PARAGRAPH } : {}), ...(emptyNotes ? { notes: "" } : {}) };
   const data = [first, ...rows.slice(1)];
   return (
@@ -68,7 +71,7 @@ function Probe({ initial, selection, columns, editing, nested, extra, title, sho
       subItems={nested ? { property: "parent", expandedKeys: new Set(["Projekte/Alpha.md"]), onToggleExpand: () => {} } : undefined}
       visibleColumns={columns}
       colWidths={widths}
-      cells={cellsFor(editing, extra, ratingMax)}
+      cells={cellsFor(editing, extra, ratingMax, extraCol)}
       getSortState={() => null}
       onToggleHeaderSort={() => {}}
       onReorderColumns={() => {}}
@@ -83,7 +86,7 @@ function Probe({ initial, selection, columns, editing, nested, extra, title, sho
 const probe = {
   persisted,
   rated,
-  mount(options: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean; extra?: Extra; title?: string; shortText?: boolean; emptyNotes?: boolean; ratingMax?: number }) {
+  mount(options: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean; extra?: Extra; extraCol?: string; title?: string; shortText?: boolean; emptyNotes?: boolean; ratingMax?: number }) {
     persisted.length = 0;
     rated.length = 0;
     document.documentElement.dataset.theme = "light";
@@ -91,7 +94,21 @@ const probe = {
     host.style.width = `${options.hostWidth}px`;
     root?.unmount();
     root = createRoot(host);
-    root.render(<Probe key={Math.random()} initial={options.widths} selection={!!options.selection} columns={options.columns ?? defaultColumns} editing={options.editing} nested={!!options.subItems} extra={options.extra} title={options.title} shortText={options.shortText} emptyNotes={options.emptyNotes} ratingMax={options.ratingMax} />);
+    root.render(<Probe key={Math.random()} initial={options.widths} selection={!!options.selection} columns={options.columns ?? defaultColumns} editing={options.editing} nested={!!options.subItems} extra={options.extra} extraCol={options.extraCol} title={options.title} shortText={options.shortText} emptyNotes={options.emptyNotes} ratingMax={options.ratingMax} />);
+  },
+  setWidths(widths: Record<string, number>) {
+    setStoredWidths?.(widths);
+  },
+  /**
+   * What each body cell of a column carries for its width: its class, the
+   * styles the table sets, and whether its text takes a line. During a pull
+   * the DOM must read as a fresh draw at the pulled width does.
+   */
+  cellState(col: string): string[] {
+    return Array.from(document.querySelectorAll<HTMLElement>("td[data-col]")).filter((td) => td.dataset.col === col).map((td) => {
+      const text = td.querySelector<HTMLElement>(".base-cell-text");
+      return [td.className, td.style.maxWidth, td.style.overflow, td.style.overflowWrap, td.style.whiteSpace, td.style.getPropertyValue("--base-col-w"), text ? getComputedStyle(text).display : "-"].join(" | ");
+    });
   },
   /** The drawn width of every column head, by column. */
   drawn(): Record<string, number> {

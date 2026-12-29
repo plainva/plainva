@@ -179,6 +179,11 @@ export function BaseTableView({
         td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : capped ? `${capped.maxWidth}px` : "";
         td.style.overflow = capped?.overflow ?? "";
         td.style.overflowWrap = capped?.overflowWrap ?? "";
+        // Set as React sets it, so the DOM during a pull reads as a fresh draw
+        // at the pulled width. No desktop rule keeps a cell on one line, so it
+        // draws nothing different here; on the phone, where cells do not wrap
+        // by default, the same cappedCellStyle makes a capped cell wrap
+        // (review round 1 of the follow-up, F-F, ML3).
         td.style.whiteSpace = capped?.whiteSpace ?? "";
         td.classList.toggle("base-cell--controls", uncapped && td.dataset.editing !== "true");
         if (uncapped) td.style.setProperty("--base-col-w", `${w}px`);
