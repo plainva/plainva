@@ -16,6 +16,19 @@ Date: 2026-06-25
 > (`isUnreadableSecret`), never by a text, and no write follows such a read
 > (guard `apps/desktop/src/secretReadFailures.test.ts`).
 >
+> While the file is the home, writes go to the file only. When the app
+> process moves the note to `keychain` (once the keychain takes and reads
+> back the key), the file's entries win once: at the next access every entry
+> of the file is written into the keychain over what stands there, one
+> window at a time, and only then removed from the file
+> (`settingsSyncSecretsFileWasHome`). Named limits: a device whose key of the
+> marks is damaged in the file, or whose keychain held the key and never
+> answers again, gets no note and reads every secret as unreadable (the
+> secrets lived there too); on a `file` device a slot an older version wrote
+> only into a keychain that is silent now reads as "no entry", as before; and
+> a file copy that a version before this one failed to remove after writing
+> the keychain (a failed save) wins at that move.
+>
 > Sequencing update (2026-06-25): At the request of Phase 8, native OS keychain
 > integration is moved forward to **Phase 5.1 (A6)**. The concrete implementation
 > plan and the native verification prerequisite (maintainer) below remain

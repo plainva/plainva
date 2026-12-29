@@ -14,7 +14,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
  * dropout of finding 2026-12-18); only Tauri is stood in for.
  */
 
-type Keychain = { slots: Map<string, string>; silentReads: number; silent: boolean; writes: string[] };
+type Keychain = {
+  slots: Map<string, string>;
+  silentReads: number;
+  silent: boolean;
+  writes: string[];
+  /** Sets the keychain takes before it stops answering; -1: no limit. */
+  setsBeforeSilence: number;
+  /** Awaited before each set: a test holds one window's move here. */
+  beforeSet?: (key: string) => Promise<void>;
+};
 const state = vi.hoisted(() => ({
   keychain: null as unknown as Keychain,
   files: new Map<string, Map<string, unknown>>(),
@@ -47,6 +56,9 @@ vi.mock("@tauri-apps/api/core", () => ({
       return k.slots.get(args.key!) ?? null;
     }
     if (command === "keychain_set") {
+      await k.beforeSet?.(args.key!);
+      if (k.setsBeforeSilence === 0) k.silent = true;
+      if (k.setsBeforeSilence > 0) k.setsBeforeSilence -= 1;
       if (k.silent) throw new Error("Platform secure storage failure: org.freedesktop.DBus.Error.ServiceUnknown");
       k.writes.push(args.key!);
       k.slots.set(args.key!, args.value!);
@@ -84,7 +96,8 @@ vi.mock("@tauri-apps/plugin-store", () => {
 
 vi.mock("./cloudAccounts", () => ({ loadCloudAccounts: vi.fn(async () => []) }));
 
-const { credentialManager } = await import("./CredentialManager");
+const { credentialManager, CredentialManager, SECRETS_NOTE_FILE } = await import("./CredentialManager");
+const { STORE_KEY } = await import("./settingsStore");
 const { errorText, SecretStoreUnreadableError, setPlatformServices } = await import("@plainva/ui");
 const { default: i18n } = await import("i18next");
 const { SignInLookupError } = await import("@plainva/core");
@@ -106,7 +119,7 @@ const inKeychain = (key: string) => {
 };
 
 function device(): void {
-  state.keychain = { slots: new Map(), silentReads: 0, silent: false, writes: [] };
+  state.keychain = { slots: new Map(), silentReads: 0, silent: false, writes: [], setsBeforeSilence: -1 };
   state.files = new Map();
   state.failSettingsSave = false;
   settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
@@ -126,6 +139,12 @@ beforeEach(() => {
 });
 
 describe("the credential manager tells a keychain that does not answer from an empty slot", () => {
+  it("reads the note from the settings file the app process keeps it in", async () => {
+    const rust = await import("node:fs").then((fs) => fs.readFileSync(new URL("../../src-tauri/src/secure_store.rs", import.meta.url), "utf8"));
+    expect(SECRETS_NOTE_FILE).toBe(STORE_KEY);
+    expect(rust).toContain(`const SETTINGS_STORE: &str = "${SECRETS_NOTE_FILE}";`);
+  });
+
   it("throws SecretStoreUnreadableError for a slot it cannot read, never null", async () => {
     state.keychain.silent = true;
     await expect(credentialManager.readSecret("plainva · files · drive")).rejects.toBeInstanceOf(SecretStoreUnreadableError);
@@ -218,6 +237,138 @@ describe("the credential manager tells a keychain that does not answer from an e
     state.keychain.silent = true;
     await expect(credentialManager.getDriveCredentials(VAULT)).rejects.toBeInstanceOf(SignInLookupError);
     await expect(credentialManager.getWebDavCredentials(VAULT)).rejects.toBeInstanceOf(SignInLookupError);
+  });
+});
+
+describe("the note moves from file to keychain: the file's entries win, once", () => {
+  it("an older entry left in the keychain never wins over the file's, the device's truth while it was the home", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    // An older version put P1 into the keychain; a removal there did not arrive.
+    state.keychain.slots.set("k", JSON.stringify({ pass: "P1-older" }));
+    state.keychain.silent = true;
+    await credentialManager.writeSecret("k", { pass: "P2-typed-later" });
+    expect(credentialsFile().get("k")).toEqual({ pass: "P2-typed-later" });
+    credentialsFile().set("settingsSyncSecretsMarkKey", "c".repeat(64));
+    // The app process moved the key and the note (`move_to_keychain`).
+    state.keychain.silent = false;
+    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
+    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "P2-typed-later" });
+    expect(inKeychain("k")).toEqual({ pass: "P2-typed-later" });
+    expect(credentialsFile().has("k")).toBe(false);
+    // The key of the marks is the app process's to move.
+    expect(credentialsFile().get("settingsSyncSecretsMarkKey")).toBe("c".repeat(64));
+    expect(settings().has("settingsSyncSecretsFileWasHome")).toBe(false);
+  });
+
+  it("a keychain that does not answer during the move stops it: nothing removed from the file, the read is an error, the next one moves", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    await credentialManager.writeSecret("k", { pass: "P2" });
+    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
+    state.keychain.silent = true;
+    await expect(credentialManager.readSecret("k")).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+    expect(credentialsFile().get("k")).toEqual({ pass: "P2" });
+    expect(settings().get("settingsSyncSecretsFileWasHome")).toBe(true);
+    state.keychain.silent = false;
+    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "P2" });
+    expect(credentialsFile().has("k")).toBe(false);
+  });
+
+  it("a move that stopped midway removes nothing from the file, and a later write of a slot is never overwritten by its old copy", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    await credentialManager.writeSecret("a", { pass: "A-file" });
+    await credentialManager.writeSecret("b", { pass: "B-file" });
+    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
+    // The keychain takes the first entry and stops answering at the second.
+    state.keychain.setsBeforeSilence = 1;
+    await expect(credentialManager.writeSecret("a", { pass: "A-new" })).rejects.toBeInstanceOf(SecretStoreUnreadableError);
+    // Half a move: nothing left the file, the mark stands, and the write never reached the keychain.
+    expect(credentialsFile().get("a")).toEqual({ pass: "A-file" });
+    expect(credentialsFile().get("b")).toEqual({ pass: "B-file" });
+    expect(settings().get("settingsSyncSecretsFileWasHome")).toBe(true);
+    expect(inKeychain("a")).toEqual({ pass: "A-file" });
+    // The keychain answers again: the move finishes first, then the write lands over it.
+    state.keychain.silent = false;
+    state.keychain.setsBeforeSilence = -1;
+    await credentialManager.writeSecret("a", { pass: "A-new" });
+    expect(inKeychain("a")).toEqual({ pass: "A-new" });
+    expect(inKeychain("b")).toEqual({ pass: "B-file" });
+    expect([...credentialsFile().keys()]).toEqual([]);
+    // And a later access does not bring the old copy back.
+    await expect(credentialManager.readSecret("a")).resolves.toEqual({ pass: "A-new" });
+  });
+
+  it("two windows: one takes the file in while the other writes the same slot; the write lands last", async () => {
+    // One lock for every window of the app, as Web Locks are.
+    let held: Promise<void> = Promise.resolve();
+    vi.stubGlobal("navigator", {
+      locks: {
+        request: async (_name: string, run: () => Promise<unknown>) => {
+          const before = held;
+          let release!: () => void;
+          held = new Promise<void>((r) => (release = r));
+          await before;
+          try {
+            return await run();
+          } finally {
+            release();
+          }
+        },
+      },
+    });
+    try {
+      settings().set("settingsSyncSecretsMarkKeyHome", "file");
+      await credentialManager.writeSecret("k", { pass: "from-the-file" });
+      settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
+      const windowA = new CredentialManager();
+      const windowB = new CredentialManager();
+      // Window A's move is held at its first set into the keychain.
+      let letGo!: () => void;
+      const gate = new Promise<void>((r) => (letGo = r));
+      let reached!: () => void;
+      const atGate = new Promise<void>((r) => (reached = r));
+      state.keychain.beforeSet = async (key) => {
+        if (key === "k" && state.keychain.beforeSet) {
+          state.keychain.beforeSet = undefined;
+          reached();
+          await gate;
+        }
+      };
+      const moving = windowA.readSecret("k");
+      await atGate;
+      const writing = windowB.writeSecret("k", { pass: "typed-in-window-b" });
+      await new Promise((r) => setTimeout(r, 20));
+      letGo();
+      await Promise.all([moving, writing]);
+      expect(inKeychain("k")).toEqual({ pass: "typed-in-window-b" });
+      expect([...credentialsFile().keys()]).toEqual([]);
+      await expect(windowA.readSecret("k")).resolves.toEqual({ pass: "typed-in-window-b" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a write that began while the file was the home and ended after another window's move is taken in at the next access", async () => {
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    await credentialManager.writeSecret("k", { pass: "old" });
+    // Another window took the file in (the note moved, the mark lifted) ...
+    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
+    await credentialManager.readSecret("k");
+    expect(settings().has("settingsSyncSecretsFileWasHome")).toBe(false);
+    // ... while this window's write, begun under "file", lands in the file, and its removal in the keychain does not arrive.
+    settings().set("settingsSyncSecretsMarkKeyHome", "file");
+    state.keychain.silent = true;
+    await credentialManager.writeSecret("k", { pass: "newer" });
+    state.keychain.silent = false;
+    settings().set("settingsSyncSecretsMarkKeyHome", "keychain");
+    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "newer" });
+    expect(inKeychain("k")).toEqual({ pass: "newer" });
+  });
+
+  it("a device whose keychain was always the home takes nothing over: a file copy moves only into an empty slot, as before", async () => {
+    state.keychain.slots.set("k", JSON.stringify({ pass: "in-the-keychain" }));
+    credentialsFile().set("k", { pass: "left-in-the-file" });
+    await expect(credentialManager.readSecret("k")).resolves.toEqual({ pass: "in-the-keychain" });
+    expect(inKeychain("k")).toEqual({ pass: "in-the-keychain" });
   });
 });
 

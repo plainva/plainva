@@ -1,13 +1,23 @@
 import { load, Store } from "@tauri-apps/plugin-store";
 import { invoke } from "@tauri-apps/api/core";
 import { WebDavCredentials, S3Credentials } from "@plainva/core";
-import { parseStoredSecret, readSlot, removeSlot, SecretStoreUnreadableError, storeHoldsSecretsMarks, type ICredentialStore, type ISettingsStore } from "@plainva/ui";
+import { parseStoredSecret, readSlot, removeSlot, SECRETS_MARK_KEY_SLOT, SecretStoreUnreadableError, storeHoldsSecretsMarks, type ICredentialStore, type ISettingsStore } from "@plainva/ui";
 import { isSecretsRecordKey } from "./markKeyHome";
 import { legacySlot, slot, type SyncProvider } from "./keychainSlots";
-import { STORE_KEY as SETTINGS_STORE_FILE } from "./settingsStore";
 
 /** The note of where the key of the secrets marks lives, in the settings store (`secure_store.rs`). */
+/**
+ * The settings file the app process keeps the note in (`SETTINGS_STORE` in
+ * `secure_store.rs`, `STORE_KEY` of `settingsStore.ts`; a test holds the three
+ * equal). Its own constant: it is read at every access to a secret, and must
+ * not hang on what a test stands in for the settings module.
+ */
+export const SECRETS_NOTE_FILE = "plainva-settings.json";
+const SETTINGS_STORE_FILE = SECRETS_NOTE_FILE;
 const MARK_KEY_HOME = "settingsSyncSecretsMarkKeyHome";
+/** Set while the credentials file is (or was) this device's home of secrets: the file wins once when the note moves. */
+const FILE_WAS_HOME = "settingsSyncSecretsFileWasHome";
+const FILE_INTO_KEYCHAIN_LOCK = "plainva-secrets-file-into-keychain";
 
 /**
  * BYO Google Drive credentials as entered/stored on the desktop. clientId/clientSecret
@@ -99,7 +109,8 @@ export class CredentialManager implements ICredentialStore {
   //   keychain is taken as the home and its silence stays an error.
   // The note moves from "file" to "keychain" only in the app process, once
   // the keychain takes and reads back the key (`move_to_keychain`); it never
-  // falls back to "file" by itself.
+  // falls back to "file" by itself. At the first access after the move, the
+  // file's entries win once over the keychain's (`takeFileIntoKeychain`).
 
   /** The keychain's answer, or `{ answered: false }` when it did not give one. */
   private async keychainGet(key: string): Promise<{ answered: true; value: string | null } | { answered: false }> {
@@ -159,15 +170,60 @@ export class CredentialManager implements ICredentialStore {
    * as the home, and its silence an error.
    */
   private async home(): Promise<"file" | "keychain"> {
+    let home: "file" | "keychain";
     try {
       const noted = await this.notedHome();
-      if (noted) return noted;
-      await this.decideHome();
-      return (await this.notedHome()) ?? "keychain";
+      if (noted) home = noted;
+      else {
+        await this.decideHome();
+        home = (await this.notedHome()) ?? "keychain";
+      }
     } catch {
       // silent: an undecided home is the keychain, whose silence the caller throws.
-      return "keychain";
+      home = "keychain";
     }
+    const settings = await load(SETTINGS_STORE_FILE);
+    if (home === "file") {
+      if (!(await settings.get<boolean>(FILE_WAS_HOME))) {
+        await settings.set(FILE_WAS_HOME, true);
+        await settings.save();
+      }
+    } else if (await settings.get<boolean>(FILE_WAS_HOME)) {
+      await this.takeFileIntoKeychain();
+    }
+    return home;
+  }
+
+  /**
+   * The note moved from "file" to "keychain" (`move_to_keychain`): while the
+   * file was the home it was the truth of this device, and an entry an older
+   * version left in the keychain is older than the file's. So, once, every
+   * entry of the file is written into the keychain over what stands there,
+   * and only when all of them took it are they removed from the file and the
+   * mark of the file's time lifted. The key of the marks is the app
+   * process's and is left alone. One window at a time (Web Locks); a keychain
+   * that does not answer meanwhile stops it, nothing removed, and the caller
+   * throws -- the next access tries again.
+   */
+  private async takeFileIntoKeychain(): Promise<void> {
+    const run = async () => {
+      const settings = await load(SETTINGS_STORE_FILE);
+      if (!(await settings.get<boolean>(FILE_WAS_HOME))) return;
+      const store = await this.store();
+      const keys = (await store.keys()).filter((key) => key !== SECRETS_MARK_KEY_SLOT);
+      for (const key of keys) {
+        const value = await store.get<unknown>(key);
+        if (value === undefined || value === null) continue;
+        if (!(await this.keychainSet(key, JSON.stringify(value)))) throw new SecretStoreUnreadableError("write");
+      }
+      for (const key of keys) await store.delete(key);
+      await store.save();
+      await settings.delete(FILE_WAS_HOME);
+      await settings.save();
+    };
+    const locks = typeof navigator !== "undefined" ? navigator.locks : undefined;
+    if (locks) await locks.request(FILE_INTO_KEYCHAIN_LOCK, run);
+    else await run();
   }
 
   // Generic secret primitives — public as the platform-neutral
@@ -218,6 +274,13 @@ export class CredentialManager implements ICredentialStore {
       const store = await this.store();
       await store.set(key, value);
       await store.save();
+      // Marked again after the write: a write that began while the file was
+      // the home and ended after another window took the file into the
+      // keychain is taken in at the next access, and never loses to the copy
+      // that window wrote there.
+      const settings = await load(SETTINGS_STORE_FILE);
+      await settings.set(FILE_WAS_HOME, true);
+      await settings.save();
       // An older version's entry of this slot in the keychain is no longer it.
       await this.keychainDelete(key);
       return;
