@@ -262,6 +262,15 @@ describe("a CalDAV delta replaces what it read anew", () => {
         const { rows: delta } = await quiet(() => cacheAfter(s1, s2, "delta", { earlierDays }));
         const { rows: full } = await quiet(() => cacheAfter(s1, s2, "full", { earlierDays }));
         expect(full.length).toBeGreaterThan(100);
+        // A full refresh after a full pull leaves the window as a fresh full pull of the new state does: what reached
+        // into the window of an old version (moved, deleted, cut short, also before the window's start) is gone.
+        const { rows: fresh } = await quiet(() => cacheAfter(s2, s2, "full"));
+        const inWindow = (r: Record<string, unknown>) => {
+          const [start, end] = [r.start_ts as number, r.end_ts as number | null];
+          const master = r.recurrence !== null && r.series_master === null;
+          return !master && r.href !== `${CAL}unreadable.ics` && start < WINDOW_END && (start >= WINDOW_START || (end !== null && end > WINDOW_START));
+        };
+        expect(apart(full.filter(inWindow), fresh.filter(inWindow))).toEqual({ onlyFirst: [], onlySecond: [] });
         if (earlierDays) expect(full.filter((r) => (r.start_ts as number) < WINDOW_START).length, "rows from before the window").toBeGreaterThan(50);
         // Two kinds of object a full refresh cannot speak for, so they are compared on their own below:
         // - one deleted on the server loses its rows before the window by the delta's 404 (`deletedHrefs`, as before
@@ -384,19 +393,49 @@ describe("what a delta's replacing touches", () => {
     expect(days("ok")).toEqual([2, 2, 2, 2]);
   });
 
-  it("exactly the rows that start in the window: at its start, not at its end, never before or after it", async () => {
-    const { adapter, cache } = await emptyCache();
-    const named = `${CAL}named.ics`;
-    const other = `${CAL}other.ics`;
-    const starts = { before: WINDOW_START - 2 * 3_600_000, straddle: WINDOW_START - 1_800_000, start: WINDOW_START, inside: NOW, end: WINDOW_END, after: WINDOW_END + DAY };
-    for (const href of [named, other]) await cache.applyEventDelta("a1", "c1", Object.entries(starts).map(([k, ts]) => event(`${href.slice(CAL.length)}#${k}`, href, ts)), []);
-    await cache.applyEventDelta("a1", "c1", [], [], [], { hrefs: [named], ...window });
-    const left = await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events ORDER BY uid`);
-    expect(left.map((r) => r.uid)).toEqual([
-      "named.ics#after", "named.ics#before", "named.ics#end", "named.ics#straddle",
-      "other.ics#after", "other.ics#before", "other.ics#end", "other.ics#inside", "other.ics#start", "other.ics#straddle",
-    ]);
-  });
+  // What both a full refresh and a delta clear of an address: what the server's `time-range` lists for the window
+  // (RFC 4791 9.9), the narrower rule for a master, nothing of another address.
+  for (const path of ["delta", "full"] as const) {
+    it(`exactly the rows in the window, as the server reads an instance (${path})`, async () => {
+      const { adapter, cache } = await emptyCache();
+      const named = `${CAL}named.ics`;
+      const other = `${CAL}other.ics`;
+      const H = 3_600_000;
+      const shapes: Record<string, { start: number; end: number; master?: true; of?: string; allDay?: true }> = {
+        before: { start: WINDOW_START - 2 * H, end: WINDOW_START - H },
+        endsAtStart: { start: WINDOW_START - 2 * DAY, end: WINDOW_START, allDay: true },
+        straddle: { start: WINDOW_START - H / 2, end: WINDOW_START + H / 2 },
+        straddleDays: { start: WINDOW_START - 2 * DAY, end: WINDOW_START + DAY },
+        noEndBefore: { start: WINDOW_START - H, end: WINDOW_START + H },
+        noEndInside: { start: NOW, end: NOW + H },
+        zeroAtStart: { start: WINDOW_START, end: WINDOW_START },
+        start: { start: WINDOW_START, end: WINDOW_START + H },
+        inside: { start: NOW, end: NOW + H },
+        end: { start: WINDOW_END, end: WINDOW_END + H },
+        after: { start: WINDOW_END + DAY, end: WINDOW_END + DAY + H },
+        masterStraddle: { start: WINDOW_START - H, end: WINDOW_START + H, master: true },
+        masterOccurrence: { start: WINDOW_START - 7 * DAY, end: WINDOW_START - 7 * DAY + H, of: "masterStraddle" },
+        masterInside: { start: NOW, end: NOW + H, master: true },
+      };
+      const rows = (href: string) => {
+        const tag = href.slice(CAL.length);
+        return Object.entries(shapes).map(([k, x]): PimEvent => ({
+          ...event(`${tag}#${k}`, href, x.start),
+          end: { ts: x.end },
+          ...(x.allDay ? { allDay: true } : {}),
+          ...(x.master ? { recurrence: "RRULE:FREQ=WEEKLY" } : {}),
+          ...(x.of ? { seriesMaster: `${tag}#${x.of}` } : {}),
+        }));
+      };
+      await cache.applyEventDelta("a1", "c1", [...rows(named), ...rows(other)], []);
+      await adapter.execute(`UPDATE pim_events SET end_ts = NULL WHERE uid LIKE '%#noEnd%'`);
+      if (path === "delta") await cache.applyEventDelta("a1", "c1", [], [], [], { hrefs: [named], ...window });
+      else await cache.replaceEventWindow("a1", "c1", WINDOW_START, WINDOW_END, [], [other]);
+      const left = (await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events`)).map((r) => r.uid).sort();
+      const stays = ["before", "endsAtStart", "noEndBefore", "end", "after", "masterStraddle", "masterOccurrence"];
+      expect(left).toEqual([...stays.map((k) => `named.ics#${k}`), ...Object.keys(shapes).map((k) => `other.ics#${k}`)].sort());
+    });
+  }
 
   it("a master before the window goes when no row of its own calendar points at it, also one the step itself wrote", async () => {
     const { adapter, cache } = await emptyCache();

@@ -213,6 +213,22 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
 
 const CHUNK = 80;
 
+/**
+ * The rows a window's refresh clears: those in the window, as the server's `time-range` reads an instance
+ * (RFC 4791 9.9: it starts before the window's end and ends after its start; one without an end, or with its end
+ * at its start, counts when it starts in the window). So an occurrence that starts before the window and reaches
+ * into it goes as well: the pull reads it again when the object still has it, and leaves it out when the object
+ * no longer has it (moved, deleted, cut short). An all-day or multi-day row that ends exactly at the window's start
+ * does not reach into it and stays, as the server does not list it for the window.
+ *
+ * A series master keeps the narrower rule (it starts in the window): its times are the first occurrence's, not an
+ * instance the server lists, and a master before the window goes by its own rule (no row points at it any more).
+ * A row without a start is never cleared, as before. Params: window end, window start, window start.
+ */
+const IN_WINDOW =
+  `start_ts < ? AND (start_ts >= ? OR (end_ts > ? AND NOT (recurrence IS NOT NULL AND series_master IS NULL)))`;
+const inWindowParams = (windowStartTs: number, windowEndTs: number) => [windowEndTs, windowStartTs, windowStartTs];
+
 /** The event columns every read selects — one list, so a new field cannot reach one query and miss another. */
 const EVENT_COLUMNS =
   "e.account_id, e.cal_id, e.uid, e.title, e.start_ts, e.end_ts, e.start_date, e.end_date, e.all_day, " +
@@ -669,8 +685,8 @@ export class PimCacheRepository {
 
   // ---- events -------------------------------------------------------------
 
-  /** Replaces every cached event of (account, calendar) whose start lies in
-   * [windowStartTs, windowEndTs) with the fresh pull — one delete + chunked
+  /** Replaces every cached event of (account, calendar) in the window
+   * (`IN_WINDOW`: also one that starts before it and reaches into it) with the fresh pull — one delete + chunked
    * inserts, applied as ONE step (see the class comment): a failed insert
    * leaves the previous window in place. Rows outside the window (older
    * cache) stay, with one exception: a series master before the window that
@@ -704,8 +720,8 @@ export class PimCacheRepository {
     const keptParams = kept.flat();
     await this.writeAtomic([
       {
-        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND start_ts >= ? AND start_ts < ?${notKept}`,
-        params: [accountId, calId, windowStartTs, windowEndTs, ...keptParams],
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${IN_WINDOW}${notKept}`,
+        params: [accountId, calId, ...inWindowParams(windowStartTs, windowEndTs), ...keptParams],
       },
       ...this.eventInsertStatements(accountId, calId, events),
       {
@@ -731,13 +747,21 @@ export class PimCacheRepository {
    *
    * `replaced` names resources the step read anew (CalDAV) and the window it
    * read them for. Each is treated as `replaceEventWindow` treats the
-   * calendar: its rows that start in the window go before the new ones are
+   * calendar: its rows in the window (`IN_WINDOW`) go before the new ones are
    * written, and afterwards its series masters before the window that no row
    * points to any more. Its rows before the window stay, as a full refresh
    * keeps them: the calendar reads the cache for any range, and a delta that
    * cleared a changed series' past lost it for good (review 2026-12-28, H1).
    * So a changed series is what a full refresh would make of it, not its old
    * occurrences next to the new (F3).
+   *
+   * Named limit (review 2026-12-29, F1): a single event before the window
+   * that becomes a series, still before the window, leaves the delta no row to
+   * show (the master, with the old row's uid, overwrites it and then goes, as
+   * no row points at it), where a full refresh, which does not read an object
+   * without an instance in the window, keeps the stale single row. Neither has the true
+   * occurrences before the window, as the pull reads only the window; the
+   * delta's empty past is the lesser wrong and stays.
    */
   async applyEventDelta(
     accountId: string,
@@ -751,8 +775,8 @@ export class PimCacheRepository {
     const replacedGroups = chunk(replaced?.hrefs ?? [], CHUNK).filter((group) => group.length > 0);
     for (const group of replacedGroups) {
       statements.push({
-        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND start_ts >= ? AND start_ts < ? AND href IN (${group.map(() => "?").join(", ")})`,
-        params: [accountId, calId, replaced!.windowStartTs, replaced!.windowEndTs, ...group],
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${IN_WINDOW} AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...inWindowParams(replaced!.windowStartTs, replaced!.windowEndTs), ...group],
       });
     }
     statements.push(...this.eventInsertStatements(accountId, calId, events));
