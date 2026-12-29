@@ -1,4 +1,4 @@
-import { deleteFrontmatterPath, readFrontmatterPath, readTasksMetadata, resolveTaskOrdinal, setChecklistTaskDue, setFrontmatterPath, setTasksDue, type TextChange } from "@plainva/core";
+import { deleteFrontmatterPath, readFrontmatterPath, readTasksMetadata, resolveTaskOrdinal, rewriteChecklistTaskText, scanTasks, setFrontmatterPath, setTasksDue, tasksDayNumber, type TextChange } from "@plainva/core";
 import i18n from "i18next";
 import { parseDueValue } from "../pim/dueTime";
 import { formatPickedDay } from "./dueLabel";
@@ -24,7 +24,11 @@ import { formatMinuteOfDay } from "./dateTimeFormat";
  * Every write answers with what it would take to put things back — the same
  * kind of change, pointing at the day that was there — so "Undo" is this
  * function called again, not a second code path. A task that had NO date is put
- * back by taking the date away again: that is what `day: null` is for.
+ * back by taking the date away again: that is what `day: null` is for. A
+ * checkbox's Undo carries the line as it was, too (`exact`): while the line is
+ * still the one this write left, Undo writes it back byte for byte, the
+ * field's sign, its place and everything around it; a line changed since is
+ * moved to the day it had, as before.
  */
 
 /** What a checkbox line is found by; `text` is the line as the index listed it. */
@@ -50,7 +54,17 @@ export interface TaskDueLineRef {
  */
 export type TaskDueChange =
   | { source: "database"; path: string; day: string | null; time?: string | null; exact?: string }
-  | { source: "note"; path: string; task: TaskDueLineRef; day: string | null; time?: string | null };
+  | { source: "note"; path: string; task: TaskDueLineRef; day: string | null; time?: string | null; exact?: TaskLineBack };
+
+/**
+ * What Undo of a checkbox write carries: the text behind the box this write
+ * left (`written`) and the one that stood there before (`was`), both as they
+ * are in the note.
+ */
+export interface TaskLineBack {
+  written: string;
+  was: string;
+}
 
 /**
  * Both writes are the shell's entry for a change of a note where it lies
@@ -73,6 +87,12 @@ export interface TaskDueOutcome {
   moved: number;
   /** Tasks that were left alone: gone or changed since they were listed. */
   skipped: number;
+  /**
+   * Checkboxes whose due date was not taken away because a second due date
+   * stands on the line and would become its due date (`setTasksField`): the
+   * line stays as it is, and the shells say so (`taskDueKeptText`).
+   */
+  kept: number;
   /**
    * Notes that are there and could not be read or written, with the reason
    * and how many of their tasks were to move: a properties block the writer
@@ -127,7 +147,7 @@ function storedDay(raw: unknown): string | null {
  * move; a task that cannot be found any more is counted, not guessed at.
  */
 export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly TaskDueChange[]): Promise<TaskDueOutcome> {
-  const out: TaskDueOutcome = { moved: 0, skipped: 0, failed: [], undo: [], notePaths: [], lines: [] };
+  const out: TaskDueOutcome = { moved: 0, skipped: 0, kept: 0, failed: [], undo: [], notePaths: [], lines: [] };
   const reasonOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
   const byNote = new Map<string, Array<Extract<TaskDueChange, { source: "note" }>>>();
 
@@ -186,35 +206,49 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
 
   for (const [path, list] of byNote) {
     try {
-      const movedIn = (read: string): { content: string; undo: TaskDueChange[]; lines: TaskDueOutcome["lines"]; skipped: number } => {
+      const movedIn = (read: string): { content: string; undo: TaskDueChange[]; lines: TaskDueOutcome["lines"]; skipped: number; kept: number } => {
         let content = read;
         const undo: TaskDueChange[] = [];
         const lines: TaskDueOutcome["lines"] = [];
-        let skipped = 0;
+        let skipped = 0, kept = 0;
         for (const change of list) {
           // The ordinal comes from a listing; the note may have changed since.
           const ordinal = resolveTaskOrdinal(content, change.task);
           const time = change.day === null ? undefined : change.time;
-          const next = ordinal < 0 ? null : setChecklistTaskDue(content, ordinal, change.day, time);
+          let was = "", written = "", restored = false;
+          const next = ordinal < 0 ? null : rewriteChecklistTaskText(content, ordinal, (body) => {
+            // As `setChecklistTaskDue` did: a day that has the shape of one but is none is refused.
+            if (change.day !== null && tasksDayNumber(change.day) === null) throw new Error("invalid_task_due_day");
+            was = body;
+            restored = change.exact !== undefined && body === change.exact.written;
+            written = restored ? change.exact!.was : setTasksDue(body, change.day, time);
+            return written;
+          });
           if (!next || !next.changed) {
-            skipped += 1;
+            // A due date that stays because taking it would make a second one the due date is said as such.
+            if (next && change.day === null && readTasksMetadata(scanTasks(content)[ordinal]?.text ?? "").due !== null) kept += 1;
+            else skipped += 1;
             continue;
           }
           content = next.content;
-          const text = setTasksDue(change.task.text, change.day, time);
+          // The line as the scan reads it now: what Undo finds it by (a field at the start of the
+          // line leaves a blank that the scan does not count, and a text worked out from the listed
+          // one would never be found again).
+          const text = scanTasks(content)[ordinal].text;
           lines.push({ path, ordinal, text, day: change.day, time: readTasksMetadata(text).dueTime });
-          // Back to the day it had — and, where this change named a time or took the date, to the time it had (or none).
-          const was = readTasksMetadata(change.task.text);
-          undo.push({ source: "note", path, task: { ordinal, text, ...(change.task.taskId ? { taskId: change.task.taskId } : {}) }, day: was.due, ...(time !== undefined || change.day === null ? { time: was.due ? was.dueTime : null } : {}) });
+          // Back to the day it had — and, where this change named a time or took the date, to the time it had (or none);
+          // while the line stays as this write left it, back to the line itself.
+          const had = readTasksMetadata(change.task.text);
+          undo.push({ source: "note", path, task: { ordinal, text, ...(change.task.taskId ? { taskId: change.task.taskId } : {}) }, day: had.due, ...(time !== undefined || change.day === null ? { time: had.due ? had.dueTime : null } : {}), exact: { written, was } });
         }
-        return { content, undo, lines, skipped };
+        return { content, undo, lines, skipped, kept };
       };
       const { before } = await deps.updateNoteText(path, (read) => {
         const result = movedIn(read);
         return result.lines.length > 0 ? result.content : null;
       });
       // Which lines moved is read from the note as it was changed.
-      const { undo, lines, skipped } = movedIn(before);
+      const { undo, lines, skipped, kept } = movedIn(before);
       if (lines.length > 0) {
         out.notePaths.push(path);
         out.moved += lines.length;
@@ -222,6 +256,7 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
         out.lines.push(...lines);
       }
       out.skipped += skipped;
+      out.kept += kept;
     } catch (e) {
       if (isFileNotFound(e)) out.skipped += list.length;
       else out.failed.push({ path, message: reasonOf(e), tasks: list.length });
@@ -262,6 +297,15 @@ export function taskDueFailureText(outcome: TaskDueOutcome): string | null {
   // Tasks on both sides: `moved` counts tasks, and so does this.
   const failed = outcome.failed.reduce((sum, note) => sum + note.tasks, 0);
   return i18n.t("database.bulkSetPartial", { done: outcome.moved, failed });
+}
+
+/**
+ * What to say of due dates that were not taken away because a second due
+ * date stands on the line (`TaskDueOutcome.kept`), or null when there is none.
+ * Both shells say this next to `tasks.dueSkipped`.
+ */
+export function taskDueKeptText(outcome: TaskDueOutcome): string | null {
+  return outcome.kept > 0 ? i18n.t("tasks.dueKeptSecondDate", { count: outcome.kept }) : null;
 }
 
 /**

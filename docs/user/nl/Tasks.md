@@ -1,6 +1,6 @@
 # Taken
 
-Laatst bijgewerkt: 2026-12-10
+Laatst bijgewerkt: 2026-12-28
 
 De Taken-weergave verzamelt elk selectievakje in je vault op één plek: alle `- [ ]`- en `- [x]`-lijstitems uit al je notities, gegroepeerd per notitie waarin ze staan. De Taken-weergave is de "wat moet ik nog doen?"-weergave over gewone Markdown — geen plugin, geen speciaal bestand.
 
@@ -226,7 +226,7 @@ Taken uit een takenlijst van je aanbieder worden notities in je **Standaard take
 <!-- tasks-jex-2026-09-14 -->
 ## Tasks-metagegevens en herhaling
 
-Desktop, mobiel en Live Preview herkennen ➕ aangemaakt, ✅ voltooid, 📅 vervaldatum, ⏳ gepland, 🛫 start, 🆔 ID en 🔁 herhaling. Datums: YYYY-MM-DD. Bestaande ID’s blijven bij verplaatste regels; onbekende gegevens blijven in Markdown.
+Desktop, mobiel en Live Preview herkennen ➕ aangemaakt, ✅ voltooid, 📅 vervaldatum (ook 📆 of 🗓), ⏳ gepland (ook ⌛), 🛫 start, 🆔 ID en 🔁 herhaling. Datums: YYYY-MM-DD. Bestaande ID’s blijven bij verplaatste regels; onbekende gegevens blijven in Markdown.
 
 Alleen de Engelse regels `every [N] day/week/month/year[s] [when done]` (N: 1–999) zijn automatisch. Voltooien schuift één periode op, ook als die nog verlopen is; `when done` telt vanaf voltooiing. Afstanden tussen datums blijven behouden, begrensd op het maandeinde. Zonder datum blijft de opvolger ongedateerd. Complexe regels, afhankelijkheden, blok-ID’s, dubbele ID’s, ongeldige datums, ingesprongen inhoud, native herhaling en providertaken schakelen deze generator uit.
 
