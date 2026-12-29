@@ -745,18 +745,33 @@ export class PimCacheRepository {
     const keptParams = kept.flat();
     // The addresses this pull read: their rows are written again by Plainva's own reckoning.
     const keptSet = new Set(keepHrefs);
-    const read = [...new Set(events.map((ev) => ev.href).filter((href): href is string => !!href && !keptSet.has(href)))];
+    const read = new Set(events.map((ev) => ev.href).filter((href): href is string => !!href && !keptSet.has(href)));
+    // Which of them have a row that reaches in no further than the spread: the only rows the second arm decides. Read
+    // once before the batch (one pass over the calendar; a statement per group of all read addresses would be one pass
+    // each). A row written between this read and the batch is not in the list and stays, the side of the named limit;
+    // the statements below test the row again, so none goes that does not reach in now.
+    const reaching = read.size
+      ? await this.db.query<{ href: string }>(
+          `SELECT DISTINCT href FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${REACHES_IN} AND end_ts <= ? AND href IS NOT NULL`,
+          [accountId, calId, ...reachesInParams(windowStartTs), windowStartTs + WALL_CLOCK_SPREAD_MS]
+        )
+      : [];
+    const readReaching = reaching.map((r) => r.href).filter((href) => read.has(href));
     await this.writeAtomic([
       {
-        // `json_each` takes the addresses as one parameter, however many: the arm is one pass over the calendar.
         sql:
-          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND (${STARTS_IN} OR (${REACHES_IN} ` +
-          `AND (end_ts > ? OR href IN (SELECT value FROM json_each(?)))))${notKept}`,
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND (${STARTS_IN} OR (${REACHES_IN} AND end_ts > ?))${notKept}`,
         params: [
           accountId, calId, ...startsInParams(windowStartTs, windowEndTs), ...reachesInParams(windowStartTs),
-          windowStartTs + WALL_CLOCK_SPREAD_MS, JSON.stringify(read), ...keptParams,
+          windowStartTs + WALL_CLOCK_SPREAD_MS, ...keptParams,
         ],
       },
+      // Those addresses in groups, one statement each, before the inserts (they must not clear a fresh row). No
+      // `notKept` here: an address read is never one kept (`read` leaves the kept out).
+      ...chunk(readReaching, CHUNK).map((group) => ({
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${REACHES_IN} AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...reachesInParams(windowStartTs), ...group],
+      })),
       ...this.eventInsertStatements(accountId, calId, events),
       {
         // After the inserts, so the fresh occurrences count; one pass over the
