@@ -24,8 +24,9 @@ async function open(page: Page) {
   await openProbePage(page, "/__column_widths", () => !!(window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe);
 }
 const probe = (page: Page) => ({
-  mount: (o: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean }) => page.evaluate(o => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.mount(o), o),
+  mount: (o: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean; extra?: "comment" | "proposal"; title?: string; shortText?: boolean }) => page.evaluate(o => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.mount(o), o),
   controls: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.controls()),
+  cell: (col: string) => page.evaluate(c => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.cell(c), col),
   rated: () => page.evaluate(() => [...(window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.rated]),
   drawn: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.drawn()),
   table: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.table()),
@@ -230,3 +231,47 @@ test("a pull below the narrowest width stops there in what it draws and stores (
   expect(saved.width).toBe(during);
   expect(saved.width).toBeGreaterThanOrEqual(60);
 });
+
+// A cell without a cap still does not widen its column for its TEXT: only the
+// control beside it counts (coordination 2026-12-29). With a width, the column
+// is exactly as wide with a long text as with a short one: the width, or what
+// the control needs where that is more. Each case logs its numbers (ZZN) so
+// the same measure can run against main's table (ZZN_MEASURE_ONLY).
+const TITLES = {
+  spaces: "A project title of about one hundred and twenty characters that goes on and on so that it must wrap in a column",
+  nospaces: "Aprojecttitleofaboutonehundredandtwentycharacterswithoutanyspaceatallsothatnothingbutawrapanywherecanbreakittoallow",
+};
+const measureOnly = !!process.env.ZZN_MEASURE_ONLY;
+type Case = { col: string; mount: (width: number | undefined, long: boolean) => Parameters<ReturnType<typeof probe>["mount"]>[0] };
+const CASES: Record<string, Case> = {
+  ...Object.fromEntries(Object.entries(TITLES).map(([name, title]) => [`the first column of sub-items with a long title (${name})`, {
+    col: "file.name",
+    mount: (width, long) => ({ widths: width ? { "file.name": width } : {}, hostWidth: 1000, columns: ["file.name", "status"], subItems: true, title: long ? title : undefined }),
+  }])),
+  ...Object.fromEntries((["comment", "proposal"] as const).map((extra) => [`a long paragraph beside a ${extra}`, {
+    col: "notes",
+    mount: (width, long) => ({ widths: width ? { notes: width } : {}, hostWidth: 1000, columns: ["file.name", "notes", "status"], extra, shortText: !long }),
+  }])),
+};
+for (const width of [60, 200, undefined]) {
+  for (const [name, c] of Object.entries(CASES)) {
+    test(`${name} wraps and does not widen its column, width ${width ?? "none"} (coordination 2026-12-29)`, async ({ page, browserName }) => {
+      const p = probe(page);
+      const measure = async (long: boolean) => {
+        await p.mount(c.mount(width, long));
+        await page.locator(`td[data-col="${c.col}"] button`).first().waitFor({ state: "attached" });
+        return { column: (await p.drawn())[c.col], lines: (await p.cell(c.col)).lines, cut: Object.values(await p.controls()).filter((v) => v > 0).length };
+      };
+      const short = await measure(false);
+      const long = await measure(true);
+      console.log("ZZN " + JSON.stringify({ browserName, case: name, width: width ?? null, short, long }));
+      if (measureOnly) return;
+      expect(long.cut, "no control cut off").toBe(0);
+      if (width === undefined) return;
+      expect(long.column, "the long text adds nothing to the column").toBe(short.column);
+      expect(long.column).toBeGreaterThanOrEqual(width);
+      if (width === 200) expect(long.column).toBe(200);
+      expect(long.lines, "the text wraps").toBeGreaterThan(1);
+    });
+  }
+}

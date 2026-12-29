@@ -25,6 +25,7 @@ const UNSET_CELL_MAX = 420;
  */
 function cellWidthStyle(width: number | undefined, uncapped: boolean): React.CSSProperties {
   if (width === undefined) return { maxWidth: UNSET_CELL_MAX };
+  // The text beside the control does not widen the column (`.base-cell--controls`).
   if (uncapped) return {};
   return { maxWidth: width, overflow: "hidden", overflowWrap: "anywhere" };
 }
@@ -169,7 +170,9 @@ export function BaseTableView({
       for (const td of Array.from(table.querySelectorAll<HTMLElement>("td[data-col]"))) {
         if (td.dataset.col !== col) continue;
         // A cell that holds something to press keeps no cap (cellWidthStyle).
-        td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : td.dataset.uncapped === "true" ? "" : `${w}px`;
+        const uncapped = w !== undefined && td.dataset.uncapped === "true";
+        td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : uncapped ? "" : `${w}px`;
+        td.classList.toggle("base-cell--controls", uncapped && td.dataset.editing !== "true");
       }
     }
   };
@@ -363,6 +366,7 @@ export function BaseTableView({
                     data-col={col}
                     data-editing={isEditing ? "true" : undefined}
                     data-uncapped={uncapped ? "true" : undefined}
+                    className={uncapped && !isEditing && layout.widths[col] !== undefined ? "base-cell--controls" : undefined}
                     style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', ...cellWidthStyle(layout.widths[col], uncapped) }}
                   >
                     {nested ? (

@@ -786,6 +786,7 @@ export function useBaseCells({
 
     return (
       <div
+        className="base-cell"
         // The row menu, told WHICH column was clicked (finding 2026-09-04): a
         // property is remarked on from the cell that shows it, not from a menu
         // that only knows the entry.
@@ -805,9 +806,13 @@ export function useBaseCells({
           renderEditor()
         ) : (
           <>
-            {col === 'file.name' ? <span style={{ fontWeight: 500, cursor: "pointer", color: "var(--accent-color)", textDecoration: "underline" }} onClick={(e) => { e.stopPropagation(); onOpenNote?.(path, e); }}>{displayVal}</span>
-              // A cell that says nothing shows the proposal in place of its dash.
-              : proposedChip && isEmptyPropertyValue(val) ? null : displayVal}
+            {/* The cell's text apart from its controls: where a table cell has
+                no cap, the text does not widen the column (base.css). */}
+            <span className="base-cell-text">
+              {col === 'file.name' ? <span style={{ fontWeight: 500, cursor: "pointer", color: "var(--accent-color)", textDecoration: "underline" }} onClick={(e) => { e.stopPropagation(); onOpenNote?.(path, e); }}>{displayVal}</span>
+                // A cell that says nothing shows the proposal in place of its dash.
+                : proposedChip && isEmptyPropertyValue(val) ? null : displayVal}
+            </span>
             {proposedChip}
             {commentDot}
           </>

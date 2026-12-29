@@ -29,15 +29,26 @@ const rows = [
 ];
 const child = { "file.path": "Projekte/Gamma.md", "file.name": "Gamma", parent: "[[Alpha]]", status: "done", owner: "Lin", notes: "Nested", score: 1 };
 const rated: number[] = [];
+const LONG_PARAGRAPH = "A long paragraph in one cell, the kind a notes column carries: it says what happened at the meeting, who takes which step next, and why the date moved by a week, and it goes on well past any width a column would sensibly have.";
 const t = (k: string, o?: { defaultValue?: string }) => o?.defaultValue ?? k;
-const cellsFor = (editing: string | undefined) => ({
+/** What the notes cell carries beside its text: a comments button, or a proposal standing for one 120 px wide. */
+type Extra = "comment" | "proposal" | undefined;
+/** The text of a cell as useBaseCells draws it: its text apart from the controls beside it. */
+const textCell = (d: string, extra: Extra) => (
+  <div className="base-cell">
+    <span className="base-cell-text">{d}</span>
+    {extra === "comment" ? <button type="button" className="base-cell-comments">3</button>
+      : extra === "proposal" ? <span className="base-cell-proposed base-cell-proposed--beside"><button type="button" style={{ width: 120, flexShrink: 0 }}>Proposed</button></span> : null}
+  </div>
+);
+const cellsFor = (editing: string | undefined, extra: Extra = undefined) => ({
   editingCell: editing ? { path: "Projekte/Alpha.md", col: editing } : null,
   columnLabel: (c: string) => c,
   formatValueForDisplay: (v: unknown) => ({ displayVal: Array.isArray(v) ? v.join(", ") : String(v ?? ""), isMissing: v === undefined }),
-  cellDrawsControl: (_r: Record<string, unknown>, c: string) => c === "score",
+  cellDrawsControl: (_r: Record<string, unknown>, c: string) => c === "score" || (!!extra && c === "notes"),
   renderEditableCell: (r: Record<string, unknown>, c: string, v: unknown, d: string) =>
     c === "score" ? <Rating label="score" max={5} value={Number(v) || 0} onChange={(n) => rated.push(n)} />
-    : !editing || c !== editing || r["file.path"] !== "Projekte/Alpha.md" ? <span>{d}</span>
+    : !editing || c !== editing || r["file.path"] !== "Projekte/Alpha.md" ? textCell(d, c === "notes" ? extra : undefined)
     : c === "tags" ? <InlineMultiSelect value={v} options={[{ value: "four" }, { value: "a much longer option" }]} onCommit={() => {}} onClose={() => {}} t={t} />
     : <InlineRelationEditor value={v} search={async () => [{ title: "Initech Industries", path: "Kunden/Initech.md" }]} onCommit={() => {}} onClose={() => {}} t={t} />,
   resolveTarget: () => undefined,
@@ -47,15 +58,17 @@ const cellsFor = (editing: string | undefined) => ({
 let root: Root | undefined;
 const persisted: { col: string; width: number }[] = [];
 
-function Probe({ initial, selection, columns, editing, nested }: { initial: Record<string, number>; selection: boolean; columns: string[]; editing?: string; nested: boolean }) {
+function Probe({ initial, selection, columns, editing, nested, extra, title, shortText }: { initial: Record<string, number>; selection: boolean; columns: string[]; editing?: string; nested: boolean; extra: Extra; title?: string; shortText?: boolean }) {
   const [widths, setWidths] = useState(initial);
+  const first = { ...rows[0], ...(title ? { "file.name": title } : {}), ...(extra && !shortText ? { notes: LONG_PARAGRAPH } : {}) };
+  const data = [first, ...rows.slice(1)];
   return (
     <BaseTableView
-      dbData={nested ? [...rows, child] : rows}
+      dbData={nested ? [...data, child] : data}
       subItems={nested ? { property: "parent", expandedKeys: new Set(["Projekte/Alpha.md"]), onToggleExpand: () => {} } : undefined}
       visibleColumns={columns}
       colWidths={widths}
-      cells={cellsFor(editing)}
+      cells={cellsFor(editing, extra)}
       getSortState={() => null}
       onToggleHeaderSort={() => {}}
       onReorderColumns={() => {}}
@@ -70,7 +83,7 @@ function Probe({ initial, selection, columns, editing, nested }: { initial: Reco
 const probe = {
   persisted,
   rated,
-  mount(options: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean }) {
+  mount(options: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean; extra?: Extra; title?: string; shortText?: boolean }) {
     persisted.length = 0;
     rated.length = 0;
     document.documentElement.dataset.theme = "light";
@@ -78,7 +91,7 @@ const probe = {
     host.style.width = `${options.hostWidth}px`;
     root?.unmount();
     root = createRoot(host);
-    root.render(<Probe key={Math.random()} initial={options.widths} selection={!!options.selection} columns={options.columns ?? defaultColumns} editing={options.editing} nested={!!options.subItems} />);
+    root.render(<Probe key={Math.random()} initial={options.widths} selection={!!options.selection} columns={options.columns ?? defaultColumns} editing={options.editing} nested={!!options.subItems} extra={options.extra} title={options.title} shortText={options.shortText} />);
   },
   /** The drawn width of every column head, by column. */
   drawn(): Record<string, number> {
@@ -131,6 +144,13 @@ const probe = {
       out[`${td.dataset.col}@${row}`] = Math.max(0, ...btns.map((b) => Math.round(b.getBoundingClientRect().right - c.right)));
     }
     return out;
+  },
+  /** The first row's cell of a column: its width and how many lines its text takes. */
+  cell(col: string) {
+    const td = document.querySelector<HTMLElement>(`tbody tr td[data-col="${CSS.escape(col)}"]`)!;
+    const text = td.querySelector<HTMLElement>(".base-cell-text");
+    const lh = text ? parseFloat(getComputedStyle(text).lineHeight) || 20 : 20;
+    return { width: Math.round(td.getBoundingClientRect().width), lines: text ? Math.round(text.getBoundingClientRect().height / lh) : 0 };
   },
   table() {
     const t = document.querySelector<HTMLElement>('[data-testid="base-table"]')!;
