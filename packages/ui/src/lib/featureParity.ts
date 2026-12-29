@@ -539,7 +539,10 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "never narrower than them (about 84 px), nor than a rating's marks or " +
       "the disclosure of sub-items, which also set the floor a pull stores; " +
       "it widens for an open editor, a suggested value or a comments button " +
-      "only while they are there, and stores without them. The phone head " +
+      "only while they are there, and stores without them; a pull starts " +
+      "from that width, so beside a suggested value in the pulled column the " +
+      "edge moves to it when the pull begins (suggestions only come with " +
+      "Plainva AI (Beta); review round 1 of the follow-up, F-B). The phone head " +
       "has no buttons and draws the stored width exactly, down to 60 px " +
       "(review 2026-12-29, F6); a shared floor would mean the phone drawing " +
       "room for buttons it does not have. In a column with a width a long " +

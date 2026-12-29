@@ -179,6 +179,11 @@ export function BaseTableView({
         td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : capped ? `${capped.maxWidth}px` : "";
         td.style.overflow = capped?.overflow ?? "";
         td.style.overflowWrap = capped?.overflowWrap ?? "";
+        // Set as React sets it, so the DOM during a pull reads as a fresh draw
+        // at the pulled width. No desktop rule keeps a cell on one line, so it
+        // draws nothing different here; on the phone, where cells do not wrap
+        // by default, the same cappedCellStyle makes a capped cell wrap
+        // (review round 1 of the follow-up, F-F, ML3).
         td.style.whiteSpace = capped?.whiteSpace ?? "";
         td.classList.toggle("base-cell--controls", uncapped && td.dataset.editing !== "true");
         if (uncapped) td.style.setProperty("--base-col-w", `${w}px`);
@@ -225,21 +230,30 @@ export function BaseTableView({
   /**
    * The width the column's head is drawn at when only what the column always
    * carries counts: its head's buttons, a rating's marks, the disclosure of
-   * sub-items. A proposal, a comments button and an open editor widen what is
-   * drawn while they are there, never what is stored: a pull to 60 beside a
-   * proposal stored 184 and kept it once the proposal was decided (review
-   * 2026-12-29, F1). A pull starts from this width and stores no less than
-   * it. Measured in one synchronous layout, never painted.
+   * sub-items. A proposal, a comments button and an open editor in this
+   * column widen what is drawn while they are there, never what is stored: a
+   * pull to 60 beside a proposal stored 184 and kept it once the proposal was
+   * decided (review 2026-12-29, F1). A pull starts from this width and stores
+   * no less than it. Measured in one synchronous layout, never painted.
+   *
+   * Only this column's own temporary parts are taken out. Those of another
+   * column stay as drawn: taking them out too let a table that fits share its
+   * free room anew, so the pulled edge jumped away from the pointer (an editor
+   * open in `notes`, a pull at `mail` drawn 369 started at 402; review round 1
+   * of the follow-up, F-A). A proposal in this column still moves the edge
+   * when the pull begins, to the width without it (F-B): that is the width
+   * that is stored, and proposals only come with Plainva AI (Beta).
    */
   const lastingWidth = (col: string): number | undefined => {
     const table = tableEl.current;
     const el = thEls.current[col];
     if (!table || !el) return undefined;
-    table.classList.add("base-table--lasting");
+    const cells = Array.from(table.querySelectorAll<HTMLElement>("td[data-col]")).filter((td) => td.dataset.col === col);
+    for (const td of cells) td.classList.add("base-cell--lasting");
     try {
       return el.getBoundingClientRect().width;
     } finally {
-      table.classList.remove("base-table--lasting");
+      for (const td of cells) td.classList.remove("base-cell--lasting");
     }
   };
   const cancelColResize = () => {
