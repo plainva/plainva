@@ -36,22 +36,32 @@ const PROVIDER_REASON: Record<string, string> = {
  * phone's guard holds its callers the same way
  * (`apps/mobile/src/components/cloudFolderPickerRoot.test.ts`).
  */
-const ROOT: Record<string, { allowRoot: string | null; rootDefault: string | null }> = {
+type RootSays = { allowRoot: string | null; rootDefault: string | null };
+/**
+ * A file with pickers that say different things of the root lists them in
+ * the order they stand (issue #231: the wizard's picker below a Nextcloud
+ * files root offers neither the root nor a default folder - the root is the
+ * whole drive).
+ */
+const ROOT: Record<string, RootSays | RootSays[]> = {
   "components/security/WorkspaceGovernanceDialog.tsx": { allowRoot: null, rootDefault: null },
   "components/base/NewItemButton.tsx": { allowRoot: null, rootDefault: null },
   "components/base/SourceConditionEditor.tsx": { allowRoot: "allowRoot", rootDefault: null },
   "components/FileTree.tsx": { allowRoot: "allowRoot", rootDefault: null },
   "components/SettingsModal.tsx": { allowRoot: "allowRoot", rootDefault: null },
-  "components/settings/CloudAccountsWizard.tsx": {
-    allowRoot: 'allowRoot={result.filesProvider === "s3"}',
-    rootDefault: "rootDefault={defaultCloudFolderName(result.filesProvider)}",
-  },
+  "components/settings/CloudAccountsWizard.tsx": [
+    { allowRoot: null, rootDefault: null },
+    {
+      allowRoot: 'allowRoot={result.filesProvider === "s3"}',
+      rootDefault: "rootDefault={defaultCloudFolderName(result.filesProvider)}",
+    },
+  ],
   "components/settings/AccountServicePage.tsx": {
     allowRoot: 'allowRoot={provider === "s3"}',
     rootDefault: "rootDefault={defaultCloudFolderName(provider)}",
   },
   "components/OnlineVaultSetup.tsx": {
-    allowRoot: 'allowRoot={pickProvider === "s3" || pickProvider === "webdav"}',
+    allowRoot: 'allowRoot={pickProvider === "s3" || (pickProvider === "webdav" && !rootNeedsFolder)}',
     rootDefault: 'rootDefault={defaultCloudFolderName(pickProvider ?? "")}',
   },
 };
@@ -207,13 +217,19 @@ describe("the callers of SyncFolderPickerModal", () => {
     // the root exactly what stands here, and a new one is listed first.
     expect(callers.map((c) => c.file).sort(), "every caller says here what it says of the root").toEqual(Object.keys(ROOT).sort());
     for (const { file, text } of callers) {
-      for (const element of elementsOf(text)) {
-        expect(attribute(element, "allowRoot"), `${file} allowRoot`).toBe(ROOT[file].allowRoot);
-        expect(attribute(element, "rootDefault"), `${file} rootDefault`).toBe(ROOT[file].rootDefault);
-      }
+      const found = elementsOf(text);
+      const says = ROOT[file]!;
+      if (Array.isArray(says)) expect(found.length, `${file}: one entry per picker`).toBe(says.length);
+      found.forEach((element, i) => {
+        const said = Array.isArray(says) ? says[i]! : says;
+        expect(attribute(element, "allowRoot"), `${file} allowRoot`).toBe(said.allowRoot);
+        expect(attribute(element, "rootDefault"), `${file} rootDefault`).toBe(said.rootDefault);
+      });
     }
     // A cloud picker is one that keeps the provider's reason: each names its default folder.
-    for (const file of Object.keys(PROVIDER_REASON)) expect(ROOT[file]?.rootDefault, file).toMatch(/^rootDefault=\{defaultCloudFolderName\(/);
+    for (const file of Object.keys(PROVIDER_REASON)) {
+      expect([ROOT[file] ?? []].flat().some((said) => /^rootDefault=\{defaultCloudFolderName\(/.test(said.rootDefault ?? "")), file).toBe(true);
+    }
   });
 
   it("finds a caller by its import, under another name too, and reads a sourceKey of undefined as none (self-test)", () => {

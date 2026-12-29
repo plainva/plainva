@@ -3,6 +3,7 @@ import { type PersonalWorkspaceRuntime, type WorkspaceStateStore } from "@plainv
 import { logDiagnostic, sayLineEndsConverted, workspaceWriteAuthorizer, type WorkspaceMoveQuestion } from "@plainva/ui";
 import { getWindowBus } from "./windowBus";
 import { noteChainRelocated, tellPathChange } from "./fileMoved";
+import { stampPathChange } from "./pathChangeOrder";
 import { loadPart } from "@plainva/ui/partLoad";
 
 /**
@@ -60,8 +61,11 @@ export function desktopChainPorts(input: DesktopChainInput): VaultChainPorts {
     // themselves nowhere else (a database row, the assistant, the sync).
     onPathChanged: (change) => {
       tellPathChange(input.vaultPath, change);
+      // Numbered now, in landing order: the bus may deliver two broadcasts
+      // swapped, and the other windows tell them in this order (F8).
+      const message = stampPathChange(input.vaultPath, change);
       void getWindowBus()
-        .then((bus) => bus.broadcast("path-changed", { change }, input.vaultPath))
+        .then((bus) => bus.broadcast("path-changed", message, input.vaultPath))
         .catch(() => { /* no bus (browser/test): this window has followed */ });
       if (change.kind === "moved") {
         noteChainRelocated(input.vaultPath, change.from, change.to);

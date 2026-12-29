@@ -150,6 +150,8 @@ Set a **Template Folder** under **Settings → Vault → Notes & filing** (**Cho
 
 **Language of dates**: weekday and month names (`dddd`, `MMMM`) follow the app language — in a German interface `{{date:dddd, D. MMMM YYYY}}` writes *Mittwoch, 29. Juli 2026*. A daily note's **file name** deliberately stays English: it has to match the format that created it, or Plainva stops finding the daily notes you already have.
 
+**Inserting into a daily note**: a template you insert into a daily note fills `{{date}}`, `{{date+1}}` and `{{daily-1}}` with that note's day, not today — the same as when the daily note is created from its template. `{{time}}` stays the current time; in every other note `{{date}}` is today.
+
 When a template asks something, Plainva asks **everything** in one dialog before the note is written — whether you insert or create; cancelling creates nothing. Only notes created in the background (the task sync, for instance) are never asked about: there the answers stay empty. A placeholder Plainva does not know stays visible — so a typo looks like a typo.
 
 **On the phone** the same engine runs: placeholders are filled in, a template's questions arrive together in one sheet (cancelling creates nothing), and the folder → template and note type → template rules apply there as well — so a note in `Projekte/` starts the same way on both devices. The rules can be set on the phone too (**Settings → Notes & filing**), and `{{weekday:…}}` follows **Week starts on** under **Settings → Appearance** there; the setting belongs to the open vault and travels with it to your other devices, so the same template gives the same date on both.

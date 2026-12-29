@@ -3,7 +3,7 @@ import { Folder, FolderPlus, CornerLeftUp, Check } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { ICON, Modal, useDiscardGuard } from "@plainva/ui";
 import { Button } from "@plainva/ui";
-import { errorText } from "@plainva/ui";
+import { cloudFolderName, errorText } from "@plainva/ui";
 
 /**
  * Provider-agnostic remote-folder picker for the sync settings (2026-07-06):
@@ -137,7 +137,9 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
   // into it — the fresh folder IS the selection the footer button confirms.
   const handleCreateFolder = async () => {
     if (!createFolder) return;
-    const name = newName.trim();
+    // A name, never "." or ".." (the level itself or the one above; review
+    // of 2026-12-28, F4) and never a chain of them.
+    const name = cloudFolderName(newName);
     if (!name) return;
     if (folders.some((f) => f.toLowerCase() === name.toLowerCase())) {
       setCreateError(t("webDavPicker.folderExists"));
@@ -249,7 +251,7 @@ export const SyncFolderPickerModal: React.FC<SyncFolderPickerModalProps> = ({
                 }}
               />
               <Button
-                disabled={creating || newName.trim().length === 0}
+                disabled={creating || cloudFolderName(newName).length === 0}
                 onClick={() => void handleCreateFolder()}
               >
                 {t("webDavPicker.createFolder")}

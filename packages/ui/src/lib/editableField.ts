@@ -13,18 +13,28 @@
 // The editor's own "Select all" and paste load with the first editor a menu stands over (performance plan L5).
 let codeMirror: typeof import("./codeMirrorSelectAll") | null = null;
 const loadCodeMirror = () => loadPart(() => import("./codeMirrorSelectAll")).then((module) => (codeMirror = module));
-import type { ClipboardText } from "../components/editorClipboard";
+import type { ClipboardText } from "./editorCopyStore";
 import { markdownToPlainText } from "./markdownToPlainText";
 import { loadPart } from "./partLoad";
+import { announceWrittenValue, cutToRoom } from "./fieldPaste";
 
 /**
- * Loads the menu's way into an editor (`codeMirrorSelectAll`) once an editor stands (review 4 of issue #209), so a
- * pick from the menu runs inside its click and waits for nothing: a copy that waited for this part could find its
- * editor gone, or lose the person's action a web view asks for. What is written never depends on it being there:
- * a copy without it waits, and refuses an editor that left the page meanwhile (`copyInCodeMirror`).
+ * Hands the menu its way into an editor (`codeMirrorSelectAll`) with the editor itself: a note's editor session gives
+ * it as it is made (`createEditorSession`, follow-up 2 to issue #209), so a pick from the menu over a note runs inside
+ * its click and waits for nothing. A copy that waited for this part could lose the person's action a web view asks
+ * for (WebKit), or find its editor gone.
  */
-export function preloadEditorMenu(): Promise<void> {
-  return codeMirror ? Promise.resolve() : loadCodeMirror().then(() => undefined, () => undefined);
+export function provideEditorMenu(module: typeof import("./codeMirrorSelectAll")): void {
+  codeMirror = module;
+}
+
+/**
+ * Whether the menu's way into an editor is there at this moment. Over an editor that is not a note's (the mail
+ * composer) it loads when the menu first opens there (`findEditable`); until then the menu's copy waits for it, and
+ * still copies the editor's own source, never the text it shows (follow-up 2 to issue #209, FP1).
+ */
+export function editorMenuReady(): boolean {
+  return codeMirror !== null;
 }
 
 export type EditableKind = "input" | "textarea" | "contenteditable";
@@ -132,19 +142,35 @@ export async function insertIntoEditable(t: EditableTarget, data: string | Clipb
   const el = t.el as HTMLInputElement | HTMLTextAreaElement;
   const start = el.selectionStart ?? el.value.length;
   const end = el.selectionEnd ?? el.value.length;
-  setNativeValue(el, el.value.slice(0, start) + text + el.value.slice(end));
-  const caret = start + text.length;
+  // Cut to the field's maxlength as the platform's paste is cut, never half a character (F3): a value set by script is not.
+  const fits = el.maxLength >= 0 ? cutToRoom(text, el.maxLength - (el.value.length - (end - start))) : text;
+  setNativeValue(el, el.value.slice(0, start) + fits + el.value.slice(end));
+  const caret = start + fits.length;
   try {
     el.setSelectionRange(caret, caret);
   } catch {
     /* ignore */
   }
-  el.dispatchEvent(new Event("input", { bubbles: true }));
+  announceWrittenValue(el, new Event("input", { bubbles: true }));
 }
 
 /** The CodeMirror editor a contenteditable target is, or null. */
 function codeMirrorRoot(t: EditableTarget): HTMLElement | null {
   return t.kind === "contenteditable" ? t.el.closest<HTMLElement>(".cm-editor") : null;
+}
+
+/**
+ * The text of a CodeMirror editor that takes no text (a note read only, the desktop's reader) under `target`, when the
+ * page's selection lies in it: the menu's Copy copies through that editor as Ctrl+C there does (review 3 of issue #209,
+ * F3), never the drawn text. Null over anything else, and over an editor that takes text (that one is `findEditable`'s).
+ */
+export function readOnlyEditorAt(target: EventTarget | null): EditableTarget | null {
+  const el = target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+  const content = el?.closest(".cm-editor")?.querySelector<HTMLElement>(":scope > .cm-scroller > .cm-content");
+  if (!content || content.getAttribute("contenteditable") === "true") return null;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.anchorNode || !content.contains(selection.anchorNode)) return null;
+  return { kind: "contenteditable", el: content, selStart: null, selEnd: null };
 }
 
 /** Whether the target lies in a CodeMirror editor, whose own text copies and cuts itself from the menu (issue #209). */
@@ -218,5 +244,5 @@ export function deleteEditableSelection(t: EditableTarget): void {
   } catch {
     /* ignore */
   }
-  el.dispatchEvent(new Event("input", { bubbles: true }));
+  announceWrittenValue(el, new Event("input", { bubbles: true }));
 }

@@ -14,7 +14,9 @@
         "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
         "$TURBO_ROOT$/scripts/ai-test-vault.*",
         "$TURBO_ROOT$/scripts/shared-inputs.*",
-        "$TURBO_ROOT$/scripts/perf/startFiles.*"
+        "$TURBO_ROOT$/scripts/perf/startFiles.*",
+        "$TURBO_ROOT$/scripts/perf/mustNotStart.*",
+        "$TURBO_ROOT$/scripts/perf/bundle-baseline.json"
       ]
     },
     "typecheck": {
@@ -27,7 +29,9 @@
         "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
         "$TURBO_ROOT$/scripts/ai-test-vault.*",
         "$TURBO_ROOT$/scripts/shared-inputs.*",
-        "$TURBO_ROOT$/scripts/perf/startFiles.*"
+        "$TURBO_ROOT$/scripts/perf/startFiles.*",
+        "$TURBO_ROOT$/scripts/perf/mustNotStart.*",
+        "$TURBO_ROOT$/scripts/perf/bundle-baseline.json"
       ]
     },
     "build": {
@@ -40,7 +44,9 @@
         "$TURBO_ROOT$/scripts/vitest-shared-setup.mjs",
         "$TURBO_ROOT$/scripts/ai-test-vault.*",
         "$TURBO_ROOT$/scripts/shared-inputs.*",
-        "$TURBO_ROOT$/scripts/perf/startFiles.*"
+        "$TURBO_ROOT$/scripts/perf/startFiles.*",
+        "$TURBO_ROOT$/scripts/perf/mustNotStart.*",
+        "$TURBO_ROOT$/scripts/perf/bundle-baseline.json"
       ]
     }
   }

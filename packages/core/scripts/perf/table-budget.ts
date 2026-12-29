@@ -34,7 +34,7 @@
  * measurement in the phone's WebView first.
  */
 import { runtimeRefusal } from "./calibratedRuntime.js";
-import { grown, growsLinearly, judgedTimes, matchedFactor, STEP_TIMES, stageReadBound, stageStep, stepShare, stepWithin, timed, type StageCount } from "./scanTiming.js";
+import { grown, growsLinearly, judgedTimes, matchedFactor, STEP_TIMES, stageReadBound, stageStep, stageStrictBound, stepShare, stepWithin, timed, type StageCount } from "./scanTiming.js";
 import { CUT_MARGIN } from "../../src/blockStage.js";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -817,7 +817,9 @@ export function scanIsLinear(name: string, rows: number, onStep?: (step: StepTim
     return `no factor under 64 reads the note and the note eight times as large alike in the block stage (${grownAt}): the stage does not grow once for good`;
   }
   const overBound = (count: StageCount, what: string) =>
-    count.lines <= stageReadBound(count, CUT_MARGIN) ? null : `the block stage read ${count.lines} lines for a note of ${count.noteLines} at ${what} (at most ${stageReadBound(count, CUT_MARGIN)}: ${count.windows} windows, ${count.regrows} grown)`;
+    count.lines <= stageReadBound(count, CUT_MARGIN)
+      ? null
+      : `the block stage read ${count.lines} lines for a note of ${count.noteLines} at ${what} (at most ${stageReadBound(count, CUT_MARGIN)}: ${count.windows} windows, ${count.regrows} grown)${count.lines <= stageStrictBound(count, CUT_MARGIN) ? `; within the strict bound ${Math.round(stageStrictBound(count, CUT_MARGIN))}, a note to look at (which form, which windows), not of itself a fault of the stage` : ""}`;
   const counted = overBound(countAt(factor), `${factor} x its size`) ?? overBound(countAt(8 * factor), `${8 * factor} x its size`);
   if (counted) return counted;
   // Each run a first scan: what a scan keeps for the next would make the second a reading back (`forgetScans`).

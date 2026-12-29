@@ -17,6 +17,8 @@ import {
   assertConnectionIdentity,
   ServiceConnectionError,
   oweSignInDeletion,
+  webDavAddressNeedsFolder,
+  webDavFolderAddress,
   removeAccountCard,
   signOutAccountHere,
   droppingOwnConfirmedAccess,
@@ -60,6 +62,7 @@ import { rotateLegacyFileGrant } from "./accountGrantMigration";
 import { accountCredentialStore } from "./accountCredentialStore";
 import { slot, legacySlot } from "./keychainSlots";
 import { announceCredentials } from "./credentialsAnnouncement";
+import { confirmRebindFromDriveRoot } from "./driveRootRebind";
 import { loadPart } from "@plainva/ui/partLoad";
 
 /**
@@ -74,6 +77,12 @@ export type ServiceRunState = "idle" | "pending" | "ok" | "error";
 export interface ServiceRunStatus {
   state: ServiceRunState;
   reason?: "permissions";
+  /**
+   * Signed in, bound nowhere yet: a files root waits for its folder (issue
+   * #231). Drawn as waiting, never as "connected" (review of 2026-12-28, F6);
+   * the run counts it as done so the wizard offers the folder.
+   */
+  awaitsFolder?: boolean;
   /** i18n-ready detail: an error message, or a small success note. */
   detail?: string;
   /** Who a failure came from - "Google refused", "Error on this device" (plan "Verbinden-Assistent", E7). */
@@ -134,6 +143,12 @@ export interface ConnectResult {
   /** Set when a union consent minted the account id up front (Microsoft). */
   accountId?: string;
   filesProvider?: SyncProviderId;
+  /**
+   * The files service signed in, but its address is a Nextcloud or ownCloud
+   * files root - the whole drive (issue #231). Nothing is bound until a
+   * folder is picked (`bindWebDavFolder`).
+   */
+  filesAwaitFolder?: true;
   pimAccountId?: string;
   mailAccountId?: string;
   identity?: string;
@@ -183,6 +198,11 @@ async function connectFiles(vaultPath: string, req: ConnectRequest): Promise<Syn
     case "pcloud":
     case "webdav": {
       const w = req.webdav!;
+      // The address as typed must be the folder it names: never one with
+      // "." or ".." in it, never a drive's root (review of 2026-12-28, F4).
+      if (webDavFolderAddress(w.filesUrl, "") === null) throw new Error(i18n.t("cloudAccounts.folderAddressRefused"));
+      // A vault bound to the whole drive is never bound to a folder in it without asking (F1).
+      await confirmRebindFromDriveRoot(vaultPath, w.filesUrl);
       // Probe before binding: a WebDAV connect that cannot list is a failed connect.
       await buildWebDavTarget({ url: w.filesUrl, user: w.user, pass: w.pass }).listFolders("");
       await clearOtherSyncSlots(vaultPath, "webdav");
@@ -306,7 +326,13 @@ export async function runConnectSequence(
   for (const service of selected) {
     onStatus(service, { state: "pending" });
     try {
-      if (service === "files") {
+      if (service === "files" && filesNeedFolder(req)) {
+        // Signed in, bound nowhere: the drive's root is never a vault folder by itself (issue #231).
+        await webDavFolderLister(req.webdav!).listFolders("");
+        result.filesAwaitFolder = true;
+        onStatus(service, { state: "ok", awaitsFolder: true });
+        continue;
+      } else if (service === "files") {
         result.filesProvider = await connectFiles(vaultPath, req);
       } else if (service === "calendar") {
         if (!runtime) throw new Error("calendar needs the open vault's runtime");
@@ -326,6 +352,36 @@ export async function runConnectSequence(
     }
   }
   return result;
+}
+
+/** Whether the request's files address is a cloud drive's root (Nextcloud, ownCloud, a drive the catalog presets), which needs a folder picked before it binds (issue #231; review of 2026-12-28, F5). */
+export function filesNeedFolder(req: ConnectRequest): boolean {
+  return req.family !== "dropbox" && req.family !== "s3" && !!req.webdav && webDavAddressNeedsFolder(req.webdav.filesUrl);
+}
+
+/** The folders below a files address that is not bound yet (the picker of `filesAwaitFolder`). */
+export function webDavFolderLister(webdav: { filesUrl: string; user: string; pass: string }) {
+  return buildWebDavTarget({ url: webdav.filesUrl, user: webdav.user, pass: webdav.pass });
+}
+
+/**
+ * Binds the vault to the folder picked below a files root (issue #231): the
+ * folder's address is tried, then it replaces every other file slot, as a
+ * connect does. A root ("") is refused: that is the whole drive.
+ */
+export async function bindWebDavFolder(vaultPath: string, webdav: { filesUrl: string; user: string; pass: string }, folder: string): Promise<string> {
+  // The final address must be the folder (review of 2026-12-28, F4): never
+  // the root, never `.`, `..` or `a/..`.
+  const url = folder ? webDavFolderAddress(webdav.filesUrl, folder) : null;
+  if (url === null) throw new Error(i18n.t("cloudAccounts.folderAddressRefused"));
+  await assertEndpointConfirmedIn(vaultPath, confirmationEndpoint(url));
+  // A vault bound to the whole drive is never bound to a folder in it without asking (F1).
+  await confirmRebindFromDriveRoot(vaultPath, url);
+  await buildWebDavTarget({ url, user: webdav.user, pass: webdav.pass }).listFolders("");
+  await clearOtherSyncSlots(vaultPath, "webdav");
+  await credentialManager.saveWebDavCredentials(vaultPath, { url, user: webdav.user, pass: webdav.pass });
+  announceCredentials(true);
+  return url;
 }
 
 /**

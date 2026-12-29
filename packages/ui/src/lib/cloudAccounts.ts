@@ -4,6 +4,7 @@ import {
   verifiedProviderIdentityKey,
   type VerifiedProviderIdentity,
 } from "./accountProfile.js";
+import { SUITE_PROVIDERS } from "./providerCatalog.js";
 
 /**
  * Cloud accounts (stage A): ONE per-vault grouping layer over the three
@@ -190,12 +191,54 @@ export function looksLikeNextcloud(url: string): boolean {
 }
 
 /**
- * Derives the two Nextcloud endpoints from ONE base URL + user (the wizard's
- * one-form promise): files = WebDAV file root, caldav = the DAV discovery
- * endpoint. A pasted URL that already contains /remote.php is trimmed back to
- * the instance base first. Returns null for an unparseable URL.
+ * The folder below a Nextcloud or ownCloud files root that a WebDAV address
+ * names (issue #231): "" for the files root itself
+ * (`…/remote.php/dav/files/<user>/`, `…/remote.php/webdav/`), the folder's
+ * path (decoded, "/"-separated) for an address below it, and null for an
+ * address that is no such files address - a server of its own, where the
+ * address is the folder, or one that cannot be read.
  */
-export function nextcloudEndpoints(baseUrl: string, user: string): { files: string; caldav: string } | null {
+export function nextcloudFilesFolder(url: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  const segments = parsed.pathname.split("/").filter((segment) => segment.length > 0);
+  const at = segments.findIndex((segment) => segment.toLowerCase() === "remote.php");
+  if (at < 0) return null;
+  const next = segments[at + 1]?.toLowerCase();
+  let below: string[];
+  const kind = segments[at + 2]?.toLowerCase();
+  if (next === "webdav") below = segments.slice(at + 2);
+  // A user's files root, or an oCIS space's root: each is a whole drive.
+  else if (next === "dav" && (kind === "files" || kind === "spaces") && segments[at + 3]) below = segments.slice(at + 4);
+  else return null;
+  return below
+    .map((segment) => {
+      try {
+        return decodeURIComponent(segment);
+      } catch {
+        return segment;
+      }
+    })
+    .join("/");
+}
+
+/**
+ * Derives the two Nextcloud endpoints from ONE base URL + user (the wizard's
+ * one-form promise): files = the WebDAV files address, caldav = the DAV
+ * discovery endpoint. Returns null for an unparseable URL.
+ *
+ * A pasted files address (`…/remote.php/dav/files/<user>/…` or
+ * `…/remote.php/webdav/…`) is the files address as typed, its folder and the
+ * user id in it included (issue #231: the folder was cut away, and the vault
+ * was bound to the whole drive); `folder` says which folder it names, "" for
+ * the files root. Any other address is trimmed back to the instance base and
+ * gets the user's files root, `folder` "".
+ */
+export function nextcloudEndpoints(baseUrl: string, user: string): { files: string; caldav: string; folder: string } | null {
   const trimmed = baseUrl.trim();
   if (!trimmed) return null;
   const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -207,13 +250,155 @@ export function nextcloudEndpoints(baseUrl: string, user: string): { files: stri
   }
   const basePath = trimEndChars(parsed.pathname.replace(/\/remote\.php\/.*$/i, ""), "/");
   const base = `${parsed.origin}${basePath}`;
-  return {
-    files: `${base}/remote.php/dav/files/${encodeURIComponent(user.trim())}/`,
-    caldav: `${base}/remote.php/dav`,
-  };
+  const caldav = `${base}/remote.php/dav`;
+  const folder = nextcloudFilesFolder(withScheme);
+  if (folder !== null) {
+    const path = parsed.pathname.endsWith("/") ? parsed.pathname : `${parsed.pathname}/`;
+    return { files: `${parsed.origin}${path}`, caldav, folder };
+  }
+  return { files: `${base}/remote.php/dav/files/${encodeURIComponent(user.trim())}/`, caldav, folder: "" };
 }
 
+/**
+ * The roots of the cloud drives the catalog knows by a fixed WebDAV address
+ * (Yandex, Mail.ru, Fastmail, mailbox.org, Koofr, pCloud; review of
+ * 2026-12-28, F5): host and the path segments of the drive's root. Read from
+ * `SUITE_PROVIDERS`, so a suite added there is covered; pCloud's EU host
+ * serves the same drive layout.
+ */
+function catalogDriveRoots(): { host: string; segments: string[] }[] {
+  const roots: { host: string; segments: string[] }[] = [{ host: "ewebdav.pcloud.com", segments: [] }];
+  for (const suite of SUITE_PROVIDERS) {
+    const url = suite.endpoints.webdavUrl;
+    if (!url) continue;
+    try {
+      const parsed = new URL(url);
+      roots.push({ host: parsed.hostname.toLowerCase(), segments: parsed.pathname.split("/").filter((s) => s.length > 0) });
+    } catch {
+      // A catalog address that cannot be read names no root.
+    }
+  }
+  return roots;
+}
 
+/**
+ * The folder below a cloud drive's root that a WebDAV address names: ""
+ * for the root itself (the whole drive), the folder's path (decoded,
+ * "/"-separated) for an address below it, and null for an address that is
+ * no known drive root or below one - a server of its own, where the address
+ * is the folder. Knows Nextcloud and ownCloud files roots
+ * (`nextcloudFilesFolder`) and the drives the catalog presets.
+ */
+export function webDavDriveFolder(url: string): string | null {
+  const nextcloud = nextcloudFilesFolder(url);
+  if (nextcloud !== null) return nextcloud;
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase();
+  const segments = parsed.pathname.split("/").filter((segment) => segment.length > 0);
+  for (const root of catalogDriveRoots()) {
+    if (root.host !== host || segments.length < root.segments.length) continue;
+    // A comparison of path segments, not of accounts.
+    if (!root.segments.every((segment, i) => segments[i]!.toLowerCase() === segment.toLowerCase())) continue;
+    return segments
+      .slice(root.segments.length)
+      .map((segment) => {
+        try {
+          return decodeURIComponent(segment);
+        } catch {
+          return segment;
+        }
+      })
+      .join("/");
+  }
+  return null;
+}
+
+/**
+ * Whether binding a vault to this WebDAV files address needs a folder picked
+ * first (issue #231): the root of a cloud drive - a Nextcloud or ownCloud
+ * files root, or a drive the catalog presets - is the whole drive, never a
+ * vault folder by itself.
+ */
+export function webDavAddressNeedsFolder(url: string): boolean {
+  return webDavDriveFolder(url) === "";
+}
+
+/**
+ * A folder name typed into a folder picker, as it may be created and
+ * descended into: slashes and backslashes taken out (a name, not a chain),
+ * trimmed, and "" for "." and ".." - names that address the level itself or
+ * the one above, never a new folder (review of 2026-12-28, F4).
+ */
+export function cloudFolderName(typed: string): string {
+  const name = typed.replace(/[/\\]/g, "").trim();
+  return name === "." || name === ".." ? "" : name;
+}
+
+/**
+ * Whether an address stands above every drive's root of a Nextcloud or
+ * ownCloud: `…/remote.php/dav/`, `…/remote.php/dav/files/` or
+ * `…/remote.php/dav/spaces/` without the user or space (an empty user field
+ * gives `…/files//`; review of 2026-12-28, F8). Never a vault's folder.
+ */
+function aboveDriveRoots(url: string): boolean {
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return false;
+  }
+  const segments = parsed.pathname.split("/").filter((segment) => segment.length > 0).map((segment) => segment.toLowerCase());
+  const at = segments.indexOf("remote.php");
+  if (at < 0 || segments[at + 1] !== "dav") return false;
+  const rest = segments.slice(at + 2);
+  return rest.length === 0 || (rest.length === 1 && (rest[0] === "files" || rest[0] === "spaces"));
+}
+
+/**
+ * Whether a typed address has a "." or ".." path segment (also written
+ * `%2e`): the address it is read as is then another one than it shows, the
+ * level above or the drive's root (review of 2026-12-28, F4).
+ */
+function hasDotSegment(url: string): boolean {
+  const path = url.trim().replace(/^[a-z][a-z0-9+.-]*:\/\/[^/]*/i, "").split(/[?#]/)[0] ?? "";
+  return path.split(/[/\\]/).some((segment) => {
+    const plain = segment.replace(/%2e/gi, ".");
+    return plain === "." || plain === "..";
+  });
+}
+
+/**
+ * The address a vault binds when `folder` (the picker's "/"-separated path)
+ * is chosen below `url`, or null when that binding would not be the folder:
+ * a segment that is empty, "." or "..", an address that is still a drive's
+ * root or stands above every one (F8), or one that leaves the folder it names (review of 2026-12-28, F4:
+ * `.`, `..` and `a/..` bound the root). Every path that writes a WebDAV
+ * binding from a picked folder checks its final address here.
+ */
+export function webDavFolderAddress(url: string, folder: string): string | null {
+  if (folder && folder.split("/").some((segment) => segment === "" || segment === "." || segment === "..")) return null;
+  if (hasDotSegment(url)) return null;
+  const address = webDavFolderUrl(url, folder);
+  if (webDavAddressNeedsFolder(address) || aboveDriveRoots(address)) return null;
+  const base = webDavDriveFolder(url);
+  if (base !== null && webDavDriveFolder(address) !== [base, folder].filter(Boolean).join("/")) return null;
+  return address;
+}
+
+/**
+ * The WebDAV address of a folder picked below `url` (the picker's
+ * "/"-separated path, each segment encoded); "" keeps `url`. One rule for
+ * the desktop's connect wizard and online vault setup and the phone's
+ * connect form.
+ */
+export function webDavFolderUrl(url: string, folder: string): string {
+  return folder ? `${trimEndChars(url, "/")}/${folder.split("/").map(encodeURIComponent).join("/")}` : url;
+}
 
 /** Normalized identity used for the conservative auto-merge (exact match only). */
 export function identityKey(label: string | undefined): string | null {
