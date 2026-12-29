@@ -5,17 +5,20 @@
 // refresh. The oracle here runs the same two server states through the real
 // worker, target and cache: a full pull of the old state then a delta, and the
 // cache after the delta must be the cache of a full pull of the new state, row
-// for row. (A full refresh after a full pull is no reference: it keeps a row of
-// the old version that starts before the window and reaches into it, since it
-// clears only rows that start in the window; the oracle compares with a fresh
-// full pull of the new state instead.) The states come from the measurement corpus (aimed shapes, random
+// for row. (A full refresh after a full pull is a reference only for the
+// objects it read: of one it did not list it keeps a row that starts before the
+// window and reaches less than `WALL_CLOCK_SPREAD_MS` into it, review
+// 2026-12-29, H1. So the oracle also compares the window with a fresh full pull
+// of the new state, apart from those rows.) The states come from the measurement corpus (aimed shapes, random
 // series, an ordinary calendar) with aimed changes on top: a series moved, cut
 // short, given an exception, moved out of the window, turned into a task, an event deleted, an
 // object made unreadable (it keeps its rows either way, E1), new objects.
 import { describe, expect, it } from "vitest";
 import { CalDavPimTarget } from "../src/pim/CalDavPimTarget.ts";
+import { GooglePimTarget } from "../src/pim/GooglePimTarget.ts";
 import { expandOne, inThreadExpander, type CalDavExpander } from "../src/pim/caldavExpansion.ts";
 import { PimCacheRepository } from "../src/pim/PimCacheRepository.ts";
+import { WALL_CLOCK_SPREAD_MS } from "../src/pim/wallClockSpread.ts";
 import { PIM_WINDOW_FUTURE_DAYS, PIM_WINDOW_PAST_DAYS, PimWorker } from "../src/pim/PimWorker.ts";
 import { initializeSchema } from "../src/db/Schema.ts";
 import type { IDatabaseAdapter } from "../src/db/IDatabaseAdapter.ts";
@@ -71,11 +74,39 @@ function listed(href: string, ics: string, startTs: number, endTs: number): bool
   return result.rows.some((ev) => ev.start.ts < endTs && ev.end.ts > startTs);
 }
 
+/** Midnight of a calendar day in an IANA zone, as an instant. */
+function midnightIn(zone: string, day: string): number {
+  const guess = Date.parse(`${day}T00:00:00Z`);
+  const fmt = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const offsetAt = (ts: number) => {
+    const p = Object.fromEntries(fmt.formatToParts(new Date(ts)).map((x) => [x.type, x.value]));
+    return Date.parse(`${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:00Z`) - ts;
+  };
+  return guess - offsetAt(guess - offsetAt(guess));
+}
+
+/**
+ * Whether a server that reads a DATE at midnight in `zone` lists the object (RFC 4791 7.3 lets the server choose
+ * the zone when the request names none; sabre/dav takes UTC). The instances come from Plainva's expansion over a
+ * wider range, but the server judges an all-day instance by its own midnight, not by Plainva's timestamps: so the
+ * judgement is not the one the code under test makes (review 2026-12-29, F-D). Floating times are not modelled.
+ */
+function listedIn(zone: string, href: string, ics: string, startTs: number, endTs: number): boolean {
+  const result = expandOne({ ics, calendarId: CAL, href, rangeStartTs: startTs - 3 * DAY, rangeEndTs: endTs + 3 * DAY });
+  if (!("rows" in result)) return true;
+  return result.rows.some((ev) => {
+    if (ev.recurrence && !ev.seriesMaster) return false;
+    const [s, e] = ev.allDay && ev.start.date && ev.end.date ? [midnightIn(zone, ev.start.date), midnightIn(zone, ev.end.date)] : [ev.start.ts, ev.end.ts];
+    return s < endTs && (e > startTs || (e <= s && s >= startTs));
+  });
+}
+
 /**
  * A CalDAV server over a list of states (the last is now): calendar-query with its `time-range`,
- * sync-collection from `tok-<state>` (collection-wide, no filter), multiget.
+ * sync-collection from `tok-<state>` (collection-wide, no filter), multiget. With `dateZone`, the `time-range`
+ * reads a DATE at midnight in that zone instead of as Plainva does.
  */
-function server(states: State[]): FetchFn {
+function server(states: State[], dateZone?: string): FetchFn {
   const resp = (href: string, etag: string, ics?: string) =>
     `<d:response><d:href>${xml(href)}</d:href><d:propstat><d:prop><d:getetag>${xml(etag)}</d:getetag>${ics !== undefined ? `<c:calendar-data>${xml(ics)}</c:calendar-data>` : ""}</d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response>`;
   const wrap = (inner: string, token?: string) => `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">${inner}${token ? `<d:sync-token>${token}</d:sync-token>` : ""}</d:multistatus>`;
@@ -100,7 +131,8 @@ function server(states: State[]): FetchFn {
     } else {
       const range = /<c:time-range start="([0-9TZ]+)" end="([0-9TZ]+)"/.exec(body)!;
       const [startTs, endTs] = [stamp(range[1]!), stamp(range[2]!)];
-      text = wrap([...now].filter(([h, o]) => listed(h, o.ics, startTs, endTs)).map(([h, o]) => resp(h, o.etag, o.ics)).join(""));
+      const lists = (h: string, ics: string) => (dateZone ? listedIn(dateZone, h, ics, startTs, endTs) : listed(h, ics, startTs, endTs));
+      text = wrap([...now].filter(([h, o]) => lists(h, o.ics)).map(([h, o]) => resp(h, o.etag, o.ics)).join(""));
     }
     return new Response(text, { status: 207, headers: { "Content-Type": "application/xml" } });
   };
@@ -113,6 +145,10 @@ interface Run {
   adapter?: NodeSqliteAdapter;
   /** Milliseconds after the cycle before that the second cycle runs: its window has moved by that much. */
   secondAfterMs?: number;
+  /** The zone the server reads a DATE in (`server`). */
+  dateZone?: string;
+  /** Receives the cache's rows just before the second cycle. */
+  beforeSecond?: (rows: Array<Record<string, unknown>>) => void;
 }
 
 /**
@@ -126,7 +162,7 @@ async function cacheAfter(s1: State, s2: State, second: "delta" | "full", run: R
   const cache = new PimCacheRepository(adapter);
   await cache.upsertAccount({ id: "a1", provider: "caldav", label: "NC", config: {}, enabled: true });
   const states = [s1];
-  const target = new CalDavPimTarget(CREDS, server(states), undefined, { onDiagnostic: () => {}, ...(run.expander ? { expander: run.expander } : {}) });
+  const target = new CalDavPimTarget(CREDS, server(states, run.dateZone), undefined, { onDiagnostic: () => {}, ...(run.expander ? { expander: run.expander } : {}) });
   const wrapper = {
     provider: "caldav",
     listCalendars: async () => [{ id: CAL, name: "Privat" }],
@@ -149,6 +185,7 @@ async function cacheAfter(s1: State, s2: State, second: "delta" | "full", run: R
   expect(scopes.length === 1 && scopes[0], "the cycle before stored a cursor").toBeTruthy();
   if (second === "full") await adapter.execute(`UPDATE pim_state SET cursor = NULL WHERE scope LIKE 'events:%'`);
   seen.wrote = false;
+  run.beforeSecond?.(await adapter.query<Record<string, unknown>>(`SELECT * FROM pim_events ORDER BY href, uid, start_ts`));
   now = NOW + (run.secondAfterMs ?? 0);
   await worker.triggerImmediate();
   const errors = await adapter.query<{ last_error: string | null }>(`SELECT last_error FROM pim_state WHERE scope LIKE 'events:%'`);
@@ -270,7 +307,12 @@ describe("a CalDAV delta replaces what it read anew", () => {
           const master = r.recurrence !== null && r.series_master === null;
           return !master && r.href !== `${CAL}unreadable.ics` && start < WINDOW_END && (start >= WINDOW_START || (end !== null && end > WINDOW_START));
         };
-        expect(apart(full.filter(inWindow), fresh.filter(inWindow))).toEqual({ onlyFirst: [], onlySecond: [] });
+        // Apart from the named limit: of an object the second full refresh did not list (deleted, or with nothing
+        // left in the window), a row that reaches less than `WALL_CLOCK_SPREAD_MS` into the window stays.
+        const listedNow = new Set([...s2].filter(([h, o]) => listed(h, o.ics, WINDOW_START, WINDOW_END)).map(([h]) => `${CAL}${h.slice(5)}`));
+        const limit = (r: Record<string, unknown>) =>
+          !listedNow.has(r.href as string) && (r.start_ts as number) < WINDOW_START && (r.end_ts as number) <= WINDOW_START + WALL_CLOCK_SPREAD_MS;
+        expect(apart(full.filter(inWindow).filter((r) => !limit(r)), fresh.filter(inWindow))).toEqual({ onlyFirst: [], onlySecond: [] });
         if (earlierDays) expect(full.filter((r) => (r.start_ts as number) < WINDOW_START).length, "rows from before the window").toBeGreaterThan(50);
         // Two kinds of object a full refresh cannot speak for, so they are compared on their own below:
         // - one deleted on the server loses its rows before the window by the delta's 404 (`deletedHrefs`, as before
@@ -291,8 +333,11 @@ describe("a CalDAV delta replaces what it read anew", () => {
           const rows = delta.filter((r) => r.href === href);
           // Nothing of the old version is left in the window.
           expect(rows.filter((r) => r.etag === oldEtag && (r.start_ts as number) >= WINDOW_START && (r.start_ts as number) < WINDOW_END), href).toEqual([]);
-          // What the full refresh kept of it before the window, the delta kept as well (H1).
-          const before = (xs: Array<Record<string, unknown>>) => xs.filter((r) => r.href === href && !r.recurrence && (r.start_ts as number) < WINDOW_START).map(key);
+          // What the full refresh kept of it before the window, the delta kept as well (H1). A row of the old version
+          // that reaches into the window is the delta's to clear (it read the object) and the full refresh's named
+          // limit to keep (it did not list it): compared are the rows that end by the window's start.
+          const before = (xs: Array<Record<string, unknown>>) =>
+            xs.filter((r) => r.href === href && !r.recurrence && (r.start_ts as number) < WINDOW_START && !((r.end_ts as number) > WINDOW_START)).map(key);
           expect(before(delta), href).toEqual(before(full));
         }
         for (const href of deleted) expect(delta.filter((r) => r.href === href), href).toEqual([]);
@@ -393,9 +438,11 @@ describe("what a delta's replacing touches", () => {
     expect(days("ok")).toEqual([2, 2, 2, 2]);
   });
 
-  // What both a full refresh and a delta clear of an address: what the server's `time-range` lists for the window
-  // (RFC 4791 9.9), the narrower rule for a master, nothing of another address.
-  for (const path of ["delta", "full"] as const) {
+  // What a delta and a full refresh clear of an address: what lies in the window as a server's `time-range` reads an
+  // instance (RFC 4791 9.9), the narrower rule for a master, nothing of another address. A full refresh clears what
+  // reaches in only of an address it read, or what reaches in further than two readings of a wall clock lie apart
+  // (review 2026-12-29, H1): the provider may not have listed it.
+  for (const path of ["delta", "full, read", "full, not read"] as const) {
     it(`exactly the rows in the window, as the server reads an instance (${path})`, async () => {
       const { adapter, cache } = await emptyCache();
       const named = `${CAL}named.ics`;
@@ -406,6 +453,8 @@ describe("what a delta's replacing touches", () => {
         endsAtStart: { start: WINDOW_START - 2 * DAY, end: WINDOW_START, allDay: true },
         straddle: { start: WINDOW_START - H / 2, end: WINDOW_START + H / 2 },
         straddleDays: { start: WINDOW_START - 2 * DAY, end: WINDOW_START + DAY },
+        straddleSpread: { start: WINDOW_START - 2 * DAY, end: WINDOW_START + WALL_CLOCK_SPREAD_MS },
+        straddleFar: { start: WINDOW_START - 2 * DAY, end: WINDOW_START + WALL_CLOCK_SPREAD_MS + 1 },
         noEndBefore: { start: WINDOW_START - H, end: WINDOW_START + H },
         noEndInside: { start: NOW, end: NOW + H },
         zeroAtStart: { start: WINDOW_START, end: WINDOW_START },
@@ -429,10 +478,14 @@ describe("what a delta's replacing touches", () => {
       };
       await cache.applyEventDelta("a1", "c1", [...rows(named), ...rows(other)], []);
       await adapter.execute(`UPDATE pim_events SET end_ts = NULL WHERE uid LIKE '%#noEnd%'`);
+      // A full refresh that read the address writes one fresh row of it; one that did not read it writes nothing.
+      const fresh = path === "full, read" ? [event("named.ics#fresh", named, NOW)] : [];
       if (path === "delta") await cache.applyEventDelta("a1", "c1", [], [], [], { hrefs: [named], ...window });
-      else await cache.replaceEventWindow("a1", "c1", WINDOW_START, WINDOW_END, [], [other]);
+      else await cache.replaceEventWindow("a1", "c1", WINDOW_START, WINDOW_END, fresh, [other]);
       const left = (await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events`)).map((r) => r.uid).sort();
       const stays = ["before", "endsAtStart", "noEndBefore", "end", "after", "masterStraddle", "masterOccurrence"];
+      if (path === "full, not read") stays.push("straddle", "straddleDays", "straddleSpread");
+      if (path === "full, read") stays.push("fresh");
       expect(left).toEqual([...stays.map((k) => `named.ics#${k}`), ...Object.keys(shapes).map((k) => `other.ics#${k}`)].sort());
     });
   }
@@ -475,4 +528,129 @@ describe("what a delta's replacing touches", () => {
     expect(rows).toEqual([]);
     expect(wrote).toBe(true);
   });
+});
+
+describe("a full refresh keeps what a provider reads in another zone (review 2026-12-29, H1)", () => {
+  // The device runs in Europe/Berlin (the pinned test zone); the providers read an all-day day in Asia/Tokyo, east of
+  // it: their day ends seven to eight hours before Plainva's. A window start in that gap is where H1 cleared a row
+  // that reaches in by Plainva's timestamps while the provider no longer listed it.
+  const H = 3_600_000;
+  const DAY_OF = "2026-10-21";
+  const allDay = (uid: string, from: string, to: string, extra: string[] = []) =>
+    ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", "BEGIN:VEVENT", `UID:${uid}`, "DTSTAMP:20261201T000000Z", `DTSTART;VALUE=DATE:${from.replace(/-/g, "")}`, `DTEND;VALUE=DATE:${to.replace(/-/g, "")}`, ...extra, `SUMMARY:${uid}`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+  /** Window starts every hour from a day before to a day after Plainva's end of `DAY_OF` (Berlin midnight). */
+  const sweep = () => {
+    const end = midnightIn("Europe/Berlin", "2026-10-22");
+    const out: number[] = [];
+    for (let w = end - 30 * H; w <= end + 30 * H; w += H) out.push(w);
+    return out;
+  };
+
+  it("CalDAV, a server that reads a DATE in a zone east of the device's: an all-day event and an all-day series stay", async () => {
+    const state: State = new Map([
+      ["/cal/day.ics", { etag: '"1"', ics: allDay("day", DAY_OF, "2026-10-22") }],
+      ["/cal/two.ics", { etag: '"1"', ics: allDay("two", "2026-10-20", "2026-10-22") }],
+      ["/cal/birthdays.ics", { etag: '"1"', ics: allDay("birthdays", "2026-10-20", "2026-10-21", ["RRULE:FREQ=DAILY;COUNT=2"]) }],
+    ]);
+    const { adapter, cache } = await emptyCache();
+    const target = new CalDavPimTarget(CREDS, server([state], "Asia/Tokyo"), undefined, { onDiagnostic: () => {} });
+    const span = (PIM_WINDOW_PAST_DAYS + PIM_WINDOW_FUTURE_DAYS) * DAY;
+    const first = sweep()[0]! - 3 * DAY;
+    const read = await target.pullEvents(CAL, first, first + span);
+    await cache.replaceEventWindow("a1", "c1", first, first + span, read.events, read.keptHrefs ?? []);
+    const uids = async () => (await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events ORDER BY uid`)).map((r) => r.uid);
+    const all = await uids();
+    expect(all).toHaveLength(5); // two single events, the master and its two occurrences
+    const listedAt: number[] = [];
+    for (const w of sweep()) {
+      const { events, keptHrefs } = await target.pullEvents(CAL, w, w + span);
+      await cache.replaceEventWindow("a1", "c1", w, w + span, events, keptHrefs ?? []);
+      if (events.some((ev) => ev.uid === "day")) listedAt.push(w);
+      expect(await uids(), new Date(w).toISOString()).toEqual(all);
+    }
+    // The sweep did cross the gap: the server stopped listing the event while Plainva's day still ran.
+    const plainvaEnd = midnightIn("Europe/Berlin", "2026-10-22");
+    expect(Math.max(...listedAt)).toBeLessThan(plainvaEnd - 6 * H);
+  });
+
+  it("Google, a calendar in a zone east of UTC: an all-day event and a two-day one stay", async () => {
+    const items = [
+      { id: "g-day", date: DAY_OF, endDate: "2026-10-22" },
+      { id: "g-two", date: "2026-10-20", endDate: "2026-10-22" },
+    ];
+    const google: FetchFn = async (input) => {
+      const url = new URL(String(input));
+      const s = Date.parse(url.searchParams.get("timeMin")!);
+      const e = Date.parse(url.searchParams.get("timeMax")!);
+      const single = url.searchParams.get("singleEvents") === "true";
+      const listedNow = single ? items.filter((i) => midnightIn("Asia/Tokyo", i.date) < e && midnightIn("Asia/Tokyo", i.endDate) > s) : [];
+      return new Response(JSON.stringify({ items: listedNow.map((i) => ({ id: i.id, summary: i.id, etag: '"1"', start: { date: i.date }, end: { date: i.endDate } })) }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    };
+    const target = new GooglePimTarget({ getAccessToken: async () => "tok" } as never, google);
+    const { adapter, cache } = await emptyCache();
+    const span = (PIM_WINDOW_PAST_DAYS + PIM_WINDOW_FUTURE_DAYS) * DAY;
+    const first = sweep()[0]! - 3 * DAY;
+    await cache.replaceEventWindow("a1", "c1", first, first + span, (await target.pullEvents("cal", first, first + span)).events, []);
+    const uids = async () => (await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events ORDER BY uid`)).map((r) => r.uid);
+    expect(await uids()).toEqual(["g-day", "g-two"]);
+    let unlisted = 0;
+    for (let w = Date.parse("2026-10-21T12:00:00Z"); w <= Date.parse("2026-10-22T06:00:00Z"); w += H / 2) {
+      const { events } = await target.pullEvents("cal", w, w + span);
+      if (!events.some((ev) => ev.uid === "g-day") && w < Date.parse("2026-10-22T00:00:00Z")) unlisted++;
+      await cache.replaceEventWindow("a1", "c1", w, w + span, events, []);
+      expect(await uids(), new Date(w).toISOString()).toEqual(["g-day", "g-two"]);
+    }
+    expect(unlisted, "window starts in the gap").toBeGreaterThan(0);
+  });
+
+  it("a row without an address (Google, Graph, the device) goes by the spread alone", async () => {
+    const { adapter, cache } = await emptyCache();
+    const row = (uid: string, end: number, allDayRow: boolean): PimEvent => ({
+      uid, calendarId: "c", title: uid, start: { ts: WINDOW_START - DAY }, end: { ts: end }, allDay: allDayRow,
+    });
+    await cache.applyEventDelta("a1", "c1", [
+      row("allDayNear", WINDOW_START + 10 * 3_600_000, true),
+      row("timedNear", WINDOW_START + 3_600_000, false),
+      row("atSpread", WINDOW_START + WALL_CLOCK_SPREAD_MS, true),
+      row("far", WINDOW_START + WALL_CLOCK_SPREAD_MS + 1, true),
+    ], []);
+    await cache.replaceEventWindow("a1", "c1", WINDOW_START, WINDOW_END, [], []);
+    expect((await adapter.query<{ uid: string }>(`SELECT uid FROM pim_events ORDER BY uid`)).map((r) => r.uid)).toEqual(["allDayNear", "atSpread", "timedNear"]);
+  });
+
+  // The oracle with a server that reads a DATE in another zone, the window's start in the gap of an aimed day: an
+  // object the server has unchanged keeps every row before the second window's start (H1 cleared some, review F-D).
+  for (const seed of [1, 4]) {
+    it(`the oracle with a server in another zone: an unchanged object keeps its rows before the window (seed ${seed})`, async () => {
+      const [s1, s2] = states(seed);
+      // Aimed all-day shapes around the second window's start: Berlin 20:00, in the Tokyo gap of that day.
+      for (const [name, from, to, extra] of [
+        ["aim-day", "2026-10-21", "2026-10-22", []],
+        ["aim-before", "2026-10-20", "2026-10-21", []],
+        ["aim-two", "2026-10-20", "2026-10-22", []],
+        ["aim-series", "2026-10-20", "2026-10-21", ["RRULE:FREQ=DAILY;COUNT=2"]],
+        ["aim-yearly", "2025-10-21", "2025-10-22", ["RRULE:FREQ=YEARLY"]],
+      ] as const) {
+        const o = { etag: '"1"', ics: allDay(name, from, to, [...extra]) };
+        s1.set(`/cal/${name}.ics`, o);
+        s2.set(`/cal/${name}.ics`, o);
+      }
+      const secondAfterMs = 10 * H;
+      const w2 = WINDOW_START + secondAfterMs;
+      expect(new Date(w2).toISOString()).toBe("2026-10-21T18:00:00.000Z");
+      let before: Array<Record<string, unknown>> = [];
+      const { rows: after } = await quiet(() =>
+        cacheAfter(s1, s2, "full", { earlierDays: 100, dateZone: "Asia/Tokyo", secondAfterMs, beforeSecond: (rows) => (before = rows) })
+      );
+      const unchanged = new Set([...s2].filter(([h, o]) => s1.get(h)?.etag === o.etag).map(([h]) => `${CAL}${h.slice(5)}`));
+      const pastOf = (rows: Array<Record<string, unknown>>) =>
+        rows.filter((r) => unchanged.has(r.href as string) && !(r.recurrence !== null && r.series_master === null) && (r.start_ts as number) < w2).map(key).sort();
+      expect(pastOf(before).length).toBeGreaterThan(20);
+      expect(pastOf(before).some((r) => r.includes("aim-day"))).toBe(true);
+      expect(apart(pastOf(after).map((k) => JSON.parse(k)), pastOf(before).map((k) => JSON.parse(k)))).toEqual({ onlyFirst: [], onlySecond: [] });
+    }, 180_000);
+  }
 });

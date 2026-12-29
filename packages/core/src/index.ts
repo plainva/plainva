@@ -155,6 +155,7 @@ export * from "./pim/GraphPimTarget.js";
 export * from "./pim/graphMailboxGate.js";
 export * from "./pim/DevicePimTarget.js";
 export * from "./pim/PimWorker.js";
+export * from "./pim/wallClockSpread.js";
 export { foldPathForCollision, foldPathNormalization, toPathIdentity, isTwinSpelling, hasSpellingVariants } from "./sync/pathIdentity.js";
 export { PathSpellings, withStoredSpelling, isNotFoundError, type SpellingSource, type SpellingListingCache } from "./sync/pathSpellings.js";
 export { groupNameCollisions, freeCopyPath, type NameCollisionCase, type NameCollisionAction, type NameTwinResolution, type CollisionCopy } from "./sync/nameTwins.js";

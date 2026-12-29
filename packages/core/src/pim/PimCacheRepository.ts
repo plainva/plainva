@@ -4,6 +4,7 @@ import type { PimAttendee, PimAttendeeStatus, PimCalendar, PimEvent, PimProvider
 import { isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
 import type { SignInVerdict } from "../sync/signInVerdict.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
+import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 
 /**
  * SQL layer of the PIM cache (index DB, appData — never the vault). Events are
@@ -214,20 +215,24 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
 const CHUNK = 80;
 
 /**
- * The rows a window's refresh clears: those in the window, as the server's `time-range` reads an instance
- * (RFC 4791 9.9: it starts before the window's end and ends after its start; one without an end, or with its end
- * at its start, counts when it starts in the window). So an occurrence that starts before the window and reaches
- * into it goes as well: the pull reads it again when the object still has it, and leaves it out when the object
- * no longer has it (moved, deleted, cut short). An all-day or multi-day row that ends exactly at the window's start
- * does not reach into it and stays, as the server does not list it for the window.
+ * The rows that lie in a window, as a server's `time-range` reads an instance (RFC 4791 9.9: it starts before the
+ * window's end and ends after its start; one without an end, or with its end at its start, counts when it starts in
+ * the window). An all-day or multi-day row that ends exactly at the window's start does not reach into it.
  *
  * A series master keeps the narrower rule (it starts in the window): its times are the first occurrence's, not an
- * instance the server lists, and a master before the window goes by its own rule (no row points at it any more).
- * A row without a start is never cleared, as before. Params: window end, window start, window start.
+ * instance a server lists, and a master before the window goes by its own rule (no row points at it any more).
+ * A row without a start is never in a window.
+ *
+ * `STARTS_IN` and `REACHES_IN` are the two arms; `IN_WINDOW` is both, for the rows of an object read anew, whose
+ * rows the step writes again by the same reckoning (`applyEventDelta`). A full refresh clears the second arm only
+ * where that holds too (`replaceEventWindow`, review 2026-12-29, H1).
  */
-const IN_WINDOW =
-  `start_ts < ? AND (start_ts >= ? OR (end_ts > ? AND NOT (recurrence IS NOT NULL AND series_master IS NULL)))`;
-const inWindowParams = (windowStartTs: number, windowEndTs: number) => [windowEndTs, windowStartTs, windowStartTs];
+const STARTS_IN = `(start_ts >= ? AND start_ts < ?)`;
+const startsInParams = (windowStartTs: number, windowEndTs: number) => [windowStartTs, windowEndTs];
+const REACHES_IN = `(start_ts < ? AND end_ts > ? AND NOT (recurrence IS NOT NULL AND series_master IS NULL))`;
+const reachesInParams = (windowStartTs: number) => [windowStartTs, windowStartTs];
+const IN_WINDOW = `(${STARTS_IN} OR ${REACHES_IN})`;
+const inWindowParams = (windowStartTs: number, windowEndTs: number) => [...startsInParams(windowStartTs, windowEndTs), ...reachesInParams(windowStartTs)];
 
 /** The event columns every read selects — one list, so a new field cannot reach one query and miss another. */
 const EVENT_COLUMNS =
@@ -685,8 +690,8 @@ export class PimCacheRepository {
 
   // ---- events -------------------------------------------------------------
 
-  /** Replaces every cached event of (account, calendar) in the window
-   * (`IN_WINDOW`: also one that starts before it and reaches into it) with the fresh pull — one delete + chunked
+  /** Replaces every cached event of (account, calendar) that starts in the
+   * window (`STARTS_IN`) with the fresh pull — one delete + chunked
    * inserts, applied as ONE step (see the class comment): a failed insert
    * leaves the previous window in place. Rows outside the window (older
    * cache) stay, with one exception: a series master before the window that
@@ -699,6 +704,26 @@ export class PimCacheRepository {
    * write to a series starts from one of its occurrences). A master an
    * occurrence still points at, inside the window or in the older cache,
    * stays: it carries the series' rule and what a write needs.
+   *
+   * A row that starts before the window and reaches into it (`REACHES_IN`)
+   * goes only where the pull certainly writes it again while the provider
+   * still has it (review 2026-12-29, H1). The provider decides what it lists,
+   * in ITS zone for an all-day or floating time; Plainva decides what reaches
+   * in, in its own. Cleared by that alone, an all-day event whose day the
+   * provider has already ended would go and never come back, though the
+   * provider has it unchanged. So such a row goes when
+   * - its object was read in this pull (`href` among the events'): the
+   *   object's rows are written by Plainva's own reckoning (the expansion
+   *   keeps what reaches into the window, a single event is written as it
+   *   is), so what is still there comes back; or
+   * - it reaches further in than any two readings of a wall clock lie apart
+   *   (`WALL_CLOCK_SPREAD_MS`): then every provider lists it, in whatever
+   *   zone, and so it is read.
+   * Anything else that reaches in stays as it did before: what moved or went
+   * is not told from what a provider merely did not list. Limit, named: an
+   * event deleted or moved on the server, or an object no longer listed,
+   * keeps a row that reaches less than that far into the window, until the
+   * window has passed it (as before this rule).
    *
    * `keepHrefs`: objects the pull listed but could not read this time
    * (`PullEventsResult.keptHrefs`). Their rows are left exactly as they are,
@@ -718,10 +743,19 @@ export class PimCacheRepository {
     const kept = chunk([...keepHrefs], CHUNK).filter((group) => group.length > 0);
     const notKept = kept.map((group) => ` AND (href IS NULL OR href NOT IN (${group.map(() => "?").join(", ")}))`).join("");
     const keptParams = kept.flat();
+    // The addresses this pull read: their rows are written again by Plainva's own reckoning.
+    const keptSet = new Set(keepHrefs);
+    const read = [...new Set(events.map((ev) => ev.href).filter((href): href is string => !!href && !keptSet.has(href)))];
     await this.writeAtomic([
       {
-        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${IN_WINDOW}${notKept}`,
-        params: [accountId, calId, ...inWindowParams(windowStartTs, windowEndTs), ...keptParams],
+        // `json_each` takes the addresses as one parameter, however many: the arm is one pass over the calendar.
+        sql:
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND (${STARTS_IN} OR (${REACHES_IN} ` +
+          `AND (end_ts > ? OR href IN (SELECT value FROM json_each(?)))))${notKept}`,
+        params: [
+          accountId, calId, ...startsInParams(windowStartTs, windowEndTs), ...reachesInParams(windowStartTs),
+          windowStartTs + WALL_CLOCK_SPREAD_MS, JSON.stringify(read), ...keptParams,
+        ],
       },
       ...this.eventInsertStatements(accountId, calId, events),
       {
@@ -746,8 +780,9 @@ export class PimCacheRepository {
    * "still there" for every row it did not send.
    *
    * `replaced` names resources the step read anew (CalDAV) and the window it
-   * read them for. Each is treated as `replaceEventWindow` treats the
-   * calendar: its rows in the window (`IN_WINDOW`) go before the new ones are
+   * read them for. Each is treated as `replaceEventWindow` treats an object
+   * its pull read: its rows in the window (`IN_WINDOW`, also what reaches in;
+   * the step writes them again by the same reckoning) go before the new ones are
    * written, and afterwards its series masters before the window that no row
    * points to any more. Its rows before the window stay, as a full refresh
    * keeps them: the calendar reads the cache for any range, and a delta that
