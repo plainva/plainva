@@ -8,7 +8,7 @@
 
 **Your notes are plain Markdown files in a folder you own. Plainva makes them feel like a modern app — without ever locking you in.**
 
-Plainva is an open-source, local-first Markdown vault editor for Windows, macOS and Linux, with beta apps for Android and iOS/iPadOS. It opens existing Obsidian vaults without migration, adds Notion-style databases over plain files, syncs through YOUR storage — and every file it writes stays readable in any text editor, forever.
+Plainva is an open-source, local-first Markdown vault editor for Windows, macOS, Linux and Android, with a beta app for iPhone and iPad. It opens existing Obsidian vaults without migration, adds Notion-style databases over plain files, syncs through YOUR storage — and every file it writes stays readable in any text editor, forever.
 
 > **Status: Beta.** Plainva is used daily on real vaults, ships with an extensive test suite (21,000+ automated tests) and automatic per-file versioning — but it is pre-1.0 software. Keep backups of irreplaceable vaults (Plainva also creates daily ZIP backups by default).
 
@@ -28,7 +28,7 @@ Plainva is an open-source, local-first Markdown vault editor for Windows, macOS 
 - **Graph** — a context graph beside every note, a semantic-zoom vault map with cleanup tools (orphans, broken links, unlinked mentions) and time travel.
 - **Sync through your storage** — WebDAV/Nextcloud, S3-compatible object storage (R2, MinIO, B2, …), Google Drive, OneDrive and Dropbox. Offline queue, 3-way merge, a visual conflict resolver, and nothing ever leaves your chosen storage. Credentials live in the OS keychain.
 - **Calendar, tasks, mail and journal** — your calendars, task lists and mailboxes beside your notes, plus a daily journal with quick capture.
-- **Mobile (beta)** — Android and iOS/iPadOS apps on the same Markdown files, the same format and the same sync engine.
+- **Mobile** — an Android app and a beta app for iPhone and iPad, on the same Markdown files, the same format and the same sync engine.
 - **Optional AI (beta)** — off by default and entirely opt-in; you bring your own key or a local model.
 - **Versioning built in** — every write is snapshotted locally; browse, diff and restore any version, recover deleted files, daily ZIP backups.
 - **Fast on large vaults** — SQLite/FTS5 full-text search as you type, incremental indexing, a measured performance budget (see `docs/engineering/Performance_Notes.md`).
@@ -53,14 +53,14 @@ Plainva has no code-plugin sandbox — the vault *is* the interface. Every file 
 - **Linux** — the `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/openSUSE) for your package manager; the `.AppImage` (`chmod +x Plainva*.AppImage`, then run) is the fallback for distributions without a package. On a very new system the AppImage can clash with the host's graphics libraries — the packages never do; see [Getting Started](docs/user/en/Getting_Started.md#system-requirements).
 - **Nix** — community package: the flake in this repository wraps the `.deb` of a release (`nix run github:plainva/plainva#plainva-bin`). It is maintained by the community, covers x86_64 Linux only and is not built by the release checks; Nix, not the app, brings its updates. See [nix/README.md](nix/README.md).
 
-### Mobile (beta)
+### Mobile
 
-The same vault on a phone or tablet, synced through your own cloud or a folder another app keeps. Both betas are open:
+The same vault on a phone or tablet, synced through your own cloud or a folder another app keeps:
 
-- **Android** — the open test on Google Play: [https://play.google.com/apps/testing/com.plainva.app](https://play.google.com/apps/testing/com.plainva.app) (tap *Become a tester*, install from Play), or the `.apk` attached to every [mobile release](https://github.com/plainva/plainva/releases?q=mobile). Android 7.0 or newer.
-- **iPhone and iPad** — public TestFlight: [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn). iOS/iPadOS 16.4 or newer.
+- **Android** — on Google Play: [https://play.google.com/store/apps/details?id=com.plainva.app](https://play.google.com/store/apps/details?id=com.plainva.app), or the `.apk` attached to every [mobile release](https://github.com/plainva/plainva/releases?q=mobile). Android 7.0 or newer.
+- **iPhone and iPad** — a beta in public TestFlight: [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn). iOS/iPadOS 16.4 or newer.
 
-It is a beta: keep a backup of your vault, and read [Mobile App](docs/user/en/Mobile_App.md) in the user guide before pointing it at a vault you care about.
+Keep a backup of your vault, and read [Mobile App](docs/user/en/Mobile_App.md) in the user guide before pointing the app at a vault you care about.
 
 ### System requirements
 
@@ -92,7 +92,7 @@ It covers getting started, notes & Markdown, `.base` databases, sync per provide
 
 ## Roadmap (excerpt)
 
-A stable mobile release in the stores (the betas above are open), the independent review of the encrypted workspaces, a plugin system and real-time collaboration are planned post-1.0 — staging and priorities are tracked in GitHub Issues and Discussions. No feature will ever compromise the plain-Markdown rule.
+The iPhone and iPad app comes to the App Store after Apple's review; until then the TestFlight beta above is open. The independent review of the encrypted workspaces, a plugin system and real-time collaboration are planned post-1.0 — staging and priorities are tracked in GitHub Issues and Discussions. No feature will ever compromise the plain-Markdown rule.
 
 ## Building from source
 
