@@ -224,3 +224,50 @@ test("in a narrow stored column a relation chip and an e-mail or phone link stay
     sql.close();
   }
 });
+
+test("a link inside a text value draws as on main: inline in its line, visible and hit, also when the value is longer than its cell (review 2026-12-29, F6)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  const text = [
+    "filters:",
+    "  and:",
+    '    - file.folder == "Projekte"',
+    "views:",
+    "  - type: table",
+    "    name: Table",
+    "    order:",
+    "      - file.name",
+    "      - note.status",
+    "      - note.owner",
+    "",
+  ].join("\n");
+  try {
+    await open(page, [
+      ["vault/Fliesstext.base", text],
+      ["vault/Projekte/Alpha.md", "---\nstatus: Siehe https://example.com/a/rather/long/path/that/runs/past/the/cell und mehr\nowner: Siehe [[Beta]] dort\n---\n# Alpha\n"],
+      ["vault/Projekte/Beta.md", "---\nstatus: kurz https://example.com\nowner: Bei [Ada](https://example.com/ada) nachlesen\n---\n# Beta\n"],
+    ]);
+    await page.getByText(/^Fliesstext$/).first().click();
+    // InlineTextLinks draws a web, a Markdown and a wiki link alike as .pv-web-link.
+    await expect(page.locator('tr[data-row-title="Alpha"] .pv-web-link')).toHaveCount(2, { timeout: 20000 });
+    const links = await page.evaluate(() =>
+      Array.from(document.querySelectorAll<HTMLElement>('[data-testid="m-basetable"] td .pv-web-link')).map((el) => {
+        const td = el.closest("td")!;
+        const c = td.getBoundingClientRect();
+        const b = el.getClientRects()[0];
+        const visible = Math.max(0, Math.min(b.right, c.right - parseFloat(getComputedStyle(td).paddingRight)) - Math.max(b.left, c.left));
+        const hit = document.elementFromPoint(b.left + Math.min(visible, b.width) / 2, b.top + b.height / 2);
+        return { what: el.textContent, display: getComputedStyle(el).display, visible: Math.round(visible), hit: !!hit && (hit === el || el.contains(hit)) };
+      })
+    );
+    expect(links.length).toBe(4);
+    for (const l of links) {
+      // An inline link, as main draws it: it shares its line with the text around it.
+      expect(l.display, l.what ?? "").toBe("inline");
+      expect(l.visible, l.what ?? "").toBeGreaterThan(10);
+      expect(l.hit, l.what ?? "").toBe(true);
+    }
+  } finally {
+    sql.close();
+  }
+});

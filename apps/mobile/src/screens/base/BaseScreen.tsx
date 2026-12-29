@@ -978,7 +978,7 @@ export function BaseScreen({
     }
     const href = contactHrefOf(col, r[col]);
     if (href) {
-      return tapSpan("contact", "pv-web-link", String(r[col]).trim(), () => void getPlatformServices().openExternal(href).catch(() => undefined), "cell-contact-link");
+      return tapSpan("contact", "pv-web-link m-cell-contact", String(r[col]).trim(), () => void getPlatformServices().openExternal(href).catch(() => undefined), "cell-contact-link");
     }
     const raw = inlineLinkText(col, r[col]);
     if (raw) {
