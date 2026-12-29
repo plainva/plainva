@@ -118,7 +118,18 @@ describe("listStoredCredentials", () => {
     const { credentialManager } = await import("./CredentialManager");
     vi.mocked(credentialManager.readSecret).mockRejectedValueOnce(new Error("keychain locked"));
 
-    await expect(listStoredCredentials()).resolves.toEqual([]);
+    const onUnreadable = vi.fn();
+    await expect(listStoredCredentials(onUnreadable)).resolves.toEqual([]);
+    // Not silent: the listing says something could not be read (review of 2026-12-29, F8).
+    expect(onUnreadable).toHaveBeenCalledTimes(1);
+  });
+
+  it("says nothing of an unreadable slot when every slot answered", async () => {
+    store.set("recentVaults", [LIVE]);
+    store.set(`dailyNotesFolder_${b64(LIVE)}`, "Journal");
+    const onUnreadable = vi.fn();
+    await listStoredCredentials(onUnreadable);
+    expect(onUnreadable).not.toHaveBeenCalled();
   });
 
   it("cannot show a slot the settings store knows nothing about — the stated limit", async () => {

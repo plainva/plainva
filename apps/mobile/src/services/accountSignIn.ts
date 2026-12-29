@@ -92,8 +92,8 @@ export async function readDeviceAccess(family: AccessFamily, vaultId?: string): 
       : null;
   for (const record of await loadCloudAccounts(vaultId)) {
     if (record.family !== "google") continue;
-    const found = own(await getAccountToken(vaultId, record.id).catch(() => null))
-      ?? (record.services.calendar ? own(await getPimCredentials(vaultId, record.services.calendar.pimAccountId).catch(() => null) as never) : null);
+    const found = own(await getAccountToken(vaultId, record.id))
+      ?? (record.services.calendar ? own(await getPimCredentials(vaultId, record.services.calendar.pimAccountId) as never) : null);
     if (found) {
       await credentials.writeSecret(oauthAccessKey(family), found);
       return found;
@@ -121,7 +121,9 @@ export async function readDeviceAccess(family: AccessFamily, vaultId?: string): 
 async function readDropboxDeviceAccess(stored: StoredOAuthAccess | null, vaultId?: string): Promise<StoredOAuthAccess | null> {
   if (stored || !vaultId) return stored;
   const records = await loadCloudAccounts(vaultId).catch(() => []);
-  const signedIn = await syncServiceModule().then(({ getStoredProvider }) => getStoredProvider(vaultId)).catch(() => null);
+  // A sign-in nobody could read is no "none" (finding 2026-12-28): adopting
+  // without it could write another key over the device's choice.
+  const signedIn = await syncServiceModule().then(({ getStoredProvider }) => getStoredProvider(vaultId));
   const adopted = adoptedDropboxAccess([
     ...records.filter((record) => record.family === "dropbox").map((record) => record.byoClientId),
     signedIn?.provider === "dropbox" ? signedIn.creds.appKey : undefined,
