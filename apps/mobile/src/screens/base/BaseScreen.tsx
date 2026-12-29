@@ -43,7 +43,7 @@ import { openLink } from "../../services/openLink";
 import { createTemplateForBase } from "../../services/templateAssignment";
 import { BaseTemplatesSheet } from "./BaseTemplatesSheet";
 import { isValidNewPropertyName, notesMissingProperty, sayReverseRelationOutcome, sayRewriteOutcome, toast } from "@plainva/ui";
-import { buildWikiTargetSet, wikiTargetPath, type WikiTargetSet } from "@plainva/ui";
+import { buildWikiTargetSet, contactPropertyHref, isWikiTargetResolved, wikiTargetPath, type WikiTargetSet } from "@plainva/ui";
 import { BaseExportDialog } from "@plainva/ui";
 import { shareVaultText } from "../../services/shareFile";
 import { applyNewItemFolder, newItemFolderMode, resolveNewItemTarget, suggestNewItemFolder } from "@plainva/ui";
@@ -141,6 +141,13 @@ const MORE_SCALES = "more-scales";
 const NO_PROPOSED_CELLS: ReadonlyMap<string, ReadonlyMap<string, ProposedCell>> = new Map();
 /** How many properties a card of the gallery names. */
 const CARD_PROPERTIES = 3;
+/**
+ * Column types whose single value the desktop does not draw as text with live
+ * links (useBaseCells: renderTypedDisplay, then the contact and date branches
+ * of formatValueForDisplay); every other type, `list` and `url` included,
+ * falls through to its text links there, and here.
+ */
+const TYPES_WITHOUT_TEXT_LINKS = new Set(["rating", "select", "status", "multiselect", "relation", "link", "email", "phone", "date", "datetime"]);
 
 /**
  * Full .base experience on mobile (R4, E5 "all views"): table/list/cards/
@@ -690,13 +697,13 @@ export function BaseScreen({
   // KI-Harness P5-4), read from the same comments — the desktop's twin: per
   // entry and column, the open suggestion that proposes this column's
   // property. Only where this view shows a CELL for it (`proposalColumns`):
-  // the phone's list names one property per entry and its cards three, a
+  // the phone's list names every shown property, as the desktop's, its cards three, a
   // calendar none — and what the line above the rows counts is what the
   // reader sees.
   const proposedColumns = useMemo(() => {
     const kind = String(view.plainva?.render ?? view.type ?? "table");
     const render = kind === "cards" || kind === "card" ? "gallery" : kind;
-    const shown = render === "list" ? orderedColumns.slice(0, 1) : render === "gallery" ? orderedColumns.slice(0, CARD_PROPERTIES) : orderedColumns;
+    const shown = render === "gallery" ? orderedColumns.slice(0, CARD_PROPERTIES) : orderedColumns;
     const laneBy = typeof view.boardLaneBy === "string" && view.boardLaneBy ? view.boardLaneBy : null;
     return proposalColumns(render, shown, config?.columns, { groupBy: boardGroupBy, laneBy });
   }, [view, orderedColumns, config, boardGroupBy]);
@@ -871,23 +878,108 @@ export function BaseScreen({
    * Free text of a cell when it carries a link (parity `base-cell-text-links`):
    * `[[wiki|alias]]`, `[label](target)` or a bare `https://…`. Absent while
    * rows are being selected (taps toggle selection) and for dedicated `url`
-   * columns, whose entire value is the address and whose tap opens the cell
-   * sheet (for editing and its guarded "Open" action).
+   * columns, whose entire value is the address: those open with one tap
+   * (contactHrefOf), and the cell around it opens the sheet for editing.
    */
   const inlineLinkText = (col: string, v: unknown): string | null => {
-    if (rowSel.active || isReverse(col)) return null;
-    const input = columnInput(col, v);
-    if (input !== "text") return null;
-    const raw = typeof v === "string" ? v : Array.isArray(v) ? v.map(String).join(", ") : null;
+    if (rowSel.active || isReverse(col) || config?.columns?.[col]?.rollup) return null;
+    // By the column's schema alone, as the desktop reads it (useBaseCells,
+    // formatValueForDisplay): a single value is text whose links are alive
+    // unless its type draws it otherwise (TYPES_WITHOUT_TEXT_LINKS); a list is
+    // links only in a column typed as text. An empty `input` is no type, as
+    // columnInput reads it (review 2026-12-28, F3).
+    const schema = config?.columns?.[col]?.input ? String(config.columns[col].input) : "";
+    const raw = typeof v === "string" ? (TYPES_WITHOUT_TEXT_LINKS.has(schema) ? null : v) : Array.isArray(v) && schema === "text" ? v.map(String).join(", ") : null;
     return raw && hasInlineLinks(raw) ? raw : null;
   };
 
   /**
-   * A free-text cell with its links alive (parity `base-cell-text-links`): a tap
-   * on a wiki link, a Markdown link or a web address follows it; a tap on any
-   * other word is the cell's and opens its editor, as before.
+   * The notes a relation, link or reverse-relation cell leads to, as the
+   * desktop's chips read them (useBaseCells, renderTypedDisplay): one entry per
+   * value, its target and the text it shows. Absent while rows are being
+   * selected (taps toggle selection) and for every other column.
+   */
+  const linkChipsOf = (col: string, v: unknown): { target: string; display: string }[] | null => {
+    if (rowSel.active || col.startsWith("file.")) return null;
+    // The column's schema decides, not the value: the desktop draws chips only
+    // for a column typed as relation or link (renderTypedDisplay), an untyped
+    // `[[…]]` stays a text link there and here (review 2026-12-28, B-F1/B-F2).
+    const input = columnInput(col);
+    if (input !== "relation" && input !== "link" && !isReverse(col)) return null;
+    const values = Array.isArray(v) ? v.map(String) : v == null || v === "" ? [] : [String(v)];
+    const chips = values.filter((x) => x.trim() !== "").map((x) => {
+      const parsed = parseWikiLinkValue(x);
+      const target = parsed?.target ?? x.replace(/^\[\[/, "").replace(/\]\]$/, "");
+      return { target, display: parsed?.display ?? target };
+    });
+    return chips.length > 0 ? chips : null;
+  };
+
+  /** The address a url, e-mail or phone cell opens with one tap, or null (the shared rule, contactPropertyHref). */
+  const contactHrefOf = (col: string, v: unknown): string | null => {
+    if (rowSel.active) return null;
+    // By the schema alone, as the desktop: an untyped address is text.
+    const input = columnInput(col);
+    if (input !== "url" && input !== "email" && input !== "phone") return null;
+    return contactPropertyHref(input, v);
+  };
+
+  /** Whether a tap inside the cell can follow something of its own, so the cell's own tap target must not be a button. */
+  const cellHasLinks = (col: string, v: unknown): boolean =>
+    inlineLinkText(col, v) !== null || linkChipsOf(col, v) !== null || contactHrefOf(col, v) !== null;
+
+  /** A tappable span (never a button: cells sit inside card buttons, issue #34) that keeps its tap from the cell. */
+  const tapSpan = (key: string | number, className: string, label: ReactNode, onTap: () => void, testId?: string) => (
+    <span
+      key={key}
+      className={className}
+      role="button"
+      tabIndex={0}
+      data-testid={testId}
+      onClick={(e) => {
+        e.stopPropagation();
+        onTap();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          onTap();
+        }
+      }}
+    >
+      {label}
+    </span>
+  );
+
+  /**
+   * A cell with its links alive, as on the desktop:
+   * - free text (parity `base-cell-text-links`): a tap on a wiki link, a
+   *   Markdown link or a web address follows it;
+   * - a relation, link or reverse-relation value: one chip per note, a tap
+   *   opens that note; a chip whose note does not exist is drawn broken and
+   *   leads nowhere, like the desktop's (Rückmeldung 2026-12-28 no. 6);
+   * - a url, e-mail or phone value opens with one tap.
+   * A tap anywhere else in the cell is the cell's and opens its editor (the
+   * picker of a relation), as before — the desktop's click beside a chip.
    */
   const cellContent = (r: Row, col: string): ReactNode => {
+    const chips = linkChipsOf(col, r[col]);
+    if (chips) {
+      return (
+        <span className="pv-chips">
+          {chips.map((c, i) =>
+            !isWikiTargetResolved(c.target, linkLookup, rowPath(r))
+              ? <span key={i} className="pv-chip pv-chip-broken" data-testid="cell-link-chip-broken"><span className="pv-chip-text">{c.display}</span></span>
+              : tapSpan(i, chipClass(c.display), <span className="pv-chip-text">{c.display}</span>, () => void openLink({ text: c.target, kind: "wiki", sourcePath: rowPath(r) }, { vault, onOpenNote, createMissing: false }), "cell-link-chip"),
+          )}
+        </span>
+      );
+    }
+    const href = contactHrefOf(col, r[col]);
+    if (href) {
+      return tapSpan("contact", "pv-web-link", String(r[col]).trim(), () => void getPlatformServices().openExternal(href).catch(() => undefined), "cell-contact-link");
+    }
     const raw = inlineLinkText(col, r[col]);
     if (raw) {
       return (
@@ -1376,7 +1468,10 @@ export function BaseScreen({
   // reads of the index's file list. It is kept with the rows it was read for:
   // `undefined` until the read for the rows on screen has answered, `null`
   // where there is none (no index, or the read failed).
-  const needsLinkLookup = !!subItemsProperty || !!coverCol;
+  // A relation column shown in the table needs it too: a chip whose note does
+  // not exist is drawn broken (cellContent), as the desktop draws it.
+  const showsRelation = orderedColumns.some((c) => isReverse(c) || ["relation", "link"].includes(columnInput(c)));
+  const needsLinkLookup = !!subItemsProperty || !!coverCol || showsRelation;
   const [linkState, setLinkState] = useState<{ rows: Row[]; lookup: WikiTargetSet | null } | null>(null);
   useEffect(() => {
     const qs = vault.queryService;
@@ -1487,7 +1582,7 @@ export function BaseScreen({
           {commentDot(rowPath(r), c)}
         </>
       );
-      if (inlineLinkText(c, r[c])) {
+      if (cellHasLinks(c, r[c])) {
         return (
           <div
             className="pv-card pv-card--flat m-basecard-prop"
@@ -1655,38 +1750,59 @@ export function BaseScreen({
     );
   };
 
+  /**
+   * The list view: per entry its title and, below it, EVERY shown column as a
+   * label over its value, wrapping, as the desktop's list (BaseListView)
+   * draws them (issue 243: the phone named only the first column). A tap on a
+   * field opens that cell's editor; a link or chip inside follows itself.
+   */
+  const listField = (r: Row, c: string) => {
+    const empty = !displayCell(c, r[c]) && !proposedCells.get(rowPath(r))?.has(c);
+    const body = (
+      <>
+        <span className="m-baselist-label">{columnLabel(c)}</span>
+        <span className="m-baselist-value">
+          {empty ? "—" : isDueCell(c, r) ? <span className="m-taskdue m-taskdue--due">{displayCell(c, r[c])}</span> : cellContent(r, c)}
+          {proposedChip(r, c)}
+          {commentDot(rowPath(r), c)}
+        </span>
+      </>
+    );
+    const tap = () => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, c));
+    // A cell with its own links is a span, never a button around them.
+    return cellHasLinks(c, r[c]) ? (
+      <div
+        className="m-baselist-field"
+        key={c}
+        data-col={c}
+        role="button"
+        tabIndex={0}
+        onClick={tap}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            tap();
+          }
+        }}
+      >
+        {body}
+      </div>
+    ) : (
+      <button className="m-baselist-field" key={c} data-col={c} onClick={tap}>
+        {body}
+      </button>
+    );
+  };
+
   const renderList = () => (
     <>
       {rows!.map((r) => (
-        <div className="m-row m-row--split" data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
+        <div className="m-baselist-row" data-row-path={rowPath(r)} data-row-title={rowTitle(r)} key={rowPath(r)}>
           <button className="m-row-main" onClick={() => openOrSelect(rowPath(r))}>
             {rowSel.active && <ChoiceMark multiple on={rowSel.selection.has(rowPath(r))} />}
-            <span>{rowTitle(r)}</span>
+            <span className="m-baselist-title">{rowTitle(r)}</span>
           </button>
-          {orderedColumns[0] && (inlineLinkText(orderedColumns[0], r[orderedColumns[0]]) ? (
-            <span
-              className="pv-chip"
-              role="button"
-              tabIndex={0}
-              onClick={() => openCellEditor(r, orderedColumns[0])}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  openCellEditor(r, orderedColumns[0]);
-                }
-              }}
-            >
-              {cellContent(r, orderedColumns[0])}
-              {proposedChip(r, orderedColumns[0])}
-              {commentDot(rowPath(r), orderedColumns[0])}
-            </span>
-          ) : (
-            <Chip onClick={() => (rowSel.active ? rowSel.toggle(rowPath(r)) : openCellEditor(r, orderedColumns[0]))}>
-              {displayCell(orderedColumns[0], r[orderedColumns[0]]) || (proposedCells.get(rowPath(r))?.has(orderedColumns[0]) ? "" : "—")}
-              {proposedChip(r, orderedColumns[0])}
-              {commentDot(rowPath(r), orderedColumns[0])}
-            </Chip>
-          ))}
+          {orderedColumns.length > 0 && <div className="m-baselist-fields">{orderedColumns.map((c) => listField(r, c))}</div>}
         </div>
       ))}
     </>

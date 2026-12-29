@@ -51,7 +51,7 @@ import type { PimRuntime } from "../../services/pim/pimRuntime";
 import { SyncFolderPickerModal } from "../SyncFolderPickerModal";
 import { MailSendingCard } from "../mail/MailSendingCard";
 import { AccountMark } from "./cloudAccountsShared";
-import { defaultCloudFolderName, errorText, shownCloudFolder } from "@plainva/ui";
+import { defaultCloudFolderName, errorText, shownCloudFolder, webDavAddressNeedsFolder } from "@plainva/ui";
 
 /**
  * One service of ONE account (plan "Verbinden", V3 - level 3): only what
@@ -202,6 +202,13 @@ function FilesPart({ vaultPath, record, on }: { vaultPath: string; record: Cloud
             </Button>
           )}
         </SettingRow>
+        {/* Bound to a whole Nextcloud drive (issue #231): said here, never changed by itself. */}
+        {provider === "webdav" && webDavAddressNeedsFolder(rootFolder) && (
+          <SettingCardNote>
+            <span data-testid="account-files-drive-root">{t("cloudAccounts.driveRootLine")}</span>{" "}
+            <InfoTip label={t("cloudAccounts.cloudFolder")} info={t("cloudAccounts.driveRootHint")} testId="account-files-drive-root-info" />
+          </SettingCardNote>
+        )}
         <SettingRow label={t("settings.syncInterval")} desc={t("settings.syncIntervalMin", { min: MIN_SYNC_INTERVAL_SECONDS })} info={t("settings.syncIntervalDesc")}>
           <TextInput
             type="number"

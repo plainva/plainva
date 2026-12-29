@@ -35,7 +35,7 @@ Baza danych może mieć dowolną liczbę widoków; każdy ma **typ widoku**:
 | Widok | Do czego służy |
 |---|---|
 | **Tabela** | Klasyczna siatka, sortowalna, z edycją inline i opcjonalnymi elementami podrzędnymi |
-| **Lista** | Kompaktowa lista wierszy |
+| **Lista** | Jeden blok na wpis: tytuł, a pod nim każda widoczna kolumna z etykietą i wartością, z zawijaniem, na komputerze i na telefonie. Na telefonie brakuje jeszcze właściwości pliku, takich jak rozmiar i data modyfikacji. |
 | **Galeria** | Karty z opcjonalną **okładką** |
 | **Tablica** | Kolumny kanban zgrupowane według właściwości (**Grupuj według**) — przeciąganie kart między kolumnami zmienia wartość; przeciągnięcie **nagłówka kolumny** zmienia kolejność kolumn |
 | **Kalendarz** | Wpisy według **pola daty** w widoku **Miesiąc**, **Tydzień** lub **Dzień**, przeciągalne |
@@ -79,7 +79,8 @@ Relacje łączą notatki ze sobą — jak w Notion, ale zapisywane jako zupełni
 
 - **Tworzenie**: dodaj właściwość typu pola **Relacja**. Opcjonalnie wybierz **docelową bazę danych (.base)** — wtedy wybór podpowiada tylko notatki z tej bazy danych (puste = **dowolna notatka**; **ta baza danych** włącza relacje do samej siebie). **Kardynalność** ogranicza do **dokładnie 1** lub pozwala na **brak ograniczeń**.
 - **Ustawianie wartości**: wybór przeszukuje notatki, wyklucza bieżący wpis i może utworzyć cel w locie przez **Utwórz nową notatkę**. Chip „Powiązana notatka nie istnieje” oznacza zerwany link (cel usunięty/zmieniona nazwa poza Plainva).
-- **Relacja odwrotna**: opcja **Pokaż w „X”** tworzy w docelowej bazie danych obliczaną kolumnę pokazującą linki w drugą stronę — jest bezpośrednio edytowalna (edycje zapisują się w linkujących notatkach). Usunięcie relacji usuwa też jej kolumnę odwrotną. Na telefonie dotknięcie takiej komórki otwiera wybór spośród notatek bazy danych, która tworzy powiązanie; wybór zapisuje link w tej notatce.
+- **Otwieranie powiązanej notatki**: kliknięcie chipa otwiera jego notatkę; kliknięcie obok chipów otwiera wybór. Na telefonie dotknięcie działa tak samo, w tabeli i na karcie. Wartość w kolumnie typu e-mail lub telefon również otwiera się jednym kliknięciem lub dotknięciem, podobnie adres URL; na komputerze musi on zaczynać się od `http://` lub `https://`.
+- **Relacja odwrotna**: opcja **Pokaż w „X”** tworzy w docelowej bazie danych obliczaną kolumnę pokazującą linki w drugą stronę — jest bezpośrednio edytowalna (edycje zapisują się w linkujących notatkach). Usunięcie relacji usuwa też jej kolumnę odwrotną. Na telefonie dotknięcie obok chipów takiej komórki otwiera wybór spośród notatek bazy danych, która tworzy powiązanie; wybór zapisuje link w tej notatce.
 - **Elementy podrzędne**: dla relacji do samej siebie można **Włączyć elementy podrzędne** — wpisy z relacją do rodzica pojawiają się w tabeli jako rozwijane pod wpisem nadrzędnym (cykle są obsługiwane; po wyłączeniu lista pozostaje płaska, a wartości są zachowane).
 - **Tablica według relacji**: tablice mogą grupować według relacji; przeciąganie kart między kolumnami przepisuje link.
 - **Filtrowanie na relacjach**: zawiera / nie zawiera / jest puste / nie jest puste, z wyborem notatki.

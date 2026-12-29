@@ -15,8 +15,12 @@
  * its depth, a numbered list inside a bulleted one stays numbered, a second
  * paragraph or a code block of an item stays in that item — as the reading
  * view draws them. The first version read the text line by line and made every
- * list flat. Both are in the start bundle already (the reading view's chunk
- * loads with the start), so the `copy` event, which cannot wait, has them.
+ * list flat. This module is not in the start bundle: it loads once a person
+ * selects in an editor, or with the first copy (`prepareCopyHtml` in
+ * `editorClipboard.ts`), and the `copy` event, which cannot wait, never waits
+ * for it: until it is there a copy carries the line-by-line HTML
+ * (`markdownToHtml`), and the copy's id, with it the Markdown a paste in
+ * Plainva gets back, is the same either way (review 3 of issue #209, F4).
  *
  * The output is a self-contained HTML fragment with no styling. Wiki links and
  * links into the vault degrade to their display text (they have no meaning

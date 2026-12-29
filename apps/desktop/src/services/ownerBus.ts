@@ -25,6 +25,8 @@ import {
 } from "./windowManager";
 import { holdersOf, setHolderVault } from "./vaultRuntimes";
 import { clearDraft, recordDraft, relocateDrafts } from "./draftJournal";
+import { takeChainRelocated } from "./fileMoved";
+import { pathChangeCount, pathUntouchedSince } from "./pathChangeOrder";
 import { noteDraftWindow, noteDraftsFlushed } from "./windowDraftFlush";
 import { syncStatusStore, type SyncStatusSnapshot } from "./syncStatusStore";
 import type { PimRuntime } from "./pim/pimRuntime";
@@ -339,6 +341,10 @@ export async function installOwnerBus(deps: OwnerBusDeps): Promise<() => void> {
     // other window made of it is written only if the file still is that.
     // A window that opens asks once for the status as it is (third review of O8).
     await bus.handle("sync-status-now", () => syncStatusPayload(syncStatusStore.get(deps.vaultPath)), { vaultPath: deps.vaultPath }),
+    // A window that began to listen after this chain told changes: where its count stands (first review of the follow-up, H1).
+    await bus.handle("path-change-count", () => pathChangeCount(deps.vaultPath), { vaultPath: deps.vaultPath }),
+    // A write of a window across a gap in its record: whether a change since touched its path (second review of the follow-up, F-A).
+    await bus.handle("path-untouched-since", ({ path, epoch, n }) => pathUntouchedSince(deps.vaultPath, path, epoch, n), { vaultPath: deps.vaultPath }),
     // An auxiliary window reads the index only: this window notes the damaged full-text index for it.
     await bus.handle("full-text-damaged", ({ reading }) => (deps.db ? noteFullTextDamageFound(deps.db, reading) : false), { vaultPath: deps.vaultPath }),
     await bus.handle("update-read", ({ path }) => {
@@ -865,7 +871,12 @@ export async function installOwnerAppBus(): Promise<() => void> {
 
   offs.push(
     await bus.handle("draft-relocate", async ({ vaultPath, moves }) => {
-      await relocateDrafts(vaultPath, moves);
+      // A move an auxiliary window made landed through this window's chain,
+      // whose port moved the entries already (`noteChainRelocated`); its file
+      // operation asks again from there. Moved twice, a late copy could
+      // overtake a move back (second review, F4b).
+      const untold = moves.filter((move) => !takeChainRelocated(vaultPath, move.from, move.to));
+      if (untold.length) await relocateDrafts(vaultPath, untold);
     }),
   );
 

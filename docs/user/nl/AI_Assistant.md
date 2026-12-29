@@ -1,6 +1,6 @@
 # AI-assistent (Beta)
 
-Laatst bijgewerkt: 2026-12-18
+Laatst bijgewerkt: 2026-12-28
 
 Plainva kan vragen over je notities beantwoorden met een AI-model van jouw keuze. Het leest je vault, noemt de notities waarop het zich baseert, opent notities en weergaven voor je en stelt wijzigingen voor — als voorstellen bij een notitie, als concepten voor iets nieuws of als een plan dat jij bevestigt. Een notitie verandert het alleen zelf waar jij dat toestaat (**Direct toepassen**). De assistent is **experimenteel** en staat uit totdat je hem inschakelt, apart op elk apparaat.
 
@@ -11,6 +11,8 @@ Open **Instellingen → AI** en zet **AI op dit apparaat gebruiken** aan. Zolang
 ## Een provider kiezen
 
 Plainva brengt geen eigen AI-dienst mee: je gebruikt een provider van jouw keuze, met je eigen sleutel. Elke provider is te kiezen; Plainva noemt hun voorwaarden en bewaartermijn, zodat jij beslist — het sluit er geen enkele uit.
+
+Bij GPT-5.5 en GPT-5.5 Pro bewaart OpenAI het begin van een gesprek tot 24 uur, zodat vervolgvragen sneller en goedkoper zijn. Volgens OpenAI is wat bewaard wordt niet de tekst zelf, maar gegevens die daaruit berekend zijn. Voor deze twee modellen biedt OpenAI geen kortere tijd, dus Plainva kan die niet inkorten.
 
 | Soort | Providers |
 |---|---|

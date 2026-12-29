@@ -359,6 +359,88 @@ as well, never through a path the web view built (guard
 of the crate (2026-12-13; the upstream repository `Byron/trash-rs` was
 archived after it, read on 2026-12-18); a replacement is a follow-up.
 
+## zbus: 5.19.1, and 4.4.0 is only in the lock
+
+RUSTSEC-2026-0724: zbus stops reading from a connection at a message whose
+header carries a field code or flag it does not know. Fixed in 6.9.0 and,
+for the 5.x line, in 5.19.1 (z-galaxy/zbus#2267, released 2026-12-28;
+advisory-db#3841 adds `^5.19.1` to the patched versions). The 5.x copy is
+the one the desktop builds, on Linux only, for `tauri-plugin-single-instance`
+(the one long-lived session-bus connection: it raises the window and hands
+over deep links), `tauri-plugin-opener` and `notify-rust`. All three still
+require zbus 5 in their latest 2.x releases, so the copy moves within 5.x;
+the lock diff is only the zbus family (`zbus`, `zbus_macros`, `zbus_names`,
+`zvariant`, `zvariant_derive`, `zvariant_utils`, the new `zcheapstr`) and the
+three edges to it, checksums compared with crates.io.
+
+zbus 4.4.0 (with `zvariant` 4, `zbus_names` 3 and the async
+`secret-service` 4) was in `Cargo.lock` but never built: keyring 3 talks to
+the Secret Service through `dbus-secret-service` (libdbus) under
+`sync-secret-service`, and its `crypto-rust` feature names the weak edge
+`secret-service?/crypto-rust`, which Cargo records in the lock although the
+dependency stays off (`cargo tree --target all -i zbus@4.4.0` printed
+nothing). Dropping keyring's `crypto-rust` is no way out: keyring reads that
+feature itself and would then open a `Plain` session instead of `Dh`, so the
+secret would cross the bus unencrypted. The edge goes through a patched
+manifest instead (next section).
+
+## keyring: patched manifest
+
+`apps/desktop/src-tauri/patches/keyring-3.6.3/` is keyring 3.6.3 from
+crates.io (archive `keyring-3.6.3.crate`, SHA-256
+`eebcc3aff044e5944a8fbaf69eb277d11986064cba30c468730e8b9909fb551c`, the
+checksum Cargo.lock carried for it), unpacked, with one line of its
+`Cargo.toml` deleted and every other byte as published: the line
+`"secret-service?/crypto-rust",` in the `crypto-rust` feature. The source
+is untouched, so keyring still sees its own `crypto-rust` and opens a `Dh`
+session; `dbus-secret-service` still gets its `crypto-rust`.
+`[patch.crates-io]` in `apps/desktop/src-tauri/Cargo.toml` points at it.
+What it changes: Cargo.lock loses `secret-service` 4.0.0, `zbus` 4.4.0,
+`zbus_macros` 4.4.0, `zbus_names` 3.0.0, `zvariant` 4.2.0,
+`zvariant_derive` 4.2.0, `zvariant_utils` 2.1.0, `nix` 0.29.0 and
+`xdg-home` 1.3.0, none of which was ever built; `cargo tree -e
+features,normal,build` for x86_64 Linux, x86_64 and aarch64 macOS, and
+x86_64 and aarch64 Windows lists the same packages and features before and
+after. As a path package keyring has no checksum in the lock and is not
+looked up by `cargo audit`; it has no advisory of its own (2026-12-28).
+
+To check the copy: download the archive, compare its SHA-256 with the one
+above, unpack it, and `diff -r` against the folder; the one deleted line and the
+crate's own `Cargo.lock`, which is not kept, are the only differences.
+Everything else stays as published: `Cargo.toml.orig` and
+`.cargo_vcs_info.json` tie the copy to the published manifest and to
+upstream commit `315cbdf6c6a9153d8c9f88b56568f29862d3e39d`, and the
+normalized `Cargo.toml` names the `examples/` and `tests/` targets by path.
+
+A copied crate goes in without its lock file. Cargo never reads the lock
+of a path dependency (only `apps/desktop/src-tauri/Cargo.lock` resolves
+the build), but GitHub's dependency graph reads every `Cargo.lock` in the
+repository: the copy's lock raised twelve Dependabot alerts and five
+security pull requests (#233 to #237) against versions nobody builds
+(2026-12-28). `apps/desktop/src/cratePatches.test.ts` fails a commit that
+adds a lock file under `patches/`. `exclude-paths` in
+`.github/dependabot.yml` would not help: it applies to version updates
+only, and those already cover just `/apps/desktop/src-tauri`. The graph
+still lists the copy's `Cargo.toml` as a manifest; if alerts come from it
+alone, they are noise of the same kind.
+
+The patch goes, folder and `[patch.crates-io]` entry
+together, when keyring moves past 3.x (4.x splits the Secret Service
+backend into its own crate) or a 3.x release drops the edge.
+
+Nothing tells you on its own that this has happened. While the patch is
+in place, keyring stays at 3.6.3: `cargo update` and Dependabot do not
+move a path package, and `cargo audit` does not look it up, so neither a
+newer 3.x nor an advisory against 3.6.3 shows up anywhere. So the
+security check before each release looks at both by hand: the keyring
+versions on crates.io (a 3.x newer than 3.6.3, a `crypto-rust` feature
+without `secret-service?/crypto-rust`) and the RustSec advisories for
+`keyring`. A newer 3.x that still has the edge means a new copy of that
+release, made the same way; 4.x (4.2.0 is out, 2026-12-28) is
+a major update and the maintainer's decision. When the edge is gone,
+delete the folder and the `[patch.crates-io]` entry and check that
+Cargo.lock still has no `zbus` 4.x and no `secret-service`.
+
 ## Nix inputs: moved by hand before a release
 
 `flake.lock` pins the nixpkgs revision that the flake in `flake.nix` builds

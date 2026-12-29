@@ -7,6 +7,7 @@ import {
   taskDeletionsInFlight,
   resolveTaskDeletion,
   initTaskDeletion,
+  endTaskDeletionSession,
   cancelInFlightTaskDeletion,
   recordConfirmedTaskDeletions,
   plainvaProducer,
@@ -95,6 +96,8 @@ export function startTaskSyncRuntime(w: Wiring): void {
 export function stopTaskSyncRuntime(): void {
   wiring = null;
   queued = false;
+  // A kept deletion of this vault counts no more while it is closed (review B2 of `aufgaben-loeschung-nachzug-2`).
+  endTaskDeletionSession();
 }
 
 /**

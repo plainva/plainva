@@ -39,8 +39,11 @@ describe("notes the edge search found", () => {
   // with a link, between paragraphs. The line that left the item was weighed as code, and the phone's index ran out of
   // 128 MB at the edge (3 264 units, 0.25 MB). `edge:100305:52`: footnotes, definitions and forty linked items behind
   // a fence indented by one, where the scan holds the blocks together and its fence ran apart from the parser's — the
-  // items were weighed as code (784 units, 1.5 MB). At its edge now, and at the size the search found.
-  for (const [note, found] of [["edge:353572:59", 3_264], ["edge:100305:52", 784]] as const) {
+  // items were weighed as code (784 units, 1.5 MB). `edge:995678:2` (the daily run of 2026-12-23): list items opened
+  // by a fence, a second fence in each, a fence from the margin between them — the lines of code weighed their
+  // characters alone, not the item and the levels they stand in, and the index ran out of 128 MB within the budget
+  // (4 969 units, 0.27 MB). At its edge now, and at the size the search found.
+  for (const [note, found] of [["edge:353572:59", 3_264], ["edge:100305:52", 784], ["edge:995678:2", 4_969]] as const) {
     it(`${note} is read by the phone's index and note source under 128 MB`, () => {
       expect.hasAssertions();
       setNoteBudget(NOTE_BUDGET);

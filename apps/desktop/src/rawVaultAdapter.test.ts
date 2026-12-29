@@ -69,6 +69,9 @@ const SITES: Record<string, Site[]> = {
     ["handed to hasLocalKeyfile", 1, KEY_FILE],
     ["handed to <EncryptionSetupModal> as raw", 1, KEY_FILE],
   ],
+  "services/driveRootRebind.ts": [
+    ["builds TauriVaultAdapter", 1, "only lists the local folder to count the files a binding would upload, for the question before it (review of issue 231, F1); it reads no file and writes nothing"],
+  ],
   "services/clientVault.ts": [
     ["builds TauriVaultAdapter", 1, "a window beside the main one reads the vault through it; every write goes to the window that owns the chain (`RemoteVaultAdapter`), and clientVault.test.ts holds what else may appear there"],
   ],

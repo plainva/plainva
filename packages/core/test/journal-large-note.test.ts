@@ -97,6 +97,26 @@ describe("the journal of a note over its budget", () => {
     expect(overBudget).toBeGreaterThan(180);
   }, 300_000);
 
+  it("writes where the budget off writes behind a paragraph whose definitions run across the block stage's windows", () => {
+    expect.hasAssertions();
+    // A paragraph cut by a window was read again from its first line alone: where that line alone stands otherwise in
+    // the run of its definitions and its text, the windows read a heading the note does not have, or none where it has
+    // one — and the heading ended the journal's section there (seed 609601 of the block stage search, 2026-12-26).
+    // Over its budget the entry went under the heading, past `09:00`, or into the next section.
+    const definitions = Array.from({ length: 1_500 }, (_, i) => `[d${i}]: T${i}.md`).join("\n");
+    const DAYS: Record<string, string> = {
+      "a definition over two lines in front of them": `## Journal\n\n[multi\nline]: d.md\n${definitions}\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
+      "a definition and text in front of them": `## Journal\n\n- 08:00 first\n\n[a]: b\ntext\n${definitions}\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
+    };
+    for (const [day, raw] of Object.entries(DAYS)) {
+      setNoteBudget(OFF);
+      const whole = [parseJournal(raw).entries.map((entry) => entry.source), insertJournalEntry(raw, { time: "10:00", text: "neu" })];
+      setNoteBudget(1);
+      expect([parseJournal(raw).entries.map((entry) => entry.source), insertJournalEntry(raw, { time: "10:00", text: "neu" })], day).toEqual(whole);
+      expect(whole[1], day).toMatchObject({ ok: true });
+    }
+  }, 120_000);
+
   const hhmm = (i: number) => `${String(Math.floor(i / 60) % 24).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`;
   const DAYS: Record<string, (n: number) => string> = {
     "prose above the journal": (n) => "# Tag\n\n" + "Ein Satz mit einigen Worten, wie man ihn schreibt.\n\n".repeat(n) + "## Journal\n\n- 09:00 first\n",
