@@ -26,13 +26,13 @@ const vault = { vaultAdapter: null, queryService: null, vaultPath: "/probe-vault
 const dbConfig = { columns: { score: { input: "rating" } } };
 const opened: string[] = [];
 
-function Probe({ widths, extra, long }: { widths: Record<string, number>; extra: Extra; long: boolean }) {
+function Probe({ widths, extra, long, proposal }: { widths: Record<string, number>; extra: Extra; long: boolean; proposal?: string }) {
   const [dbData, setDbData] = useState<Record<string, unknown>[]>(() => [
     { "file.path": PATH, "file.name": "Alpha", notes: long ? LONG_PARAGRAPH : "Short", score: 3 },
     { "file.path": "Projekte/Beta.md", "file.name": "Beta", notes: "Other", score: 1 },
   ]);
   const proposedCells = extra === "proposal"
-    ? new Map([[PATH, new Map<string, ProposedCell>([["notes", { path: PATH, column: "notes", comment: { authorMemberId: "member-1" } as ProposedCell["comment"], value: "A proposed note text that is longer than a word", removed: false }]])]])
+    ? new Map([[PATH, new Map<string, ProposedCell>([["notes", { path: PATH, column: "notes", comment: { authorMemberId: "member-1" } as ProposedCell["comment"], value: proposal ?? "A proposed note text that is longer than a word", removed: false }]])]])
     : undefined;
   const commentedProperties = extra === "comment" ? new Map([[PATH, new Map([["notes", 3]])]]) : undefined;
   const cells = useBaseCells({
@@ -59,12 +59,12 @@ function Probe({ widths, extra, long }: { widths: Record<string, number>; extra:
 }
 
 let root: Root | undefined;
-function mount(o: { widths: Record<string, number>; extra: Extra; long: boolean; hostWidth: number }) {
+function mount(o: { widths: Record<string, number>; extra: Extra; long: boolean; hostWidth: number; proposal?: string }) {
   const host = document.getElementById("host")!;
   host.style.width = `${o.hostWidth}px`;
   root?.unmount();
   root = createRoot(host);
-  root.render(<VaultContext.Provider value={vault}><Probe key={JSON.stringify(o)} widths={o.widths} extra={o.extra} long={o.long} /></VaultContext.Provider>);
+  root.render(<VaultContext.Provider value={vault}><Probe key={JSON.stringify(o)} widths={o.widths} extra={o.extra} long={o.long} proposal={o.proposal} /></VaultContext.Provider>);
 }
 
 /** Every pressable of the first row's cells: whether it lies whole in its cell and whether a press at its middle reaches it. */
@@ -91,6 +91,17 @@ function controls(cols: string[]) {
   }
   return out;
 }
+/** The first row's proposal chip: its width, whether its value is cut with the ellipsis. */
+const chip = () => {
+  const el = document.querySelector<HTMLElement>('tbody tr [data-testid="cell-proposed-notes"]');
+  const text = el?.querySelector<HTMLElement>(".pv-chip-text");
+  return { width: Math.round(el?.getBoundingClientRect().width ?? 0), ellipsis: !!text && text.scrollWidth > text.clientWidth + 1 };
+};
+const padding = (col: string) => {
+  const td = document.querySelector<HTMLElement>(`tbody tr td[data-col="${col}"]`)!;
+  const cs = getComputedStyle(td);
+  return Math.round(parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight));
+};
 const column = (col: string) => Math.round(document.querySelector<HTMLElement>(`th[data-col="${col}"]`)!.getBoundingClientRect().width);
 const lines = (col: string) => {
   const span = document.querySelector<HTMLElement>(`tbody tr td[data-col="${col}"] .base-cell-text`);
@@ -98,6 +109,6 @@ const lines = (col: string) => {
   return Math.round(span.getBoundingClientRect().height / (parseFloat(getComputedStyle(span).lineHeight) || 20));
 };
 
-export const realCellsWidthProbe = { mount, controls, column, lines, opened };
+export const realCellsWidthProbe = { mount, controls, column, lines, opened, chip, padding };
 export type RealCellsWidthProbeWindow = Window & { realCellsWidthProbe: typeof realCellsWidthProbe };
 (window as RealCellsWidthProbeWindow).realCellsWidthProbe = realCellsWidthProbe;

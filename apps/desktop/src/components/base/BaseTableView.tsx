@@ -26,7 +26,8 @@ const UNSET_CELL_MAX = 420;
 function cellWidthStyle(width: number | undefined, uncapped: boolean): React.CSSProperties {
   if (width === undefined) return { maxWidth: UNSET_CELL_MAX };
   // The text beside the control does not widen the column (`.base-cell--controls`).
-  if (uncapped) return {};
+  // Its proposal chip is bounded by the column's width (`--base-col-w`, base.css).
+  if (uncapped) return { "--base-col-w": `${width}px` } as React.CSSProperties;
   return { maxWidth: width, overflow: "hidden", overflowWrap: "anywhere" };
 }
 
@@ -173,6 +174,8 @@ export function BaseTableView({
         const uncapped = w !== undefined && td.dataset.uncapped === "true";
         td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : uncapped ? "" : `${w}px`;
         td.classList.toggle("base-cell--controls", uncapped && td.dataset.editing !== "true");
+        if (uncapped) td.style.setProperty("--base-col-w", `${w}px`);
+        else td.style.removeProperty("--base-col-w");
       }
     }
   };

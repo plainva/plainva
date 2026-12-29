@@ -59,3 +59,30 @@ for (const extra of ["proposal", "comment"] as const) {
     });
   }
 }
+
+// A proposal chip keeps its words on one line; in a cell without a cap it is
+// bounded by the stored width, never below M = 160 px for its glyph and a few
+// letters: the value ends in the ellipsis, the chip stays whole and opens its
+// decision on a click (coordination 2026-12-29, round 3).
+const M = 160;
+const PROPOSALS = { 47: "A proposed note text that is longer than a word", 300: "A proposed value as long as a paragraph: ".repeat(8).slice(0, 300) };
+for (const length of [47, 300] as const) {
+  for (const width of [60, 200, 400]) {
+    test(`a proposal of ${length} characters stays within the stored width ${width} or ${M} px, whole and pressable`, async ({ page }) => {
+      await page.evaluate(o => (window as unknown as RealCellsWidthProbeWindow).realCellsWidthProbe.mount(o), { widths: { notes: width }, extra: "proposal" as const, long: true, hostWidth: 1000, proposal: PROPOSALS[length] });
+      const chip = page.getByTestId("cell-proposed-notes");
+      await expect(chip.first()).toBeVisible({ timeout: 15000 });
+      const m = await page.evaluate(() => {
+        const p = (window as unknown as RealCellsWidthProbeWindow).realCellsWidthProbe;
+        return { column: p.column("notes"), padding: p.padding("notes"), chip: p.chip(), controls: p.controls(["notes"]) };
+      });
+      console.log("ZZP", JSON.stringify({ browser: test.info().project.name, length, width, ...m, controls: m.controls.map(c => `${c.width}:${c.inside ? "in" : "OUT"}:${c.hit ? "hit" : "MISS"}`) }));
+      expect(m.column, "never wider than the stored width or M").toBeLessThanOrEqual(Math.max(width, M + m.padding));
+      expect(m.column).toBeGreaterThanOrEqual(width);
+      for (const c of m.controls) { expect(c.inside).toBe(true); expect(c.hit).toBe(true); }
+      if (length === 300) expect(m.chip.ellipsis, "the long value ends in the ellipsis").toBe(true);
+      await chip.first().click();
+      await expect.poll(() => page.evaluate(() => [...(window as unknown as RealCellsWidthProbeWindow).realCellsWidthProbe.opened])).toContain("proposal:notes");
+    });
+  }
+}
