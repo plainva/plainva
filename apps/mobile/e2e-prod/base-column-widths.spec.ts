@@ -110,3 +110,58 @@ test("with one stored width the other columns keep sizing by their content and t
     sql.close();
   }
 });
+
+const longLabel = (w: string[]) => base(w).replace("      - note.owner", "      - note.owner\n      - note.a_rather_long_property_name");
+const narrowFiles = (name: string, w: string[]): Array<[string, string]> => [
+  [`vault/${name}.base`, longLabel(w)],
+  ["vault/Projekte/Alpha.md", "---\nstatus: active\nowner: Ada with a rather long name\na_rather_long_property_name: x\n---\n# Alpha\n"],
+];
+
+test("narrow stored widths hold exactly: a table narrower than the screen is as wide as its columns, a long label does not widen its head (review 2026-12-29, F5)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, narrowFiles("Schmal", ["file.name: 80", "status: 70", "owner: 90", "a_rather_long_property_name: 70"]));
+    await page.getByText(/^Schmal$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    await expect.poll(() => drawn(page)).toEqual({ "file.name": 80, status: 70, owner: 90, a_rather_long_property_name: 70 });
+    expect(Math.round((await page.getByTestId("m-basetable").boundingBox())!.width)).toBe(310);
+  } finally {
+    sql.close();
+  }
+});
+
+test("set columns wider than the screen beside unset ones are not squeezed, the table scrolls (review 2026-12-29, F5)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, narrowFiles("Zuviel", ["status: 200", "owner: 260"]));
+    await page.getByText(/^Zuviel$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    await expect.poll(async () => { const d = await drawn(page); return [d.status, d.owner]; }).toEqual([200, 260]);
+    expect(await page.locator(".m-basetable-wrap").evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  } finally {
+    sql.close();
+  }
+});
+
+test("a parent's disclosure stays whole in a first column of the narrowest width (review 2026-12-29, H1)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [
+      ["vault/Kinder.base", base(["file.name: 60"]).replace("    plainva:", "    plainva:\n      subItemsProperty: parent")],
+      ["vault/Projekte/Alpha.md", "---\nstatus: active\n---\n# Alpha\n"],
+      ["vault/Projekte/Beta.md", '---\nstatus: paused\nparent: "[[Alpha]]"\n---\n# Beta\n'],
+    ]);
+    await page.getByText(/^Kinder$/).first().click();
+    const cell = page.locator('tr[data-row-title="Alpha"] td').first();
+    const toggle = cell.locator("button");
+    await expect(toggle).toBeVisible({ timeout: 20000 });
+    const c = (await cell.boundingBox())!;
+    const b = (await toggle.boundingBox())!;
+    expect(b.x + b.width, "the disclosure ends inside its cell").toBeLessThanOrEqual(c.x + c.width + 0.5);
+  } finally {
+    sql.close();
+  }
+});

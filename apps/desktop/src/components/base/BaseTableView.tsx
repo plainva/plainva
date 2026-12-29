@@ -3,7 +3,7 @@ import { useTranslation } from "react-i18next";
 import { Settings2, Sparkles, Trash2, GripVertical, ChevronDown, ChevronRight, ChevronUp } from "lucide-react";
 import type { BaseCells } from "./useBaseCells";
 
-import { buildSubItemsTree, ICON, IconButton, MIN_COLUMN_WIDTH, tableColumnLayout, type SubItemNode, type TableColumnLayout } from "@plainva/ui";
+import { buildSubItemsTree, ICON, IconButton, pulledColumnWidth, resizedColumnWidth, tableColumnLayout, type SubItemNode, type TableColumnLayout } from "@plainva/ui";
 import { ColumnSummaryRow } from "@plainva/ui";
 
 // Table view of the BaseViewer (structural split, plan C3), including the
@@ -16,13 +16,16 @@ const UNSET_CELL_MAX = 420;
 /**
  * A body cell's width rules (tableColumnLayout): in a column with a width its
  * content wraps anywhere and is capped at the width, so long text or a chip
- * never widens the column; the cell being edited has no cap and does not
- * clip, so its editor widens the column instead of being cut off (review
- * 2026-12-28, A-H1).
+ * never widens the column. A cell that holds something to press has no cap
+ * and does not clip, so the column widens for it instead of cutting it off:
+ * the cell being edited (its editor, review 2026-12-28, A-H1), a cell that
+ * draws a control in place (`cellDrawsControl`: rating, proposal, comments)
+ * and the first column of sub-items (its disclosure toggle and count, review
+ * 2026-12-29, H1).
  */
-function cellWidthStyle(width: number | undefined, editing: boolean): React.CSSProperties {
+function cellWidthStyle(width: number | undefined, uncapped: boolean): React.CSSProperties {
   if (width === undefined) return { maxWidth: UNSET_CELL_MAX };
-  if (editing) return {};
+  if (uncapped) return {};
   return { maxWidth: width, overflow: "hidden", overflowWrap: "anywhere" };
 }
 
@@ -78,7 +81,7 @@ export function BaseTableView({
   };
 }) {
   const { t } = useTranslation();
-  const { editingCell, columnLabel, formatValueForDisplay, renderEditableCell, resolveTarget, linksReady } = cells;
+  const { editingCell, cellDrawsControl, columnLabel, formatValueForDisplay, renderEditableCell, resolveTarget, linksReady } = cells;
 
   const displayRows: SubItemNode<any>[] = subItems
     ? buildSubItemsTree(dbData, {
@@ -164,8 +167,9 @@ export function BaseTableView({
         el.style.minWidth = w !== undefined ? `${w}px` : "";
       }
       for (const td of Array.from(table.querySelectorAll<HTMLElement>("td[data-col]"))) {
-        if (td.dataset.col !== col || td.dataset.editing === "true") continue;
-        td.style.maxWidth = `${w ?? UNSET_CELL_MAX}px`;
+        if (td.dataset.col !== col) continue;
+        // A cell that holds something to press keeps no cap (cellWidthStyle).
+        td.style.maxWidth = w === undefined ? `${UNSET_CELL_MAX}px` : td.dataset.uncapped === "true" ? "" : `${w}px`;
       }
     }
   };
@@ -185,7 +189,7 @@ export function BaseTableView({
     if (!d) return;
     const el = thEls.current[d.col];
     if (!el) return;
-    const w = Math.max(MIN_COLUMN_WIDTH, Math.round(d.startW + (e.clientX - d.startX)));
+    const w = pulledColumnWidth(d.startW, e.clientX - d.startX);
     applyLayoutToDom(tableColumnLayout(visibleColumns, { ...colWidths, [d.col]: w }));
   };
   const endColResize = (e: React.PointerEvent) => {
@@ -193,13 +197,15 @@ export function BaseTableView({
     colResizeRef.current = null;
     try { (e.currentTarget as Element).releasePointerCapture(e.pointerId); } catch { /* unsupported */ }
     if (!d) return;
-    const finalW = Math.max(MIN_COLUMN_WIDTH, Math.round(d.startW + (e.clientX - d.startX)));
+    const travel = e.clientX - d.startX;
+    // A press that barely moved stores nothing (RESIZE_DEAD_ZONE).
+    if (resizedColumnWidth(d.startW, travel, undefined) === undefined) { applyLayoutToDom(layout); return; }
     // Persist what is drawn: a column is never narrower than its head's
     // buttons, so a pull below that keeps the width the head needs.
-    applyLayoutToDom(tableColumnLayout(visibleColumns, { ...colWidths, [d.col]: finalW }));
+    applyLayoutToDom(tableColumnLayout(visibleColumns, { ...colWidths, [d.col]: pulledColumnWidth(d.startW, travel) }));
     const el = thEls.current[d.col];
-    const drawn = el ? Math.round(el.getBoundingClientRect().width) : finalW;
-    onPersistColumnWidth(d.col, Math.max(finalW, drawn));
+    const width = resizedColumnWidth(d.startW, travel, el ? el.getBoundingClientRect().width : undefined);
+    if (width !== undefined) onPersistColumnWidth(d.col, width);
   };
   const cancelColResize = () => {
     if (colResizeRef.current) applyLayoutToDom(layout);
@@ -349,13 +355,15 @@ export function BaseTableView({
                 // the disclosure toggle (or an equal-width spacer) and the
                 // child-count badge (P10).
                 const nested = subItems && colIdx === 0;
+                const uncapped = isEditing || nested || cellDrawsControl(row, col, val);
 
                 return (
                   <td
                     key={col}
                     data-col={col}
                     data-editing={isEditing ? "true" : undefined}
-                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', ...cellWidthStyle(layout.widths[col], isEditing) }}
+                    data-uncapped={uncapped ? "true" : undefined}
+                    style={{ padding: isEditing ? '4px 8px' : 'var(--pad-cell)', color: isMissing ? 'var(--text-muted)' : 'var(--text-main)', verticalAlign: 'middle', ...cellWidthStyle(layout.widths[col], uncapped) }}
                   >
                     {nested ? (
                       <div style={{ display: "flex", alignItems: "center", gap: 4, paddingLeft: depth * 18 }}>

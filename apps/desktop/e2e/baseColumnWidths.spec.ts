@@ -8,8 +8,10 @@ import type { ColumnWidthsProbeWindow } from "./fixtures/columnWidthsProbe";
 // table wider than its pane scrolls (Rückmeldung 2026-12-28 no. 4; before, the
 // automatic layout spread the free space over every column and no stored width
 // was drawn). An open cell editor and a head's buttons are never cut off by a
-// narrow column (review 2026-12-28, A-H1). Runs in Chromium and in WebKit
-// (playwright.webkit.config.ts).
+// narrow column (review 2026-12-28, A-H1), nor is a control a cell draws in
+// place, the rating's marks or the disclosure of sub-items (review 2026-12-29,
+// H1); a press on a column's grip that does not pull stores nothing (F1).
+// Runs in Chromium and in WebKit (playwright.webkit.config.ts).
 
 async function open(page: Page) {
   await page.route("**/__column_widths", route => route.fulfill({ contentType: "text/html", body: `<!doctype html><html><head>
@@ -22,7 +24,9 @@ async function open(page: Page) {
   await openProbePage(page, "/__column_widths", () => !!(window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe);
 }
 const probe = (page: Page) => ({
-  mount: (o: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string }) => page.evaluate(o => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.mount(o), o),
+  mount: (o: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean }) => page.evaluate(o => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.mount(o), o),
+  controls: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.controls()),
+  rated: () => page.evaluate(() => [...(window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.rated]),
   drawn: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.drawn()),
   table: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.table()),
   editor: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.editor()),
@@ -149,4 +153,80 @@ test("a resize draws the width under the pointer and persists what it drew", asy
   await expect.poll(() => p.persisted()).toEqual([{ col: "status", width: before + 60 }]);
   const d = await p.drawn();
   expect([d["file.name"], d.status, d.notes]).toEqual([200, before + 60, 300]);
+});
+
+for (const width of [60, 100]) {
+  test(`a rating in a column of width ${width} is never cut off, and its fifth mark takes a press (review 2026-12-29, H1)`, async ({ page }) => {
+    const p = probe(page);
+    await p.mount({ widths: { score: width }, hostWidth: 1000, columns: ["file.name", "score", "status"] });
+    const marks = page.locator('td[data-col="score"]').first().getByRole("radio");
+    await expect(marks).toHaveCount(5);
+    // The column widens for the marks, as it does for its head's buttons.
+    await expect.poll(() => p.controls()).toEqual({ "score@1": 0, "score@2": 0 });
+    const cell = (await page.locator('td[data-col="score"]').first().boundingBox())!;
+    const fifth = (await marks.nth(4).boundingBox())!;
+    expect(fifth.x + fifth.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5);
+    await marks.nth(4).click();
+    expect(await p.rated()).toEqual([5]);
+    // Drawing the marks whole stores nothing.
+    expect(await p.persisted()).toEqual([]);
+  });
+}
+
+test("the first column of sub-items keeps its disclosure whole at the narrowest width (review 2026-12-29, H1)", async ({ page }) => {
+  const p = probe(page);
+  await p.mount({ widths: { "file.name": 60 }, hostWidth: 1000, columns: ["file.name", "status"], subItems: true });
+  await expect(page.locator('td[data-col="file.name"] button').first()).toBeVisible();
+  await expect.poll(async () => Object.entries(await p.controls()).filter(([k, v]) => k.startsWith("file.name@") && v > 0)).toEqual([]);
+});
+
+test("a press on a column's grip that does not pull stores no width (review 2026-12-29, F1)", async ({ page }) => {
+  const p = probe(page);
+  await p.mount({ widths: { "file.name": 200 }, hostWidth: 1000 });
+  const before = await p.drawn();
+  for (const col of ["status", "file.name"]) {
+    const handle = page.locator(`th[data-col="${col}"] .base-col-resize`);
+    const box = (await handle.boundingBox())!;
+    for (const travel of [0, 2]) {
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      if (travel) await page.mouse.move(box.x + box.width / 2 + travel, box.y + box.height / 2);
+      await page.mouse.up();
+    }
+  }
+  expect(await p.persisted()).toEqual([]);
+  expect(await p.drawn()).toEqual(before);
+});
+
+test("a cancelled pull stores nothing and draws the width it had (review 2026-12-29, F3)", async ({ page }) => {
+  const p = probe(page);
+  await p.mount({ widths: { status: 200 }, hostWidth: 1000 });
+  const handle = page.locator('th[data-col="status"] .base-col-resize');
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 - 80, box.y + box.height / 2, { steps: 4 });
+  expect((await p.drawn()).status).toBe(120);
+  await handle.dispatchEvent("pointercancel");
+  await page.mouse.up();
+  expect(await p.persisted()).toEqual([]);
+  expect((await p.drawn()).status).toBe(200);
+});
+
+test("a pull below the narrowest width stops there in what it draws and stores (review 2026-12-29, F2)", async ({ page }) => {
+  const p = probe(page);
+  // The pull ends far below the narrowest width: what is drawn is what is stored.
+  await p.mount({ widths: { status: 200 }, hostWidth: 1000 });
+  const handle = page.locator('th[data-col="status"] .base-col-resize');
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 500, box.y + box.height / 2, { steps: 4 });
+  const during = (await p.drawn()).status;
+  await page.mouse.up();
+  await expect.poll(async () => (await p.persisted()).length).toBe(1);
+  const [saved] = await p.persisted();
+  expect(saved.width).toBe((await p.drawn()).status);
+  expect(saved.width).toBe(during);
+  expect(saved.width).toBeGreaterThanOrEqual(60);
 });

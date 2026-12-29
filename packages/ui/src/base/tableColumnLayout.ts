@@ -35,6 +35,31 @@ export const MIN_COLUMN_WIDTH = 60;
 /** The widest a stored width is drawn with; a larger value in a hand-edited file is capped. */
 export const MAX_COLUMN_WIDTH = 4000;
 
+/**
+ * How far the pointer has to travel on a column's grip before a resize means
+ * a width (px). A press that barely moves stores nothing: it would turn a
+ * column that sizes by its content into one with a width nobody pulled
+ * (review 2026-12-29, column widths round 2, F1).
+ */
+export const RESIZE_DEAD_ZONE = 3;
+
+/** The width a resize pulls a column to: its width at the press plus the pointer's travel, never below MIN_COLUMN_WIDTH. */
+export function pulledColumnWidth(startWidth: number, travel: number): number {
+  return Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + travel));
+}
+
+/**
+ * The width a finished resize stores, or `undefined` when the pointer did not
+ * travel far enough to mean one. `drawn` is the head's width once the pulled
+ * width is laid out: a column never gets narrower than its head's buttons, so
+ * a pull below that stores what is drawn and the file says what the screen does.
+ */
+export function resizedColumnWidth(startWidth: number, travel: number, drawn: number | undefined): number | undefined {
+  if (!(Math.abs(travel) >= RESIZE_DEAD_ZONE)) return undefined;
+  const pulled = pulledColumnWidth(startWidth, travel);
+  return drawn !== undefined && Number.isFinite(drawn) ? Math.max(pulled, Math.round(drawn)) : pulled;
+}
+
 export interface TableColumnLayout {
   /** The drawn width per shown column that has one (px). Columns without one are absent. */
   widths: Record<string, number>;

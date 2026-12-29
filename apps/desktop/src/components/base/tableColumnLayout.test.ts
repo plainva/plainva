@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { drawnColumnWidth, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, tableColumnLayout } from "@plainva/ui";
+import { drawnColumnWidth, MAX_COLUMN_WIDTH, MIN_COLUMN_WIDTH, pulledColumnWidth, RESIZE_DEAD_ZONE, resizedColumnWidth, tableColumnLayout } from "@plainva/ui";
 
 // The one layout both database tables draw stored column widths with
 // (packages/ui/src/base/tableColumnLayout.ts). What the browser makes of it is
@@ -38,5 +38,24 @@ describe("tableColumnLayout", () => {
     expect(tableColumnLayout(cols, [300])).toEqual({ widths: {}, exactWidth: undefined });
     // A key from the prototype is never a stored width.
     expect(tableColumnLayout(["constructor"], {})).toEqual({ widths: {}, exactWidth: undefined });
+  });
+
+  it("a resize pulls by the pointer's travel, never below the narrowest width", () => {
+    expect(pulledColumnWidth(150, 37)).toBe(187);
+    expect(pulledColumnWidth(150, -23.4)).toBe(127);
+    expect(pulledColumnWidth(150, -400)).toBe(MIN_COLUMN_WIDTH);
+    expect(pulledColumnWidth(70, -11)).toBe(MIN_COLUMN_WIDTH);
+    // Stored: what is drawn when the head needs more than the pull, else the pull.
+    expect(resizedColumnWidth(150, -400, 84)).toBe(84);
+    expect(resizedColumnWidth(150, -400, 20)).toBe(MIN_COLUMN_WIDTH);
+    expect(resizedColumnWidth(150, -400, undefined)).toBe(MIN_COLUMN_WIDTH);
+    expect(resizedColumnWidth(150, 37, 186.6)).toBe(187);
+    expect(resizedColumnWidth(150, 37, NaN)).toBe(187);
+  });
+
+  it("a press that barely moves stores no width (review 2026-12-29, F1)", () => {
+    for (const travel of [0, 1, -1, 2.9, -2.9, NaN]) expect(resizedColumnWidth(189, travel, 189)).toBeUndefined();
+    expect(resizedColumnWidth(189, RESIZE_DEAD_ZONE, 192)).toBe(192);
+    expect(resizedColumnWidth(189, -RESIZE_DEAD_ZONE, 186)).toBe(186);
   });
 });

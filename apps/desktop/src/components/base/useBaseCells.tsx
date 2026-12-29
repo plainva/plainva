@@ -816,9 +816,24 @@ export function useBaseCells({
     );
   };
 
+  /**
+   * Whether a cell draws a control that is pressed where it stands, without
+   * the edit mode: the rating's marks, a proposed value's chip, the button to
+   * a cell's comments. A table never caps such a cell to its column's width:
+   * a control cut off is a control that cannot be pressed (review 2026-12-29,
+   * column widths round 2, H1). Text, links and chips wrap or shrink instead.
+   */
+  const cellDrawsControl = (row: any, col: string, val: unknown): boolean => {
+    const path = row['file.path'];
+    if (cellInput(col, val) === 'rating') return true;
+    if (proposedCells?.get(path)?.get(col)) return true;
+    return (commentedProperties?.get(path)?.get(col) ?? 0) > 0;
+  };
+
   return {
     onRowContextMenu,
     editingCell,
+    cellDrawsControl,
     columnLabel,
     getColumnInput,
     getColumnOptions,
