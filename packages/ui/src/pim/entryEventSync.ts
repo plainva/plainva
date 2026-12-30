@@ -2,6 +2,7 @@ import {
   deleteFrontmatterPath,
   setFrontmatterPath,
   PLAINVA_NAMESPACE_KEY,
+  deviceZone,
   pimWindowRange,
   updateVaultText,
   type IVaultAdapter,
@@ -44,6 +45,8 @@ export interface EntryEventSyncDeps {
   };
   /** The day range the event cache was filled for. */
   window: { startDay: string; endDay: string };
+  /** The device's zone; `deviceZone()` when absent. */
+  zone?: string;
 }
 
 export interface EntryEventSyncResult {
@@ -133,6 +136,8 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
   const anchored = await loadAnchoredNotes(deps.db);
   if (anchored.size === 0) return result;
 
+  // The zone the rows' wall clocks are read in here, once for the run (`reconcileEntryEvents`).
+  const zone = deps.zone ?? deviceZone();
   const accounts = await deps.cache.listAccounts();
   const known = new Set(accounts.filter((a) => a.enabled !== false).map((a) => a.id));
 
@@ -156,7 +161,8 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
           const d = new Date(row.start.ts);
           return d.getHours() * 60 + d.getMinutes();
         },
-        deps.window
+        deps.window,
+        zone
       );
       if (out.moves.length === 0 && out.dropped.length === 0) continue;
 

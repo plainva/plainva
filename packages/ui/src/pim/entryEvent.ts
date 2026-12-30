@@ -195,7 +195,14 @@ export interface EntryEventReconcile {
  * the day range they were loaded for. An anchor of an account that was not
  * loaded — or of a day outside the window — is left alone — "I did not look there" and
  * "it is gone" are different answers, and treating the first as the second
- * would drop anchors every time an account is briefly unreachable. Pure.
+ * would drop anchors every time an account is briefly unreachable.
+ *
+ * `zone` is the device's zone now (`deviceZone`). A timed row whose instants were
+ * read in another zone, or in one not known (`wallZone`), says nothing about the
+ * appointment's wall clock here: its anchor is left alone, as one that was not
+ * looked at (anker-nach-zonenwechsel, 2026-12-30). Read in the new zone, a
+ * floating 20:00 from Berlin would be 04:00 in Tokyo, and no pull writes a row
+ * before the window again. Pure.
  */
 export function reconcileEntryEvents(
   anchors: readonly EntryEventAnchor[],
@@ -203,7 +210,8 @@ export function reconcileEntryEvents(
   known: ReadonlySet<string>,
   dayKeyOf: (row: PimEventRow) => string,
   minutesOf: (row: PimEventRow) => number | undefined,
-  window?: { startDay: string; endDay: string }
+  window?: { startDay: string; endDay: string },
+  zone?: string
 ): EntryEventReconcile {
   const byUid = new Map<string, PimEventRow>();
   for (const e of events) byUid.set(`${e.accountId} ${e.uid}`, e);
@@ -225,6 +233,10 @@ export function reconcileEntryEvents(
       else keep.push(a);
       continue;
     }
+    if (zone !== undefined && !readHere(row, zone)) {
+      keep.push(a);
+      continue;
+    }
     const day = dayKeyOf(row);
     const minutes = minutesOf(row);
     const start = minutes === undefined
@@ -238,6 +250,13 @@ export function reconcileEntryEvents(
     }
   }
   return { moves, dropped, keep };
+}
+
+/** Whether a row's start reads as its wall clock in `zone`: an all-day day always, a timed row when its instants hold
+ * in every zone or were read in this one. A row stored before the cache knew (`wallZone === null`) does not. */
+function readHere(row: PimEventRow, zone: string): boolean {
+  if (row.allDay) return true;
+  return row.wallZone === undefined || row.wallZone === zone;
 }
 
 /** The date value to write into the entry's column for a move. Keeps the time

@@ -154,6 +154,21 @@ describe("reconcileEntryEvents", () => {
     expect(entryDateValue(out.moves[0]!)).toBe("2026-08-12T09:15");
   });
 
+  it("leaves the anchor of a timed row read in another zone, or in one not known, as it is (anker-nach-zonenwechsel)", () => {
+    const at = (wallZone: string | null | undefined, allDay = false) => ({ ...row("evt-1"), allDay, wallZone });
+    const judge = (r: ReturnType<typeof at>) => reconcileEntryEvents([anchor()], [r], known, () => "2026-08-20", () => (r.allDay ? undefined : 4 * 60), undefined, "Asia/Tokyo");
+    for (const other of ["Europe/Berlin", null]) {
+      const out = judge(at(other));
+      expect(out.moves, String(other)).toEqual([]);
+      expect(out.keep).toEqual([anchor()]);
+      expect(out.dropped).toEqual([]);
+    }
+    // Read in this zone, holding in every zone, or an all-day day: judged as before.
+    expect(judge(at("Asia/Tokyo")).moves).toHaveLength(1);
+    expect(judge(at(undefined)).moves).toHaveLength(1);
+    expect(judge(at("Europe/Berlin", true)).moves).toHaveLength(1);
+  });
+
   it("writes a bare day for an all-day appointment", () => {
     // "T00:00" would turn a day into a midnight appointment.
     expect(entryDateValue({ day: "2026-08-12" })).toBe("2026-08-12");

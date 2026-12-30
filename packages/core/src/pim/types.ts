@@ -162,6 +162,13 @@ export interface PimEvent {
   statusKind?: "workingLocation" | "focusTime" | "outOfOffice";
   /** For a working location: the place Google names — home, office or a text. */
   workingLocation?: string;
+  /**
+   * The device zone this row's instants were read in, where they depend on it (anker-nach-zonenwechsel,
+   * 2026-12-30): a timed CalDAV time without a zone of its own (floating, or a TZID without its VTIMEZONE) is read in
+   * the device's zone (`deviceZone`). Undefined where the instants hold in every zone (UTC, a VTIMEZONE, Google and
+   * Graph, an all-day day); the cache stores that as "". `null` is a row stored before the cache knew it.
+   */
+  wallZone?: string | null;
 }
 
 export interface PimTaskList {

@@ -35,6 +35,7 @@ import { normalizeTitle } from "./seriesTitle.js";
 import { sortedMinutes } from "./eventFields.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
 import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./eventSubstance.js";
+import { deviceZone } from "./deviceZone.js";
 
 /**
  * CalDAV read adapter (stage 2): RFC 4791 on top of the WebDAV conventions the
@@ -2025,6 +2026,7 @@ function expandInto(
       // inherits the series' alarms and transparency — which is what a calendar
       // means by a recurring reminder.
       ...veventExtras(details.item.component),
+      ...wallZoneOf(details.startDate),
     };
     if (!within()) return "cut";
     out.push(row);
@@ -2062,7 +2064,20 @@ function mapVevent(ev: InstanceType<typeof ICAL.Event>, uid: string, calendarId:
     color: (ev.component.getFirstPropertyValue("color") as string | null) ?? undefined,
     ...icalLinks(ev.component),
     ...veventExtras(ev.component),
+    ...wallZoneOf(ev.startDate),
   };
+}
+
+/**
+ * The device zone a timed start was read in, where its instants depend on it (anker-nach-zonenwechsel, 2026-12-30):
+ * ical.js reads a time without a zone it knows (floating, or a TZID without its VTIMEZONE) in the zone of the
+ * thread that expands it, and the row records that zone so the entry reconcile does not read the instants in
+ * another one. An all-day day is judged by its date and needs none.
+ */
+function wallZoneOf(start: InstanceType<typeof ICAL.Time>): Pick<PimEvent, "wallZone"> {
+  if (start.isDate) return {};
+  const zone = start.zone;
+  return !zone || zone === ICAL.Timezone.localTimezone ? { wallZone: deviceZone() } : {};
 }
 
 /**

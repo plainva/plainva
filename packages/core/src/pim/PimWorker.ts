@@ -6,7 +6,8 @@ import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTask
 import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
 import { inheritSeriesTitles } from "./seriesTitle.js";
-import { decodeEventCursor, encodeEventCursor, needsFullRefresh } from "./eventCursor.js";
+import { decodeEventCursor, encodeEventCursor, FULL_REFRESH_MAX_AGE_MS, needsFullRefresh } from "./eventCursor.js";
+import { deviceZone } from "./deviceZone.js";
 import { REFUSED_SIGN_IN_RETRY_MS, refusedSignInRetryDelayMs } from "../sync/retryPause.js";
 
 /**
@@ -858,6 +859,8 @@ export class PimWorker {
     // uses it, and two time sources in one cycle would age the cursor against
     // a different "now" than the events it guards.
     const now = this.opts.now ? this.opts.now() : Date.now();
+    // The zone this cycle reads floating times in: a calendar last read fully in another goes full now (`needsFullRefresh`).
+    const zone = deviceZone();
     type Pulled = {
       calId: string;
       /** Full refresh: replace the window. Delta: upsert + the named deletions. */
@@ -898,7 +901,7 @@ export class PimWorker {
         batch.map(async (cal): Promise<Pulled> => {
           const scope = `events:${cal.id}`;
           const stored = decodeEventCursor((await cache.getScopeState(account.id, scope).catch(() => null))?.cursor);
-          const full = needsFullRefresh(stored, now, supportsDelta);
+          const full = needsFullRefresh(stored, now, supportsDelta, FULL_REFRESH_MAX_AGE_MS, zone);
           try {
             if (full) {
               // Seed the cursor BEFORE the listing, so a change landing during
@@ -921,7 +924,7 @@ export class PimWorker {
                 calId: cal.id,
                 full: true,
                 events: inheritSeriesTitles(events),
-                cursor: token ? encodeEventCursor({ token, fullAt: now }) : null,
+                cursor: token ? encodeEventCursor({ token, fullAt: now, zone }) : null,
               };
             }
             const res = await target.pullEventsDelta!(cal.id, stored!.token, startTs, endTs);
@@ -931,7 +934,7 @@ export class PimWorker {
               events: inheritSeriesTitles(res.events),
               deletedUids: res.deletedUids,
               deletedHrefs: res.deletedHrefs,
-              cursor: encodeEventCursor({ token: res.nextCursor, fullAt: stored!.fullAt }),
+              cursor: encodeEventCursor({ token: res.nextCursor, fullAt: stored!.fullAt, zone: stored!.zone }),
             };
           } catch (e) {
             // One calendar failing (permissions, transient 5xx) must not lose the

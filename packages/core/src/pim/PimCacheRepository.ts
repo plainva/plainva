@@ -217,7 +217,7 @@ const CHUNK = 80;
 const EVENT_COLUMNS =
   "e.account_id, e.cal_id, e.uid, e.title, e.start_ts, e.end_ts, e.start_date, e.end_date, e.all_day, " +
   "e.location, e.description, e.attendees, e.status, e.etag, e.series_master, e.recurrence, e.href, e.color, e.rsvps, e.block_of, e.blocks, " +
-  "e.reminders, e.busy, e.meeting_url, e.categories, e.status_kind, e.working_loc";
+  "e.reminders, e.busy, e.meeting_url, e.categories, e.status_kind, e.working_loc, e.wall_zone";
 
 function eventRowOf(r: Record<string, unknown>): PimEventRow {
   return {
@@ -247,6 +247,8 @@ function eventRowOf(r: Record<string, unknown>): PimEventRow {
     categories: r.categories ? (safeJson(String(r.categories)) as string[] | null) ?? undefined : undefined,
     statusKind: (r.status_kind as PimEvent["statusKind"]) ?? undefined,
     workingLocation: r.working_loc ? String(r.working_loc) : undefined,
+    // "" holds in every zone (undefined on the row), NULL is a row stored before the column (`null`, not known).
+    wallZone: r.wall_zone == null ? null : r.wall_zone === "" ? undefined : String(r.wall_zone),
     ...rsvpFields(r.rsvps),
   };
 }
@@ -783,13 +785,15 @@ export class PimCacheRepository {
           e.meetingUrl ?? null,
           e.categories && e.categories.length > 0 ? JSON.stringify(e.categories) : null,
           e.statusKind ?? null,
-          e.workingLocation ?? null
+          e.workingLocation ?? null,
+          // A row read back unchanged keeps "not known"; undefined is "holds in every zone".
+          e.wallZone === null ? null : (e.wallZone ?? "")
         );
       }
       statements.push({
         sql:
-          `INSERT OR REPLACE INTO pim_events (account_id, cal_id, uid, title, start_ts, end_ts, start_date, end_date, all_day, location, description, attendees, status, etag, series_master, recurrence, href, color, rsvps, block_of, blocks, reminders, busy, meeting_url, categories, status_kind, working_loc) VALUES ` +
-          group.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(", "),
+          `INSERT OR REPLACE INTO pim_events (account_id, cal_id, uid, title, start_ts, end_ts, start_date, end_date, all_day, location, description, attendees, status, etag, series_master, recurrence, href, color, rsvps, block_of, blocks, reminders, busy, meeting_url, categories, status_kind, working_loc, wall_zone) VALUES ` +
+          group.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(", "),
         params: values,
       });
     }

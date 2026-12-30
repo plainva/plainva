@@ -394,6 +394,7 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       categories    TEXT,
       status_kind   TEXT,
       working_loc   TEXT,
+      wall_zone     TEXT,
       PRIMARY KEY (account_id, cal_id, uid)
     );`,
     `CREATE TABLE IF NOT EXISTS pim_tasklists (
@@ -715,7 +716,9 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   // reminders, busy/free, the online-meeting link and categories. All four are
   // cache-only and fully rebuildable from the provider, so an ALTER with no
   // backfill is enough — the next pull fills them.
-  for (const column of ["reminders TEXT", "busy TEXT", "meeting_url TEXT", "categories TEXT", "status_kind TEXT", "working_loc TEXT"]) {
+  // `wall_zone` (anker-nach-zonenwechsel, 2026-12-30): the device zone a floating time was read in; a row stored
+  // before it stays NULL, "not known", until a pull writes it again.
+  for (const column of ["reminders TEXT", "busy TEXT", "meeting_url TEXT", "categories TEXT", "status_kind TEXT", "working_loc TEXT", "wall_zone TEXT"]) {
     try {
       await db.execute(`ALTER TABLE pim_events ADD COLUMN ${column};`);
     } catch {
