@@ -146,6 +146,20 @@ export function checkboxReminderKey(path: string, line: Pick<ReminderLine, "text
  * reminder is acted on: in its own note if it is still there, else in the one
  * other note that holds the same line — the note was renamed or moved since
  * the reminder was planned. Null when no note, or more than one, holds it.
+ *
+ * A named limit: among several tasks of the same words in its note, the one
+ * at the reminder's old number wins, and that number can be stale. Found is
+ * always a task of the reminder's words (with a 🆔 the one that carries it),
+ * never one of other words; but of two twins it can be the other one. The
+ * number goes stale when a line moves above it, and once for every note that
+ * had box lines in its properties block when `scanTasks` stopped reading them
+ * as tasks (`aufgaben-im-eigenschaftenblock`, 2026-12-30). The window: the
+ * phone plans its reminders anew, with the numbers of the day, at every app
+ * start, every finished PIM cycle and every return to the foreground
+ * (`reminderScheduler.ts`), so a pending one carries an old number only until
+ * the next of those; one already delivered and lying in the tray keeps its
+ * number until it is acted on or dismissed. The reminder carries no line to
+ * choose by instead.
  */
 export function relocateReminderLine(notes: readonly TaskRecord[], line: ReminderLine): ReminderLine | null {
   const same = (task: TaskRecord) => (line.taskId ? task.taskId === line.taskId : task.text === line.text);

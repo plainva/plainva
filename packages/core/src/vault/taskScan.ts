@@ -175,6 +175,21 @@ function propertiesLineCount(content: string): number {
  * Extracts every GFM task checkbox from a note's raw markdown, in order. Its
  * lines are the editor's (`sourceLines.ts`): a carriage return of its own
  * ends one, as `\n` and `\r\n` do — and `line` counts them so.
+ *
+ * The properties block at the top is no text: a `- [ ]` line in it (a list
+ * entry of a property, a line of a block scalar) is YAML, not a task. Its
+ * extent is `frontmatterSpan`'s, the one the Markdown parser (its `yaml`
+ * node) and the block stage (`LEAF_PROPERTIES`) read, whether its YAML is
+ * valid or not; none of its lines is a task, opens a fence or ends a list
+ * item. Until 2026-12-30 they were tasks: the task list showed them, and
+ * every writer wrote into the block (`aufgaben-im-eigenschaftenblock`).
+ *
+ * A named limit: a note whose first line is a fence that nothing closes has
+ * no block (`opensUnclosedProperties`). Its lines are read as tasks here,
+ * where the parser reads the whole note without a single list. Nothing is
+ * written into a block there, since there is none, and a tick changes the
+ * box that was typed; to drop the tasks of every note that only begins with
+ * a rule would take them from the list, from Today and from the reminders.
  */
 export function scanTasks(content: string): ScannedTask[] {
   const lines = sourceLinesOf(content).map((line) => line.text);
@@ -182,17 +197,16 @@ export function scanTasks(content: string): ScannedTask[] {
   const fence = createFenceTracker();
   let ordinal = 0;
   let nativeRecurrenceOwner: boolean | undefined;
-  // The closest heading above the current line. The properties block is no
-  // text: its `# comment` lines are YAML. Its extent is only looked up once
-  // the first heading-like line shows up.
+  // The closest heading above the current line.
   let heading: string | undefined;
-  let propertiesEnd = -1;
+  // The lines of the properties block: YAML, read past (its `# comment` lines are no headings either).
+  const propertiesEnd = propertiesLineCount(content);
   // The list items above the current line that are still open, innermost
   // last: a task's parent and a bullet's task are read off it. A line that
   // stands no further in than an item ends that item (a heading, a paragraph,
   // the next sibling); a blank line ends nothing.
   const open: Array<{ indent: number; task: ScannedTask | null }> = [];
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = propertiesEnd; i < lines.length; i++) {
     if (fence.step(lines[i]) !== null) {
       open.length = 0;
       continue;
@@ -205,8 +219,7 @@ export function scanTasks(content: string): ScannedTask[] {
       const raw = i === 0 && lines[0].charCodeAt(0) === 0xfeff ? lines[0].slice(1) : lines[i];
       const headingText = raw.includes("#") ? atxHeadingText(raw) : null;
       if (headingText !== null) {
-        if (propertiesEnd < 0) propertiesEnd = propertiesLineCount(content);
-        if (i >= propertiesEnd) heading = headingText;
+        heading = headingText;
         continue;
       }
       const plain = lines[i].match(PLAIN_ITEM);

@@ -49,7 +49,7 @@ import { fullTextRowOf } from "./fullTextRows.js";
  * next full pass reads them anew from the index's own text. A test holds the
  * output for a fixed corpus against this number (`note-tasks-reading.test.ts`).
  */
-export const TASK_READING = 3;
+export const TASK_READING = 4;
 
 export const NOTE_TASKS_TABLE = `CREATE TABLE IF NOT EXISTS note_tasks (
       file_rowid INTEGER PRIMARY KEY,

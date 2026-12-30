@@ -1,0 +1,190 @@
+import { describe, expect, it } from "vitest";
+import { frontmatterSpan, resolveTaskOrdinal, scanTasks, setChecklistTaskDone, type TaskRecord } from "@plainva/core";
+import {
+  appendTaskLine, checkboxReminderSources, dueTaskRows, listTaskLines, noteTaskTick, promoteTask, relocateReminderLine,
+  replaceCheckboxWithLink, taskLineChange, type PromoteTaskOptions,
+} from "@plainva/ui";
+import { buildTaskDbFile } from "./services/taskDatabase";
+
+/**
+ * Every holder of a task's ordinal after `scanTasks` stopped reading box lines
+ * of the properties block (`aufgaben-im-eigenschaftenblock`, 2026-12-30). In a
+ * note that had such lines every task of the text moves up by their count. A
+ * holder from before — a widget tap waiting in storage, a reminder already in
+ * the phone's tray — carries the old number; one made after carries the new.
+ * Neither may write into the block, nor into a task of other words.
+ *
+ * What a holder without a 🆔 can do: find the one task of its words where its
+ * number stands, or refuse. With a 🆔 it finds the meant one wherever it is.
+ * Where a task of the block and one of the text have the same words, an old
+ * number can land on the one of the text — the twin of the same words, which
+ * is what every holder has done since the words decide (a line inserted above
+ * does the same); never a task of other words.
+ *
+ * Note: two tasks in the block, three in the text. Invented data only.
+ */
+const PATH = "Notes/Plan.md";
+const NOTE = [
+  "---",
+  "notes: |",
+  "  - [ ] Alpha 📅 2026-01-05",
+  "  - [ ] Beta",
+  "---",
+  "- [ ] Alpha 📅 2026-01-05",
+  "- [ ] Gamma 📅 2026-01-06 🆔 g1",
+  "- [ ] Delta 📅 2026-01-07",
+  "",
+].join("\n");
+const BLOCK = NOTE.slice(0, frontmatterSpan(NOTE)!.end);
+
+/** What `scanTasks` read before (the block's boxes counted as tasks 0 and 1), and now. */
+const OLD = [
+  { ordinal: 0, text: "Alpha 📅 2026-01-05", line: 2 },
+  { ordinal: 1, text: "Beta", line: 3 },
+  { ordinal: 2, text: "Alpha 📅 2026-01-05", line: 5 },
+  { ordinal: 3, text: "Gamma 📅 2026-01-06 🆔 g1", taskId: "g1", line: 6 },
+  { ordinal: 4, text: "Delta 📅 2026-01-07", line: 7 },
+];
+const NEW = [
+  { ordinal: 0, text: "Alpha 📅 2026-01-05", line: 5 },
+  { ordinal: 1, text: "Gamma 📅 2026-01-06 🆔 g1", taskId: "g1", line: 6 },
+  { ordinal: 2, text: "Delta 📅 2026-01-07", line: 7 },
+];
+const refOf = ({ ordinal, text, taskId }: { ordinal: number; text: string; taskId?: string }) => ({ ordinal, text, ...(taskId ? { taskId } : {}) });
+
+/** The one line a write changed, or null; the block must be byte-equal either way. */
+function changedLine(after: string | null): number | null {
+  if (after === null || after === NOTE) return null;
+  expect(after.slice(0, BLOCK.length)).toBe(BLOCK);
+  const before = NOTE.split("\n"), now = after.split("\n");
+  const changed = now.map((line, i) => (line !== before[i] ? i : -1)).filter((i) => i >= 0);
+  expect(changed).toHaveLength(1);
+  return changed[0];
+}
+
+/**
+ * What a holder may do with a reference: refuse, or write the task it meant —
+ * by its 🆔, or one of the same words. The line of the text a reference may
+ * land on: with a 🆔 the one that carries it, else the text's tasks of the
+ * same words.
+ */
+function allowedLines(ref: { text: string; taskId?: string }): number[] {
+  return NEW.filter((task) => (ref.taskId ? task.taskId === ref.taskId : task.text === ref.text)).map((task) => task.line);
+}
+
+describe("the note of the tests", () => {
+  it("reads three tasks now, where it read five", () => {
+    expect.hasAssertions();
+    expect(scanTasks(NOTE).map((t) => ({ ordinal: t.ordinal, text: t.text, line: t.line, ...(t.taskId ? { taskId: t.taskId } : {}) }))).toEqual(NEW);
+  });
+});
+
+describe("every holder, with a number from before and one from after", () => {
+  // The task views of both shells (TasksView, TasksScreen, TodayView, useTaskRowActions) resolve the line inline,
+  // `resolveTaskOrdinal(fresh, task)`, and write through the checklist mutation.
+  it("resolveTaskOrdinal (task list, Today, the row actions of both shells)", () => {
+    expect.hasAssertions();
+    for (const ref of [...OLD, ...NEW]) {
+      const ordinal = resolveTaskOrdinal(NOTE, refOf(ref));
+      const line = ordinal < 0 ? null : changedLine(setChecklistTaskDone(NOTE, ordinal, true, { today: "2026-12-30" }).content);
+      if (line !== null) expect(allowedLines(ref), JSON.stringify(ref)).toContain(line);
+    }
+    // A number from after always finds its own line.
+    for (const ref of NEW) expect(resolveTaskOrdinal(NOTE, refOf(ref))).toBe(ref.ordinal);
+    // A box of the block is never found: its words are found in the text, or nothing.
+    expect(resolveTaskOrdinal(NOTE, refOf(OLD[1]))).toBe(-1);
+    // With a 🆔 the old number does not matter.
+    expect(resolveTaskOrdinal(NOTE, refOf(OLD[3]))).toBe(1);
+  });
+
+  it("taskLineChange (Tasks queries in both shells)", () => {
+    expect.hasAssertions();
+    for (const ref of [...OLD, ...NEW]) {
+      const line = changedLine(taskLineChange(refOf(ref), (text, ordinal) => setChecklistTaskDone(text, ordinal, true, { today: "2026-12-30" })).apply(NOTE));
+      if (line !== null) expect(allowedLines(ref), JSON.stringify(ref)).toContain(line);
+    }
+  });
+
+  // noteTaskTick: the phone's reminder "Done", the home-screen widgets (their refs wait in storage across an app
+  // start), the checklist of a card, the pinboard, the calendar's due tasks.
+  it("noteTaskTick (reminders, widgets, cards, pinboard, calendar)", () => {
+    expect.hasAssertions();
+    for (const ref of [...OLD, ...NEW]) {
+      const line = changedLine(noteTaskTick(refOf(ref), true)(NOTE));
+      if (line !== null) expect(allowedLines(ref), JSON.stringify(ref)).toContain(line);
+    }
+    // After the update every number of the text names its own line.
+    for (const ref of NEW) expect(changedLine(noteTaskTick(refOf(ref), true)(NOTE))).toBe(ref.line);
+  });
+
+  it("the checklist of a card counts as the scan counts, and appends behind the last task of the text", () => {
+    expect.hasAssertions();
+    expect(listTaskLines(NOTE).map((t) => ({ ordinal: t.ordinal, text: t.text, line: t.line }))).toEqual(NEW.map(({ ordinal, text, line }) => ({ ordinal, text, line })));
+    for (const task of listTaskLines(NOTE)) expect(changedLine(noteTaskTick(task, true)(NOTE))).toBe(task.line);
+    expect(appendTaskLine(NOTE, "Epsilon")).toBe(NOTE.replace("- [ ] Delta 📅 2026-01-07\n", "- [ ] Delta 📅 2026-01-07\n- [ ] Epsilon\n"));
+    // Where the only boxes stand in the block, the new one goes where a note without a task gets it: at its end.
+    const onlyBlock = "---\nnotes: |\n  - [ ] Beta\n---\nSome text\n";
+    expect(appendTaskLine(onlyBlock, "Epsilon")).toBe(`${onlyBlock}- [ ] Epsilon\n`);
+    expect(appendTaskLine("---\ntodo:\n  - [ ]\n---", "Epsilon")).toBe("---\ntodo:\n  - [ ]\n---\n- [ ] Epsilon\n");
+  });
+
+  it("replaceCheckboxWithLink writes the line the scan names", () => {
+    expect.hasAssertions();
+    for (const ref of NEW) {
+      const result = replaceCheckboxWithLink(NOTE, ref.ordinal, "Tasks/X");
+      expect(changedLine(result.content)).toBe(ref.line);
+      expect(result.content.split("\n")[ref.line]).toBe("- [[Tasks/X]]");
+    }
+    expect(replaceCheckboxWithLink(NOTE, 3, "Tasks/X")).toEqual({ content: NOTE, changed: false });
+  });
+
+  it("promoteTask, with a number from before and one from after", async () => {
+    expect.hasAssertions();
+    const db = buildTaskDbFile("Aufgaben", { viewTable: "Tabelle", viewBoard: "Board", viewTimeline: "Zeitleiste", doneKey: "erledigt", dueKey: "frist", statusOptions: ["Offen", "In Arbeit", "Erledigt"] });
+    for (const ref of [...OLD, ...NEW]) {
+      const files = new Map<string, string>([["Aufgaben.base", db.content], [PATH, NOTE]]);
+      const adapter = {
+        readTextFile: async (p: string) => { const c = files.get(p); if (c === undefined) throw new Error(`not found: ${p}`); return c; },
+        writeTextFile: async (p: string, c: string) => { files.set(p, c); },
+        exists: async (p: string) => files.has(p),
+      } as unknown as PromoteTaskOptions["adapter"];
+      const result = await promoteTask({
+        adapter, sourcePath: PATH, dbPath: "Aufgaben.base", noteType: "Task", allNotePaths: [PATH], fallbackTitle: "Aufgabe",
+        task: { ordinal: ref.ordinal, text: ref.text, tags: [], due: null, done: false },
+      });
+      const after = files.get(PATH)!;
+      const line = changedLine(after);
+      if (line !== null) expect(allowedLines(ref), JSON.stringify(ref)).toContain(line);
+      if (!result.ok) expect(after).toBe(NOTE);
+    }
+  });
+});
+
+describe("reminders on the phone: a named limit (relocateReminderLine)", () => {
+  const records: TaskRecord[] = scanTasks(NOTE).map((task) => ({ ...task, path: PATH, title: "Plan", excluded: false }));
+
+  it("finds at most a task of the same words, never one of other words; with a 🆔 the meant one", () => {
+    expect.hasAssertions();
+    for (const ref of [...OLD, ...NEW]) {
+      const found = relocateReminderLine(records, { path: PATH, ...refOf(ref) });
+      if (found === null) continue;
+      if (ref.taskId) expect(found.taskId).toBe(ref.taskId);
+      else expect(found.text).toBe(ref.text);
+      expect(changedLine(noteTaskTick(found, true)(NOTE))).toBe(NEW[found.ordinal].line);
+    }
+    // The box of the block ("Beta") has no task of its words any more: nothing to tick.
+    expect(relocateReminderLine(records, { path: PATH, ...refOf(OLD[1]) })).toBeNull();
+    // The old number of the text's "Alpha" lands on the text's "Alpha", the one task of those words.
+    expect(relocateReminderLine(records, { path: PATH, ...refOf(OLD[2]) })).toMatchObject({ ordinal: 0, text: "Alpha 📅 2026-01-05" });
+  });
+
+  it("the key of a reminder counts its twins without the block", () => {
+    expect.hasAssertions();
+    // A reminder needs a time behind the date.
+    const timed = NOTE.replace(/📅 (\d{4}-\d{2}-\d{2})/g, "📅 $1 10:00");
+    const notes: TaskRecord[] = scanTasks(timed).map((task) => ({ ...task, path: PATH, title: "Plan", excluded: false }));
+    const keys = checkboxReminderSources(dueTaskRows({ notes })).map((source) => source.key);
+    // Before, the block's "Alpha" was the first of two and the text's "Alpha" got `~2`; now it is the only one.
+    expect(keys).toEqual([`checkbox:${PATH}#Alpha 📅 2026-01-05 10:00`, `checkbox:${PATH}#id:g1`, `checkbox:${PATH}#Delta 📅 2026-01-07 10:00`]);
+  });
+});
