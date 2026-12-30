@@ -2,7 +2,7 @@ import { keptSignInRefused, type PimCacheRepository, type PimAccountRow, type Pi
 import { classifySyncError, isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
 import { withoutParseExcerpt } from "../parseErrorText.js";
 import { SIGN_IN_UNREADABLE, SignInLookupStreak, judgeSignIn, signInVerdict, type SignInJudgement, type SignInVerdict } from "../sync/signInVerdict.js";
-import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList, ReadEventObjectsResult } from "./types.js";
+import type { EventLookupResult, IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList, ReadEventObjectsResult } from "./types.js";
 import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
 import { inheritSeriesTitles } from "./seriesTitle.js";
@@ -205,6 +205,13 @@ export const PIM_WINDOW_FUTURE_DAYS = 400;
 export function pimWindowRange(now: number, pastDays = PIM_WINDOW_PAST_DAYS, futureDays = PIM_WINDOW_FUTURE_DAYS): { startTs: number; endTs: number } {
   return { startTs: now - pastDays * DAY_MS, endTs: now + futureDays * DAY_MS };
 }
+/**
+ * Events of anchors without a row asked about per account and cycle (`answerLookups`): one request each at Google,
+ * Graph and CalDAV (a query by UID). The rest wait for the next cycle.
+ */
+const LOOKUPS_PER_CYCLE = 10;
+/** How long a question or a proof is kept (`pruneLookups`): an anchor that still has no row asks again. */
+const LOOKUP_KEEP_MS = 30 * 86_400_000;
 /** Objects with rows of a zone not known read again per calendar and cycle (`readUnzonedAgain`): one request. */
 const UNZONED_READS_PER_CYCLE = 50;
 /** Accounts refreshed at once; each of them pulls its calendars in batches too. */
@@ -343,6 +350,42 @@ export class PimWorker {
   }
 
   /** The stored failure while its pause is still running, else null. */
+  /**
+   * Asks the provider about the events of anchors that have no row (`wantedLookups`), at most
+   * `LOOKUPS_PER_CYCLE` per account and cycle, the longest untried first. What it finds goes into the cache wherever
+   * it lies, outside the window too, so the anchor follows it and the next cycle does not ask again; what it proves
+   * deleted (`EventLookupResult.gone`) is kept as the anchor's proof. A calendar the account no longer lists, in a
+   * listing that went through this cycle, proves its events deleted. A request that fails proves nothing: the rest
+   * wait for the next cycle.
+   */
+  private async answerLookups(accountId: string, target: IPimTarget, cache: PimCacheRepository, listed: ReadonlySet<string>, now: number): Promise<void> {
+    await cache.pruneLookups(accountId, now - LOOKUP_KEEP_MS).catch(() => {});
+    const wanted = await cache.wantedLookups(accountId, LOOKUPS_PER_CYCLE).catch(() => []);
+    if (wanted.length === 0 || !target.lookUpEvents) return;
+    const byCalendar = new Map<string, string[]>();
+    for (const w of wanted) byCalendar.set(w.calId, [...(byCalendar.get(w.calId) ?? []), w.uid]);
+    for (const [calId, uids] of byCalendar) {
+      if (!listed.has(calId)) {
+        for (const uid of uids) await this.store(() => cache.settleLookup(accountId, calId, uid, "gone", now));
+        continue;
+      }
+      let answer: EventLookupResult;
+      try {
+        answer = await target.lookUpEvents(calId, uids);
+      } catch {
+        for (const uid of uids) await this.store(() => cache.settleLookup(accountId, calId, uid, "tried", now));
+        return;
+      }
+      const found = new Map(answer.found.map((f) => [f.uid, f.events]));
+      const gone = new Set(answer.gone);
+      for (const uid of uids) {
+        const events = found.get(uid);
+        const outcome = events ? { found: inheritSeriesTitles(events) } : gone.has(uid) ? ("gone" as const) : ("tried" as const);
+        await this.store(() => cache.settleLookup(accountId, calId, uid, outcome, now));
+      }
+    }
+  }
+
   /**
    * Reads again the objects whose timed rows were stored before the cache knew the zone they were read in
    * (`unzonedEventObjects`), at most `UNZONED_READS_PER_CYCLE` of a calendar per cycle in one request, and writes their
@@ -1034,7 +1077,7 @@ export class PimWorker {
       // the same lock once per calendar.
       await this.store(async () => {
         if (r.full) await cache.replaceEventWindow(account.id, r.calId, startTs, endTs, r.events!, r.keptHrefs ?? []);
-        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? [], { hrefs: r.replacedHrefs ?? [], windowStartTs: startTs, windowEndTs: endTs });
+        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? [], { hrefs: r.replacedHrefs ?? [], windowStartTs: startTs, windowEndTs: endTs }, now);
         await cache.setScopeState(account.id, `events:${r.calId}`, { cursor: r.cursor, lastError: null });
       });
       eventCount += r.events!.length;
@@ -1055,6 +1098,12 @@ export class PimWorker {
         if (gen !== this.generation) return stoppedHere();
         if (!r.error) await this.readUnzonedAgain(account.id, r.calId, target, cache);
       }
+    }
+    // Anchors whose event has no row asked whether it is deleted (anker-loeschurteil-ohne-beleg): asked of the
+    // provider here, a few per cycle, after the pulls, so a row the pull brought back has answered the question.
+    if (target.lookUpEvents) {
+      if (gen !== this.generation) return stoppedHere();
+      await this.answerLookups(account.id, target, cache, new Set(eventCalendarsOf(collections).map((c) => c.id)), now);
     }
     // The task side runs whatever happened to the calendars (finding B2,
     // 19.10.): it used to sit behind the sign-in check below and behind every

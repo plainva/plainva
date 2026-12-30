@@ -38,7 +38,7 @@ import { sortedMinutes } from "./eventFields.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
 import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./eventSubstance.js";
 import { deviceZone } from "./deviceZone.js";
-import type { EventObjectRead, ReadEventObjectsResult } from "./types.js";
+import type { EventLookupResult, EventObjectRead, ReadEventObjectsResult } from "./types.js";
 import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 
 /**
@@ -1301,6 +1301,27 @@ export class CalDavPimTarget implements IPimTarget {
    */
   private async findUid(collection: string, uid: string, what: "event" | "task"): Promise<{ held: boolean; inCalendar: string | null }> {
     const base = this.resolve(collection);
+    let inCalendar: string | null = null;
+    const objects = await this.objectsWithUid(collection, uid, what);
+    for (const o of objects) {
+      // Any object the calendar answers with that carries our UID: it is
+      // there. Only one in the calendar is an address to write to.
+      if (!inCalendar && o.href.startsWith(base)) inCalendar = o.href;
+    }
+    return { held: objects.length > 0, inCalendar };
+  }
+
+  /**
+   * The objects a calendar answers a query by UID with that carry exactly that UID. An empty list is the calendar's
+   * word that it holds none; an answer cut short, or one with an object that cannot be read while none carries the
+   * UID, throws.
+   */
+  private async objectsWithUid(
+    collection: string,
+    uid: string,
+    what: "event" | "task"
+  ): Promise<Array<{ href: string; etag?: string; calendarData: string }>> {
+    const base = this.resolve(collection);
     const xml = await this.davRequest(
       base,
       "REPORT",
@@ -1321,23 +1342,69 @@ export class CalDavPimTarget implements IPimTarget {
     // The calendar itself, where a server lists it, is no object.
     const objects = parseCalDavMultistatus(xml).filter((e) => !!e.href && this.resolve(e.href) !== base);
     let unreadable = false;
-    let held = false;
-    let inCalendar: string | null = null;
+    const out: Array<{ href: string; etag?: string; calendarData: string }> = [];
     for (const e of objects) {
-      const at = this.resolve(e.href!);
       const carried = e.calendarData ? uidOfObject(e.calendarData) : null;
       if (carried === null) {
         unreadable = true;
         continue;
       }
       if (carried !== uid) continue;
-      // Any object the calendar answers with that carries our UID: it is
-      // there. Only one in the calendar is an address to write to.
-      held = true;
-      if (!inCalendar && at.startsWith(base)) inCalendar = at;
+      out.push({ href: this.resolve(e.href!), ...(e.etag ? { etag: e.etag } : {}), calendarData: e.calendarData! });
     }
-    if (!held && unreadable) throw new Error("caldav: the calendar's answer to a UID query cannot be read");
-    return { held, inCalendar };
+    if (out.length === 0 && unreadable) throw new Error("caldav: the calendar's answer to a UID query cannot be read");
+    return out;
+  }
+
+  /**
+   * Asks the calendar for each event by its UID (an occurrence: by its series' UID), wherever it lies now. Gone: no
+   * object in the calendar carries the UID, or the series lists the occurrence as removed (EXDATE). An occurrence the
+   * series no longer brings for another reason (a shortened rule), or one its expansion was cut before, says nothing.
+   */
+  async lookUpEvents(calendarId: string, uids: readonly string[]): Promise<EventLookupResult> {
+    const out: EventLookupResult = { found: [], gone: [] };
+    const zone = deviceZone();
+    for (const uid of uids) {
+      const hash = uid.indexOf("#");
+      const objectUid = hash < 0 ? uid : uid.slice(0, hash);
+      const recurrenceId = hash < 0 ? undefined : uid.slice(hash + 1);
+      const objects = await this.objectsWithUid(calendarId, objectUid, "event");
+      if (objects.length === 0) {
+        out.gone.push(uid);
+        continue;
+      }
+      // A single event and a series' master come back whatever the range; an occurrence is looked for within a
+      // year and a month of the start it was made for (its RECURRENCE-ID, read in any zone).
+      const at = recurrenceId === undefined ? 0 : Date.parse(recurrenceId);
+      if (!Number.isFinite(at)) continue;
+      const [from, to] = recurrenceId === undefined ? [0, 1] : [at - LOOKUP_REACH_MS, at + LOOKUP_REACH_MS];
+      let cut = false;
+      let removed = false;
+      let row: PimEvent | undefined;
+      let master: PimEvent | undefined;
+      // Expanded as a pull expands (`expander`): an object that cannot be read, or not in time, proves nothing.
+      const jobs: CalDavExpandJob[] = objects.map((o) => ({ ics: o.calendarData, calendarId, href: o.href, etag: o.etag, rangeStartTs: from, rangeEndTs: to, zone }));
+      const results = await this.expander().expand(jobs);
+      for (const [i, result] of results.entries()) {
+        if (!("rows" in result)) {
+          cut = true;
+          continue;
+        }
+        if (result.cuts.length > 0) cut = true;
+        row = result.rows.find((e) => e.uid === uid);
+        if (row) {
+          master = recurrenceId === undefined ? undefined : result.rows.find((e) => e.uid === objectUid && e.recurrence);
+          break;
+        }
+        if (recurrenceId !== undefined && excludesOccurrence(objects[i]!.calendarData, recurrenceId)) removed = true;
+      }
+      if (row) {
+        const events = master ? [row, master] : [row];
+        markSelfRsvps(events, this.selfEmail());
+        out.found.push({ uid, events });
+      } else if (removed && !cut) out.gone.push(uid);
+    }
+    return out;
   }
 
 
@@ -2420,6 +2487,21 @@ export function parseCalDavSyncCollection(xml: string): {
   }
   const token = typeof ms["sync-token"] === "string" ? ms["sync-token"] : "";
   return { changed, removed, token };
+}
+
+/** How far from the start it was made for an occurrence is looked for (`lookUpEvents`): a year and a month. */
+const LOOKUP_REACH_MS = 400 * 86_400_000;
+
+/** Whether a series object lists the occurrence made for `recurrenceId` as removed (an EXDATE of its master). */
+function excludesOccurrence(ics: string, recurrenceId: string): boolean {
+  try {
+    const comp = new ICAL.Component(ICAL.parse(ics));
+    const master = comp.getAllSubcomponents("vevent").find((v) => !v.getFirstPropertyValue("recurrence-id"));
+    if (!master) return false;
+    return master.getAllProperties("exdate").some((p) => p.getValues().some((v) => String(v) === recurrenceId));
+  } catch {
+    return false;
+  }
 }
 
 /** The hrefs a multistatus answers 404 or 410 for, on the response or on every one of its propstats. */

@@ -366,6 +366,17 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       read_only  INTEGER DEFAULT 0,
       PRIMARY KEY (account_id, cal_id)
     );`,
+    // An anchor whose event has no row asks here whether it is deleted (anker-loeschurteil-ohne-beleg): `verdict`
+    // NULL is a question the worker has still to ask the provider, 'gone' its proof that the event is deleted.
+    `CREATE TABLE IF NOT EXISTS pim_event_lookups (
+      account_id TEXT NOT NULL,
+      cal_id     TEXT NOT NULL,
+      uid        TEXT NOT NULL,
+      verdict    TEXT,
+      asked_at   INTEGER NOT NULL,
+      tried_at   INTEGER,
+      PRIMARY KEY (account_id, cal_id, uid)
+    );`,
     `CREATE TABLE IF NOT EXISTS pim_events (
       account_id    TEXT NOT NULL,
       cal_id        TEXT NOT NULL,

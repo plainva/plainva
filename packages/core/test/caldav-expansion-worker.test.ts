@@ -566,10 +566,10 @@ describe("the oracle: with the worker against without", () => {
 
 describe("what the expander is asked for", () => {
   // Read from the source: the expander is called only where a pull reads,
-  // where `isStill` compares and where objects are read again by address, and `expandIcsEvents` runs on this thread only
+  // where `isStill` compares and where objects are read again by address or UID, and `expandIcsEvents` runs on this thread only
   // for Plainva's own draft. What a write sends is built on this thread from
   // the object it read, never from rows the expander gave.
-  it("is called only in pullEvents, pullEventsDelta, isStill and readEventObjects; expandIcsEvents only in expandEventDraft and expandOne", async () => {
+  it("is called only in pullEvents, pullEventsDelta, isStill, readEventObjects and lookUpEvents; expandIcsEvents only in expandEventDraft and expandOne", async () => {
     const ts = (await import("typescript")).default;
     const { readFileSync } = await import("node:fs");
     const callers = (file: string, isCall: (call: import("typescript").CallExpression) => boolean) => {
@@ -586,7 +586,7 @@ describe("what the expander is asked for", () => {
     };
     const expanderCall = (call: import("typescript").CallExpression) => ts.isPropertyAccessExpression(call.expression) && call.expression.name.text === "expand" && call.expression.expression.getText().includes("expander");
     const directCall = (call: import("typescript").CallExpression) => ts.isIdentifier(call.expression) && call.expression.text === "expandIcsEvents";
-    expect(callers("../src/pim/CalDavPimTarget.ts", expanderCall)).toEqual(["isStill", "pullEvents", "pullEventsDelta", "readEventObjects"]);
+    expect(callers("../src/pim/CalDavPimTarget.ts", expanderCall)).toEqual(["isStill", "lookUpEvents", "pullEvents", "pullEventsDelta", "readEventObjects"]);
     expect(callers("../src/pim/CalDavPimTarget.ts", directCall)).toEqual(["expandEventDraft"]);
     expect(callers("../src/pim/caldavExpansion.ts", directCall)).toEqual(["expandOne"]);
   });

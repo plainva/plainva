@@ -180,7 +180,7 @@ export async function createEntryEvent(opts: CreateEntryEventOptions): Promise<C
 export interface EntryEventReconcile {
   /** The appointment moved: write this day into the entry's date column. */
   moves: { dateField: string; day: string; minutes?: number }[];
-  /** Anchors whose appointment is gone at the provider — drop them. The NOTE
+  /** Anchors whose appointment the provider proved deleted — drop them. The NOTE
    * stays: a deleted appointment is not a deleted entry, and silently removing
    * someone's note because a calendar changed would be indefensible. */
   dropped: EntryEventAnchor[];
@@ -197,6 +197,11 @@ export interface EntryEventReconcile {
  * "it is gone" are different answers, and treating the first as the second
  * would drop anchors every time an account is briefly unreachable.
  *
+ * `gone` names the anchors (`${account} ${uid}`) whose appointment the provider proved deleted (a deletion it
+ * reported, or its answer to a question about that one event; anker-loeschurteil-ohne-beleg). Only these are
+ * dropped: an appointment that has no row may as well have moved out of the window, and its link stays until the
+ * provider has said which (the question is the caller's, `missingEventVerdict`).
+ *
  * `zone` is the device's zone now (`deviceZone`). A timed row whose instants were
  * read in another zone, or in one not known (`wallZone`), says nothing about the
  * appointment's wall clock here: its anchor is left alone, as one that was not
@@ -210,8 +215,9 @@ export function reconcileEntryEvents(
   known: ReadonlySet<string>,
   dayKeyOf: (row: PimEventRow) => string,
   minutesOf: (row: PimEventRow) => number | undefined,
-  window?: { startDay: string; endDay: string },
-  zone?: string
+  window: { startDay: string; endDay: string } | undefined,
+  zone: string | undefined,
+  gone: ReadonlySet<string>
 ): EntryEventReconcile {
   const byUid = new Map<string, PimEventRow>();
   for (const e of events) byUid.set(`${e.accountId} ${e.uid}`, e);
@@ -229,7 +235,7 @@ export function reconcileEntryEvents(
       // nothing. Without this every appointment older than two months would
       // quietly lose its link on the next cycle.
       const outside = window ? a.start.slice(0, 10) < window.startDay || a.start.slice(0, 10) > window.endDay : false;
-      if (known.has(a.account) && !outside) dropped.push(a);
+      if (known.has(a.account) && !outside && gone.has(`${a.account} ${a.uid}`)) dropped.push(a);
       else keep.push(a);
       continue;
     }

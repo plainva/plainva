@@ -36,10 +36,14 @@ function deps(over: {
   namespace?: string;
   event?: PimEventRow | null;
   window?: { startDay: string; endDay: string };
+  /** What the cache knows about an event without a row: "gone" once the provider proved it deleted. */
+  verdict?: "gone" | "asked";
 } = {}) {
+  const asked: string[] = [];
   const files = new Map<string, string>([["Projekte/Release.md", over.note ?? NOTE]]);
   return {
     files,
+    asked,
     deps: {
       adapter: {
         readTextFile: async (p: string) => {
@@ -55,7 +59,12 @@ function deps(over: {
       cache: {
         listAccounts: async () => [{ id: "acc-1", enabled: true }],
         getEventByUid: async () => over.event ?? null,
+        missingEventVerdict: async (account: string, calendar: string, uid: string, now: number) => {
+          asked.push(`${account}/${calendar}/${uid}@${now}`);
+          return over.verdict ?? "asked";
+        },
       },
+      now: () => 1_000,
       window: over.window ?? { startDay: "2026-07-01", endDay: "2027-06-01" },
     },
   };
@@ -121,7 +130,7 @@ describe("runEntryEventSync — direction 1: the appointment moved", () => {
 
 describe("runEntryEventSync — direction 3: the appointment is gone", () => {
   it("drops the anchor and leaves the note otherwise alone", async () => {
-    const { files, deps: d } = deps({ event: null });
+    const { files, deps: d } = deps({ event: null, verdict: "gone" });
     const res = await runEntryEventSync(d);
     expect(res.changedNotes).toEqual(["Projekte/Release.md"]);
     const out = files.get("Projekte/Release.md")!;
@@ -138,14 +147,26 @@ describe("runEntryEventSync — direction 3: the appointment is gone", () => {
     expect(out).toContain(["plainva:", "  pim:", "    uid: remote-task-1", "---"].join("\n"));
   });
 
+  it("keeps an anchor without a row while nothing proves the appointment deleted, and puts the question down (anker-loeschurteil-ohne-beleg)", async () => {
+    expect.hasAssertions();
+    // No row in the window may as well mean the appointment moved out of it: the link stays until the provider
+    // has said which.
+    const { files, asked, deps: d } = deps({ event: null });
+    const res = await runEntryEventSync(d);
+    expect(res.changedNotes).toEqual([]);
+    expect(files.get("Projekte/Release.md")).toBe(NOTE);
+    expect(asked).toEqual(["acc-1/primary/evt-1@1000"]);
+  });
+
   it("keeps an anchor whose day lies OUTSIDE the loaded window", async () => {
     // The cache holds past 60d / future 400d. An appointment from two years ago
     // is absent because nobody looked, not because it is gone — dropping the
     // anchor there would silently unlink every older entry.
-    const { files, deps: d } = deps({ event: null, window: { startDay: "2026-09-01", endDay: "2027-06-01" } });
+    const { files, asked, deps: d } = deps({ event: null, verdict: "gone", window: { startDay: "2026-09-01", endDay: "2027-06-01" } });
     const res = await runEntryEventSync(d);
     expect(res.changedNotes).toEqual([]);
     expect(files.get("Projekte/Release.md")!).toContain("evt-1");
+    expect(asked, "nothing is asked about a day not looked at").toEqual([]);
   });
 
   it("keeps anchors of an account that is switched off", async () => {
@@ -306,7 +327,7 @@ describe("runEntryEventSync — the anchors are changed in the text that carries
   });
 
   it("an appointment that is gone drops its anchor from both, and the user's version keeps the one only it has", async () => {
-    const { deps: d } = deps({ event: null });
+    const { deps: d } = deps({ event: null, verdict: "gone" });
     const texts = twoVersions(d, NOTE, withSecond("2026-09-01"));
     const res = await runEntryEventSync(d);
     expect(res.errors).toEqual([]);

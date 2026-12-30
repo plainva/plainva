@@ -82,6 +82,17 @@ export interface PimBlockRef {
   mode?: "busy" | "details";
 }
 
+/**
+ * What asking for events by uid found (`IPimTarget.lookUpEvents`). `found`: the event is there, with its row (a
+ * series occurrence: with its series' master) wherever it lies, also outside the cache's window. `gone`: the provider
+ * says it does not have it (404, 410, cancelled, no object with that UID in the calendar, an occurrence the series
+ * lists as removed). A uid in neither list was not answered for and says nothing.
+ */
+export interface EventLookupResult {
+  found: Array<{ uid: string; events: PimEvent[] }>;
+  gone: string[];
+}
+
 /** One object to read again (`IPimTarget.readEventObjects`) and the range its rows are wanted for. */
 export interface EventObjectRead {
   href: string;
@@ -531,6 +542,12 @@ export interface IPimTarget {
    * that no window refresh writes. Only a provider whose objects have an address offers it (CalDAV, by `href`).
    */
   readEventObjects?(calendarId: string, wanted: readonly EventObjectRead[]): Promise<ReadEventObjectsResult>;
+  /**
+   * Asks for single events by uid, wherever they lie now: how an anchor whose row is missing learns whether its
+   * event moved or is deleted (`EventLookupResult`). `gone` is proof, nothing else is; a uid the provider gave no
+   * answer about is in neither list, and a request that fails throws.
+   */
+  lookUpEvents?(calendarId: string, uids: readonly string[]): Promise<EventLookupResult>;
   /**
    * Task lists of the account. `collections` is the result of a `listCalendars`
    * call the caller already made: for CalDAV task lists ARE collections, so

@@ -2,6 +2,7 @@ import { recurrenceToRRule } from "./recurrence.js";
 import { pimRequestError } from "./requestError.js";
 import type { FetchFn } from "../sync/WebDavSyncTarget.js";
 import type {
+  EventLookupResult,
   IPimTarget,
   PimAttendee,
   PimAttendeeStatus,
@@ -314,9 +315,8 @@ export class GooglePimTarget implements IPimTarget {
           const master =
             listed.get(id) ??
             (await this.getJson<GoogleEventItem>(`${CAL_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`));
-          const rrule = (master.recurrence ?? []).find((r) => r.toUpperCase().startsWith("RRULE"));
           const mapped = mapGoogleEvent(master, calendarId);
-          if (mapped) mapped.recurrence = rrule ?? "RRULE";
+          if (mapped) mapped.recurrence = seriesRule(master.recurrence);
           return mapped;
         } catch {
           return null; /* master unreadable — instances alone still render */
@@ -473,6 +473,29 @@ export class GooglePimTarget implements IPimTarget {
     // A deleted event stays readable for a while, marked cancelled.
     const body = (await res.json()) as { status?: string };
     return body.status !== "cancelled";
+  }
+
+  /** One read at each event's address (an instance's too). 404, 410 and "cancelled" are Google's word for deleted. */
+  async lookUpEvents(calendarId: string, uids: readonly string[]): Promise<EventLookupResult> {
+    const out: EventLookupResult = { found: [], gone: [] };
+    for (const uid of uids) {
+      const res = await this.request(`${CAL_BASE}/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(uid)}`);
+      if (res.status === 404 || res.status === 410) {
+        out.gone.push(uid);
+        continue;
+      }
+      if (!res.ok) throw await pimRequestError("google read event", res);
+      const item = (await res.json()) as GoogleEventItem;
+      if (item.status === "cancelled") {
+        out.gone.push(uid);
+        continue;
+      }
+      const mapped = mapGoogleEvent(item, calendarId);
+      if (!mapped || mapped.uid !== uid) continue;
+      if (item.recurrence?.length) mapped.recurrence = seriesRule(item.recurrence);
+      out.found.push({ uid, events: [mapped] });
+    }
+    return out;
   }
 
   async deleteEvent(ref: PimEventRef): Promise<void> {
@@ -707,4 +730,9 @@ function googleTime(t: { date?: string; dateTime?: string } | undefined): PimEve
     return Number.isFinite(ts) ? { ts, date: t.date } : null;
   }
   return null;
+}
+
+/** A master's rule line from Google's `recurrence` list (RRULE, EXRULE, RDATE, EXDATE lines), or a bare "RRULE". */
+function seriesRule(recurrence: string[] | undefined): string {
+  return (recurrence ?? []).find((r) => r.toUpperCase().startsWith("RRULE")) ?? "RRULE";
 }

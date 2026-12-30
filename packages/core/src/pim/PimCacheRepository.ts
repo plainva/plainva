@@ -522,6 +522,8 @@ export class PimCacheRepository {
       for (const table of [...ACCOUNT_CACHE_TABLES].reverse()) {
         await tx.execute(`DELETE FROM ${table.name} WHERE ${table.accountColumn} = ?`, [accountId]);
       }
+      // Not in a snapshot (a lost question is asked again), but gone with its account.
+      await tx.execute(`DELETE FROM pim_event_lookups WHERE account_id = ?`, [accountId]);
     });
   }
 
@@ -833,7 +835,8 @@ export class PimCacheRepository {
     events: PimEvent[],
     deletedUids: string[],
     deletedHrefs: string[] = [],
-    replaced?: { hrefs: string[]; windowStartTs: number; windowEndTs: number }
+    replaced?: { hrefs: string[]; windowStartTs: number; windowEndTs: number },
+    now: number = Date.now()
   ): Promise<void> {
     const statements: BatchStatement[] = [];
     const replacedGroups = chunk(replaced?.hrefs ?? [], CHUNK).filter((group) => group.length > 0);
@@ -844,6 +847,18 @@ export class PimCacheRepository {
       });
     }
     statements.push(...this.eventInsertStatements(accountId, calId, events));
+    // A resource the server reports deleted (CalDAV sync-collection, 404) proves every row that came from it deleted,
+    // before those rows go. A uid removed from a listing (`deletedUids`: Graph's `@removed`, which also says an event
+    // left the view) proves nothing; its anchor asks the provider (`missingEventVerdict`).
+    for (const group of chunk(deletedHrefs, CHUNK)) {
+      if (group.length === 0) continue;
+      statements.push({
+        sql:
+          `INSERT OR REPLACE INTO pim_event_lookups (account_id, cal_id, uid, verdict, asked_at, tried_at) ` +
+          `SELECT account_id, cal_id, uid, 'gone', ?, ? FROM pim_events WHERE account_id = ? AND cal_id = ? AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [now, now, accountId, calId, ...group],
+      });
+    }
     for (const group of chunk(deletedUids, CHUNK)) {
       if (group.length === 0) continue;
       statements.push({
@@ -874,6 +889,68 @@ export class PimCacheRepository {
     // One step, like the window replace: half a delta is a state the provider
     // never had, and the cursor that would repeat it is only stored afterwards.
     await this.writeAtomic(statements);
+  }
+
+  /**
+   * What is known about an anchored event that has no row (anker-loeschurteil-ohne-beleg): "gone" only once the
+   * provider proved it deleted. Otherwise the question is put down for the worker (`wantedLookups`), once, and the
+   * answer is "asked": the anchor stays as it is.
+   */
+  async missingEventVerdict(accountId: string, calId: string, uid: string, now: number): Promise<"gone" | "asked"> {
+    await this.db.execute(`INSERT OR IGNORE INTO pim_event_lookups (account_id, cal_id, uid, verdict, asked_at) VALUES (?, ?, ?, NULL, ?)`, [
+      accountId,
+      calId,
+      uid,
+      now,
+    ]);
+    const row = await this.db.queryOne<{ verdict: string | null }>(
+      `SELECT verdict FROM pim_event_lookups WHERE account_id = ? AND cal_id = ? AND uid = ?`,
+      [accountId, calId, uid]
+    );
+    return row?.verdict === "gone" ? "gone" : "asked";
+  }
+
+  /** The questions the worker has still to ask the provider for an account, the longest untried first. */
+  async wantedLookups(accountId: string, limit: number): Promise<Array<{ calId: string; uid: string }>> {
+    const rows = await this.db.query<{ cal_id: string; uid: string }>(
+      `SELECT cal_id, uid FROM pim_event_lookups WHERE account_id = ? AND verdict IS NULL ` +
+        `ORDER BY tried_at IS NOT NULL, tried_at, asked_at, cal_id, uid LIMIT ?`,
+      [accountId, limit]
+    );
+    return rows.map((r) => ({ calId: String(r.cal_id), uid: String(r.uid) }));
+  }
+
+  /**
+   * Settles a question (`wantedLookups`). Found: the event's rows go into the cache wherever they lie, and the
+   * question is answered. Gone: the proof is kept for the anchor. Tried: no answer this time; asked again later.
+   */
+  async settleLookup(
+    accountId: string,
+    calId: string,
+    uid: string,
+    outcome: { found: PimEvent[] } | "gone" | "tried",
+    now: number
+  ): Promise<void> {
+    const key = [accountId, calId, uid];
+    if (outcome === "gone") {
+      await this.db.execute(`UPDATE pim_event_lookups SET verdict = 'gone', tried_at = ? WHERE account_id = ? AND cal_id = ? AND uid = ?`, [now, ...key]);
+    } else if (outcome === "tried") {
+      await this.db.execute(`UPDATE pim_event_lookups SET tried_at = ? WHERE account_id = ? AND cal_id = ? AND uid = ? AND verdict IS NULL`, [now, ...key]);
+    } else {
+      await this.writeAtomic([
+        ...this.eventInsertStatements(accountId, calId, outcome.found),
+        { sql: `DELETE FROM pim_event_lookups WHERE account_id = ? AND cal_id = ? AND uid = ?`, params: key },
+      ]);
+    }
+  }
+
+  /** Forgets questions and proofs older than `before`: an anchor that still has no row asks again. */
+  async pruneLookups(accountId: string, before: number): Promise<void> {
+    await this.db.execute(`DELETE FROM pim_event_lookups WHERE account_id = ? AND asked_at < ? AND (tried_at IS NULL OR tried_at < ?)`, [
+      accountId,
+      before,
+      before,
+    ]);
   }
 
   /**
@@ -968,6 +1045,12 @@ export class PimCacheRepository {
           `INSERT OR REPLACE INTO pim_events (account_id, cal_id, uid, title, start_ts, end_ts, start_date, end_date, all_day, location, description, attendees, status, etag, series_master, recurrence, href, color, rsvps, block_of, blocks, reminders, busy, meeting_url, categories, status_kind, working_loc, wall_zone) VALUES ` +
           group.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(", "),
         params: values,
+      });
+      // A row written says the event is there: a question about it is answered, and a proof that it was deleted is
+      // spent (an event deleted and put back, or a deletion seen late). Its absence later asks afresh.
+      statements.push({
+        sql: `DELETE FROM pim_event_lookups WHERE account_id = ? AND cal_id = ? AND uid IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...group.map((e) => e.uid)],
       });
     }
     return statements;
