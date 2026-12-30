@@ -287,3 +287,31 @@ describe("a VTIMEZONE apart from the server's zone data of its name (review 2026
     }
   });
 });
+
+describe("the edge of the expansion, to the millisecond (review 2026-12-30)", () => {
+  // In UTC, independent of the device: an occurrence ending at X is written iff it ends after W - spread.
+  const X = Date.parse("2027-01-08T12:00:00Z");
+  const utc = (ms: number) => new Date(ms).toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  for (const d of [-1, 0, 1]) {
+    const W = X + WALL_CLOCK_SPREAD_MS + d;
+    const written = X > W - WALL_CLOCK_SPREAD_MS;
+    it(`full: a series whose first occurrence ends ${-d} ms from W - spread ${written ? "writes" : "leaves"} it`, async () => {
+      const ics = cal(["UID:s", "DTSTAMP:20261201T000000Z", `DTSTART:${utc(X - H)}`, `DTEND:${utc(X)}`, "RRULE:FREQ=DAILY;COUNT=3", "SUMMARY:s"]);
+      const state: ServerState = { objects: new Map([["/cal/s.ics", { etag: '"1"', ics }]]), lists: () => true, changed: [] };
+      const { adapter, cache } = await emptyCache();
+      const r = await target(caldav(state)).pullEvents(CAL, W, W + SPAN);
+      await cache.replaceEventWindow("a1", "c1", W, W + SPAN, r.events, r.keptHrefs ?? []);
+      const starts = (await rowsOf(adapter)).map((row) => row.start_ts);
+      expect(starts.includes(X - H)).toBe(written);
+      expect(starts).toContain(X - H + DAY);
+    });
+    it(`delta: a changed single event ending ${-d} ms from W - spread ${written ? "is written" : "is left out"}`, async () => {
+      const ics = cal(["UID:one", "DTSTAMP:20261201T000000Z", `DTSTART:${utc(X - H)}`, `DTEND:${utc(X)}`, "SUMMARY:B"]);
+      const state: ServerState = { objects: new Map([["/cal/one.ics", { etag: '"2"', ics }]]), lists: () => false, changed: ["/cal/one.ics"] };
+      const { adapter, cache } = await emptyCache();
+      const r = await target(caldav(state)).pullEventsDelta!(CAL, "tok-0", W, W + SPAN);
+      await cache.applyEventDelta("a1", "c1", r.events, r.deletedUids ?? [], r.deletedHrefs ?? [], { hrefs: r.replacedHrefs ?? [], windowStartTs: W, windowEndTs: W + SPAN });
+      expect((await rowsOf(adapter)).map((row) => row.title)).toEqual(written ? ["B"] : []);
+    });
+  }
+});

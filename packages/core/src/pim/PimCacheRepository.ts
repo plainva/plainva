@@ -719,6 +719,9 @@ export class PimCacheRepository {
    * - it reaches further in than any two readings of a wall clock lie apart
    *   (`WALL_CLOCK_SPREAD_MS`): then every provider lists it, in whatever
    *   zone, and so it is read.
+   * Google and Graph rows carry no `href`, so for them only the second rule
+   * decides; raising the spread from 26 to 27 hours (review 2026-12-29, F-1)
+   * only narrowed it there: a row that reaches 26 to 27 hours in now stays.
    * Anything else that reaches in stays as it did before: what moved or went
    * is not told from what a provider merely did not list. Limit, named: an
    * event deleted or moved on the server, or an object no longer listed,
