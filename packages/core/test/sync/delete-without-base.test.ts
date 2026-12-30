@@ -108,33 +108,45 @@ async function device(target: ISyncTarget, root?: string) {
   }
   const db = await realSqlite();
   closers.push(async () => { await db.close(); });
-  const raw = new LocalVaultAdapter(root);
-  await raw.initialize();
-  const backup = new BackupVaultAdapter(raw);
-  const queue = new SyncQueue(db);
-  const repo = new SyncStateRepository(db);
-  const app = new ConflictAwareVaultAdapter(new QueueingVaultAdapter(backup, queue), repo);
+  const vault = root;
   let queued: Promise<unknown> = Promise.resolve();
   const later = (work: () => Promise<unknown>) => { queued = queued.then(work); };
-  const indexer = new VaultIndexer(raw, db, {
-    isOwnWrite: (p, sha256) => app.wasWrittenByUs(p, sha256),
-    onExternalModification: (p) => later(() => queue.queueWrite(p)),
-    onNewLocalFile: (p) => later(() => queue.queueWrite(p)),
-    onLocalFileDeleted: (p) => later(() => queue.queueDelete(p)),
-  });
-  const engine = new SyncEngine(queue, target, app, repo);
-  const worker = new SyncWorker(engine, target, repo, backup, queue, 60_000);
-  (worker as unknown as { isRunning: boolean }).isRunning = true;
-  const pulled: string[] = [];
-  worker.onFilesChanged = (paths) => void pulled.push(...paths);
+  const build = async () => {
+    const raw = new LocalVaultAdapter(vault);
+    await raw.initialize();
+    const backup = new BackupVaultAdapter(raw);
+    const queue = new SyncQueue(db);
+    const repo = new SyncStateRepository(db);
+    const app = new ConflictAwareVaultAdapter(new QueueingVaultAdapter(backup, queue), repo);
+    const indexer = new VaultIndexer(raw, db, {
+      isOwnWrite: (p, sha256) => app.wasWrittenByUs(p, sha256),
+      onExternalModification: (p) => later(() => queue.queueWrite(p)),
+      onNewLocalFile: (p) => later(() => queue.queueWrite(p)),
+      onLocalFileDeleted: (p) => later(() => queue.queueDelete(p)),
+    });
+    const engine = new SyncEngine(queue, target, app, repo);
+    const worker = new SyncWorker(engine, target, repo, backup, queue, 60_000);
+    (worker as unknown as { isRunning: boolean }).isRunning = true;
+    const pulled: string[] = [];
+    worker.onFilesChanged = (paths) => void pulled.push(...paths);
+    return { app, queue, repo, indexer, engine, worker, pulled };
+  };
+  let parts = await build();
   return {
-    app, queue, repo, root, indexer, db, engine,
+    get app() { return parts.app; },
+    get queue() { return parts.queue; },
+    get repo() { return parts.repo; },
+    get indexer() { return parts.indexer; },
+    get engine() { return parts.engine; },
+    root, db,
     async cycle() {
-      await worker.runCycle();
-      for (const p of pulled.splice(0)) await indexer.indexPath(p);
+      await parts.worker.runCycle();
+      for (const p of parts.pulled.splice(0)) await parts.indexer.indexPath(p);
       await queued;
     },
-    async first() { await indexer.indexVaultFull(); await queued; await this.cycle(); },
+    /** The app closed and opened again: what lived in memory is gone, the index and queue stay. */
+    async restart() { parts = await build(); await parts.indexer.indexVaultFull(); await queued; },
+    async first() { await parts.indexer.indexVaultFull(); await queued; await this.cycle(); },
     /** Cycles enough for one path's queued operations (one goes per cycle) and the pull after them. */
     async settle() { for (let i = 0; i < 4; i++) await this.cycle(); },
     files: () => localFiles(root),
@@ -268,6 +280,35 @@ describe("chains through a refused or failed step, at four services (second revi
         await d.app.renameItem("S2/r1.md", "S2/r4.md");
         for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
         expect(Object.values(srv.files())).toContain(THEIRS);
+      });
+
+      // Seed 2421 of the review oracle, reduced: after the restart, the
+      // index queues a change of the moved note before its deletion; it goes
+      // up with the bytes of the new note written at the name, which the
+      // folder move then takes along. The deletion waits behind that move
+      // (`SyncQueue.uploadWaitsForMove`): gone first, it removed the new
+      // note's only copy at the remote, and the move then had nothing to take.
+      it("a synced note moved, the app restarted, the note deleted and a new note written at its name; its folder moved: the new note stays (seed 2421)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.createDir("S");
+        for (const p of ["k.md", "S/k2.md", "S/a.md", "S/b.md", "keep.md", "S/keepS.md"]) await d.app.writeTextFile(p, `${p}:v0\n`);
+        await d.settle();
+        for (const p of ["n1.md", "n2.md"]) await d.app.writeTextFile(p, `${p}:v0\n`);
+        await d.app.renameItem("S/k2.md", "S/r1.md");
+        await d.restart();
+        await d.app.deleteItem("S/r1.md", false, CONFIRMED);
+        await d.app.writeTextFile("S/r1.md", "NEW:v0\n");
+        await d.cycle(); await d.cycle();
+        await d.app.renameItem("S", "S3");
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        const left = {
+          "k.md": "k.md:v0\n", "keep.md": "keep.md:v0\n", "n1.md": "n1.md:v0\n", "n2.md": "n2.md:v0\n",
+          "S3/a.md": "S/a.md:v0\n", "S3/b.md": "S/b.md:v0\n", "S3/keepS.md": "S/keepS.md:v0\n", "S3/r1.md": "NEW:v0\n",
+        };
+        expect(srv.files()).toEqual(left);
+        expect(own(await d.files())).toEqual(left);
       });
 
       it("a synced note deleted, a new note under its name deleted too, another device's file at the name: it stays (the second deletion reads what the first settled)", async () => {
