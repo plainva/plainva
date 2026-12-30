@@ -308,6 +308,8 @@ export const editorTheme = EditorView.theme({
     "&:hover .cm-block-handle": { opacity: 0.5 },
     ".cm-block-handle:hover": { opacity: 1, backgroundColor: "var(--bg-hover)" },
     ".cm-md-codecopy:hover": { background: "var(--bg-hover)", color: "var(--text-main)" },
+    ".cm-md-heading-fold:hover": { backgroundColor: "var(--state-hover)", color: "var(--text-main)" },
+    ".cm-md-heading-fold.is-folded:hover": { color: "var(--accent-color)" },
     ".cm-md-cell-link:hover": {
       textDecoration: "underline",
     },
@@ -385,6 +387,38 @@ export const editorTheme = EditorView.theme({
   ".cm-md-bullet--foldable.is-folded": {
     color: "var(--accent-color)",
   },
+  // The fold arrow at a heading (#242): after the heading's text, out of the
+  // text's way — the heading stays flush with the body, the phone's edge swipe
+  // keeps its strip. Quiet at rest, in the accent while its section is folded,
+  // where it turns to point at the text it hides. A finger's hit area comes
+  // from --md-fold-hit around it, as the code block's copy button has it.
+  ".cm-md-heading-fold": {
+    position: "relative",
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    width: "var(--md-fold-size)",
+    height: "var(--md-fold-size)",
+    marginInlineStart: "var(--space-2)",
+    verticalAlign: "middle",
+    borderRadius: "var(--radius-sm)",
+    color: "var(--text-faint)",
+    cursor: "pointer",
+    transition: "color var(--dur-1) var(--ease-1), background-color var(--dur-1) var(--ease-1)",
+  },
+  ".cm-md-heading-fold::after": {
+    content: '""',
+    position: "absolute",
+    inset: "calc(-1 * var(--md-fold-hit))",
+  },
+  ".cm-md-heading-fold svg": {
+    width: "100%",
+    height: "100%",
+    transition: "transform var(--dur-1) var(--ease-1)",
+  },
+  ".cm-md-heading-fold.is-folded": { color: "var(--accent-color)" },
+  ".cm-md-heading-fold.is-folded svg": { transform: "rotate(-90deg)" },
+  ".cm-md-heading-fold.is-folded:dir(rtl) svg": { transform: "rotate(90deg)" },
   ".cm-md-task": {
     width: "var(--md-task-size)",
     height: "var(--md-task-size)",

@@ -39,6 +39,7 @@ import { listIndentPlugin } from "./listIndent";
 import { caretInListItem } from "./editorTouchCommands";
 import { textDirectionExtension } from "./textDirectionExtension";
 import { markdownFolding } from "./foldingExtension";
+import { headingFoldExtension } from "./headingFold";
 import { searchPanelOpen } from "@codemirror/search";
 import { searchSetup } from "./searchSetup";
 import { blockHandles } from "./blockHandles";
@@ -412,6 +413,8 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
           ]
         : [],
       markdownDecorationPlugin(isLive),
+      // The fold arrow at every heading (#242): live preview only, source mode keeps the keymap.
+      isLive ? headingFoldExtension() : [],
       imagePreviewPlugin(
         cfg.vaultPath,
         isLive,

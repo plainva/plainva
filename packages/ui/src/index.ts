@@ -467,6 +467,7 @@ export * from "./components/editorTouchCommands";
 export * from "./components/editorTriggers";
 export * from "./components/emojiData";
 export * from "./components/foldingExtension";
+export { headingSectionAt, readHeadingSection, revealEffects, toggleHeadingFold, type HeadingSection } from "./components/headingFold";
 export * from "./components/listIndent";
 export * from "./components/textDirectionExtension";
 export * from "./lib/textDirection";

@@ -39,6 +39,7 @@ export const TEST_HOOK_MODULES = ["src/services/syncStatusStore.ts", "src/servic
 export const PROBE_SPECS = [
   "dateTimeJoint.spec.ts",
   "floatingLayer.spec.ts",
+  "headingFold.spec.ts",
   "listGeometry.spec.ts",
   "mailFieldsOrder.spec.ts",
   "mailFrameEquality.spec.ts",
