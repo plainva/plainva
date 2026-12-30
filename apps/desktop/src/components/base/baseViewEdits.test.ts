@@ -1,3 +1,4 @@
+import YAML from "yaml";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import {
@@ -402,5 +403,21 @@ describe("shared view edits (R16)", () => {
     expect(loadBaseConfigText(other).views[0].widths).toEqual({ status: 140, owner: 80 });
     // A change elsewhere in the view leaves the old key as it was.
     expect(serializeBaseConfig(setViewSort(cfg, 0, [{ property: "status", direction: "ASC" }]).config)).toContain("    widths:\n      status: 140\n");
+  });
+
+  it("keep a top-level `widths` the reader never took as widths (a list, a text) when a width is set", () => {
+    expect.hasAssertions();
+    for (const value of ["[1, 2]", "wide", "140"]) {
+      const text = `views:\n  - type: table\n    name: A\n    widths: ${value}\n`;
+      const cfg = loadBaseConfigText(text);
+      expect(cfg.views?.[0]?.widths, value).toBeUndefined();
+      const out = serializeBaseConfig(setViewWidth(cfg, 0, "status", 80).config);
+      // The field stays as the YAML wrote it (a flow list comes out as a block list, as on any change of the view).
+      expect(YAML.parse(out).views[0].widths, value).toEqual(YAML.parse(text).views[0].widths);
+      const sorted = serializeBaseConfig(setViewSort(cfg, 0, [{ property: "status", direction: "ASC" }]).config);
+      expect(out.split("    plainva:")[0], value).toBe(sorted.split("    sort:")[0].split("    plainva:")[0]);
+      expect(out, value).toContain("    plainva:\n      widths:\n        status: 80\n");
+      expect(loadBaseConfigText(out).views?.[0]?.widths, value).toEqual({ status: 80 });
+    }
   });
 });
