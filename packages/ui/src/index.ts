@@ -139,6 +139,7 @@ export * from "./pim/reminderDiagnosis";
 export * from "./pim/eventChanges";
 export * from "./pim/baseOverlay";
 export * from "./pim/entryEvent";
+export * from "./pim/entryEventInstant";
 export * from "./pim/entryEventSync";
 export * from "./pim/statusEvents";
 export * from "./pim/syncProblems";

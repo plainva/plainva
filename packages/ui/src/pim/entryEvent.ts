@@ -11,6 +11,7 @@ import {
 } from "@plainva/core";
 import { markdownToHtml } from "../lib/markdownToHtml";
 import { splitCalendarKey } from "./taskTimeBlock";
+import { instantText } from "./entryEventInstant";
 
 /**
  * Putting a database entry in the calendar for real (S19, plan P9b).
@@ -48,6 +49,10 @@ export interface EntryEventAnchor {
    * human-readable in the properties panel, and the value the write-back
    * compares against. */
   start: string;
+  /** The instant the appointment starts at, in UTC to the minute (`2027-03-11T19:00:00Z`), only for a timed
+   * appointment with a fixed instant: what a move is judged by, so a device in another zone does not rewrite the
+   * date (`entryEventInstant.ts`). Absent on all-day and floating appointments, and on anchors written before. */
+  at?: string;
 }
 
 /** Anchors of one note. Anything malformed is ignored rather than thrown: a
@@ -160,6 +165,8 @@ export async function createEntryEvent(opts: CreateEntryEventOptions): Promise<C
       start: opts.minutes === undefined
         ? opts.day
         : `${opts.day} ${String(Math.floor(opts.minutes / 60)).padStart(2, "0")}:${String(opts.minutes % 60).padStart(2, "0")}`,
+      // The instant Plainva creates the appointment at (every provider keeps it); an all-day entry has none.
+      ...(draft.allDay || draft.start.ts === undefined ? {} : { at: instantText(draft.start.ts) }),
     };
     // setFrontmatterPath, NOT upsertFrontmatterKeys: the latter replaces the
     // whole `plainva` map and would drop a sibling `plainva.pim` or
