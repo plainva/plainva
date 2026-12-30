@@ -239,6 +239,18 @@ function fingerprint(rows: readonly unknown[]): string {
 export class PimWorker {
   private timer: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
+  /**
+   * Aborted when the running cycle is stopped or superseded: a pull hands it
+   * on (`PullOptions.signal`), so work it has not begun, such as objects
+   * waiting for the expansion worker, is dropped rather than done for nobody.
+   */
+  private cycleAbort = new AbortController();
+  /** The next generation: the cycle of the one before is over, and its pulls are told. */
+  private nextGeneration(): number {
+    this.cycleAbort.abort();
+    this.cycleAbort = new AbortController();
+    return ++this.generation;
+  }
   /** The orphan sweep is a per-run housekeeping job, not a per-cycle one. */
   private pruned = false;
   private running = false;
@@ -517,7 +529,7 @@ export class PimWorker {
 
   stop(): void {
     this.stopped = true;
-    this.generation++;
+    this.nextGeneration();
     if (this.holdTimer) {
       clearTimeout(this.holdTimer);
       this.holdTimer = null;
@@ -629,7 +641,7 @@ export class PimWorker {
     this.coalesced = 0;
     this.parkedSkipped = null;
     this.flagsTaken = false;
-    const gen = ++this.generation;
+    const gen = this.nextGeneration();
     const { cache, buildTarget } = this.opts;
     let hadError: boolean;
     let firstError: string | undefined;
@@ -873,6 +885,8 @@ export class PimWorker {
   ): Promise<{ wrote: boolean; events: number; calendarErrors: string[]; taskListErrors?: string[]; superseded: boolean }> {
     const { cache } = this.opts;
     const { startTs, endTs } = this.windowRange;
+    // The signal of this cycle; a cycle already superseded hands on one that is aborted.
+    const cycleSignal = gen === this.generation ? this.cycleAbort.signal : AbortSignal.abort();
     let eventCount = 0;
     const calendarErrors: string[] = [];
     // A superseded cycle reports nothing: the cycle that replaces it does.
@@ -934,6 +948,10 @@ export class PimWorker {
       events?: PimEvent[];
       deletedUids?: string[];
       deletedHrefs?: string[];
+      /** Delta: resources read anew, whose earlier rows the step replaces (`PullEventsDeltaResult.replacedHrefs`). */
+      replacedHrefs?: string[];
+      /** Full refresh: objects listed but not read this time, whose rows stay (`PullEventsResult.keptHrefs`). */
+      keptHrefs?: string[];
       /** What to store; `null` drops the cursor so the next cycle re-anchors.
        * Required, not optional: every path must say so out loud, because
        * leaving it out at the write site would mean "keep the old one". */
@@ -981,7 +999,7 @@ export class PimWorker {
                   .then((r) => r.nextCursor)
                   .catch(() => null);
               }
-              const { events } = await target.pullEvents(cal.id, startTs, endTs);
+              const { events, keptHrefs } = await target.pullEvents(cal.id, startTs, endTs, { signal: cycleSignal });
               // A series occurrence without its own title borrows the series'
               // (S8). Applied here rather than in each adapter: this is where
               // every provider's rows converge, so a future adapter cannot forget
@@ -990,16 +1008,18 @@ export class PimWorker {
                 calId: cal.id,
                 full: true,
                 events: inheritSeriesTitles(events),
+                keptHrefs,
                 cursor: token ? encodeEventCursor({ token, fullAt: now, zone }) : null,
               };
             }
-            const res = await target.pullEventsDelta!(cal.id, stored!.token, startTs, endTs);
+            const res = await target.pullEventsDelta!(cal.id, stored!.token, startTs, endTs, { signal: cycleSignal });
             return {
               calId: cal.id,
               full: false,
               events: inheritSeriesTitles(res.events),
               deletedUids: res.deletedUids,
               deletedHrefs: res.deletedHrefs,
+              replacedHrefs: res.replacedHrefs,
               cursor: encodeEventCursor({ token: res.nextCursor, fullAt: stored!.fullAt, zone: stored!.zone }),
             };
           } catch (e) {
@@ -1014,6 +1034,11 @@ export class PimWorker {
       );
       pulled.push(...settled);
     }
+    if (gen !== this.generation) return stoppedHere();
+    // An account removed while its calendars were read gets nothing written:
+    // a pull may take long (objects waiting for the expansion worker), and
+    // what it brings belongs to nobody now.
+    if (!(await cache.listAccounts()).some((row) => row.id === account.id)) return stoppedHere();
     // The failures first: they are bookkeeping only, and recording them must
     // not depend on a write further down getting through.
     // The refused pull itself, not its kept (cut) text: the account is judged
@@ -1042,15 +1067,15 @@ export class PimWorker {
       // not reached keeps exactly what it had; going on would only wait out
       // the same lock once per calendar.
       await this.store(async () => {
-        if (r.full) await cache.replaceEventWindow(account.id, r.calId, startTs, endTs, r.events!);
-        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? []);
+        if (r.full) await cache.replaceEventWindow(account.id, r.calId, startTs, endTs, r.events!, r.keptHrefs ?? []);
+        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? [], { hrefs: r.replacedHrefs ?? [], windowStartTs: startTs, windowEndTs: endTs });
         await cache.setScopeState(account.id, `events:${r.calId}`, { cursor: r.cursor, lastError: null });
       });
       eventCount += r.events!.length;
       this.retries.delete(calKey(r.calId));
       const key = `events:${r.calId}`;
       if (r.full) parts.set(key, fingerprint(r.events!));
-      else if (r.events!.length > 0 || (r.deletedUids?.length ?? 0) > 0 || (r.deletedHrefs?.length ?? 0) > 0) {
+      else if (r.events!.length > 0 || (r.deletedUids?.length ?? 0) > 0 || (r.deletedHrefs?.length ?? 0) > 0 || (r.replacedHrefs?.length ?? 0) > 0) {
         // A feed names only what changed: anything it names is news. What
         // the window holds then is not known here, so the next full refresh
         // is compared against nothing and reports once.

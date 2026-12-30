@@ -150,6 +150,7 @@ export * from "./pim/requestError.js";
 export * from "./pim/recurrence.js";
 export * from "./pim/PimCacheRepository.js";
 export * from "./pim/CalDavPimTarget.js";
+export * from "./pim/caldavExpansion.js";
 export * from "./pim/createUid.js";
 export * from "./pim/GooglePimTarget.js";
 export * from "./pim/GraphPimTarget.js";

@@ -223,6 +223,20 @@ export interface PimAuthProvider {
 
 export interface PullEventsResult {
   events: PimEvent[];
+  /**
+   * Objects the pull listed but could not read this time (CalDAV: unreadable,
+   * or not expanded in time by the worker, `caldavExpansion.ts`). Their rows
+   * in the cache stay as they are on a full refresh (`replaceEventWindow`'s
+   * `keepHrefs`); an object the server no longer lists is not here and loses
+   * its rows as before.
+   */
+  keptHrefs?: string[];
+}
+
+/** What a pull may be handed besides its window. */
+export interface PullOptions {
+  /** Aborted when the cycle that asked is stopped or superseded: work not begun is dropped. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -247,6 +261,14 @@ export interface PullEventsDeltaResult {
    * CalDAV's `sync-collection` reports a deleted href with 404 — the object is
    * gone, so its UID cannot be read any more. */
   deletedHrefs?: string[];
+  /** Resources this step read anew: their rows in the window are replaced by
+   * `events`, as a full refresh replaces the window, and their rows before it
+   * stay. Without this a moved series kept its old occurrences next to the new
+   * ones until the next full refresh (review 2026-12-28, F3). An object that
+   * could not be read is not named here and keeps its rows. Not a deletion
+   * from absence: only rows of a resource the step has the new text of are
+   * touched. */
+  replacedHrefs?: string[];
   /** Cursor for the next run. Empty string means "this collection cannot do
    * deltas" — the caller stores no cursor and keeps refreshing fully. */
   nextCursor: string;
@@ -483,7 +505,7 @@ export interface IPimTarget {
   /** All event instances of the calendar overlapping [rangeStart, rangeEnd)
    * (UTC ms). Recurring series arrive EXPANDED (server-side for Google/Graph,
    * ical.js for CalDAV) plus one master row carrying `recurrence`. */
-  pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number): Promise<PullEventsResult>;
+  pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number, options?: PullOptions): Promise<PullEventsResult>;
   /**
    * Incremental variant (C2/S18) — optional: a provider without a change feed
    * simply omits it and keeps getting full refreshes.
@@ -501,7 +523,8 @@ export interface IPimTarget {
     calendarId: string,
     cursor: string | null,
     rangeStartTs: number,
-    rangeEndTs: number
+    rangeEndTs: number,
+    options?: PullOptions
   ): Promise<PullEventsDeltaResult>;
   /**
    * Reads named objects of a calendar again, each expanded over its own range: the way to bring single rows back

@@ -4,6 +4,7 @@ import type { PimAttendee, PimAttendeeStatus, PimCalendar, PimEvent, PimProvider
 import { isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
 import type { SignInVerdict } from "../sync/signInVerdict.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
+import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 
 /**
  * SQL layer of the PIM cache (index DB, appData — never the vault). Events are
@@ -181,7 +182,12 @@ export interface PimSignInPlan {
 }
 let accountRevisions = 0;
 
-const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
+/**
+ * Every table and column one account's snapshot carries (`snapshotAccount`, `restoreAccount`). A column missing here
+ * is lost on a restore, so each table lists every column the schema gives it, the additive ones included; the guard
+ * in `test/pim-account-snapshot-columns.test.ts` compares the lists with the schema.
+ */
+export const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
   name: PimAccountCacheTable;
   accountColumn: "id" | "account_id";
   columns: readonly string[];
@@ -194,14 +200,15 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
     columns: [
       "account_id", "cal_id", "uid", "title", "start_ts", "end_ts", "start_date", "end_date",
       "all_day", "location", "description", "attendees", "status", "etag", "series_master",
-      "recurrence", "href", "color", "rsvps", "block_of", "wall_zone",
+      "recurrence", "href", "color", "rsvps", "block_of", "blocks", "reminders", "busy", "meeting_url", "categories",
+      "status_kind", "working_loc", "wall_zone",
     ],
   },
   { name: "pim_tasklists", accountColumn: "account_id", columns: ["account_id", "list_id", "name", "selected"] },
   {
     name: "pim_tasks",
     accountColumn: "account_id",
-    columns: ["account_id", "list_id", "uid", "title", "notes", "due", "completed", "etag", "updated_ts", "href"],
+    columns: ["account_id", "list_id", "uid", "title", "notes", "due", "completed", "etag", "updated_ts", "href", "recurring"],
   },
   { name: "pim_state", accountColumn: "account_id", columns: ["account_id", "scope", "cursor", "last_sync_ts", "last_error", "last_error_kind", "auth_revision", "last_error_verdict"] },
   {
@@ -237,6 +244,26 @@ function recurrenceIdTs(uid: string): number | null {
   const ts = Date.parse(`${m[1]}T${m[2] ?? "00:00:00"}Z`);
   return Number.isFinite(ts) ? ts : null;
 }
+
+/**
+ * The rows that lie in a window, as a server's `time-range` reads an instance (RFC 4791 9.9: it starts before the
+ * window's end and ends after its start; one without an end, or with its end at its start, counts when it starts in
+ * the window). An all-day or multi-day row that ends exactly at the window's start does not reach into it.
+ *
+ * A series master keeps the narrower rule (it starts in the window): its times are the first occurrence's, not an
+ * instance a server lists, and a master before the window goes by its own rule (no row points at it any more).
+ * A row without a start is never in a window.
+ *
+ * `STARTS_IN` and `REACHES_IN` are the two arms; `IN_WINDOW` is both, for the rows of an object read anew, whose
+ * rows the step writes again by the same reckoning (`applyEventDelta`). A full refresh clears the second arm only
+ * where that holds too (`replaceEventWindow`, review 2026-12-29, H1).
+ */
+const STARTS_IN = `(start_ts >= ? AND start_ts < ?)`;
+const startsInParams = (windowStartTs: number, windowEndTs: number) => [windowStartTs, windowEndTs];
+const REACHES_IN = `(start_ts < ? AND end_ts > ? AND NOT (recurrence IS NOT NULL AND series_master IS NULL))`;
+const reachesInParams = (windowStartTs: number) => [windowStartTs, windowStartTs];
+const IN_WINDOW = `(${STARTS_IN} OR ${REACHES_IN})`;
+const inWindowParams = (windowStartTs: number, windowEndTs: number) => [...startsInParams(windowStartTs, windowEndTs), ...reachesInParams(windowStartTs)];
 
 /** The event columns every read selects — one list, so a new field cannot reach one query and miss another. */
 const EVENT_COLUMNS =
@@ -696,8 +723,8 @@ export class PimCacheRepository {
 
   // ---- events -------------------------------------------------------------
 
-  /** Replaces every cached event of (account, calendar) whose start lies in
-   * [windowStartTs, windowEndTs) with the fresh pull — one delete + chunked
+  /** Replaces every cached event of (account, calendar) that starts in the
+   * window (`STARTS_IN`) with the fresh pull — one delete + chunked
    * inserts, applied as ONE step (see the class comment): a failed insert
    * leaves the previous window in place. Rows outside the window (older
    * cache) stay, with one exception: a series master before the window that
@@ -709,19 +736,78 @@ export class PimCacheRepository {
    * stayed for good, read by nobody (`listEvents` shows no masters, and a
    * write to a series starts from one of its occurrences). A master an
    * occurrence still points at, inside the window or in the older cache,
-   * stays: it carries the series' rule and what a write needs. */
+   * stays: it carries the series' rule and what a write needs.
+   *
+   * A row that starts before the window and reaches into it (`REACHES_IN`)
+   * goes only where the pull certainly writes it again while the provider
+   * still has it (review 2026-12-29, H1). The provider decides what it lists,
+   * in ITS zone for an all-day or floating time; Plainva decides what reaches
+   * in, in its own. Cleared by that alone, an all-day event whose day the
+   * provider has already ended would go and never come back, though the
+   * provider has it unchanged. So such a row goes when
+   * - its object was read in this pull (`href` among the events'): the
+   *   object's rows are written by Plainva's own reckoning (the expansion
+   *   keeps what reaches into the window, a single event is written as it
+   *   is), so what is still there comes back; or
+   * - it reaches further in than any two readings of a wall clock lie apart
+   *   (`WALL_CLOCK_SPREAD_MS`): then every provider lists it, in whatever
+   *   zone, and so it is read.
+   * Google and Graph rows carry no `href`, so for them only the second rule
+   * decides; raising the spread from 26 to 27 hours (review 2026-12-29, F-1)
+   * only narrowed it there: a row that reaches 26 to 27 hours in now stays.
+   * Anything else that reaches in stays as it did before: what moved or went
+   * is not told from what a provider merely did not list. Limit, named: an
+   * event deleted or moved on the server, or an object no longer listed,
+   * keeps a row that reaches less than that far into the window, until the
+   * window has passed it (as before this rule).
+   *
+   * `keepHrefs`: objects the pull listed but could not read this time
+   * (`PullEventsResult.keptHrefs`). Their rows are left exactly as they are,
+   * in the window and before it. Limit, named: a kept series does not grow
+   * past the window its rows were last read in; it is read again at the next
+   * full refresh. */
   async replaceEventWindow(
     accountId: string,
     calId: string,
     windowStartTs: number,
     windowEndTs: number,
-    events: PimEvent[]
+    events: PimEvent[],
+    keepHrefs: readonly string[] = []
   ): Promise<void> {
+    // `href NOT IN (...)` per group, all of them together: a row is kept when
+    // any group names it. A row without an href is never kept.
+    const kept = chunk([...keepHrefs], CHUNK).filter((group) => group.length > 0);
+    const notKept = kept.map((group) => ` AND (href IS NULL OR href NOT IN (${group.map(() => "?").join(", ")}))`).join("");
+    const keptParams = kept.flat();
+    // The addresses this pull read: their rows are written again by Plainva's own reckoning.
+    const keptSet = new Set(keepHrefs);
+    const read = new Set(events.map((ev) => ev.href).filter((href): href is string => !!href && !keptSet.has(href)));
+    // Which of them have a row that reaches in no further than the spread: the only rows the second arm decides. Read
+    // once before the batch (one pass over the calendar; a statement per group of all read addresses would be one pass
+    // each). A row written between this read and the batch is not in the list and stays, the side of the named limit;
+    // the statements below test the row again, so none goes that does not reach in now.
+    const reaching = read.size
+      ? await this.db.query<{ href: string }>(
+          `SELECT DISTINCT href FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${REACHES_IN} AND end_ts <= ? AND href IS NOT NULL`,
+          [accountId, calId, ...reachesInParams(windowStartTs), windowStartTs + WALL_CLOCK_SPREAD_MS]
+        )
+      : [];
+    const readReaching = reaching.map((r) => r.href).filter((href) => read.has(href));
     await this.writeAtomic([
       {
-        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND start_ts >= ? AND start_ts < ?`,
-        params: [accountId, calId, windowStartTs, windowEndTs],
+        sql:
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND (${STARTS_IN} OR (${REACHES_IN} AND end_ts > ?))${notKept}`,
+        params: [
+          accountId, calId, ...startsInParams(windowStartTs, windowEndTs), ...reachesInParams(windowStartTs),
+          windowStartTs + WALL_CLOCK_SPREAD_MS, ...keptParams,
+        ],
       },
+      // Those addresses in groups, one statement each, before the inserts (they must not clear a fresh row). No
+      // `notKept` here: an address read is never one kept (`read` leaves the kept out).
+      ...chunk(readReaching, CHUNK).map((group) => ({
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${REACHES_IN} AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...reachesInParams(windowStartTs), ...group],
+      })),
       ...this.eventInsertStatements(accountId, calId, events),
       {
         // After the inserts, so the fresh occurrences count; one pass over the
@@ -729,8 +815,8 @@ export class PimCacheRepository {
         sql:
           `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND recurrence IS NOT NULL AND series_master IS NULL ` +
           `AND start_ts < ? ` +
-          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)`,
-        params: [accountId, calId, windowStartTs, accountId, calId],
+          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)${notKept}`,
+        params: [accountId, calId, windowStartTs, accountId, calId, ...keptParams],
       },
     ]);
   }
@@ -743,15 +829,43 @@ export class PimCacheRepository {
    * the provider explicitly named. An event that is merely absent from this
    * page stays — it is unchanged, not gone, and a delta feed has no way to say
    * "still there" for every row it did not send.
+   *
+   * `replaced` names resources the step read anew (CalDAV) and the window it
+   * read them for. Each is treated as `replaceEventWindow` treats an object
+   * its pull read: its rows in the window (`IN_WINDOW`, also what reaches in;
+   * the step writes them again by the same reckoning) go before the new ones are
+   * written, and afterwards its series masters before the window that no row
+   * points to any more. Its rows before the window stay, as a full refresh
+   * keeps them: the calendar reads the cache for any range, and a delta that
+   * cleared a changed series' past lost it for good (review 2026-12-28, H1).
+   * So a changed series is what a full refresh would make of it, not its old
+   * occurrences next to the new (F3).
+   *
+   * Named limit (review 2026-12-29, F1): a single event before the window
+   * that becomes a series, still before the window, leaves the delta no row to
+   * show (the master, with the old row's uid, overwrites it and then goes, as
+   * no row points at it), where a full refresh, which does not read an object
+   * without an instance in the window, keeps the stale single row. Neither has the true
+   * occurrences before the window, as the pull reads only the window; the
+   * delta's empty past is the lesser wrong and stays.
    */
   async applyEventDelta(
     accountId: string,
     calId: string,
     events: PimEvent[],
     deletedUids: string[],
-    deletedHrefs: string[] = []
+    deletedHrefs: string[] = [],
+    replaced?: { hrefs: string[]; windowStartTs: number; windowEndTs: number }
   ): Promise<void> {
-    const statements = this.eventInsertStatements(accountId, calId, events);
+    const statements: BatchStatement[] = [];
+    const replacedGroups = chunk(replaced?.hrefs ?? [], CHUNK).filter((group) => group.length > 0);
+    for (const group of replacedGroups) {
+      statements.push({
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${IN_WINDOW} AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...inWindowParams(replaced!.windowStartTs, replaced!.windowEndTs), ...group],
+      });
+    }
+    statements.push(...this.eventInsertStatements(accountId, calId, events));
     for (const group of chunk(deletedUids, CHUNK)) {
       if (group.length === 0) continue;
       statements.push({
@@ -766,6 +880,17 @@ export class PimCacheRepository {
       statements.push({
         sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND href IN (${group.map(() => "?").join(", ")})`,
         params: [accountId, calId, ...group],
+      });
+    }
+    // After the inserts, as in `replaceEventWindow`: a master before the window
+    // stays while any row of the calendar points to it.
+    for (const group of replacedGroups) {
+      statements.push({
+        sql:
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND recurrence IS NOT NULL AND series_master IS NULL ` +
+          `AND start_ts < ? AND href IN (${group.map(() => "?").join(", ")}) ` +
+          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)`,
+        params: [accountId, calId, replaced!.windowStartTs, ...group, accountId, calId],
       });
     }
     // One step, like the window replace: half a delta is a state the provider
