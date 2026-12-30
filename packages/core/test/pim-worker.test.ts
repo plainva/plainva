@@ -792,6 +792,17 @@ describe("PimWorker delta pull (S18)", () => {
       expect(fulls(target), "then deltas again").toBe(2);
     });
 
+    it("keeps the zone in the cursor through every delta, so no delta costs a full refresh (F2, M9)", async () => {
+      process.env.TZ = "Europe/Berlin";
+      const { target } = deltaTarget({ full: [ev("e1", "cal1", "2026-08-02T10:00:00Z")], steps: [{}, {}, {}, {}] });
+      const worker = new PimWorker({ cache, buildTarget: async () => target, now: () => NOW });
+      for (let i = 0; i < 5; i++) {
+        await worker.triggerImmediate();
+        expect(JSON.parse((await cache.getScopeState("a1", "events:cal1"))!.cursor!).z, `after cycle ${i + 1}`).toBe("Europe/Berlin");
+      }
+      expect(fulls(target)).toBe(1);
+    });
+
     it("counts a cursor written before the zone was recorded as another zone, once", async () => {
       process.env.TZ = "Europe/Berlin";
       const { target } = deltaTarget({ full: [ev("e1", "cal1", "2026-08-02T10:00:00Z")], steps: [{}, {}] });

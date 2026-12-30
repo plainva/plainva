@@ -194,7 +194,7 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
     columns: [
       "account_id", "cal_id", "uid", "title", "start_ts", "end_ts", "start_date", "end_date",
       "all_day", "location", "description", "attendees", "status", "etag", "series_master",
-      "recurrence", "href", "color", "rsvps", "block_of",
+      "recurrence", "href", "color", "rsvps", "block_of", "wall_zone",
     ],
   },
   { name: "pim_tasklists", accountColumn: "account_id", columns: ["account_id", "list_id", "name", "selected"] },
@@ -212,6 +212,15 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
 ];
 
 const CHUNK = 80;
+
+/**
+ * The `wall_zone` of a row read in a zone nobody knows any more: one stored before the cache knew whose object could
+ * not be read again (`markZoneUnknown`). No zone is called that, so the entry reconcile never judges such a row.
+ */
+export const WALL_ZONE_UNKNOWN = "?";
+
+/** `start_ts` of a row that is not a series master, else NULL (for the spans of `unzonedEventObjects`). */
+const OCCURRENCE_START = "CASE WHEN recurrence IS NOT NULL AND series_master IS NULL THEN NULL ELSE start_ts END";
 
 /** The event columns every read selects — one list, so a new field cannot reach one query and miss another. */
 const EVENT_COLUMNS =
@@ -746,6 +755,51 @@ export class PimCacheRepository {
     // One step, like the window replace: half a delta is a state the provider
     // never had, and the cursor that would repeat it is only stored afterwards.
     await this.writeAtomic(statements);
+  }
+
+  /**
+   * The objects of a calendar whose timed rows say nothing about the zone they were read in (`wallZone === null`:
+   * stored before the cache knew), each with the span of those rows, at most `limit` of them. Rows the server writes
+   * again lose the mark by themselves; the rest are what `replaceObjectRows` or `markZoneUnknown` settle.
+   */
+  async unzonedEventObjects(accountId: string, calId: string, limit: number): Promise<Array<{ href: string; firstStartTs: number; lastStartTs: number }>> {
+    const rows = await this.db.query<{ href: string; first_start: number; last_start: number }>(
+      // A series master starts at its DTSTART, maybe years back; its span would ask for the whole series again. The
+      // span is the occurrences' (the master comes back with them), the master's own only when it is alone.
+      `SELECT href, COALESCE(MIN(${OCCURRENCE_START}), MIN(start_ts)) AS first_start, ` +
+        `COALESCE(MAX(${OCCURRENCE_START}), MAX(start_ts)) AS last_start FROM pim_events ` +
+        `WHERE account_id = ? AND cal_id = ? AND wall_zone IS NULL AND all_day = 0 AND href IS NOT NULL AND href <> '' ` +
+        `GROUP BY href ORDER BY href LIMIT ?`,
+      [accountId, calId, limit]
+    );
+    return rows.map((r) => ({ href: String(r.href), firstStartTs: Number(r.first_start), lastStartTs: Number(r.last_start) }));
+  }
+
+  /**
+   * Replaces one object's rows that start in [`rangeStartTs`, `rangeEndTs`) with the rows read again for that range,
+   * in one step: the way a single object comes back that no window refresh writes (`IPimTarget.readEventObjects`).
+   */
+  async replaceObjectRows(accountId: string, calId: string, href: string, rangeStartTs: number, rangeEndTs: number, events: PimEvent[]): Promise<void> {
+    await this.writeAtomic([
+      {
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND href = ? AND start_ts >= ? AND start_ts < ?`,
+        params: [accountId, calId, href, rangeStartTs, rangeEndTs],
+      },
+      ...this.eventInsertStatements(accountId, calId, events.filter((e) => e.href === href)),
+    ]);
+  }
+
+  /**
+   * Marks an object's unmarked rows as read in a zone that cannot be known any more (`WALL_ZONE_UNKNOWN`): the
+   * object could not be read again, so they stay as they are and are not asked for again.
+   */
+  async markZoneUnknown(accountId: string, calId: string, href: string): Promise<void> {
+    await this.db.execute(`UPDATE pim_events SET wall_zone = ? WHERE account_id = ? AND cal_id = ? AND href = ? AND wall_zone IS NULL`, [
+      WALL_ZONE_UNKNOWN,
+      accountId,
+      calId,
+      href,
+    ]);
   }
 
   /** The insert both paths share — one column list, so a new field cannot

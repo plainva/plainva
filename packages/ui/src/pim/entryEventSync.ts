@@ -40,7 +40,7 @@ export interface EntryEventSyncDeps {
    * namespace, not from disk. */
   db: { query(sql: string, params?: unknown[]): Promise<Record<string, unknown>[]> };
   cache: {
-    listAccounts(): Promise<{ id: string; enabled?: boolean }[]>;
+    listAccounts(): Promise<{ id: string; enabled?: boolean; provider?: string }[]>;
     getEventByUid(accountId: string, calId: string, uid: string): Promise<PimEventRow | null>;
   };
   /** The day range the event cache was filled for. */
@@ -140,6 +140,9 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
   const zone = deps.zone ?? deviceZone();
   const accounts = await deps.cache.listAccounts();
   const known = new Set(accounts.filter((a) => a.enabled !== false).map((a) => a.id));
+  // Only a CalDAV time can lean on the device's zone (floating, or a TZID the object does not define). A row of
+  // another provider stored before the cache knew (`wallZone === null`) holds in every zone, and is judged as one.
+  const fixedTimes = new Set(accounts.filter((a) => a.provider !== undefined && a.provider !== "caldav").map((a) => a.id));
 
   for (const [path, anchors] of anchored) {
     try {
@@ -149,7 +152,7 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
       for (const a of anchors) {
         if (!known.has(a.account)) continue;
         const row = await deps.cache.getEventByUid(a.account, a.calendar, a.uid);
-        if (row) events.push(row);
+        if (row) events.push(row.wallZone === null && fixedTimes.has(a.account) ? { ...row, wallZone: undefined } : row);
       }
       const out = reconcileEntryEvents(
         anchors,

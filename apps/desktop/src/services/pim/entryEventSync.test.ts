@@ -373,3 +373,32 @@ describe("entryEventWindow", () => {
     }
   });
 });
+
+describe("a row stored before the cache knew its zone (anker-nach-zonenwechsel, first review H2)", () => {
+  const timed = (wallZone: string | null | undefined) => ({ ...movedTo("2026-08-14", false), wallZone }) as unknown as PimEventRow;
+  const withProvider = (provider: string | undefined, event: PimEventRow) => {
+    const d = deps({ event });
+    d.deps.cache.listAccounts = async () => [{ id: "acc-1", enabled: true, ...(provider ? { provider } : {}) }] as never;
+    return d;
+  };
+
+  it("is judged for an account whose times never lean on the device's zone", async () => {
+    expect.hasAssertions();
+    for (const provider of ["google", "microsoft", "device"]) {
+      const { files, deps: d } = withProvider(provider, timed(null));
+      const res = await runEntryEventSync({ ...d, zone: "Asia/Tokyo" });
+      expect(res.changedNotes, provider).toEqual(["Projekte/Release.md"]);
+      expect(files.get("Projekte/Release.md"), provider).toContain("faellig: 2026-08-14T09:15");
+    }
+  });
+
+  it("is not judged for a CalDAV account, nor for one whose provider is not known", async () => {
+    expect.hasAssertions();
+    for (const provider of ["caldav", undefined]) {
+      const { files, deps: d } = withProvider(provider, timed(null));
+      const res = await runEntryEventSync({ ...d, zone: "Asia/Tokyo" });
+      expect(res.changedNotes, String(provider)).toEqual([]);
+      expect(files.get("Projekte/Release.md")).toBe(NOTE);
+    }
+  });
+});

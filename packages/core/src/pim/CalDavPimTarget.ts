@@ -36,6 +36,7 @@ import { sortedMinutes } from "./eventFields.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
 import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./eventSubstance.js";
 import { deviceZone } from "./deviceZone.js";
+import type { EventObjectRead, ReadEventObjectsResult } from "./types.js";
 
 /**
  * CalDAV read adapter (stage 2): RFC 4791 on top of the WebDAV conventions the
@@ -851,11 +852,13 @@ export class CalDavPimTarget implements IPimTarget {
     );
     const entries = parseCalDavMultistatus(xml);
     const events: PimEvent[] = [];
+    // Once for the pull (F1 of the first review): every row is read in the same zone.
+    const zone = deviceZone();
     for (const e of entries) {
       if (!e.href || !e.calendarData) continue;
       try {
         const href = this.resolve(e.href);
-        events.push(...expandIcsEvents(e.calendarData, calendarId, href, e.etag, rangeStartTs, rangeEndTs, this.cutAt(href)));
+        events.push(...expandIcsEvents(e.calendarData, calendarId, href, e.etag, rangeStartTs, rangeEndTs, this.cutAt(href), undefined, zone));
       } catch (err) {
         // One unparseable object must not lose the calendar (permissive
         // consumption, like the frontmatter reader).
@@ -909,6 +912,7 @@ export class CalDavPimTarget implements IPimTarget {
     if (!cursor) return { events: [], deletedUids: [], nextCursor: token };
 
     const events: PimEvent[] = [];
+    const zone = deviceZone();
     for (const group of chunkList(changed, 50)) {
       const body =
         `<?xml version="1.0" encoding="utf-8"?>
@@ -923,7 +927,7 @@ export class CalDavPimTarget implements IPimTarget {
         if (!e.href || !e.calendarData) continue;
         try {
           const href = this.resolve(e.href);
-          const expanded = expandIcsEvents(e.calendarData, calendarId, href, e.etag, rangeStartTs, rangeEndTs, this.cutAt(href));
+          const expanded = expandIcsEvents(e.calendarData, calendarId, href, e.etag, rangeStartTs, rangeEndTs, this.cutAt(href), undefined, zone);
           // `expandIcsEvents` bounds the OCCURRENCES of a series, but leaves a
           // single event as it is — for `pullEvents` the server's `time-range`
           // already did that filtering. `sync-collection` has no filter at all,
@@ -949,6 +953,46 @@ export class CalDavPimTarget implements IPimTarget {
       deletedHrefs: removed.map((h) => this.resolve(h)),
       nextCursor: token,
     };
+  }
+
+  /**
+   * Reads named objects again, each expanded over its own range (`ReadEventObjectsResult`). `gone` holds only what
+   * the server answered 404 or 410 for; an object it did not answer for is in neither list, and says nothing.
+   */
+  async readEventObjects(calendarId: string, wanted: readonly EventObjectRead[]): Promise<ReadEventObjectsResult> {
+    const found: ReadEventObjectsResult["found"] = [];
+    const gone: string[] = [];
+    const zone = deviceZone();
+    for (const group of chunkList([...wanted], 50)) {
+      const byHref = new Map(group.map((w) => [w.href, w]));
+      const body =
+        `<?xml version="1.0" encoding="utf-8"?>
+         <c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+           <d:prop><d:getetag/><c:calendar-data/></d:prop>
+           ` +
+        group.map((w) => `<d:href>${escapeXmlText(w.href)}</d:href>`).join("\n           ") +
+        `
+         </c:calendar-multiget>`;
+      const xml = await this.davRequest(calendarId, "REPORT", "1", body);
+      for (const e of parseCalDavMultistatus(xml)) {
+        if (!e.href || !e.calendarData) continue;
+        const href = this.resolve(e.href);
+        const w = byHref.get(href);
+        if (!w) continue;
+        try {
+          const events = expandIcsEvents(e.calendarData, calendarId, href, e.etag, w.rangeStartTs, w.rangeEndTs, this.cutAt(href), undefined, zone);
+          markSelfRsvps(events, this.selfEmail());
+          found.push({ href, events });
+        } catch (err) {
+          console.warn(`[CalDavPimTarget] skipping unparseable object ${e.href}:`, err);
+        }
+      }
+      for (const href of multistatusGone(xml)) {
+        const resolved = this.resolve(href);
+        if (byHref.has(resolved)) gone.push(resolved);
+      }
+    }
+    return { found, gone };
   }
 
   /** The account email for self-RSVP detection (only if the user is an email). */
@@ -1832,7 +1876,32 @@ export function expandIcsEvents(
   /** Told when a series could not be expanded to the end of the range (`SeriesExpansionCut`). */
   onCut?: (cut: SeriesExpansionCut) => void,
   /** Filled with the work the expansion did (for its tests). */
-  work: ExpansionWork = { tested: 0, returned: 0 }
+  work: ExpansionWork = { tested: 0, returned: 0 },
+  /** The device zone the pull reads floating times in, worked out once by the caller; else once here. */
+  zone?: string
+): PimEvent[] {
+  // Synchronous to the end, so the zone set here is the one every row of this object is stamped with.
+  const outer = stampZone;
+  stampZone = zone;
+  try {
+    return expandIcsObject(ics, calendarId, href, etag, rangeStartTs, rangeEndTs, onCut, work);
+  } finally {
+    stampZone = outer;
+  }
+}
+
+/** The device zone the expansion running now stamps its rows with (`expandIcsEvents`), found at most once for it. */
+let stampZone: string | undefined;
+
+function expandIcsObject(
+  ics: string,
+  calendarId: string,
+  href: string,
+  etag: string | undefined,
+  rangeStartTs: number,
+  rangeEndTs: number,
+  onCut: ((cut: SeriesExpansionCut) => void) | undefined,
+  work: ExpansionWork
 ): PimEvent[] {
   const jcal = ICAL.parse(ics);
   const comp = new ICAL.Component(jcal);
@@ -2077,7 +2146,7 @@ function mapVevent(ev: InstanceType<typeof ICAL.Event>, uid: string, calendarId:
 function wallZoneOf(start: InstanceType<typeof ICAL.Time>): Pick<PimEvent, "wallZone"> {
   if (start.isDate) return {};
   const zone = start.zone;
-  return !zone || zone === ICAL.Timezone.localTimezone ? { wallZone: deviceZone() } : {};
+  return !zone || zone === ICAL.Timezone.localTimezone ? { wallZone: (stampZone ??= deviceZone()) } : {};
 }
 
 /**
@@ -2276,6 +2345,20 @@ export function parseCalDavSyncCollection(xml: string): {
   }
   const token = typeof ms["sync-token"] === "string" ? ms["sync-token"] : "";
   return { changed, removed, token };
+}
+
+/** The hrefs a multistatus answers 404 or 410 for, on the response or on every one of its propstats. */
+export function multistatusGone(xml: string): string[] {
+  const multistatus = parseDavListing(xml, ["comp", "privilege"]);
+  const responses: any[] = Array.isArray(multistatus.response) ? multistatus.response : [];
+  const goneStatus = (s: unknown) => typeof s === "string" && /\s(404|410)\b/.test(s);
+  const out: string[] = [];
+  for (const resp of responses) {
+    if (typeof resp?.href !== "string") continue;
+    const propstats: any[] = Array.isArray(resp?.propstat) ? resp.propstat : [];
+    if (goneStatus(resp.status) || (propstats.length > 0 && propstats.every((ps) => goneStatus(ps?.status)))) out.push(resp.href);
+  }
+  return out;
 }
 
 export function parseCalDavMultistatus(xml: string): CalDavEntry[] {

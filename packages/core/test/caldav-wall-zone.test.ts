@@ -97,3 +97,41 @@ describe("the cache keeps the zone a row was read in (anker-nach-zonenwechsel)",
     expect((await cache.getEventByUid("a1", "c1", "old"))!.wallZone).toBeNull();
   });
 });
+
+describe("the column on a cache that predates it, and in an account's snapshot (first review, F2 and F4)", () => {
+  async function fresh() {
+    const db = new NodeSqliteAdapter(new DatabaseSync(":memory:") as never);
+    await initializeSchema(db);
+    const cache = new PimCacheRepository(db);
+    await cache.upsertAccount({ id: "acc", provider: "caldav", label: "x", config: {}, enabled: true });
+    return { db, cache };
+  }
+  const row = { uid: "e1", calendarId: "c1", title: "a", start: { ts: Date.parse("2027-03-11T19:00:00Z") }, end: { ts: Date.parse("2027-03-11T20:00:00Z") }, allDay: false, href: "/cal/u.ics" };
+
+  it("adds the column to a cache made without it, keeping its rows as not known", async () => {
+    expect.hasAssertions();
+    const { db, cache } = await fresh();
+    await cache.replaceEventWindow("acc", "c1", FROM, TO, [{ ...row, wallZone: "Europe/Berlin" }]);
+    await db.execute("ALTER TABLE pim_events DROP COLUMN wall_zone");
+    expect((await db.query<{ name: string }>("PRAGMA table_info(pim_events)")).map((c) => c.name)).not.toContain("wall_zone");
+    await initializeSchema(db);
+    await initializeSchema(db);
+    expect((await db.query<{ name: string }>("PRAGMA table_info(pim_events)")).map((c) => c.name)).toContain("wall_zone");
+    expect((await cache.getEventByUid("acc", "c1", "e1"))?.wallZone).toBeNull();
+  });
+
+  it("travels with a snapshot, and a snapshot taken before it restores as not known", async () => {
+    expect.hasAssertions();
+    const { cache } = await fresh();
+    await cache.replaceEventWindow("acc", "c1", FROM, TO, [{ ...row, wallZone: "Asia/Tokyo" }, { ...row, uid: "e2", wallZone: undefined }]);
+    const snapshot = await cache.snapshotAccount("acc");
+    await cache.deleteAccount("acc");
+    await cache.restoreAccount(snapshot);
+    expect((await cache.getEventByUid("acc", "c1", "e1"))?.wallZone).toBe("Asia/Tokyo");
+    expect((await cache.getEventByUid("acc", "c1", "e2"))?.wallZone).toBeUndefined();
+    const old = { ...snapshot, tables: { ...snapshot.tables, pim_events: snapshot.tables.pim_events.map(({ wall_zone: _z, ...r }) => r) } };
+    await cache.deleteAccount("acc");
+    await cache.restoreAccount(old);
+    expect((await cache.getEventByUid("acc", "c1", "e1"))?.wallZone).toBeNull();
+  });
+});

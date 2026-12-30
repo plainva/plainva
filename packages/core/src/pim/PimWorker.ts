@@ -2,12 +2,14 @@ import { keptSignInRefused, type PimCacheRepository, type PimAccountRow, type Pi
 import { classifySyncError, isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
 import { withoutParseExcerpt } from "../parseErrorText.js";
 import { SIGN_IN_UNREADABLE, SignInLookupStreak, judgeSignIn, signInVerdict, type SignInJudgement, type SignInVerdict } from "../sync/signInVerdict.js";
-import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
+import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList, ReadEventObjectsResult } from "./types.js";
 import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
 import { inheritSeriesTitles } from "./seriesTitle.js";
 import { decodeEventCursor, encodeEventCursor, FULL_REFRESH_MAX_AGE_MS, needsFullRefresh } from "./eventCursor.js";
 import { deviceZone } from "./deviceZone.js";
+// One wall clock in two zones lies at most this apart: the margin around the rows of an object read again.
+import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 import { REFUSED_SIGN_IN_RETRY_MS, refusedSignInRetryDelayMs } from "../sync/retryPause.js";
 
 /**
@@ -203,6 +205,8 @@ export const PIM_WINDOW_FUTURE_DAYS = 400;
 export function pimWindowRange(now: number, pastDays = PIM_WINDOW_PAST_DAYS, futureDays = PIM_WINDOW_FUTURE_DAYS): { startTs: number; endTs: number } {
   return { startTs: now - pastDays * DAY_MS, endTs: now + futureDays * DAY_MS };
 }
+/** Objects with rows of a zone not known read again per calendar and cycle (`readUnzonedAgain`): one request. */
+const UNZONED_READS_PER_CYCLE = 50;
 /** Accounts refreshed at once; each of them pulls its calendars in batches too. */
 const ACCOUNT_CONCURRENCY = 3;
 
@@ -327,6 +331,34 @@ export class PimWorker {
   }
 
   /** The stored failure while its pause is still running, else null. */
+  /**
+   * Reads again the objects whose timed rows were stored before the cache knew the zone they were read in
+   * (`unzonedEventObjects`), at most `UNZONED_READS_PER_CYCLE` of a calendar per cycle in one request, and writes their
+   * rows back in this zone. Until then those rows are not judged (`readHere` in the entry reconcile). An object the
+   * server does not give back keeps its rows, marked as read in a zone not known, and is not asked for again. A
+   * failed request changes nothing and is tried next cycle.
+   */
+  private async readUnzonedAgain(accountId: string, calId: string, target: IPimTarget, cache: PimCacheRepository): Promise<void> {
+    const objects = await cache.unzonedEventObjects(accountId, calId, UNZONED_READS_PER_CYCLE).catch(() => []);
+    if (objects.length === 0 || !target.readEventObjects) return;
+    const wanted = objects.map((o) => ({ href: o.href, rangeStartTs: o.firstStartTs - WALL_CLOCK_SPREAD_MS, rangeEndTs: o.lastStartTs + WALL_CLOCK_SPREAD_MS + 1 }));
+    let read: ReadEventObjectsResult;
+    try {
+      read = await target.readEventObjects(calId, wanted);
+    } catch {
+      return;
+    }
+    const found = new Map(read.found.map((f) => [f.href, f.events]));
+    for (const w of wanted) {
+      const events = found.get(w.href);
+      await this.store(() =>
+        events
+          ? cache.replaceObjectRows(accountId, calId, w.href, w.rangeStartTs, w.rangeEndTs, inheritSeriesTitles(events))
+          : cache.markZoneUnknown(accountId, calId, w.href)
+      );
+    }
+  }
+
   private waitingOn(key: string, now: number): string | null {
     const retry = this.retries.get(key);
     return retry && retry.notBefore > now ? retry.message : null;
@@ -990,6 +1022,14 @@ export class PimWorker {
         // is compared against nothing and reports once.
         parts.set(key, `delta:${now}:${++this.deltaSeen}`);
       } else keep(key);
+    }
+    // Rows stored before the cache knew the zone of their times are read again, a few objects per calendar and cycle
+    // (H2 of the first review of anker-nach-zonenwechsel): no pull writes a row before the window again.
+    if (target.readEventObjects) {
+      for (const r of pulled) {
+        if (gen !== this.generation) return stoppedHere();
+        if (!r.error) await this.readUnzonedAgain(account.id, r.calId, target, cache);
+      }
     }
     // The task side runs whatever happened to the calendars (finding B2,
     // 19.10.): it used to sit behind the sign-in check below and behind every

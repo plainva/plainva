@@ -82,6 +82,22 @@ export interface PimBlockRef {
   mode?: "busy" | "details";
 }
 
+/** One object to read again (`IPimTarget.readEventObjects`) and the range its rows are wanted for. */
+export interface EventObjectRead {
+  href: string;
+  rangeStartTs: number;
+  rangeEndTs: number;
+}
+
+/**
+ * What reading objects again found. `found`: each object read, with its rows in the asked range (possibly none).
+ * `gone`: the objects the server said it does not have (404, 410). One in neither list was not answered for.
+ */
+export interface ReadEventObjectsResult {
+  found: Array<{ href: string; events: PimEvent[] }>;
+  gone: string[];
+}
+
 export interface PimEvent {
   /** Instance key: the provider event/instance id; expanded recurrence
    * instances carry their own id (Google/Graph) or `uid#<recurrenceId>`
@@ -487,6 +503,11 @@ export interface IPimTarget {
     rangeStartTs: number,
     rangeEndTs: number
   ): Promise<PullEventsDeltaResult>;
+  /**
+   * Reads named objects of a calendar again, each expanded over its own range: the way to bring single rows back
+   * that no window refresh writes. Only a provider whose objects have an address offers it (CalDAV, by `href`).
+   */
+  readEventObjects?(calendarId: string, wanted: readonly EventObjectRead[]): Promise<ReadEventObjectsResult>;
   /**
    * Task lists of the account. `collections` is the result of a `listCalendars`
    * call the caller already made: for CalDAV task lists ARE collections, so

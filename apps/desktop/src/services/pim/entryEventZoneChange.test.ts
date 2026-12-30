@@ -10,7 +10,6 @@ import { entryEventWindow, readEntryEvents, runEntryEventSync } from "@plainva/u
  * full refresh writes it back. A floating time is the same wall clock in every zone: the note must not be written.
  */
 
-const H = 3_600_000;
 const HOME = process.env.TZ;
 afterEach(() => {
   process.env.TZ = HOME;
