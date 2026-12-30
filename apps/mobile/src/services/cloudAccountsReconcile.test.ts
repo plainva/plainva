@@ -13,10 +13,19 @@ let mailboxes: { id: string; label: string; user: string; host: string; kind: "m
 let calendars: { id: string; provider: "microsoft"; label: string; config: Record<string, unknown> }[] = [];
 let activeVault = { id: "v1", provider: undefined as string | undefined };
 let heldAfterRebuild = false;
+let secretsSilent = false;
 
-vi.mock("@plainva/ui", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@plainva/ui")>()),
+vi.mock("@plainva/ui", async (importOriginal) => {
+  const ui = await importOriginal<typeof import("@plainva/ui")>();
+  return {
+  ...ui,
   getPlatformServices: () => ({
+    credentials: {
+      readSecret: async () => {
+        if (secretsSilent) throw new ui.SecretStoreUnreadableError("read");
+        return null;
+      },
+    },
     loadSettings: async () => ({
       get: async (key: string) => stored.get(key),
       set: async (key: string, value: unknown) => { stored.set(key, structuredClone(value)); },
@@ -24,7 +33,8 @@ vi.mock("@plainva/ui", async (importOriginal) => ({
       save: async () => undefined,
     }),
   }),
-}));
+  };
+});
 vi.mock("@plainva/ui/mail", () => ({
   listMailAccounts: async () => mailboxes,
   mailAccountKind: (account: { kind?: string }) => account.kind ?? "imap",
@@ -47,6 +57,7 @@ describe("the phone reconciles its account cards (Sammelplan § 3.105)", () => {
     calendars = [];
     activeVault = { id: "v1", provider: undefined };
     heldAfterRebuild = false;
+    secretsSilent = false;
     vi.stubGlobal("window", new EventTarget());
     vi.stubGlobal("CustomEvent", class extends Event { constructor(type: string) { super(type); } });
   });
@@ -139,6 +150,17 @@ describe("the phone reconciles its account cards (Sammelplan § 3.105)", () => {
     await refreshCloudAccounts("v1", true);
 
     expect((await loadCloudAccounts("v1"))[0].services).toEqual({ files: { provider: "onedrive" } });
+  });
+
+  it("keeps every card as stored while the store of secrets does not answer (finding 2026-12-28)", async () => {
+    activeVault = { id: "v1", provider: "webdav" };
+    const cards = [card("card-a", { files: { provider: "webdav" }, mail: { mailAccountId: "mail-1" } })];
+    stored.set(cardsKey, cards);
+    // The mailbox is gone, but nothing is observed this round: the reference stays.
+    mailboxes = [];
+    secretsSilent = true;
+    await expect(refreshCloudAccounts("v1", true)).resolves.toEqual(cards);
+    expect(await loadCloudAccounts("v1")).toEqual(cards);
   });
 
   it("stops listening when the vault closes", async () => {

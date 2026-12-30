@@ -34,13 +34,8 @@ const LISTED: Record<string, Array<{ site: string; why: string }>> = {
   "packages/ui/src/platform/credentials.ts": [
     { site: "return JSON.parse(raw) as T;", why: "parseStoredSecret itself: catches and throws the fixed error, no input in it" },
   ],
-  "apps/mobile/src/platform/secureStore.ts": [
-    { site: "return JSON.parse(value) as T;", why: "the phone's secret store: a damaged entry reads as null in a catch, nothing thrown" },
-    { site: "return JSON.parse(legacy.value) as T;", why: "the legacy entry of the same store: in a catch that returns null" },
-  ],
   "apps/mobile/src/platform/capacitorPlatform.ts": [
-    { site: "return JSON.parse(value) as T;", why: "settings and browser secret fallback: each parse in a catch that returns undefined or null" },
-    { site: "return JSON.parse(value) as T;", why: "the second of the two fallbacks, the same catch" },
+    { site: "return JSON.parse(value) as T;", why: "the settings store's own values (no secret since 2026-12-28: the browser secret fallback reads through parseStoredSecret)" },
   ],
   "apps/mobile/src/services/pim/pimOAuth.ts": [
     { site: 'try { held.push(nativeGrantClientId(JSON.parse(source ?? "null"))); } catch { /* not a stored grant */ }', why: "client id of a stored grant, inside try with an empty catch" },

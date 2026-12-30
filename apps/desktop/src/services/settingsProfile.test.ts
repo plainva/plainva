@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import type { ISettingsStore } from "@plainva/ui";
 import {
   exportProfileValues,
@@ -25,6 +25,35 @@ import {
 } from "../contexts/VaultContext";
 import { backupZipKeepKey, backupSnapshotIntervalKey } from "./backupPolicy";
 import { cloudAccountsRegistryKey } from "./cloudAccounts";
+
+// A device whose keychain answers and holds nothing (finding 2026-12-28: a
+// keychain that does not answer is no empty one, and without Tauri every
+// command fails). Only the platform edge is stood in for.
+vi.mock("@tauri-apps/api/core", () => ({
+  isTauri: () => false,
+  invoke: async (command: string, args: { fresh?: string }) => {
+    if (command === "keychain_get") return null;
+    if (command === "secrets_mark_key") return args.fresh;
+    if (command === "keychain_set" || command === "keychain_delete") return undefined;
+    throw new Error(`unexpected command ${command}`);
+  },
+}));
+vi.mock("@tauri-apps/plugin-store", () => {
+  const files = new Map<string, Map<string, unknown>>();
+  const storeOf = (path: string) => {
+    const file = files.get(path) ?? new Map<string, unknown>();
+    files.set(path, file);
+    return {
+      get: async (key: string) => file.get(key),
+      set: async (key: string, value: unknown) => void file.set(key, value),
+      delete: async (key: string) => file.delete(key),
+      keys: async () => [...file.keys()],
+      save: async () => undefined,
+    };
+  };
+  return { load: async (path: string) => storeOf(path), Store: { load: async (path: string) => storeOf(path) } };
+});
+
 
 /** Minimal in-memory ISettingsStore for the port tests. */
 function fakeStore(): ISettingsStore & { map: Map<string, unknown> } {

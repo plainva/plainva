@@ -73,15 +73,18 @@ export function desktopAccountRepairPorts(
     loadAccountMap: async () => normalizeAccountMap(await store.get<ProfileAccountMap>(profileAccountMapKey)),
     saveAccountMap: (map) => persist(profileAccountMapKey, map),
     usableBindings: async () => {
+      // A binding nobody could read is no unusable one (finding 2026-12-28): the
+      // merge would hand its service to another card and the cleanup remove its
+      // secrets. A read that fails ends the repair before anything is planned.
       const bindings = new Set<string>();
       for (const account of await loadAccounts()) {
-        const token = await getAccountToken(vaultPath, account.id).catch(() => null);
+        const token = await getAccountToken(vaultPath, account.id);
         if (hasText(token?.refreshToken)) {
           bindings.add(accountRepairBindingKey("account", account.id));
         }
         const calendarId = account.services.calendar?.pimAccountId;
         if (calendarId) {
-          const credentials = await getPimCredentials(vaultPath, calendarId).catch(() => null);
+          const credentials = await getPimCredentials(vaultPath, calendarId);
           if (
             (credentials?.kind === "caldav" && hasText(credentials.pass))
             || (credentials?.kind !== "caldav" && hasText(credentials?.refreshToken))
@@ -95,13 +98,13 @@ export function desktopAccountRepairPorts(
             credentialManager,
             mailSecretKey(vaultPath, mailId),
             legacyMailSecretKey(vaultPath, mailId),
-          ).catch(() => null);
+          );
           if (hasText(credentials?.pass) || hasText(credentials?.refreshToken)) {
             bindings.add(accountRepairBindingKey("mail", mailId));
           }
         }
         const provider = account.services.files?.provider;
-        if (provider && await usableFileBinding(vaultPath, provider).catch(() => false)) {
+        if (provider && await usableFileBinding(vaultPath, provider)) {
           bindings.add(accountRepairBindingKey("files", provider));
         }
       }

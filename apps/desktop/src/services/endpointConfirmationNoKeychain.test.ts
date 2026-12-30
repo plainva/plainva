@@ -61,7 +61,7 @@ vi.mock("@plainva/core", async (original) => ({
   },
 }));
 
-import { getPlatformServices, isEndpointConfirmedIn, sealSecretsAtStart, setPlatformServices } from "@plainva/ui";
+import { getPlatformServices, isEndpointConfirmedIn, sealSecretsAtStart, SecretStoreUnreadableError, setPlatformServices } from "@plainva/ui";
 import { mailSecretKey } from "@plainva/ui/mail";
 import { credentialManager } from "./CredentialManager";
 import { settleVaultEndpointConfirmations } from "./endpointConfirmationSettle";
@@ -108,7 +108,7 @@ describe("the switch-over on a desktop without a keychain", () => {
   });
 
   it("decides nothing by an error text: without the note, an unreachable keychain is an error", async () => {
-    await expect(credentialManager.readSecretStrict("nothing-here")).rejects.toThrow("Platform secure storage failure");
+    await expect(credentialManager.readSecretStrict("nothing-here")).rejects.toBeInstanceOf(SecretStoreUnreadableError);
   });
 
   it("keeps a keychain that is the home but does not answer an error, and confirms nothing", async () => {
