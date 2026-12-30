@@ -3611,7 +3611,6 @@
     "selectionWordSuggest": "Vorschlag",
     "tableCellChangedKept": "Diese Zelle wurde anderswo geändert. Dein Text steht noch im Feld.",
     "tableCellChangedNotAdded": "Eine Tabellenzelle, in die Du getippt hast, wurde anderswo geändert. Dein Text wurde nicht eingetragen: „{{text}}“",
-    "tableCellGoneNotAdded": "Die Tabellenzelle, in die Du getippt hast, gibt es nicht mehr. Dein Text wurde nicht eingetragen: „{{text}}“",
     "tableCellNotAdded": "Dein Text konnte nicht in die Tabellenzelle eingetragen werden, in die Du getippt hast: „{{text}}“",
     "tableCellReopenedNotAdded": "Du hast diese Tabellenzelle wieder geöffnet, bevor Dein früherer Text eingetragen war. Dieser Text wurde nicht eingetragen: „{{text}}“",
     "unresolvedLinkTip": "Notiz existiert noch nicht – klicken zum Anlegen",

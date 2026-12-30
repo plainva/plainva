@@ -561,15 +561,20 @@ const tableOpeners = new WeakMap<HTMLElement, {
  * | the wait for the tree past `CARRY_WAIT_MS`                | `not-added`      | `tableCellNotAdded`          |
  * | a waiting one given up (editor taken down, a later one)   | `not-added`      | `tableCellNotAdded`          |
  * | read again three times, something wrote at each opening   | `not-added`      | `tableCellNotAdded`          |
- * | the cell not proven in the text now (`carriedCellNow`)    | `gone`           | `tableCellGoneNotAdded`      |
- * | the table not where it was read (`replaceTableRange`)     | `gone`           | `tableCellGoneNotAdded`      |
+ * | the cell not found in the text now (`carriedCellNow`)     | `not-found`      | `tableCellNotAdded`          |
+ * | the table's lines not proven (`replaceTableRange`)        | `not-a-table`    | `tableCellNotAdded`          |
  * | the cell changed elsewhere                                | `kept-elsewhere` | `tableCellChangedNotAdded`   |
  * | the same cell opened again by the person, not changed     | `kept-reopened`  | `tableCellReopenedNotAdded`  |
  *
- * "Gone" is said only where the cell is proven not to be there; where it may
- * stand, the notice says the text could not be added, nothing more.
+ * The log names each way (`not-found`, `not-a-table`), so a report shows
+ * which it was; the notice says only that the text could not be added. It
+ * never says the cell is gone: no place proves that. `carriedCellNow` finds
+ * nothing also where the cell is there but not to be told apart (more than
+ * one changed line, two finds, a twin with the same head, a tie), and
+ * `replaceTableRange` refuses where the table's lines are not proven, not
+ * where the table is proven absent (decision of 30.12., variant A).
  */
-export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "kept-reopened" | "not-added" | "gone";
+export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "kept-reopened" | "not-added" | "not-found" | "not-a-table";
 
 /**
  * A cell field whose table is drawn anew while it is open — the same note
@@ -734,8 +739,8 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   const headLine = before.lineAt(oldFrom).number - 1;
   const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
   replaceWaitingCarry(view);
-  // Held where the cell may still stand; "gone" only where it is proven not to.
-  const hold = (outcome: "not-added" | "gone" = "not-added") => {
+  // What was typed is held; the log names the way.
+  const hold = (outcome: "not-added" | "not-found" = "not-added") => {
     if (typed) tellCarryOver(outcome, carried.text);
   };
   // The text before, read across the attempts; when the waiting began.
@@ -786,7 +791,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     reading.budget = settling ? CARRY_SETTLE_TREE_BUDGET_MS : waited ? CARRY_WAIT_TREE_BUDGET_MS : CARRY_TREE_BUDGET_MS;
     const now = carriedCellNow(before, state, at, kind, colIndex, reading);
     // The tree has not reached the table yet: nothing is proven, the
-    // carrying over waits for it (never "gone" for a table not yet read) —
+    // carrying over waits for it (never `not-found` for a table not yet read) —
     // up to a bound, then what was typed is held.
     if (now === "unfinished") {
       // The note is being left: it cannot wait.
@@ -807,7 +812,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       return;
     }
     if (!now) {
-      hold("gone");
+      hold("not-found");
       return;
     }
     const { table, model, row, current, tree } = now;
@@ -839,7 +844,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
         return;
       }
       const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
-      tellCarryOver(written ? "written" : "gone", carried.text);
+      tellCarryOver(written ? "written" : "not-a-table", carried.text);
       return;
     }
     // Nothing typed: the field opens on the cell as it is now, a new opening.
@@ -900,7 +905,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     if (!typed) return;
     if (changedElsewhere) { tellCarryOver("kept-elsewhere", carried.text); return; }
     const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
-    tellCarryOver(written ? "written" : "gone", carried.text);
+    tellCarryOver(written ? "written" : "not-a-table", carried.text);
   };
   queueMicrotask(attempt);
 }
@@ -914,11 +919,12 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
  * notices with the info symbol). "Copy" closes the notice only once the text
  * is copied; otherwise the notice stays, and its text can be selected.
  */
-const HELD_NOTICE: Record<"kept-elsewhere" | "kept-reopened" | "not-added" | "gone", string> = {
+const HELD_NOTICE: Record<"kept-elsewhere" | "kept-reopened" | "not-added" | "not-found" | "not-a-table", string> = {
   "kept-elsewhere": "editor.tableCellChangedNotAdded",
   "kept-reopened": "editor.tableCellReopenedNotAdded",
   "not-added": "editor.tableCellNotAdded",
-  gone: "editor.tableCellGoneNotAdded",
+  "not-found": "editor.tableCellNotAdded",
+  "not-a-table": "editor.tableCellNotAdded",
 };
 
 export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
@@ -1110,7 +1116,7 @@ class TableWidget extends WidgetType {
         renderCell(cell, value); // remove the field, restore the rendered cell
         cell.style.minWidth = heldWidth;
         if (changed && !replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value))) {
-          tellCarryOver("gone", input.value);
+          tellCarryOver("not-a-table", input.value);
         }
       };
       input.addEventListener("input", () => fitFieldHeight(input));

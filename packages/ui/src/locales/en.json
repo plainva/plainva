@@ -3611,7 +3611,6 @@
     "selectionWordSuggest": "Suggest",
     "tableCellChangedKept": "This cell was changed elsewhere. Your text is still in the field.",
     "tableCellChangedNotAdded": "A table cell you were typing in was changed elsewhere. Your text was not added: “{{text}}”",
-    "tableCellGoneNotAdded": "The table cell you were typing in no longer exists. Your text was not added: “{{text}}”",
     "tableCellNotAdded": "Your text could not be added to the table cell you were typing in: “{{text}}”",
     "tableCellReopenedNotAdded": "You opened this table cell again before your earlier text was added. That text was not added: “{{text}}”",
     "unresolvedLinkTip": "Note doesn't exist yet — click to create",

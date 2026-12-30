@@ -3,6 +3,20 @@ import { describe, it, expect, vi, beforeAll, afterEach } from "vitest";
 import { writeFileSync } from "node:fs";
 
 vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
+// A switch that makes every write of a table refuse, as where the table's
+// lines are not proven (`tableInRange(...).write` gives null): how the three
+// places that log `not-a-table` are reached (decision of 30.12., variant A).
+const writes = vi.hoisted(() => ({ refuse: false }));
+vi.mock("../../../../packages/ui/src/components/tableContainers", async (original) => {
+  const m = await original<typeof import("../../../../packages/ui/src/components/tableContainers")>();
+  return {
+    ...m,
+    tableInRange: (...args: Parameters<typeof m.tableInRange>) => {
+      const r = m.tableInRange(...args);
+      return writes.refuse ? { ...r, write: () => null } : r;
+    },
+  };
+});
 
 import type { i18n as I18nInstance } from "i18next";
 import { EditorState, Prec, StateEffect } from "@codemirror/state";
@@ -52,6 +66,7 @@ beforeAll(() => {
 });
 
 afterEach(() => {
+  writes.refuse = false;
   for (const t of toastStore.get()) toast.dismiss(t.id);
   clearDiagnosticsForTests();
   document.body.innerHTML = "";
@@ -107,13 +122,14 @@ const TASKS = "Intro\n\n| Aufgabe | Erledigt |\n| --- | --- |\n| Bad putzen |  |
 const ZEROS = "Intro\n\n| T | V |\n| --- | --- |\n| a | 0 |\n| b | 0 |\n| c | 0 |\n\nEnde\n";
 const ONE = "Intro\n\n| Name | Wert |\n| --- | --- |\n| a | 1 |\n\nEnde\n";
 
-type Outcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "kept-reopened" | "not-added" | "gone" | null;
+type Outcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "kept-reopened" | "not-added" | "not-found" | "not-a-table" | null;
 /** The notice each held outcome shows (review of 28.12., round 3, N3; the places in `CarryOverOutcome`). */
 const NOTICE_OF = {
   "kept-elsewhere": "editor.tableCellChangedNotAdded",
   "kept-reopened": "editor.tableCellReopenedNotAdded",
   "not-added": "editor.tableCellNotAdded",
-  gone: "editor.tableCellGoneNotAdded",
+  "not-found": "editor.tableCellNotAdded",
+  "not-a-table": "editor.tableCellNotAdded",
 } as const;
 type Held = keyof typeof NOTICE_OF;
 /** The key of each held notice ("Copy") that holds `text`, in order. */
@@ -203,46 +219,46 @@ const rows: Row[] = [
     expect: { outcome: "written", notice: null, final: (o) => o.replace("| c | 0 |", "| c | 9 |") },
   },
   {
-    name: "the cell's own row deleted, the next one equal (P20), fallback: gone",
+    name: "the cell's own row deleted, the next one equal (P20), fallback: not added",
     main: "typed text lost, nothing written",
     doc: ZEROS, at: [0, 0, 1], typed: "9", outside: (d) => d.replace("| a | 0 |\n", ""), noFocus: true, finish: "none",
-    expect: { outcome: "gone", notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", notice: "held", final: (o) => o },
   },
   {
-    name: "the rows swapped (sorted elsewhere), Enter: not proven, gone",
+    name: "the rows swapped (sorted elsewhere), Enter: not proven, not added",
     main: "typed text lost, nothing written",
     doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: (d) => d.replace("| Brot | 3 |\n| Milch | 2 |", "| Milch | 2 |\n| Brot | 3 |"), finish: "enter",
-    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", field: null, notice: "held", final: (o) => o },
   },
   {
-    name: "a column inserted before the cell (P4), blur: gone",
+    name: "a column inserted before the cell (P4), blur: not added",
     main: "typed text lost, nothing written",
     doc: "Intro\n\n| A | B |\n| --- | --- |\n| x | x |\n\nEnde\n", at: [0, 0, 1], typed: "neu",
     outside: (d) => d.replace("| A | B |", "| Z | A | B |").replace("| --- | --- |", "| --- | --- | --- |").replace("| x | x |", "| x | x | x |"), finish: "blur",
-    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", field: null, notice: "held", final: (o) => o },
   },
   {
-    name: "a column before the cell taken away, blur: gone",
+    name: "a column before the cell taken away, blur: not added",
     main: "typed text lost, nothing written",
     doc: "Intro\n\n| Z | A | B |\n| --- | --- | --- |\n| x | x | x |\n\nEnde\n", at: [0, 0, 2], typed: "neu",
     outside: (d) => d.replace("| Z | A | B |", "| A | B |").replace("| --- | --- | --- |", "| --- | --- |").replace("| x | x | x |", "| x | x |"), finish: "blur",
-    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", field: null, notice: "held", final: (o) => o },
   },
   {
     // Round 1 found the alignment sliding here (gone); round 3 took the own
     // table standing whole below; since round 5 a table beside another of its
     // head is never proven (round 4, H1-new: two twins can trade places
     // without a byte changing).
-    name: "a table of the same head inserted right above (P8), blur: gone",
+    name: "a table of the same head inserted right above (P8), blur: not added",
     main: "typed text lost, nothing written",
     doc: ONE, at: [0, 0, 1], typed: "2", outside: (d) => d.replace("| Name | Wert |", "| Name | Wert |\n| --- | --- |\n| b | 1 |\n\n| Name | Wert |"), finish: "blur",
-    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", field: null, notice: "held", final: (o) => o },
   },
   {
-    name: "another table put in the same place (P7), blur: gone",
+    name: "another table put in the same place (P7), blur: not added",
     main: "typed text lost, nothing written",
     doc: ONE, at: [0, 0, 1], typed: "2", outside: () => "Intro\n\n| Stadt | Wert |\n| --- | --- |\n| Rom | 1 |\n\nEnde\n", finish: "blur",
-    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", field: null, notice: "held", final: (o) => o },
   },
   {
     name: "the table moved below, unchanged (P12): proven by all its lines, the cell opens again there, Enter",
@@ -251,10 +267,10 @@ const rows: Row[] = [
     expect: { outcome: "reopened", field: [0, 0, 0], notice: null, final: (o) => o.replace("| Brot | 3 |", "| Vollkornbrot | 3 |") },
   },
   {
-    name: "the table removed: gone, the notice holds the text",
+    name: "the table removed: not added, the notice holds the text",
     main: "typed text lost, nothing written",
     doc: NOTE, at: [0, 0, 0], typed: "Vollkornbrot", outside: () => "# Cells\n\nIntro line\n\nThe table moved to another note.\n\nEnde\n", finish: "none",
-    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", field: null, notice: "held", final: (o) => o },
   },
   {
     name: "the whole text replaced, the table unchanged (P10, rule 5), Enter",
@@ -337,16 +353,16 @@ const rows: Row[] = [
     expect: { outcome: "written", notice: null, final: (o) => o.replace("| x | 2 |", "| y | 2 |") },
   },
   {
-    name: "two rows differing in one cell, the own one deleted, fallback: gone, not the neighbour",
+    name: "two rows differing in one cell, the own one deleted, fallback: not added, not the neighbour",
     main: "typed text lost, nothing written",
     doc: "Intro\n\n| K | V |\n| --- | --- |\n| x | 1 |\n| x | 2 |\n\nEnde\n", at: [0, 0, 0], typed: "y", outside: (d) => d.replace("| x | 1 |\n", ""), noFocus: true, finish: "none",
-    expect: { outcome: "gone", notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", notice: "held", final: (o) => o },
   },
   {
-    name: "two rows differing in one cell, the own one deleted, Enter: gone, not the neighbour",
+    name: "two rows differing in one cell, the own one deleted, Enter: not added, not the neighbour",
     main: "typed text lost, nothing written",
     doc: "Intro\n\n| K | V |\n| --- | --- |\n| x | 1 |\n| x | 2 |\n\nEnde\n", at: [0, 0, 1], typed: "7", outside: (d) => d.replace("| x | 1 |\n", ""), finish: "enter",
-    expect: { outcome: "gone", field: null, notice: "held", final: (o) => o },
+    expect: { outcome: "not-found", field: null, notice: "held", final: (o) => o },
   },
   {
     name: "two equal tables, the second one edited, the first changed (P19): the second is not drawn anew, the field stays, Enter",
@@ -712,7 +728,7 @@ describe("two tables of one build change places (round 3, H1)", () => {
   ];
   for (const [name, before, after, open, row, typedRow, written] of CASES) {
     for (const noFocus of [false, true]) {
-      it(`${name}: ${written ? "written into the own table" : "gone, nothing written"}${noFocus ? " (fallback)" : ""}`, async () => {
+      it(`${name}: ${written ? "written into the own table" : "not added, nothing written"}${noFocus ? " (fallback)" : ""}`, async () => {
         const s = session(before);
         const focus = HTMLTextAreaElement.prototype.focus;
         try {
@@ -723,7 +739,7 @@ describe("two tables of one build change places (round 3, H1)", () => {
           await flush(); await flush();
           HTMLTextAreaElement.prototype.focus = focus;
           if (!written) {
-            expect(outcome()).toBe("gone");
+            expect(outcome()).toBe("not-found");
             expect(field(s)).toBeNull();
             expect(s.view.state.doc.toString()).toBe(after);
             return;
@@ -761,7 +777,7 @@ describe("twins: the own table changed from outside beside an equal one (round 4
   ];
   for (const [name, after] of FORMS) {
     for (const noFocus of [false, true]) {
-      it(`${name}: gone, nothing written anywhere, the text held${noFocus ? " (fallback)" : ""}`, async () => {
+      it(`${name}: not added, nothing written anywhere, the text held${noFocus ? " (fallback)" : ""}`, async () => {
         const s = session(twins);
         const focus = HTMLTextAreaElement.prototype.focus;
         try {
@@ -770,7 +786,7 @@ describe("twins: the own table changed from outside beside an equal one (round 4
           s.applyExternalText(after);
           await flush(); await flush();
           HTMLTextAreaElement.prototype.focus = focus;
-          expect(outcome()).toBe("gone");
+          expect(outcome()).toBe("not-found");
           expect(field(s)).toBeNull();
           expect(s.view.state.doc.toString()).toBe(after);
           expect(toastStore.get().some((x) => JSON.stringify(x).includes("Vollkornbrot"))).toBe(true);
@@ -785,12 +801,14 @@ describe("twins: the own table changed from outside beside an equal one (round 4
 
 describe("the notice that holds what was typed", () => {
   it("the diagnostics log names the way, never the text", () => {
-    tellCarryOver("gone", "Geheimrezept");
+    tellCarryOver("not-found", "Geheimrezept");
+    tellCarryOver("not-a-table", "Geheimrezept");
     tellCarryOver("kept-elsewhere", "Geheimrezept");
     tellCarryOver("written", "Geheimrezept");
     const lines = getDiagnostics().map((d) => `${d.source}: ${d.message}`);
     expect(lines.filter((l) => l.includes("table cell carried over"))).toEqual([
-      "editor: table cell carried over: gone",
+      "editor: table cell carried over: not-found",
+      "editor: table cell carried over: not-a-table",
       "editor: table cell carried over: kept-elsewhere",
       "editor: table cell carried over: written",
     ]);
@@ -800,7 +818,7 @@ describe("the notice that holds what was typed", () => {
   it("Copy puts exactly the typed text on the clipboard and closes the notice", async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    tellCarryOver("gone", "Vollkornbrot | hell");
+    tellCarryOver("not-a-table", "Vollkornbrot | hell");
     const [notice] = toastStore.get();
     expect(notice.kind).toBe("info");
     expect(await notice.action!.run()).toBe(true);
@@ -812,12 +830,12 @@ describe("the notice that holds what was typed", () => {
     const host = document.createElement("div");
     document.body.appendChild(host);
     const root = createRoot(host);
-    const held = () => toastStore.get().filter((t) => t.message.includes("editor.tableCellGoneNotAdded") || t.message.includes("Vollkornbrot"));
+    const held = () => toastStore.get().filter((t) => t.message.includes("editor.tableCellNotAdded") || t.message.includes("Vollkornbrot"));
     const clickCopy = async () => { await act(async () => { host.querySelector<HTMLButtonElement>(".pv-toast-action")!.click(); await flush(); await flush(); }); };
     try {
       await act(async () => { root.render(createElement(ToastHost)); });
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => { throw new Error("denied"); }) } });
-      await act(async () => { tellCarryOver("gone", "Vollkornbrot"); });
+      await act(async () => { tellCarryOver("not-found", "Vollkornbrot"); });
       await clickCopy();
       expect(held()).toHaveLength(1);
       Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: vi.fn(async () => {}) } });
@@ -1034,7 +1052,7 @@ describe("a container comes or goes from outside, with and without a twin (revie
       wrong++;
       if (wrongs.length < 5) wrongs.push(JSON.stringify({ before: beforeLines.join("\n"), after: afterLines.join("\n"), at, got }));
     }
-    // Every doubt is "gone"; the text stays within reach. A wrong table is never proven.
+    // Every doubt is held as not added; the text stays within reach. A wrong table is never proven.
     expect(wrongs).toEqual([]);
     expect(wrong).toBe(0);
     void found;
@@ -1082,7 +1100,7 @@ describe("a cell carried over while the tree has not reached its table (strand w
       s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: outside } });
       for (let i = 0; i < 5; i++) await flush();
       expect(getDiagnostics().map((d) => d.message), "the carrying over waited for the tree").toContain("table cell carrying over waits for the tree");
-      expect(outcome(), "nothing was given up while the tree was short").not.toBe("gone");
+      expect(["not-found", "not-a-table"], "nothing was given up while the tree was short").not.toContain(outcome());
       spy.mockRestore();
       spy = null;
       forceFullParse(s.view);
@@ -1686,6 +1704,17 @@ describe("a cell's field or its carrying over never stays behind when the note i
     expect(outcome()).toBe("written");
   });
 
+  it("F3 the app goes while one waits, the table's lines not proven: not-a-table, held as not added, nothing written", async () => {
+    const s = await waitingCarry();
+    writes.refuse = true;
+    const before = s.view.state.doc.toString();
+    leaveAllTableCells();
+    await sleep(200);
+    expect(s.view.state.doc.toString()).toBe(before);
+    s.destroy();
+    expectHeldAs("not-a-table");
+  });
+
   it("F3 the app goes while an open field has the text: written, once", async () => {
     const s = session(DOC);
     type(openCell(s, 0, 0, 0), "Vollkornbrot");
@@ -1937,5 +1966,54 @@ describe("a carrying over read from trees that stop part of the way (review of 2
       expect(taken).toBeGreaterThan(90);
       expect(taken).toBeLessThan(170);
     } finally { clock.mockRestore(); s.destroy(); }
+  });
+});
+
+describe("the places that log `not-found` and `not-a-table` say only that the text was not added (decision of 30.12., variant A)", () => {
+  it("the field's own Enter, the table's lines not proven: not-a-table, nothing written", async () => {
+    const s = session(NOTE);
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkornbrot");
+      writes.refuse = true;
+      field(s)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      await flush();
+      expect(s.view.state.doc.toString()).toBe(NOTE);
+      expectHeldAs("not-a-table");
+    } finally {
+      s.destroy();
+    }
+  });
+
+  it("carried over without the focus, another row changed, the table's lines not proven: not-a-table, nothing written", async () => {
+    const s = session(NOTE);
+    const focus = HTMLTextAreaElement.prototype.focus;
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkornbrot");
+      HTMLTextAreaElement.prototype.focus = function () {};
+      writes.refuse = true;
+      const after = NOTE.replace("| Milch | 2 |", "| Milch | 5 |");
+      s.applyExternalText(after);
+      await flush(); await flush();
+      HTMLTextAreaElement.prototype.focus = focus;
+      expect(s.view.state.doc.toString()).toBe(after);
+      expectHeldAs("not-a-table");
+    } finally {
+      HTMLTextAreaElement.prototype.focus = focus;
+      s.destroy();
+    }
+  });
+
+  it("the cell not found in the text now (the table removed): not-found, nothing written", async () => {
+    const s = session(NOTE);
+    try {
+      type(openCell(s, 0, 0, 0), "Vollkornbrot");
+      const after = "# Cells\n\nIntro line\n\nEnde\n";
+      s.applyExternalText(after);
+      await flush(); await flush();
+      expect(s.view.state.doc.toString()).toBe(after);
+      expectHeldAs("not-found");
+    } finally {
+      s.destroy();
+    }
   });
 });

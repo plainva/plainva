@@ -3611,7 +3611,6 @@
     "selectionWordSuggest": "Voorstel",
     "tableCellChangedKept": "Deze cel is elders gewijzigd. Je tekst staat nog in het veld.",
     "tableCellChangedNotAdded": "Een tabelcel waarin je aan het typen was, is elders gewijzigd. Je tekst is niet toegevoegd: ‘{{text}}’",
-    "tableCellGoneNotAdded": "De tabelcel waarin je aan het typen was, bestaat niet meer. Je tekst is niet toegevoegd: ‘{{text}}’",
     "tableCellNotAdded": "Je tekst kon niet worden toegevoegd aan de tabelcel waarin je aan het typen was: ‘{{text}}’",
     "tableCellReopenedNotAdded": "Je hebt deze tabelcel opnieuw geopend voordat je eerdere tekst was toegevoegd. Die tekst is niet toegevoegd: ‘{{text}}’",
     "unresolvedLinkTip": "Notitie bestaat nog niet – klikken om aan te maken",

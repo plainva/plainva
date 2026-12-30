@@ -3805,7 +3805,6 @@
     "selectionWordSuggest": "Proponuj",
     "tableCellChangedKept": "Ta komórka została zmieniona gdzie indziej. Wpisany tekst nadal jest w polu.",
     "tableCellChangedNotAdded": "Komórka tabeli, w której wpisywano tekst, została zmieniona gdzie indziej. Tekst nie został dodany: „{{text}}”",
-    "tableCellGoneNotAdded": "Komórka tabeli, w której wpisywano tekst, już nie istnieje. Tekst nie został dodany: „{{text}}”",
     "tableCellNotAdded": "Nie udało się dodać tekstu do komórki tabeli, w której wpisywano tekst: „{{text}}”",
     "tableCellReopenedNotAdded": "Tę komórkę tabeli otwarto ponownie, zanim dodano wcześniej wpisany tekst. Ten tekst nie został dodany: „{{text}}”",
     "unresolvedLinkTip": "Notatka jeszcze nie istnieje – kliknij, aby utworzyć",
