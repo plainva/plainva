@@ -22,6 +22,7 @@ import { connectionErrorText } from "./connectionErrorText";
 import { isPartLoadFailure } from "./partLoad";
 import { unconfirmedEndpointOf } from "./endpointConfirmation";
 import { isDamagedFullText, isStructureNeedsIndexError, notShownYetOf, withoutParseExcerpt } from "@plainva/core";
+import { SecretStoreUnreadableError } from "../platform/credentials";
 import i18n from "i18next";
 
 const INPUT_REJECTIONS = new Map([
@@ -183,6 +184,10 @@ function rawErrorText(err: unknown): string {
   // A part of the app's bundle that could not be loaded, or did not arrive in time (package B1b): the app's own
   // sentence, never the browser's ("Failed to fetch dynamically imported module …").
   if (isPartLoadFailure(err)) return i18n.t("errors.partLoad");
+  // A keychain that did not answer (finding 2026-12-28): the app's sentence, never the platform's words,
+  // for a read and for a save that failed on it alike.
+  // (A `SignInLookupError` keeps its own text: what is stored of a run is judged by it, `signInVerdict`.)
+  if (err instanceof SecretStoreUnreadableError) return i18n.t("settings.storedAccessFailed");
   // A write to something just created that the provider does not show yet (issue 119).
   const notYet = notShownYetText(err);
   if (notYet) return notYet;

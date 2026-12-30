@@ -1,12 +1,12 @@
 # Die mobile App
 
-Stand: 2026-12-28
+Stand: 2026-12-29
 
 Plainva gibt es auch als App für Android und iOS. Sie arbeitet mit denselben Markdown-Dateien, demselben **OKF**-Format und derselben Sync-Technik wie die Desktop-App — Dein Vault bleibt in beiden Welten identisch.
 
 ## Die App installieren
 
-Die mobile App läuft als **offener Test** bei Google Play. Unter **Android** kommst Du direkt hinein: über [plainva.com/de/android-beta](https://plainva.com/de/android-beta) den Test-Link öffnen, **Tester werden** antippen und die App aus Google Play installieren — Du brauchst keine Einladung und musst keiner Gruppe beitreten. Plainva steht auch direkt im Play Store. Auf **iPhone** und **iPad** ist TestFlight öffentlich: [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn) auf dem Gerät öffnen, TestFlight installieren, falls es danach fragt, und Plainva installiert sich von dort.
+Plainva für Android gibt es bei Google Play: im Play Store nach **Plainva** suchen und installieren. Wer Versionen testen möchte, bevor alle sie bekommen, tritt über [plainva.com/de/android-beta](https://plainva.com/de/android-beta) dem **offenen Test** bei Google Play bei: dort den Test-Link öffnen und **Tester werden** antippen — Du brauchst keine Einladung und musst keiner Gruppe beitreten. Meist trägt der Test dieselbe Version wie der Store; soll eine Version zuerst getestet werden, kommt sie dort früher an. Auf **iPhone** und **iPad** ist TestFlight öffentlich: [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn) auf dem Gerät öffnen, TestFlight installieren, falls es danach fragt, und Plainva installiert sich von dort.
 
 **Systemvoraussetzungen:** Auf iPhone und iPad braucht Plainva **iOS 16.4** oder neuer — dort gehört die Engine, mit der die App ihre Oberfläche zeichnet, zum System, und ein neuerer Safari ändert daran nichts. Unter Android genügt Android 7, aber die **Android System WebView** muss aktuell sein; ist sie zu alt, sagt Plainva das beim Start und nennt den Weg über den Play Store.
 
