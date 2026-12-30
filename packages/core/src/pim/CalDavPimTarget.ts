@@ -1368,6 +1368,12 @@ export class CalDavPimTarget implements IPimTarget {
    * Asks the calendar for each event by its UID (an occurrence: by its series' UID), wherever it lies now. Gone: no
    * object in the calendar carries the UID, or the series lists the occurrence as removed (EXDATE). An occurrence the
    * series no longer brings for another reason (a shortened rule), or one its expansion was cut before, says nothing.
+   *
+   * What the server answers is believed (F2 of the first review of anker-loeschurteil-ohne-beleg): a server that
+   * ignores the filter and gives back a subset without the event, one that matches the UID as a substring and gives
+   * only another object, a 207 that names only the calendar with 507 and no precondition, or one with only a
+   * `responsedescription`, is taken as "no object carries the UID". In each the anchor has no row in the window, and
+   * `main` drops it at once; this is no worse, only named as proof.
    */
   async lookUpEvents(calendarId: string, uids: readonly string[]): Promise<EventLookupResult> {
     const out: EventLookupResult = { found: [], gone: [] };

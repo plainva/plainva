@@ -1,5 +1,5 @@
 import { recurrenceToRRule } from "./recurrence.js";
-import { pimRequestError } from "./requestError.js";
+import { pimLookupError, pimRequestError } from "./requestError.js";
 import type { FetchFn } from "../sync/WebDavSyncTarget.js";
 import type {
   EventLookupResult,
@@ -484,7 +484,7 @@ export class GooglePimTarget implements IPimTarget {
         out.gone.push(uid);
         continue;
       }
-      if (!res.ok) throw await pimRequestError("google read event", res);
+      if (!res.ok) throw await pimLookupError("google read event", res, await googleThrottled(res));
       const item = (await res.json()) as GoogleEventItem;
       if (item.status === "cancelled") {
         out.gone.push(uid);

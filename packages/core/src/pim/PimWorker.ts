@@ -211,8 +211,44 @@ export function pimWindowRange(now: number, pastDays = PIM_WINDOW_PAST_DAYS, fut
  * Graph and CalDAV (a query by UID). The rest wait for the next cycle.
  */
 const LOOKUPS_PER_CYCLE = 10;
-/** How long a question or a proof is kept (`pruneLookups`): an anchor that still has no row asks again. */
+/**
+ * How long a question or a proof no anchor needs any more is kept (`pruneLookups`), and how long a question goes
+ * unanswered before it is asked only about once a week (`lookupPauseMs`).
+ */
 const LOOKUP_KEEP_MS = 30 * 86_400_000;
+/** The pause after a question went unanswered once; it doubles with every further try (`lookupPauseMs`). */
+export const LOOKUP_FIRST_PAUSE_MS = 10 * 60_000;
+/** The longest pause of a question in its first thirty days: about one try a day. */
+export const LOOKUP_DAY_PAUSE_MS = 24 * 60 * 60_000;
+/** The longest pause of a question unanswered for longer: about one try a week. */
+export const LOOKUP_WEEK_PAUSE_MS = 7 * LOOKUP_DAY_PAUSE_MS;
+/**
+ * The longest pause of an account's questions the worker sets itself after throttled answers (`answerLookups`): an
+ * hour, so a provider that throttles without end gets at most 24 a day, and one that asks for longer is obeyed.
+ */
+export const LOOKUP_REST_MAX_MS = 60 * 60_000;
+
+/**
+ * How long a question waits after its `attempts`-th unanswered try, `sinceAskedMs` after it was first put down: ten
+ * minutes, doubling, at most a day, and at most a week once it has gone unanswered for thirty days (first review of
+ * anker-loeschurteil-ohne-beleg, H1). With a two-minute timer that is eight tries on the first day, then one a day,
+ * then one a week. A question is never closed for good: a provider that fails for weeks is still asked, only rarely.
+ */
+export function lookupPauseMs(attempts: number, sinceAskedMs: number): number {
+  const longest = sinceAskedMs >= LOOKUP_KEEP_MS ? LOOKUP_WEEK_PAUSE_MS : LOOKUP_DAY_PAUSE_MS;
+  return Math.min(longest, LOOKUP_FIRST_PAUSE_MS * 2 ** Math.min(Math.max(attempts - 1, 0), 20));
+}
+
+/**
+ * Whether a failed lookup is the provider asking for a pause rather than a failure of the question: 429 or 503, a
+ * `Retry-After`, or what the target named as throttling (Google's 403 `rateLimitExceeded`). With the pause the
+ * provider asked for, if any.
+ */
+function lookupThrottle(e: unknown): { askedMs: number } | null {
+  const err = (e ?? {}) as { throttled?: unknown; status?: unknown; retryAfterMs?: unknown };
+  const askedMs = typeof err.retryAfterMs === "number" && Number.isFinite(err.retryAfterMs) && err.retryAfterMs > 0 ? err.retryAfterMs : 0;
+  return err.throttled === true || err.status === 429 || err.status === 503 || askedMs > 0 ? { askedMs } : null;
+}
 /** Objects with rows of a zone not known read again per calendar and cycle (`readUnzonedAgain`): one request. */
 const UNZONED_READS_PER_CYCLE = 50;
 /** Failed requests of an object asked about alone before it is left out (`readUnzonedAgain`). */
@@ -299,6 +335,8 @@ export class PimWorker {
   private retries = new Map<string, { failures: number; notBefore: number; message: string }>();
   /** Per account and calendar, how the reread of rows without a zone goes (`readUnzonedAgain`); for this run only. */
   private rereads = new Map<string, { size: number; succeeded: boolean; failures: number; notBefore: number; strikes: Map<string, number>; skip: Set<string> }>();
+  /** Per account, until when its event lookups rest after a throttled answer, and how many came in a row; for this run (`answerLookups`). */
+  private lookupRests = new Map<string, { until: number; streak: number }>();
   /**
    * What each account looked like at the end of its last cycle, part by part
    * (F21): the calendars and lists with their selection, a fingerprint of
@@ -361,37 +399,64 @@ export class PimWorker {
   /** The stored failure while its pause is still running, else null. */
   /**
    * Asks the provider about the events of anchors that have no row (`wantedLookups`), at most
-   * `LOOKUPS_PER_CYCLE` per account and cycle, the longest untried first. What it finds goes into the cache wherever
-   * it lies, outside the window too, so the anchor follows it and the next cycle does not ask again; what it proves
-   * deleted (`EventLookupResult.gone`) is kept as the anchor's proof. A calendar the account no longer lists, in a
-   * listing that went through this cycle, proves its events deleted. A request that fails proves nothing: the rest
-   * wait for the next cycle.
+   * `LOOKUPS_PER_CYCLE` per account and cycle, one request each, those never asked first. What it finds goes into
+   * the cache wherever it lies, outside the window too, so the anchor follows it and the next cycle does not ask
+   * again; what it proves deleted (`EventLookupResult.gone`) is kept as the anchor's proof. A calendar the account no
+   * longer lists, in a listing that went through this cycle, proves its events deleted.
+   *
+   * A question that goes unanswered waits before it is asked again (`lookupPauseMs`). Each answer is stored as it
+   * comes (F4 of the first review): a request that fails ends the questions of its calendar for this cycle, the
+   * other calendars go on. A provider that asks for a pause (`lookupThrottle`) ends the account's questions: none
+   * goes out before its `Retry-After` (at most a day), nor before a pause of the worker's own that doubles with each
+   * throttled answer in a row (ten minutes to an hour). Nor is a calendar asked about while its pull waits out its
+   * own pause (`waitingOn`).
    */
-  private async answerLookups(accountId: string, target: IPimTarget, cache: PimCacheRepository, listed: ReadonlySet<string>, now: number): Promise<void> {
+  private async answerLookups(
+    accountId: string,
+    target: IPimTarget,
+    cache: PimCacheRepository,
+    listed: ReadonlySet<string>,
+    pulling: (calId: string) => boolean,
+    now: number
+  ): Promise<void> {
     await cache.pruneLookups(accountId, now - LOOKUP_KEEP_MS).catch(() => {});
-    const wanted = await cache.wantedLookups(accountId, LOOKUPS_PER_CYCLE).catch(() => []);
-    if (wanted.length === 0 || !target.lookUpEvents) return;
-    const byCalendar = new Map<string, string[]>();
-    for (const w of wanted) byCalendar.set(w.calId, [...(byCalendar.get(w.calId) ?? []), w.uid]);
-    for (const [calId, uids] of byCalendar) {
-      if (!listed.has(calId)) {
-        for (const uid of uids) await this.store(() => cache.settleLookup(accountId, calId, uid, "gone", now));
+    if (!target.lookUpEvents) return;
+    const rest = this.lookupRests.get(accountId);
+    if (rest && now < rest.until) return;
+    const wanted = await cache.wantedLookups(accountId, LOOKUPS_PER_CYCLE, now).catch(() => []);
+    const failed = new Set<string>();
+    for (const w of wanted) {
+      // Taken as proof here, before the target is asked, also for the device: EventKit lists no calendar where it may
+      // not read, so a revoked permission proves its questions deleted (F3 of the first review). The same as `main`:
+      // a question has only anchors without a row, which `main` drops as well, and the rows of a calendar no longer
+      // listed stay in the cache (`replaceCalendars` deletes no event), so the other anchors keep theirs.
+      if (!listed.has(w.calId)) {
+        await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, "gone", now));
         continue;
       }
+      if (failed.has(w.calId) || pulling(w.calId)) continue;
+      const unanswered = { tried: true as const, until: now + lookupPauseMs(w.attempts + 1, now - w.askedAt) };
       let answer: EventLookupResult;
       try {
-        answer = await target.lookUpEvents(calId, uids);
-      } catch {
-        for (const uid of uids) await this.store(() => cache.settleLookup(accountId, calId, uid, "tried", now));
-        return;
+        answer = await target.lookUpEvents(w.calId, [w.uid]);
+      } catch (e) {
+        const throttle = lookupThrottle(e);
+        if (throttle) {
+          const streak = (this.lookupRests.get(accountId)?.streak ?? 0) + 1;
+          const own = Math.min(LOOKUP_REST_MAX_MS, LOOKUP_FIRST_PAUSE_MS * 2 ** Math.min(streak - 1, 20));
+          const until = now + Math.max(own, Math.min(throttle.askedMs, LOOKUP_DAY_PAUSE_MS));
+          this.lookupRests.set(accountId, { until, streak });
+          await this.store(() => cache.restLookups(accountId, until));
+          return;
+        }
+        await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, unanswered, now));
+        failed.add(w.calId);
+        continue;
       }
-      const found = new Map(answer.found.map((f) => [f.uid, f.events]));
-      const gone = new Set(answer.gone);
-      for (const uid of uids) {
-        const events = found.get(uid);
-        const outcome = events ? { found: inheritSeriesTitles(events) } : gone.has(uid) ? ("gone" as const) : ("tried" as const);
-        await this.store(() => cache.settleLookup(accountId, calId, uid, outcome, now));
-      }
+      this.lookupRests.delete(accountId);
+      const events = answer.found.find((f) => f.uid === w.uid)?.events;
+      const outcome = events ? { found: inheritSeriesTitles(events) } : answer.gone.includes(w.uid) ? ("gone" as const) : unanswered;
+      await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, outcome, now));
     }
   }
 
@@ -1137,7 +1202,7 @@ export class PimWorker {
     // provider here, a few per cycle, after the pulls, so a row the pull brought back has answered the question.
     if (target.lookUpEvents) {
       if (gen !== this.generation) return stoppedHere();
-      await this.answerLookups(account.id, target, cache, new Set(eventCalendarsOf(collections).map((c) => c.id)), now);
+      await this.answerLookups(account.id, target, cache, new Set(eventCalendarsOf(collections).map((c) => c.id)), (calId) => this.waitingOn(calKey(calId), now) !== null, now);
     }
     // The task side runs whatever happened to the calendars (finding B2,
     // 19.10.): it used to sit behind the sign-in check below and behind every

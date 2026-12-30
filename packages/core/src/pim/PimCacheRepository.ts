@@ -613,6 +613,10 @@ export class PimCacheRepository {
         await tx.execute(`UPDATE OR IGNORE ${table.name} SET account_id = ? WHERE account_id = ?`, [toId, fromId]);
         await tx.execute(`DELETE FROM ${table.name} WHERE account_id = ?`, [fromId]);
       }
+      // Not a table of the account's snapshot (a lost question is asked again), but the account's all the same: its
+      // questions and proofs move with it (first review of anker-loeschurteil-ohne-beleg, F6).
+      await tx.execute(`UPDATE OR IGNORE pim_event_lookups SET account_id = ? WHERE account_id = ?`, [toId, fromId]);
+      await tx.execute(`DELETE FROM pim_event_lookups WHERE account_id = ?`, [fromId]);
     });
   }
 
@@ -633,7 +637,7 @@ export class PimCacheRepository {
    * keeps it honest even if the caller's idea of "known accounts" is wrong.
    */
   async pruneOrphanedRows(): Promise<void> {
-    for (const table of ["pim_events", "pim_tasks", "pim_state", "pim_task_state", "pim_calendars", "pim_tasklists"]) {
+    for (const table of ["pim_events", "pim_tasks", "pim_state", "pim_task_state", "pim_calendars", "pim_tasklists", "pim_event_lookups"]) {
       await this.db.execute(`DELETE FROM ${table} WHERE account_id NOT IN (SELECT id FROM pim_accounts)`);
     }
   }
@@ -872,13 +876,17 @@ export class PimCacheRepository {
     // A resource the server reports deleted (CalDAV sync-collection, 404) proves every row that came from it deleted,
     // before those rows go. A uid removed from a listing (`deletedUids`: Graph's `@removed`, which also says an event
     // left the view) proves nothing; its anchor asks the provider (`missingEventVerdict`).
+    // One proof per row of a deleted object, anchored or not (F7 of the first review): the worker does not know which
+    // uids notes anchor (the reconcile asks only once the row is gone), and a proof here saves the anchor one request.
+    // The table holds at most the rows of the objects deleted in the last thirty days, until `pruneLookups` drops
+    // those no anchor wanted.
     for (const group of chunk(deletedHrefs, CHUNK)) {
       if (group.length === 0) continue;
       statements.push({
         sql:
-          `INSERT OR REPLACE INTO pim_event_lookups (account_id, cal_id, uid, verdict, asked_at, tried_at) ` +
-          `SELECT account_id, cal_id, uid, 'gone', ?, ? FROM pim_events WHERE account_id = ? AND cal_id = ? AND href IN (${group.map(() => "?").join(", ")})`,
-        params: [now, now, accountId, calId, ...group],
+          `INSERT OR REPLACE INTO pim_event_lookups (account_id, cal_id, uid, verdict, asked_at, tried_at, wanted_at) ` +
+          `SELECT account_id, cal_id, uid, 'gone', ?, ?, ? FROM pim_events WHERE account_id = ? AND cal_id = ? AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [now, now, now, accountId, calId, ...group],
       });
     }
     for (const group of chunk(deletedUids, CHUNK)) {
@@ -916,15 +924,15 @@ export class PimCacheRepository {
   /**
    * What is known about an anchored event that has no row (anker-loeschurteil-ohne-beleg): "gone" only once the
    * provider proved it deleted. Otherwise the question is put down for the worker (`wantedLookups`), once, and the
-   * answer is "asked": the anchor stays as it is.
+   * answer is "asked": the anchor stays as it is. Asking again only notes that an anchor still needs the answer
+   * (`wanted_at`); a question already there keeps its tries and its pause (first review, H1).
    */
   async missingEventVerdict(accountId: string, calId: string, uid: string, now: number): Promise<"gone" | "asked"> {
-    await this.db.execute(`INSERT OR IGNORE INTO pim_event_lookups (account_id, cal_id, uid, verdict, asked_at) VALUES (?, ?, ?, NULL, ?)`, [
-      accountId,
-      calId,
-      uid,
-      now,
-    ]);
+    await this.db.execute(
+      `INSERT INTO pim_event_lookups (account_id, cal_id, uid, verdict, asked_at, wanted_at) VALUES (?, ?, ?, NULL, ?, ?) ` +
+        `ON CONFLICT(account_id, cal_id, uid) DO UPDATE SET wanted_at = excluded.wanted_at`,
+      [accountId, calId, uid, now, now]
+    );
     const row = await this.db.queryOne<{ verdict: string | null }>(
       `SELECT verdict FROM pim_event_lookups WHERE account_id = ? AND cal_id = ? AND uid = ?`,
       [accountId, calId, uid]
@@ -932,32 +940,39 @@ export class PimCacheRepository {
     return row?.verdict === "gone" ? "gone" : "asked";
   }
 
-  /** The questions the worker has still to ask the provider for an account, the longest untried first. */
-  async wantedLookups(accountId: string, limit: number): Promise<Array<{ calId: string; uid: string }>> {
-    const rows = await this.db.query<{ cal_id: string; uid: string }>(
-      `SELECT cal_id, uid FROM pim_event_lookups WHERE account_id = ? AND verdict IS NULL ` +
-        `ORDER BY tried_at IS NOT NULL, tried_at, asked_at, cal_id, uid LIMIT ?`,
-      [accountId, limit]
+  /**
+   * The questions the worker may ask the provider for an account at `now`: those never asked first, then those whose
+   * pause ended longest ago; each with how often it went unanswered and when it was first put down.
+   */
+  async wantedLookups(accountId: string, limit: number, now: number): Promise<Array<{ calId: string; uid: string; attempts: number; askedAt: number }>> {
+    const rows = await this.db.query<{ cal_id: string; uid: string; attempts: number | null; asked_at: number }>(
+      `SELECT cal_id, uid, attempts, asked_at FROM pim_event_lookups WHERE account_id = ? AND verdict IS NULL AND (next_at IS NULL OR next_at <= ?) ` +
+        `ORDER BY COALESCE(next_at, 0), asked_at, cal_id, uid LIMIT ?`,
+      [accountId, now, limit]
     );
-    return rows.map((r) => ({ calId: String(r.cal_id), uid: String(r.uid) }));
+    return rows.map((r) => ({ calId: String(r.cal_id), uid: String(r.uid), attempts: Number(r.attempts ?? 0), askedAt: Number(r.asked_at) }));
   }
 
   /**
    * Settles a question (`wantedLookups`). Found: the event's rows go into the cache wherever they lie, and the
-   * question is answered. Gone: the proof is kept for the anchor. Tried: no answer this time; asked again later.
+   * question is answered. Gone: the proof is kept for the anchor. Tried: no answer this time; one more try counted,
+   * and asked again from `until` on.
    */
   async settleLookup(
     accountId: string,
     calId: string,
     uid: string,
-    outcome: { found: PimEvent[] } | "gone" | "tried",
+    outcome: { found: PimEvent[] } | "gone" | { tried: true; until: number },
     now: number
   ): Promise<void> {
     const key = [accountId, calId, uid];
     if (outcome === "gone") {
       await this.db.execute(`UPDATE pim_event_lookups SET verdict = 'gone', tried_at = ? WHERE account_id = ? AND cal_id = ? AND uid = ?`, [now, ...key]);
-    } else if (outcome === "tried") {
-      await this.db.execute(`UPDATE pim_event_lookups SET tried_at = ? WHERE account_id = ? AND cal_id = ? AND uid = ? AND verdict IS NULL`, [now, ...key]);
+    } else if ("tried" in outcome) {
+      await this.db.execute(
+        `UPDATE pim_event_lookups SET tried_at = ?, attempts = attempts + 1, next_at = ? WHERE account_id = ? AND cal_id = ? AND uid = ? AND verdict IS NULL`,
+        [now, outcome.until, ...key]
+      );
     } else {
       await this.writeAtomic([
         ...this.eventInsertStatements(accountId, calId, outcome.found),
@@ -966,13 +981,20 @@ export class PimCacheRepository {
     }
   }
 
-  /** Forgets questions and proofs older than `before`: an anchor that still has no row asks again. */
+  /**
+   * No question of the account goes out before `until` (a provider that asked for a pause): every open one waits at
+   * least that long, its tries unchanged.
+   */
+  async restLookups(accountId: string, until: number): Promise<void> {
+    await this.db.execute(`UPDATE pim_event_lookups SET next_at = MAX(COALESCE(next_at, 0), ?) WHERE account_id = ? AND verdict IS NULL`, [until, accountId]);
+  }
+
+  /**
+   * Forgets questions and proofs no anchor needed since `before`. One an anchor still needs stays, however long it has
+   * gone unanswered: deleting it would only have the reconcile put it down afresh, with its tries forgotten.
+   */
   async pruneLookups(accountId: string, before: number): Promise<void> {
-    await this.db.execute(`DELETE FROM pim_event_lookups WHERE account_id = ? AND asked_at < ? AND (tried_at IS NULL OR tried_at < ?)`, [
-      accountId,
-      before,
-      before,
-    ]);
+    await this.db.execute(`DELETE FROM pim_event_lookups WHERE account_id = ? AND COALESCE(wanted_at, asked_at) < ?`, [accountId, before]);
   }
 
   /**

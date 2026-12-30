@@ -1,5 +1,5 @@
 import type { FetchFn } from "../sync/WebDavSyncTarget.js";
-import { pimRequestError } from "./requestError.js";
+import { pimLookupError, pimRequestError } from "./requestError.js";
 import type {
   EventLookupResult,
   IPimTarget,
@@ -427,7 +427,7 @@ export class GraphPimTarget implements IPimTarget {
         out.gone.push(uid);
         continue;
       }
-      if (!res.ok) throw await pimRequestError("graph read event", res);
+      if (!res.ok) throw await pimLookupError("graph read event", res, await graphThrottled(res));
       const item = (await res.json()) as GraphEventItem;
       const mapped = mapGraphEvent(item, calendarId);
       if (!mapped || mapped.uid !== uid) continue;

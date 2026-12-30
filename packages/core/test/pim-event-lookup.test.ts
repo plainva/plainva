@@ -278,9 +278,12 @@ describe("the worker asks about the events of anchors without a row (answerLooku
     expect(await s.cache.missingEventVerdict("a1", "cal1", "e1", s.now())).toBe("asked");
     await s.worker.triggerImmediate();
     expect(await s.cache.missingEventVerdict("a1", "cal1", "e1", s.now())).toBe("asked");
+    // An unanswered question waits before it is asked again: ten minutes, then twenty (`lookupPauseMs`).
+    s.tick(10 * 60_000);
     mode = "silent";
     await s.worker.triggerImmediate();
     expect(await s.cache.missingEventVerdict("a1", "cal1", "e1", s.now())).toBe("asked");
+    s.tick(20 * 60_000);
     mode = "gone";
     await s.worker.triggerImmediate();
     expect(await s.cache.missingEventVerdict("a1", "cal1", "e1", s.now())).toBe("gone");
@@ -290,16 +293,26 @@ describe("the worker asks about the events of anchors without a row (answerLooku
     expect(s.asked).toHaveLength(3);
   });
 
-  it("asks at most ten a cycle, the longest untried first; the rest in the next", async () => {
+  it("asks at most ten a cycle, one request each, those never asked first; the rest in the next", async () => {
     expect.hasAssertions();
     const s = await setup({});
     for (let i = 0; i < 25; i++) await s.cache.missingEventVerdict("a1", "cal1", `e${String(i).padStart(2, "0")}`, s.now() + i);
-    await s.worker.triggerImmediate();
-    await s.worker.triggerImmediate();
-    await s.worker.triggerImmediate();
-    expect(s.asked.map((a) => a.length)).toEqual([10, 10, 10]);
+    const perCycle: number[] = [];
+    for (let cycle = 0; cycle < 3; cycle++) {
+      const before = s.asked.length;
+      await s.worker.triggerImmediate();
+      perCycle.push(s.asked.length - before);
+      s.tick(120_000);
+    }
+    expect(perCycle).toEqual([10, 10, 5]);
+    expect(s.asked.every((a) => a.length === 1)).toBe(true);
     expect(new Set(s.asked.flat()).size).toBe(25);
-    expect(s.asked[2]!.slice(0, 5)).toEqual(["e20", "e21", "e22", "e23", "e24"]);
+    expect(s.asked.slice(20).flat()).toEqual(["e20", "e21", "e22", "e23", "e24"]);
+    // The first ten come due again after their pause, ahead of nothing newer.
+    s.tick(10 * 60_000);
+    const before = s.asked.length;
+    await s.worker.triggerImmediate();
+    expect(s.asked.slice(before).flat()).toEqual(["e00", "e01", "e02", "e03", "e04", "e05", "e06", "e07", "e08", "e09"]);
   });
 
   it("takes a calendar the account no longer lists as proof, and a listing that failed as none", async () => {

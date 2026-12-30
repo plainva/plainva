@@ -368,6 +368,8 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
     );`,
     // An anchor whose event has no row asks here whether it is deleted (anker-loeschurteil-ohne-beleg): `verdict`
     // NULL is a question the worker has still to ask the provider, 'gone' its proof that the event is deleted.
+    // `asked_at`: when the question was first put down; `wanted_at`: when an anchor last needed it; `attempts` and
+    // `next_at`: how often it went unanswered, and from when it may be asked again (`lookupPauseMs` in PimWorker).
     `CREATE TABLE IF NOT EXISTS pim_event_lookups (
       account_id TEXT NOT NULL,
       cal_id     TEXT NOT NULL,
@@ -375,6 +377,9 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       verdict    TEXT,
       asked_at   INTEGER NOT NULL,
       tried_at   INTEGER,
+      wanted_at  INTEGER,
+      attempts   INTEGER NOT NULL DEFAULT 0,
+      next_at    INTEGER,
       PRIMARY KEY (account_id, cal_id, uid)
     );`,
     `CREATE TABLE IF NOT EXISTS pim_events (
