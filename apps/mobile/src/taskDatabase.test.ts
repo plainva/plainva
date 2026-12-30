@@ -14,7 +14,7 @@ import {
   writeNextOccurrenceNote,
   type TaskPromotionAdapter,
 } from "@plainva/ui";
-import { readFrontmatterPath, setFrontmatterPath } from "@plainva/core";
+import { readFrontmatterPath, scanTasks, setFrontmatterPath } from "@plainva/core";
 
 /**
  * The task database as the phone sees it (S22b/S23).
@@ -150,6 +150,27 @@ describe("promoting a checkbox from the phone", () => {
     expect(res).toEqual({ ok: false, reason: "stale" });
     expect(adapter.files["Notizen/Besprechung.md"]).toBe("- [ ] Etwas ganz anderes\n");
     expect(Object.keys(adapter.files)).toHaveLength(2);
+  });
+
+  it("keeps a date of the words in the title; only the due date the scan reads goes to the column (review 1, H2)", async () => {
+    expect.hasAssertions();
+    const text = "Frist 🗓 2026-01-10 beachten 📅 2026-01-08";
+    const adapter = memoryAdapter({ "Tasks.base": dbFile, "Notizen/Plan.md": `- [ ] ${text}\n` });
+    const task = scanTasks(`- [ ] ${text}\n`)[0];
+    expect(task.due).toBe("2026-01-08");
+    const res = await promoteTask({
+      adapter,
+      sourcePath: "Notizen/Plan.md",
+      task: { ordinal: 0, text, tags: [], due: task.due, done: false },
+      dbPath: "Tasks.base",
+      noteType: "Note",
+      allNotePaths: ["Notizen/Plan.md"],
+      fallbackTitle: "Aufgabe",
+    });
+    expect(res).toMatchObject({ ok: true, title: "Frist 🗓 2026-01-10 beachten" });
+    const note = Object.entries(adapter.files).find(([path]) => path.startsWith("Aufgaben/Frist"))![1];
+    expect(note).toContain("frist: 2026-01-08");
+    expect(note).toContain("2026-01-10");
   });
 
   it("asks instead of guessing when the database has several possible folders", async () => {

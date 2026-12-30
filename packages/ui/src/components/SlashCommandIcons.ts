@@ -86,6 +86,12 @@ const ICONS: Record<string, () => Node> = {
     svg(
       '<path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>',
     ),
+  // Time and date-and-time (issue #223): lucide "clock" and "calendar-clock"; `/date` shares the `@` menu's calendar below.
+  time: () => svg('<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>'),
+  datetime: () =>
+    svg(
+      '<path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5"/><path d="M16 2v4"/><path d="M8 2v4"/><path d="M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/>',
+    ),
   // Footnote (P3.6): lucide "superscript" — a raised reference mark.
   footnote: () =>
     svg(

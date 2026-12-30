@@ -7,6 +7,7 @@ vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { markdown } from "@codemirror/lang-markdown";
+import { syntaxTree } from "@codemirror/language";
 import type { EditorView } from "@codemirror/view";
 import type { i18n as I18nInstance } from "i18next";
 import { undo } from "@codemirror/commands";
@@ -776,6 +777,43 @@ describe("a passage begun at the first letter of a heading takes its hidden mark
     }
   });
 
+  it("the tree is read through the heading's line, also where the first parse ran out of time (CI, 28.12.)", () => {
+    expect.hasAssertions();
+    // The editor's first parse has 20 ms: on a runner under load it ends early, and the rest comes in idle time.
+    const doc = `${Array.from({ length: 60 }, (_, i) => `Paragraph ${i} with some words.`).join("\n\n")}\n\n## Steps **now**\n`;
+    const at = doc.indexOf("Steps");
+    let clock = Date.now();
+    const spent = vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+    let view: EditorView;
+    let bare: EditorState;
+    try {
+      view = reader(doc);
+      bare = EditorState.create({ doc, extensions: [markdown(), EditorState.readOnly.of(true)] });
+    } finally {
+      spent.mockRestore();
+    }
+    // The trees as they stand end before the heading: the condition of the run on the runner.
+    expect(syntaxTree(view.state).length).toBeLessThan(at);
+    expect(syntaxTree(bare).length).toBeLessThan(at);
+    // The tree alone (the check that ran red on the runner): read through the line, it is a heading. With the view,
+    // the answer follows what the reader draws, which is the drawing's own test above.
+    expect(copyStart(view.state, at, doc.length)).toBe(at - 3);
+    expect(copyStart(bare, at, doc.length)).toBe(at - 3);
+    // The form of the run: math the parser does not know, whose `# ` the tree reads as a heading (H4).
+    const math = `${"x\n\n".repeat(60)}$$\n# m\n$$\n`;
+    clock = Date.now();
+    const again = vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+    let mathView: EditorView;
+    try {
+      mathView = reader(math);
+    } finally {
+      again.mockRestore();
+    }
+    const line = mathView.state.doc.lineAt(math.indexOf("# m"));
+    expect(syntaxTree(mathView.state).length).toBeLessThan(line.from);
+    expect(copyStart(mathView.state, line.from + 2, line.to)).toBe(line.from);
+  });
+
   it("a stretch read as text shows its marks: nothing is taken there", () => {
     const doc = "Intro\n\n## Title\n";
     const from = doc.indexOf("Title");
@@ -1501,6 +1539,34 @@ describe("a reader's copy of a heading writes its marks only where the line is t
     };
     expect(over("Para text\nnext\n", 0, 9)).toBe("## Title here\n\nnext\n");
     expect(over("Para text\nnext\n", 0, 4)).toBe("Title here\n text\nnext\n");
+  });
+
+  it("the place is read through its line, also where the editor's first parse ran out of time (CI, 28.12.)", () => {
+    expect.hasAssertions();
+    const lead = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} with some words.`).join("\n\n");
+    /** A paste at `marker` of a long note whose first parse ended early (a loaded runner, a slow phone). */
+    const intoUnparsed = (clipboard: Clipboard, tail: string, offset: number) => {
+      const doc = `${lead}\n\n${tail}`;
+      let clock = Date.now();
+      const spent = vi.spyOn(Date, "now").mockImplementation(() => (clock += 1_000));
+      let view: EditorView;
+      try {
+        view = editor(doc);
+      } finally {
+        spent.mockRestore();
+      }
+      const at = lead.length + 2 + offset;
+      expect(syntaxTree(view.state).length).toBeLessThan(at);
+      view.dispatch({ selection: EditorSelection.cursor(at) });
+      fire(view, "paste", clipboard);
+      return view.state.doc.toString().slice(lead.length + 2);
+    };
+    const heading = () => copy(reader(), title, title + "Title here".length + 1);
+    // In a fence (inLiteralBlock) and on the line an HTML block takes in (continuesHtmlBlock): text, not marks.
+    expect(intoUnparsed(heading(), "```\n\n```\n", 4)).toBe("```\nTitle here\n\n```\n");
+    expect(intoUnparsed(heading(), "<div>\n\n</div>\n", 6)).toBe("<div>\nTitle here\n\n</div>\n");
+    // Where the line is the heading's own, the marks as before.
+    expect(intoUnparsed(heading(), "Para\n\n", 5)).toBe("Para\n## Title here\n\n");
   });
 
   it("not on a line an HTML block above takes in, nor in indented code, HTML, a comment or front matter (review 4, F-C and F-E)", () => {

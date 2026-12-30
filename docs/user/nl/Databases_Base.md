@@ -1,6 +1,6 @@
 # Databases (.base)
 
-Laatst bijgewerkt: 2026-12-03
+Laatst bijgewerkt: 2026-12-29
 
 Met `.base`-bestanden verander je notities in databases: tabellen, borden, kalenders — met filters, getypeerde eigenschappen en relaties tussen databases. Het concept lijkt op Notion-databases, met één beslissend verschil: **de data leeft niet in de database, maar in je notities.**
 
@@ -35,7 +35,7 @@ Een database kan willekeurig veel weergaven hebben; elke heeft een **Weergavetyp
 | Weergave | Waarvoor |
 |---|---|
 | **Tabel** | Klassiek raster, sorteerbaar, met inline-editing en optionele subitems |
-| **Lijst** | Compacte rijenlijst |
+| **Lijst** | Eén blok per item: de titel, daaronder elke getoonde kolom met label en waarde, doorlopend over regels, op de computer en op de telefoon. Op de telefoon ontbreken de bestandseigenschappen, zoals grootte en wijzigingsdatum, nog. |
 | **Galerij** | Kaarten met optionele **Omslagafbeelding** |
 | **Bord** | Kanban-kolommen, gegroepeerd op een eigenschap (**Groeperen op**) — kaarten tussen kolommen slepen wijzigt de waarde; een **kolomkop** slepen herschikt de kolommen |
 | **Kalender** | Items op **Datumveld** in **Maand**, **Week** of **Dag**, versleepbaar |
@@ -79,7 +79,8 @@ Relaties koppelen notities aan elkaar — zoals in Notion, maar opgeslagen als h
 
 - **Aanmaken**: voeg een eigenschap toe van veldtype **Relatie**. Optioneel kies je een **Doeldatabase (.base)** — de kiezer stelt dan alleen notities uit die database voor (leeg = **Elke notitie**; **Deze database** maakt zelf-relaties mogelijk). De **Kardinaliteit** beperkt tot **Precies 1** of laat **Geen limiet** toe.
 - **Waarden instellen**: de kiezer zoekt notities, sluit het huidige item uit en kan direct een doel aanmaken via **Nieuwe notitie aanmaken**. Een chip met "Gelinkte notitie bestaat niet" markeert een verweesde link (doel verwijderd/hernoemd buiten Plainva om).
-- **Omgekeerde relatie**: de optie **Tonen op "X"** maakt in de doeldatabase een berekende kolom aan die de koppelingen omgekeerd toont — die is direct bewerkbaar (bewerkingen schrijven in de linkende notities). Het verwijderen van de relatie verwijdert ook de omgekeerde kolom. Op de telefoon opent een tik op zo'n cel de kiezer met de notities van de koppelende database; een keuze schrijft de koppeling in die notitie.
+- **Gekoppelde notitie openen**: een klik op een chip opent zijn notitie; een klik naast de chips opent de kiezer. Op de telefoon doet een tik hetzelfde, in de tabel en op een kaart. Een waarde in een kolom van het type e-mail of telefoon opent ook met één klik of tik, en een URL ook; op de computer moet de URL dan met `http://` of `https://` beginnen.
+- **Omgekeerde relatie**: de optie **Tonen op "X"** maakt in de doeldatabase een berekende kolom aan die de koppelingen omgekeerd toont — die is direct bewerkbaar (bewerkingen schrijven in de linkende notities). Het verwijderen van de relatie verwijdert ook de omgekeerde kolom. Op de telefoon opent een tik naast de chips van zo'n cel de kiezer met de notities van de koppelende database; een keuze schrijft de koppeling in die notitie.
 - **Subitems**: bij zelf-relaties kun je **Subitems inschakelen** — items met een bovenliggende relatie verschijnen uitklapbaar onder hun bovenliggende item in de tabel (cycli worden opgevangen; uitgeschakeld blijft de lijst plat en de waarden blijven behouden).
 - **Bord op relatie**: borden kunnen groeperen op een relatie; kaarten tussen kolommen slepen herschrijft de link.
 - **Filteren op relaties**: bevat / bevat niet / is leeg / is niet leeg, met een notitiekiezer.
@@ -167,6 +168,7 @@ Opmerking voor gesynchroniseerde vaults: als twee apparaten tegelijk het bord or
 - **Inline-editing**: één klik in een cel (of op een kaartwaarde) maakt hem bewerkbaar — in elke weergave. Een tekstwaarde opent in een veld dat met de tekst meegroeit en afbreekt, zodat een lange waarde tijdens het wijzigen helemaal leesbaar blijft. Het blijft één waarde: **Enter** slaat op, en een geplakt regeleinde wordt een spatie.
 - **Openen**: een klik op de titel van een item opent de notitie in het peek-venster — een vrij zwevend venster dat je aan de titelbalk kunt verslepen en vanuit de hoek kunt vergroten of verkleinen. Het houdt een eigen **Terug**/**Vooruit**-geschiedenis bij voor de notities die je erin opent, heeft een schakelaar die een **Eigenschappen**-kolom toont voor de weergegeven notitie, en biedt **Als tabblad openen** en **In split openen**. `Ctrl`+klik opent direct in de split; alternatief sleep je een kaart naar de drop-zone **Hier neerzetten: in split openen**. De eigenschappenkolom kun je aan de linkerrand breder of smaller slepen (minimaal 232 px); onder 280 px zet ze het label boven de waarde, net als de rechter zijbalk.
 - **Slepen**: tijdens het slepen van kaarten (Bord, Kalender, Tijdlijn) volgt een spookkaart de muisaanwijzer. In een **Bord** kun je ook een **kolomkop** slepen om de kolommen opnieuw te ordenen — bij **Selectie**/**Status**-borden herschikt dat de opties van de eigenschap (de dropdowns volgen overal mee); relatie- en vrijetekst-borden onthouden de volgorde per weergave.
+- **Kolombreedte**: sleep in de tabel de rechterrand van een kolomkop om de kolom breder of smaller te maken. De breedte wordt in de weergave opgeslagen en op de telefoon hetzelfde getoond; kolommen zonder breedte blijven zich naar hun inhoud richten, en een tabel die breder is dan het venster scrolt zijwaarts. Een kolom wordt nooit smaller dan de knoppen in zijn kop, en zolang je een van zijn cellen bewerkt, wordt hij breder voor de editor. Ook voor de markeringen van een **Beoordeling**, die je direct in de cel aanklikt, wordt hij breder.
 - **Kolomkleur**: in de **Weergave**-instellingen van een bord laat **Kolomkleur** een kolom de kleur van zijn groep aannemen — **Hele kolom** (de hele kolom wordt gekleurd) of **Alleen chip** (alleen de chip in de kop, standaard). Geldt voor Selectie-/Status-/Multiselectie-groepen.
 - **Kaartkleur**: een kaart op het bord wordt getint met de eigen kleur van de notitie — **Kleur** in het menu van de kaart stelt die in; het is dezelfde kleur die de kop van de notitie en de kaart op het prikbord tonen. **Kaartkleur op** in de **Weergave**-instellingen tint de overige kaarten met de optiekleur van een Selectie-/Status-/Multiselectie-eigenschap; de eigen kleur van een notitie gaat voor.
 - **Takenlijst op de kaart**: een kaart waarvan de notitie `- [ ]`-regels bevat, toont een voortgangsbalk met het aantal; een klik vouwt de regels open, waar je ze afvinkt of in het veld eronder een subtaak toevoegt (die komt na de laatste checkbox van de notitie). Het aantal is ook de kolom **Takenlijst**, in elke weergave beschikbaar onder **Eigenschappen**.

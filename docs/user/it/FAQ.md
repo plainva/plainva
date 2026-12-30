@@ -1,6 +1,6 @@
 # FAQ e risoluzione dei problemi
 
-Ultimo aggiornamento: 2026-12-24
+Ultimo aggiornamento: 2026-12-29
 
 Risposte alle domande più comuni — dalla compatibilità con Obsidian ai file in conflitto e ai backup.
 
@@ -145,6 +145,10 @@ Finché non ci sono ancora release pubbliche, la ricerca di aggiornamenti riport
 ### "Plainva ha rifiutato l'aggiornamento"
 
 Prima di installare qualsiasi cosa, Plainva verifica che il download sia firmato con la chiave del progetto Plainva e proprio per la versione offerta. Se la verifica non riesce, l'aggiornamento viene rifiutato: non viene installato nulla e la tua versione continua a funzionare com'è. Se il rifiuto si ripete, il download è stato modificato lungo la strada; segnalalo con una issue.
+
+### "Non è stato possibile leggere il portachiavi."
+
+Plainva non è riuscito a leggere i tuoi accessi salvati dal portachiavi del sistema operativo. In questa situazione Plainva non scrive nulla nei tuoi **Accessi salvati** e non vi cancella nulla: tutto resta dov'è. Le tue note restano leggibili e modificabili. Sincronizzazione, calendario e posta restano in pausa finché il portachiavi non risponde, e un workspace cifrato la cui chiave si trova nel portachiavi non si apre. Sblocca il portachiavi o avvia il suo servizio (stato: **Impostazioni → App → Informazioni e diagnostica → Portachiavi del sistema operativo**); appena risponde, Plainva prosegue senza riavvio. Un dispositivo che finora ha tenuto i suoi accessi nel portachiavi ne ha ancora bisogno: se il portachiavi non risponde più del tutto, per esempio perché in questa sessione manca il suo servizio, al momento non c'è modo di continuare senza il portachiavi. Un dispositivo che ha funzionato senza portachiavi fin dall'inizio non è interessato.
 
 ### Ci sono funzioni nascoste?
 

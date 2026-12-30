@@ -1231,6 +1231,33 @@ test('view modes: month / day / 3-day / week are time grids, agenda is a list', 
   await expect(page.getByTestId('calendar-agenda')).toBeVisible();
 });
 
+test('with a calendar service a day of the sidebar calendar opens the calendar at that day (issue #222)', async ({ page }) => {
+  await openVault(page);
+  const todayKey = await page.evaluate(() => (window as any).__todayKey);
+  await expect(page.getByTestId('ribbon-calendar')).toBeVisible();
+  await page.getByTestId(`sidecal-day-${todayKey}`).click();
+  await expect(page.getByTestId('calendar-view')).toBeVisible();
+  // Nothing was created on the way: the calendar is the answer here.
+  expect(await page.evaluate((key) => (window as any).mockFs['/test-vault/' + key + '.md'] ?? null, todayKey)).toBeNull();
+});
+
+test('without a calendar service a day of the sidebar calendar opens its daily note instead of the empty calendar (issue #222)', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as any).__pimAccounts = [];
+  });
+  await openVault(page);
+  const todayKey = await page.evaluate(() => (window as any).__todayKey);
+  await expect(page.getByTestId('ribbon-calendar')).toHaveCount(0);
+  await page.getByTestId(`sidecal-day-${todayKey}`).click();
+  await expect.poll(() => page.evaluate((key) => (window as any).mockFs['/test-vault/' + key + '.md'] ?? null, todayKey)).toBeTruthy();
+  await expect(page.getByTestId(`sidecal-day-${todayKey}`)).toHaveAttribute('aria-current', 'date');
+  await expect(page.getByTestId('calendar-view')).toHaveCount(0);
+  // The menu's "Open calendar" still opens the calendar, with its explanation.
+  await page.getByTestId(`sidecal-day-${todayKey}`).click({ button: 'right' });
+  await page.getByTestId('sidecal-menu-open').click();
+  await expect(page.getByTestId('calendar-open-settings')).toBeVisible();
+});
+
 test('calendar tab without accounts: ribbon entry is gated away, palette still opens the empty state into cloud accounts', async ({ page }) => {
   await page.addInitScript(() => {
     (window as any).__pimAccounts = [];

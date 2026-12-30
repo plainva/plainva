@@ -2,6 +2,7 @@ import { sameStoredValue } from "@plainva/core";
 import {
   accountRemovedHere,
   getPlatformServices,
+  isUnreadableSecret,
   passwordAccountIdentity,
   pimPasswordIdentity,
   reconcileCloudAccounts,
@@ -96,7 +97,7 @@ async function observe(vaultId: string): Promise<ObservedCloudState> {
   // Server and user of a WebDAV connection name its account as surely as a
   // verified identity (GitHub issue 174): the calendar of the same Nextcloud joins its card.
   const slot = knownProvider === "webdav"
-    ? await getPlatformServices().credentials.readSecret<MobileSyncProvider>(syncProviderSlot(vaultId)).catch(() => null)
+    ? await getPlatformServices().credentials.readSecret<MobileSyncProvider>(syncProviderSlot(vaultId))
     : null;
   const passwordIdentity = slot?.provider === "webdav" ? passwordAccountIdentity(slot.creds?.url, slot.creds?.user) : null;
   return {
@@ -128,7 +129,15 @@ async function observe(vaultId: string): Promise<ObservedCloudState> {
  */
 export async function refreshCloudAccounts(vaultId: string, pimReady: boolean): Promise<CloudAccountRecord[]> {
   const stored = await loadCloudAccounts(vaultId);
-  const observed = await observe(vaultId);
+  // A sign-in nobody could read is no observation (finding 2026-12-28): the
+  // cards stay as stored, nothing is reconciled or written this round.
+  let observed: ObservedCloudState;
+  try {
+    observed = await observe(vaultId);
+  } catch (error) {
+    if (isUnreadableSecret(error)) return stored;
+    throw error;
+  }
   if (!pimReady) {
     observed.pim = stored
       .filter((r) => r.services.calendar)

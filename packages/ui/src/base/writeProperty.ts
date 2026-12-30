@@ -85,6 +85,12 @@ export async function writeNoteProperty(
   column: string,
   value: unknown
 ): Promise<void> {
+  // A file fact or a formula is computed by the view, never a key of the note:
+  // a cell that reached here would write `formula.x` into the frontmatter
+  // (review 2026-12-29, F6). The editors do not open for them
+  // (isComputedCellColumn); this is the floor under every caller.
+  const bare = column.replace(/^note\./, "");
+  if (bare.startsWith("file.") || bare.startsWith("formula.")) throw new Error(`"${bare}" is computed by the database and is not written into a note`);
   await updateVaultText(adapter, path, (text) => withNoteProperty(text, column, value));
 }
 

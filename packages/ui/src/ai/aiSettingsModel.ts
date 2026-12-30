@@ -272,5 +272,13 @@ export function addableProviders(state: AiState, opts: { localServers: boolean; 
   };
 }
 
+/**
+ * A provider's hints as one line — the phone's choice of a provider shows
+ * them under its name; the desktop's tile shows each as its own paragraph.
+ */
+export function providerHintLine(t: T, provider: Pick<ProviderInfo, "hints">): string {
+  return provider.hints.map((hint) => t(hint)).join(" ");
+}
+
 /** Retention choices of the history (§16), in days; 0 keeps conversations until deleted. */
 export const HISTORY_DAY_CHOICES = [30, 90, 365, 0] as const;

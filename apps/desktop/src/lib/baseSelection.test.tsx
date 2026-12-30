@@ -34,6 +34,7 @@ const ROWS = [
 function cells(onCellClick: (path: string) => void) {
   return {
     editingCell: null,
+    cellDrawsControl: () => false,
     columnLabel: (c: string) => c,
     formatValueForDisplay: (v: any) => ({ displayVal: String(v ?? ""), isMissing: false }),
     // The real cell is a button that opens the editor; this stands in for it.

@@ -111,6 +111,8 @@ interface RightSidebarProps {
   onSelectDate: (date: Date) => void;
   /** Opens the calendar tab focused on the given day (widget peek/menu). */
   onOpenCalendarDay?: (dayKey: string) => void;
+  /** A click on a day of the calendar widget (CalendarWidget `onPickDay`). */
+  onPickCalendarDay?: (date: Date, dayKey: string) => void;
   /** Opens the journal tab — "all days" of the journal section (plan Journal, J5). */
   onOpenJournal?: () => void;
   /** Opens the capture dialog for the sidebar's day (the pen in the journal head). */
@@ -149,7 +151,7 @@ function SectionHead({ icon, title, count, chevronStyle, ...rest }: SectionHeadP
   );
 }
 
-export function RightSidebar({ activePath, onOpenPath, onOpenPathInSplit, onSelectDate, onOpenCalendarDay, onOpenJournal, onCaptureJournal, loadMarkedDates, activeDailyDate, refreshToken, sections, ai }: RightSidebarProps) {
+export function RightSidebar({ activePath, onOpenPath, onOpenPathInSplit, onSelectDate, onOpenCalendarDay, onPickCalendarDay, onOpenJournal, onCaptureJournal, loadMarkedDates, activeDailyDate, refreshToken, sections, ai }: RightSidebarProps) {
   const { t } = useTranslation();
   const { queryService, fileTreeVersion, vaultAdapter, vaultPath } = useVault();
   // Which sections are shown and in which order — per vault, inherited from the
@@ -394,7 +396,7 @@ export function RightSidebar({ activePath, onOpenPath, onOpenPathInSplit, onSele
 
   const renderBody = (id: SectionId) => {
     if (id === "calendar") {
-      return <CalendarWidget weekRow={step === "minimal"} onOpenDaily={onSelectDate} onOpenCalendarDay={onOpenCalendarDay} onOpenNote={(p) => onOpenPath(p)} loadMarkedDates={loadMarkedDates} activeDate={activeDailyDate} refreshToken={refreshToken} />;
+      return <CalendarWidget weekRow={step === "minimal"} onOpenDaily={onSelectDate} onOpenCalendarDay={onOpenCalendarDay} onPickDay={onPickCalendarDay} onOpenNote={(p) => onOpenPath(p)} loadMarkedDates={loadMarkedDates} activeDate={activeDailyDate} refreshToken={refreshToken} />;
     }
     if (id === "journal") {
       // The journal of the day the sidebar is about: the open daily note's day, otherwise today.
@@ -441,7 +443,7 @@ export function RightSidebar({ activePath, onOpenPath, onOpenPathInSplit, onSele
         {week && (
           <div className="pv-side-week" data-testid="right-week-strip">
             <AreaBoundary area="section:calendar" resetKey={activePath ?? ""} size="section">
-              {() => <CalendarWidget weekRow onOpenDaily={onSelectDate} onOpenCalendarDay={onOpenCalendarDay} onOpenNote={(p) => onOpenPath(p)} loadMarkedDates={loadMarkedDates} activeDate={activeDailyDate} refreshToken={refreshToken} />}
+              {() => <CalendarWidget weekRow onOpenDaily={onSelectDate} onOpenCalendarDay={onOpenCalendarDay} onPickDay={onPickCalendarDay} onOpenNote={(p) => onOpenPath(p)} loadMarkedDates={loadMarkedDates} activeDate={activeDailyDate} refreshToken={refreshToken} />}
             </AreaBoundary>
           </div>
         )}
