@@ -28,8 +28,10 @@ import type {
   PullEventsResult,
   PullEventsDeltaResult,
   PullTasksResult,
+  PullOptions,
 } from "./types.js";
 import { PimConflictError, PimNotShownYetError } from "./types.js";
+import { inThreadExpander, type CalDavExpander, type CalDavExpandJob } from "./caldavExpansion.js";
 import { htmlToMarkdown } from "./htmlToMarkdown.js";
 import { normalizeTitle } from "./seriesTitle.js";
 import { sortedMinutes } from "./eventFields.js";
@@ -37,6 +39,7 @@ import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
 import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./eventSubstance.js";
 import { deviceZone } from "./deviceZone.js";
 import type { EventObjectRead, ReadEventObjectsResult } from "./types.js";
+import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 
 /**
  * CalDAV read adapter (stage 2): RFC 4791 on top of the WebDAV conventions the
@@ -343,6 +346,11 @@ export interface SeriesExpansionCut {
 export interface CalDavTargetOptions {
   /** A line for the diagnostics log (no title, no address, nothing private). */
   onDiagnostic?: (line: string) => void;
+  /**
+   * Who expands the objects of a pull (`caldavExpansion.ts`): the shells pass
+   * the session's worker, everything else expands on its own thread.
+   */
+  expander?: CalDavExpander;
 }
 
 /** The series already said to be cut in this session (`CalDavPimTarget.cutAt`): address and limit, in memory only. */
@@ -649,6 +657,20 @@ const xmlText = (text: string): string => text.replace(/&/g, "&amp;").replace(/<
 /** The pause before a read that got a 401 is sent once more (`davRequest`). */
 export const CALDAV_UNAUTHORIZED_RETRY_MS = 1000;
 
+/**
+ * Where a pull expands the objects it read: a wall-clock spread before the window. The cache clears the rows of a
+ * read object by the instants it STORED (`replaceEventWindow`, `applyEventDelta`), which for an all-day or floating
+ * time are the device zone's of the pull that wrote them; this pull reads them in the device zone of now. After the
+ * device's zone moved east, an unchanged occurrence that reached into the window by the old reckoning ends before
+ * it by the new one, so an expansion from the window's start alone cleared it and wrote nothing back (review
+ * 2026-12-29, H2). Two device zones read one wall clock at most the spread apart (`WALL_CLOCK_SPREAD_MS`), so from
+ * here every row the cache clears comes back. The server's `time-range` stays the window: which objects are read is
+ * unchanged, only how far back their occurrences are written.
+ */
+function expansionStart(rangeStartTs: number): number {
+  return rangeStartTs - WALL_CLOCK_SPREAD_MS;
+}
+
 export class CalDavPimTarget implements IPimTarget {
   readonly provider = "caldav" as const;
   private base: URL;
@@ -833,7 +855,7 @@ export class CalDavPimTarget implements IPimTarget {
 
   // ---- events -------------------------------------------------------------
 
-  async pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number): Promise<PullEventsResult> {
+  async pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number, options?: PullOptions): Promise<PullEventsResult> {
     const xml = await this.davRequest(
       calendarId,
       "REPORT",
@@ -850,23 +872,47 @@ export class CalDavPimTarget implements IPimTarget {
          </c:filter>
        </c:calendar-query>`
     );
-    const entries = parseCalDavMultistatus(xml);
-    const events: PimEvent[] = [];
+    const jobs: CalDavExpandJob[] = [];
     // Once for the pull (F1 of the first review): every row is read in the same zone.
     const zone = deviceZone();
-    for (const e of entries) {
+    for (const e of parseCalDavMultistatus(xml)) {
       if (!e.href || !e.calendarData) continue;
-      try {
-        const href = this.resolve(e.href);
-        events.push(...expandIcsEvents(e.calendarData, calendarId, href, e.etag, rangeStartTs, rangeEndTs, this.cutAt(href), undefined, zone));
-      } catch (err) {
-        // One unparseable object must not lose the calendar (permissive
-        // consumption, like the frontmatter reader).
-        console.warn(`[CalDavPimTarget] skipping unparseable object ${e.href}:`, err);
-      }
+      const job = this.jobOf(e.href, e.calendarData, e.etag, calendarId, expansionStart(rangeStartTs), rangeEndTs, zone);
+      if (job) jobs.push(job);
     }
+    const events: PimEvent[] = [];
+    const keptHrefs: string[] = [];
+    const results = await this.expander().expand(jobs, options?.signal);
+    results.forEach((result, i) => {
+      const job = jobs[i]!;
+      if ("rows" in result) {
+        for (const cut of result.cuts) this.cutAt(job.href)(cut);
+        events.push(...result.rows);
+        return;
+      }
+      // One object that cannot be read must not lose the calendar (permissive
+      // consumption, like the frontmatter reader), nor its own rows: the
+      // server still lists it, so what the cache holds of it stays.
+      if ("error" in result) console.warn(`[CalDavPimTarget] skipping unparseable object ${job.href}:`, result.error);
+      keptHrefs.push(job.href);
+    });
     markSelfRsvps(events, this.selfEmail());
-    return { events };
+    return keptHrefs.length > 0 ? { events, keptHrefs } : { events };
+  }
+
+  /** One listed object as a job; an address that cannot be resolved is skipped, as an unreadable object always was. */
+  private jobOf(rawHref: string, ics: string, etag: string | undefined, calendarId: string, rangeStartTs: number, rangeEndTs: number, zone: string): CalDavExpandJob | null {
+    try {
+      return { ics, calendarId, href: this.resolve(rawHref), etag, rangeStartTs, rangeEndTs, zone };
+    } catch (err) {
+      console.warn(`[CalDavPimTarget] skipping unparseable object ${rawHref}:`, err);
+      return null;
+    }
+  }
+
+  /** Who expands the objects of a pull: the one the shell passed, else this thread. */
+  private expander(): CalDavExpander {
+    return this.options.expander ?? inThreadExpander;
   }
 
   /**
@@ -890,7 +936,8 @@ export class CalDavPimTarget implements IPimTarget {
     calendarId: string,
     cursor: string | null,
     rangeStartTs: number,
-    rangeEndTs: number
+    rangeEndTs: number,
+    options?: PullOptions
   ): Promise<PullEventsDeltaResult> {
     const xml = await this.davRequest(
       calendarId,
@@ -913,6 +960,7 @@ export class CalDavPimTarget implements IPimTarget {
 
     const events: PimEvent[] = [];
     const zone = deviceZone();
+    const replaced: string[] = [];
     for (const group of chunkList(changed, 50)) {
       const body =
         `<?xml version="1.0" encoding="utf-8"?>
@@ -923,34 +971,45 @@ export class CalDavPimTarget implements IPimTarget {
         `
          </c:calendar-multiget>`;
       const multi = await this.davRequest(calendarId, "REPORT", "1", body);
+      const jobs: CalDavExpandJob[] = [];
       for (const e of parseCalDavMultistatus(multi)) {
         if (!e.href || !e.calendarData) continue;
-        try {
-          const href = this.resolve(e.href);
-          const expanded = expandIcsEvents(e.calendarData, calendarId, href, e.etag, rangeStartTs, rangeEndTs, this.cutAt(href), undefined, zone);
-          // `expandIcsEvents` bounds the OCCURRENCES of a series, but leaves a
-          // single event as it is — for `pullEvents` the server's `time-range`
-          // already did that filtering. `sync-collection` has no filter at all,
-          // so the window has to be applied here or a cursor would slowly pull
-          // the whole calendar's history into a windowed cache.
-          //
-          // The series MASTER row is kept regardless: it carries the recurrence
-          // badge, its DTSTART may sit years in the past, and the cache query
-          // keeps it out of the day grid anyway.
-          for (const ev of expanded) {
-            const inWindow = ev.start.ts < rangeEndTs && ev.end.ts > rangeStartTs;
-            if (inWindow || ev.recurrence) events.push(ev);
-          }
-        } catch (err) {
-          console.warn(`[CalDavPimTarget] skipping unparseable object ${e.href}:`, err);
-        }
+        const job = this.jobOf(e.href, e.calendarData, e.etag, calendarId, expansionStart(rangeStartTs), rangeEndTs, zone);
+        if (job) jobs.push(job);
       }
+      const results = await this.expander().expand(jobs, options?.signal);
+      results.forEach((result, i) => {
+        const job = jobs[i]!;
+        // An object that cannot be read now is left as the cache holds it
+        // (nothing upserted, nothing removed); the cursor moves on.
+        if ("error" in result) console.warn(`[CalDavPimTarget] skipping unparseable object ${job.href}:`, result.error);
+        if (!("rows" in result)) return;
+        // Read anew: its rows replace every row this resource gave before, also
+        // when it has none left in the window (a series moved out of it).
+        replaced.push(job.href);
+        for (const cut of result.cuts) this.cutAt(job.href)(cut);
+        // `expandIcsEvents` bounds the OCCURRENCES of a series, but leaves a
+        // single event as it is — for `pullEvents` the server's `time-range`
+        // already did that filtering. `sync-collection` has no filter at all,
+        // so the window has to be applied here or a cursor would slowly pull
+        // the whole calendar's history into a windowed cache. Only there: the
+        // occurrences and the series MASTER row are kept as the expansion gives
+        // them, as a full refresh keeps them (review 2026-12-28, F3). The master
+        // carries the recurrence badge, its DTSTART may sit years in the past,
+        // and the cache query keeps it out of the day grid anyway; one no row
+        // points to any more is removed by `applyEventDelta`, as by a full refresh.
+        for (const ev of result.rows) {
+          const inWindow = ev.start.ts < rangeEndTs && ev.end.ts > expansionStart(rangeStartTs);
+          if (inWindow || ev.recurrence || ev.seriesMaster) events.push(ev);
+        }
+      });
     }
     markSelfRsvps(events, this.selfEmail());
     return {
       events,
       deletedUids: [],
       deletedHrefs: removed.map((h) => this.resolve(h)),
+      ...(replaced.length > 0 ? { replacedHrefs: replaced } : {}),
       nextCursor: token,
     };
   }
@@ -974,19 +1033,23 @@ export class CalDavPimTarget implements IPimTarget {
         `
          </c:calendar-multiget>`;
       const xml = await this.davRequest(calendarId, "REPORT", "1", body);
+      const jobs: CalDavExpandJob[] = [];
       for (const e of parseCalDavMultistatus(xml)) {
         if (!e.href || !e.calendarData) continue;
-        const href = this.resolve(e.href);
-        const w = byHref.get(href);
-        if (!w) continue;
-        try {
-          const events = expandIcsEvents(e.calendarData, calendarId, href, e.etag, w.rangeStartTs, w.rangeEndTs, this.cutAt(href), undefined, zone);
-          markSelfRsvps(events, this.selfEmail());
-          found.push({ href, events });
-        } catch (err) {
-          console.warn(`[CalDavPimTarget] skipping unparseable object ${e.href}:`, err);
-        }
+        const job = this.jobOf(e.href, e.calendarData, e.etag, calendarId, 0, 0, zone);
+        const w = job && byHref.get(job.href);
+        if (job && w) jobs.push({ ...job, rangeStartTs: w.rangeStartTs, rangeEndTs: w.rangeEndTs });
       }
+      // Expanded as a pull expands (`expander`); an object that cannot be read, or not in time, is in neither list.
+      const results = await this.expander().expand(jobs);
+      results.forEach((result, i) => {
+        const job = jobs[i]!;
+        if ("error" in result) console.warn(`[CalDavPimTarget] skipping unparseable object ${job.href}:`, result.error);
+        if (!("rows" in result)) return;
+        for (const cut of result.cuts) this.cutAt(job.href)(cut);
+        markSelfRsvps(result.rows, this.selfEmail());
+        found.push({ href: job.href, events: result.rows });
+      });
       for (const href of multistatusGone(xml)) {
         const resolved = this.resolve(href);
         if (byHref.has(resolved)) gone.push(resolved);
@@ -1386,7 +1449,7 @@ export class CalDavPimTarget implements IPimTarget {
       if (res.status !== 412) throw new Error(`caldav delete ${res.status}`);
       const current = await this.readObject(href);
       if (current.gone) return;
-      const same = attempt === 0 && !!ref.expect && current.text !== undefined && this.isStill(current.text, href, ref.calendarId, ref.uid, ref.expect);
+      const same = attempt === 0 && !!ref.expect && current.text !== undefined && (await this.isStill(current.text, href, current.etag, ref.calendarId, ref.uid, ref.expect));
       if (!same) throw new PimConflictError(undefined, current.etag);
       guard = current.etag;
     }
@@ -1517,7 +1580,7 @@ export class CalDavPimTarget implements IPimTarget {
       // over a moved object that is still the same event (`expect`) does -
       // with the etag just read, so a third writer is still caught by the PUT.
       if (known && currentEtag && known !== currentEtag) {
-        if (!expect || !this.isStill(text, href, expect.calendarId, expect.uid, expect.substance)) {
+        if (!expect || !(await this.isStill(text, href, currentEtag, expect.calendarId, expect.uid, expect.substance))) {
           throw new PimConflictError(undefined, currentEtag);
         }
         known = currentEtag;
@@ -1580,21 +1643,33 @@ export class CalDavPimTarget implements IPimTarget {
    * Whether the object text still holds the event the caller saw. Read through
    * the same expansion a pull uses, so the comparison is between two things
    * spelled alike: the row the view holds and the row a pull would produce now.
+   *
+   * Through the expander, like a pull. An object it could not read or did
+   * not expand in time is not "still the same": the write takes the conflict
+   * path (`PimConflictError`; the views say "The event changed remotely —
+   * view refreshed.", `pim.eventConflict`, and a delete asks whether to delete
+   * anyway, `pim.eventChangedDeleteAnyway`). Nothing is written from the
+   * expander's rows: the comparison is all it is asked for. Limit, named: an
+   * event of an object found overdue cannot be changed over a moved ETag in
+   * that session.
    */
-  private isStill(ics: string, href: string, calendarId: string, uid: string, expected: PimEventSubstance): boolean {
+  private async isStill(ics: string, href: string, etag: string | undefined, calendarId: string, uid: string, expected: PimEventSubstance): Promise<boolean> {
+    let around: number;
     try {
       const key = instanceRecurrenceId(uid);
       // An occurrence is looked for around its original time - a moved one up
       // to a year either side. A series or a single event is emitted whatever
       // the window.
-      const around = key ? icalTimeFromKey(key).toJSDate().getTime() : 0;
-      const year = 366 * 24 * 3600_000;
-      const rows = expandIcsEvents(ics, calendarId, href, undefined, around - year, around + year, this.cutAt(href));
-      const now = rows.find((row) => row.uid === uid);
-      return !!now && sameEventSubstance(expected, eventSubstanceOf(now));
+      around = key ? icalTimeFromKey(key).toJSDate().getTime() : 0;
     } catch {
       return false;
     }
+    const year = 366 * 24 * 3600_000;
+    const [result] = await this.expander().expand([{ ics, calendarId, href, etag, rangeStartTs: around - year, rangeEndTs: around + year }]);
+    if (!result || !("rows" in result)) return false;
+    for (const cut of result.cuts) this.cutAt(href)(cut);
+    const now = result.rows.find((row) => row.uid === uid);
+    return !!now && sameEventSubstance(expected, eventSubstanceOf(now));
   }
 }
 
