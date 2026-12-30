@@ -161,8 +161,12 @@ function isIndentedItem(line: string, first: boolean): boolean {
 /** The three ranks of the Tasks tab, read off the six levels. */
 const PRIORITY_RANK_OF: Record<TasksPriorityLevel, 0 | 1 | 2 | 3> = { highest: 1, high: 1, medium: 2, none: 0, low: 3, lowest: 3 };
 
-/** How many lines the properties block at the top takes (0 without one). */
-function propertiesLineCount(content: string): number {
+/**
+ * How many lines the properties block at the top takes (0 without one), by
+ * the scan's line ends. A writer that walks a note's lines for boxes starts
+ * behind them, as the scan does: the block is YAML.
+ */
+export function propertiesLineCount(content: string): number {
   const span = frontmatterSpan(content);
   if (!span) return 0;
   // Counted by the line ends the scan splits at (`sourceLines.ts`).

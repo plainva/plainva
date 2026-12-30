@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { scanTasks, taskProgressOf } from "../src/vault/taskScan.js";
 import {
-  rewriteChecklistTaskText, setChecklistTaskDone, setChecklistTaskDue, setChecklistTaskPriority, setChecklistTaskState, type ChecklistMutationResult,
+  rewriteChecklistTaskText, setChecklistTaskDone, setChecklistTaskDue, setChecklistTaskPriority, setChecklistTaskState, setHtmlCheckboxChecked, type ChecklistMutationResult,
 } from "../src/vault/taskMutation.js";
 import { frontmatterSpan, opensUnclosedProperties } from "../src/frontmatter-block.js";
 import { noteTasksOf } from "../src/db/noteTasks.js";
@@ -181,6 +181,22 @@ describe("the block ends where the parser ends it", () => {
       expect(read).toEqual(form.block ? Array(behind).fill("T") : ["In", ...Array(behind).fill("T")]);
     });
   }
+});
+
+describe("a box written as HTML in the properties block is no box either", () => {
+  it("the click on the box of the table cell writes that box, and the block stays byte-equal", () => {
+    expect.hasAssertions();
+    // The reader draws no box of the YAML: the box of the table cell is its first, index 0.
+    const note = "---\nnotes: |\n  <input type=\"checkbox\"> in the block\n---\n| Item | Done |\n|---|---|\n| Milk | <input type=\"checkbox\"> |\n";
+    const result = setHtmlCheckboxChecked(note, 0, true);
+    expect(result).toEqual({ content: note.replace("| Milk | <input type=\"checkbox\"> |", "| Milk | <input type=\"checkbox\" checked> |"), changed: true });
+    expect(blockOf(result.content)).toBe(blockOf(note));
+    // There is no second box to write.
+    expect(setHtmlCheckboxChecked(note, 1, true)).toEqual({ content: note, changed: false });
+    // Without a block, a box at the top is a box (a fence that nothing closes included).
+    const open = "---\n<input type=\"checkbox\"> top\n";
+    expect(setHtmlCheckboxChecked(open, 0, true).changed).toBe(true);
+  });
 });
 
 describe("read in pieces", () => {

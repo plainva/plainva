@@ -1,7 +1,7 @@
 import { sha256Hex, utf8Encode } from "../workspace/encoding.js";
 import { createFenceTracker } from "../markdownFence.js";
 import { joinSourceLines, sourceLinesOf } from "../sourceLines.js";
-import { GFM_TASK_LINE, scanTasks, taskBoxChar, type ScannedTask, type TaskBoxState } from "./taskScan.js";
+import { GFM_TASK_LINE, propertiesLineCount, scanTasks, taskBoxChar, type ScannedTask, type TaskBoxState } from "./taskScan.js";
 import { nextTasksDates, readTasksMetadata, setTasksDue, setTasksField, setTasksPriority, tasksDayNumber, withoutBlockId } from "./taskMetadata.js";
 import { htmlInputTagRanges, readHtmlCheckbox, withHtmlCheckboxChecked } from "./htmlCheckbox.js";
 
@@ -159,13 +159,15 @@ export function setChecklistTaskState(content: string, index: number, state: Tas
  * ordinals would make every later task line address the wrong row. Fenced
  * code is skipped, by the same fence rule as the GFM scan (`markdownFence.ts`). Finding the tags and
  * reading them is `htmlCheckbox.ts` — one linear tokenizer for reader and
- * writer (plan Befunde 24.09., E6).
+ * writer (plan Befunde 24.09., E6). So is the properties block, as the scan
+ * skips it (`propertiesLineCount`): the reader draws no box of the YAML, so
+ * a box counted there made a click write the box before the one it drew.
  */
 export function setHtmlCheckboxChecked(content: string, index: number, checked: boolean): ChecklistMutationResult {
   const lines = sourceLinesOf(content);
   let ordinal = 0;
   const fence = createFenceTracker();
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = propertiesLineCount(content); i < lines.length; i++) {
     const line = lines[i].text;
     if (fence.step(line) !== null) continue;
     for (const range of htmlInputTagRanges(line)) {
