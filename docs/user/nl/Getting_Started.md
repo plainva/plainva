@@ -81,7 +81,7 @@ Wissel van modus rechtsboven in de editor:
 |---|---|
 | **Leesmodus** | Volledig gerenderde weergave om te lezen en navigeren. Links openen rechtstreeks in Plainva. |
 | **Live-voorbeeld** | De standaard om te schrijven: Markdown wordt gerenderd terwijl je typt; opmaaktekens verschijnen alleen waar je aan het werk bent. |
-| **Markdown-bron** | De ruwe tekst zonder rendering — voor volledige controle. |
+| **Markdown-bron** | Alle Markdown-tekens blijven zichtbaar, met regelnummers. Koppen, vet, cursief en links blijven opgemaakt; tabellen, formules, diagrammen en tags blijven zoals ze geschreven zijn. Voor volledige controle. |
 
 In welke modus notities openen, bepaal je zelf: kies de **Standaardweergave** onder **Instellingen → App → Editor en notities** (lezen, live of bron). Wisselen van modus in de editor geldt per bestand voor de huidige sessie. Een notitie die je net hebt gemaakt, opent altijd om in te schrijven — staat de standaard op **Leesmodus**, dan opent ze in **Live-voorbeeld**.
 
@@ -105,7 +105,7 @@ De knop **Dagnotitie** in de actiebalk links opent of maakt de notitie van vanda
 
 Het datumformaat gebruikt dezelfde tokens als Obsidian: `YYYY` jaar, `MM` maand, `DD` dag, `dddd` naam van de weekdag — `YYYY-MM-DD dddd` geeft `2026-07-29 Wednesday`. Tekst die onveranderd moet blijven hoort tussen vierkante haken: `[Dagboek] YYYY-MM-DD`. Maand- en dagnamen zijn altijd Engels, zodat het wisselen van de app-taal je bestaande dagelijkse notities nooit onvindbaar maakt.
 
-De **Kalender** rechts is een dagoverzicht: een **klik** op een datum opent het [agenda-tabblad](Calendar_and_Tasks.md) op die dag; een **rechtsklik** opent een menu dat de dag bovenaan noemt en **Agenda openen**, **Dagnotitie** en de afspraken en taken met vervaldatum van die dag aanbiedt. Dagen met een dagnotitie staan vet met een subtiele ring, dagen met afspraken dragen kleurpunten per agenda. De knop **Vandaag** brengt je terug naar de huidige maand; een klik op het maandlabel opent een snelkeuze voor maand en jaar. Daar schakel je ook **Weeknummers tonen** in om een ISO-weekkolom toe te voegen — de instelling wordt onthouden en geldt voor elke agenda op dit apparaat (zie [Agenda](Calendar_and_Tasks.md)).
+De **Kalender** rechts is een dagoverzicht: een **klik** op een datum opent het [agenda-tabblad](Calendar_and_Tasks.md) op die dag — zonder agenda-account de dagnotitie van die dag, omdat de agenda anders alleen kan zeggen dat er geen is gekoppeld; een **rechtsklik** opent een menu dat de dag bovenaan noemt en **Agenda openen**, **Dagnotitie** en de afspraken en taken met vervaldatum van die dag aanbiedt. Dagen met een dagnotitie staan vet met een subtiele ring, dagen met afspraken dragen kleurpunten per agenda. De knop **Vandaag** brengt je terug naar de huidige maand; een klik op het maandlabel opent een snelkeuze voor maand en jaar. Daar schakel je ook **Weeknummers tonen** in om een ISO-weekkolom toe te voegen — de instelling wordt onthouden en geldt voor elke agenda op dit apparaat (zie [Agenda](Calendar_and_Tasks.md)).
 
 De snelste weg naar de notitie van vandaag is het **journaal**: `Ctrl+Shift+J` neemt één regel, zet er de tijd op en voegt hem toe onder de kop **Journal** van de dagnotitie van vandaag — zonder de notitie te openen. **Journaal openen** in de actiebalk toont de items van alle dagen als één stroom. Zie [Journaal](Journal.md).
 

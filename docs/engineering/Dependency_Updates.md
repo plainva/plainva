@@ -405,8 +405,26 @@ after. As a path package keyring has no checksum in the lock and is not
 looked up by `cargo audit`; it has no advisory of its own (2026-12-28).
 
 To check the copy: download the archive, compare its SHA-256 with the one
-above, unpack it, and `diff -r` against the folder; the one deleted line is
-the only difference. The patch goes, folder and `[patch.crates-io]` entry
+above, unpack it, and `diff -r` against the folder; the one deleted line and the
+crate's own `Cargo.lock`, which is not kept, are the only differences.
+Everything else stays as published: `Cargo.toml.orig` and
+`.cargo_vcs_info.json` tie the copy to the published manifest and to
+upstream commit `315cbdf6c6a9153d8c9f88b56568f29862d3e39d`, and the
+normalized `Cargo.toml` names the `examples/` and `tests/` targets by path.
+
+A copied crate goes in without its lock file. Cargo never reads the lock
+of a path dependency (only `apps/desktop/src-tauri/Cargo.lock` resolves
+the build), but GitHub's dependency graph reads every `Cargo.lock` in the
+repository: the copy's lock raised twelve Dependabot alerts and five
+security pull requests (#233 to #237) against versions nobody builds
+(2026-12-28). `apps/desktop/src/cratePatches.test.ts` fails a commit that
+adds a lock file under `patches/`. `exclude-paths` in
+`.github/dependabot.yml` would not help: it applies to version updates
+only, and those already cover just `/apps/desktop/src-tauri`. The graph
+still lists the copy's `Cargo.toml` as a manifest; if alerts come from it
+alone, they are noise of the same kind.
+
+The patch goes, folder and `[patch.crates-io]` entry
 together, when keyring moves past 3.x (4.x splits the Secret Service
 backend into its own crate) or a 3.x release drops the edge.
 

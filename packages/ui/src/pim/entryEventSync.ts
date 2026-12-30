@@ -1,9 +1,8 @@
 import {
   deleteFrontmatterPath,
   setFrontmatterPath,
-  PIM_WINDOW_FUTURE_DAYS,
-  PIM_WINDOW_PAST_DAYS,
   PLAINVA_NAMESPACE_KEY,
+  pimWindowRange,
   updateVaultText,
   type IVaultAdapter,
   type PimEventRow,
@@ -99,17 +98,34 @@ function dateOfStart(start: string): string {
 }
 
 /**
- * The days of the window the PIM worker fills its cache for (`PimWorker.windowRange`),
- * as local day keys: outside it an absent appointment means "not looked at", not "gone".
- * One answer for both shells, read from the worker's own numbers.
+ * Days at each edge of the worker's window on which an absent appointment never counts as gone (review 2026-12-29,
+ * F-B). Near an edge the cache may lack an event the provider still has: the provider decides what it lists in
+ * its own zone (an all-day or floating time), Plainva places the event's day in the device's, and the two readings
+ * lie up to `WALL_CLOCK_SPREAD_MS` (26 hours) apart; the day the edge falls on is only partly read besides.
+ *
+ * The reckoning: the first day judged starts at a local midnight at least `n - 1` days after the one following the
+ * edge, less an hour where summer time begins between them. Its first moment lies `(n - 1) * 24 - 1` hours or more
+ * inside the window, and that must exceed the spread: with 26 hours, `n = 3` (47 hours). Then every provider, in
+ * whatever zone, still lists the event, the pull writes its row, and only a real deletion leaves it absent. The
+ * same holds at the far edge for the last day judged. The number is written out (a day in milliseconds is a day
+ * key's business here, `scripts/guards/dayArithmetic.mjs`); the test of `entryEventWindow` checks it against
+ * `WALL_CLOCK_SPREAD_MS` for every hour of a year.
+ */
+export const ENTRY_EVENT_EDGE_DAYS = 3;
+
+/**
+ * The days of the window the PIM worker fills its cache for (`pimWindowRange`, the reckoning of
+ * `PimWorker.windowRange`), as local day keys, without `ENTRY_EVENT_EDGE_DAYS` at each edge: outside them an
+ * absent appointment means "not looked at", not "gone". One answer for both shells.
  */
 export function entryEventWindow(now: Date = new Date()): { startDay: string; endDay: string } {
-  const dayOf = (offset: number) => {
-    const d = new Date(now);
+  const dayOf = (ts: number, offset: number) => {
+    const d = new Date(ts);
     d.setDate(d.getDate() + offset);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
-  return { startDay: dayOf(-PIM_WINDOW_PAST_DAYS), endDay: dayOf(PIM_WINDOW_FUTURE_DAYS) };
+  const { startTs, endTs } = pimWindowRange(now.getTime());
+  return { startDay: dayOf(startTs, ENTRY_EVENT_EDGE_DAYS), endDay: dayOf(endTs, -ENTRY_EVENT_EDGE_DAYS) };
 }
 
 export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<EntryEventSyncResult> {

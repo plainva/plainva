@@ -1,6 +1,6 @@
 # FAQ & probleemoplossing
 
-Laatst bijgewerkt: 2026-12-28
+Laatst bijgewerkt: 2026-12-30
 
 Antwoorden op de meest gestelde vragen — van Obsidian-compatibiliteit tot conflictbestanden en back-ups.
 
@@ -145,6 +145,10 @@ Zolang er nog geen openbare releases zijn, meldt de update-check: "Er zijn nog g
 ### "Plainva heeft de update geweigerd"
 
 Voordat er iets wordt geïnstalleerd, controleert Plainva of de download is ondertekend met de sleutel van het Plainva-project, en wel voor precies de aangeboden versie. Mislukt die controle, dan wordt de update geweigerd: er wordt niets geïnstalleerd en je versie blijft gewoon draaien. Komt de weigering steeds terug, dan is de download onderweg veranderd; meld dat als issue.
+
+### "De sleutelhanger kon niet worden gelezen."
+
+Plainva kon je opgeslagen toegang niet uit de sleutelhanger van het besturingssysteem lezen. In deze situatie schrijft Plainva niets in je **Opgeslagen toegang** en verwijdert er niets uit: alles blijft waar het is. Je notities blijven leesbaar en bewerkbaar. Sync, agenda en mail staan stil tot de sleutelhanger antwoordt, en een versleutelde workspace waarvan de sleutel in de sleutelhanger ligt, gaat niet open. Ontgrendel de sleutelhanger of start de dienst ervan (status: **Instellingen → App → Over & diagnose → OS-sleutelhanger**); zodra hij antwoordt, gaat Plainva zonder herstart verder. Een apparaat dat zijn toegang tot nu toe in de sleutelhanger bewaarde, heeft hem nog steeds nodig: antwoordt de sleutelhanger helemaal niet meer, bijvoorbeeld omdat zijn dienst in deze sessie ontbreekt, dan is er op dit moment geen manier om zonder de sleutelhanger verder te werken. Een apparaat dat vanaf het begin zonder sleutelhanger draaide, heeft hier geen last van.
 
 ### Zijn er verborgen functies?
 

@@ -1,6 +1,6 @@
 # FAQ & Fehlerbehebung
 
-Stand: 2026-12-28
+Stand: 2026-12-30
 
 Antworten auf die häufigsten Fragen — von Obsidian-Kompatibilität über Konfliktdateien bis zu Backups.
 
@@ -145,6 +145,10 @@ Solange es noch keine öffentlichen Releases gibt, meldet die Update-Suche: „A
 ### „Plainva hat das Update abgelehnt“
 
 Bevor etwas installiert wird, prüft Plainva, dass der Download mit dem Schlüssel des Plainva-Projekts signiert ist, und zwar für genau die angebotene Version. Schlägt die Prüfung fehl, wird das Update abgelehnt: Es wird nichts installiert, und Deine Version läuft unverändert weiter. Kommt die Ablehnung immer wieder, wurde der Download auf dem Weg zu Dir verändert; melde das bitte als Issue.
+
+### „Der Schlüsselbund konnte nicht gelesen werden.“
+
+Plainva konnte Deine gespeicherten Zugänge nicht aus dem Schlüsselbund des Betriebssystems lesen. In dieser Lage schreibt und löscht Plainva nichts unter **Gespeicherte Zugänge**: alles bleibt, wo es ist. Deine Notizen bleiben lesbar und bearbeitbar. Abgleich, Kalender und Mail ruhen, bis der Schlüsselbund antwortet, und ein verschlüsselter Workspace, dessen Schlüssel im Schlüsselbund liegt, öffnet sich nicht. Entsperre den Schlüsselbund oder starte seinen Dienst (Status: **Einstellungen → App → Über & Diagnose → Schlüsselbund des Systems**); sobald er antwortet, macht Plainva ohne Neustart weiter. Ein Gerät, das seine Zugänge bisher im Schlüsselbund gehalten hat, braucht ihn weiter: antwortet er dauerhaft nicht mehr, etwa weil sein Dienst in dieser Sitzung fehlt, gibt es derzeit keinen Weg, ohne den Schlüsselbund weiterzuarbeiten. Ein Gerät, das von Anfang an ohne Schlüsselbund lief, ist davon nicht betroffen.
 
 ### Gibt es versteckte Funktionen?
 

@@ -81,7 +81,7 @@ Tryb zmieniasz w prawym górnym rogu edytora:
 |---|---|
 | **Tryb czytania** | W pełni wyrenderowany widok do czytania i nawigacji. Linki otwierają się bezpośrednio w Plainva. |
 | **Podgląd na żywo** | Domyślny tryb do pisania: Markdown renderuje się w trakcie pisania, znaki formatowania pojawiają się tylko tam, gdzie właśnie pracujesz. |
-| **Źródło Markdown** | Surowy tekst bez renderowania — dla pełnej kontroli. |
+| **Źródło Markdown** | Wszystkie znaki Markdown pozostają widoczne, z numerami wierszy. Nagłówki, pogrubienie, kursywa i linki są nadal sformatowane; tabele, wzory, diagramy i tagi pozostają takie, jak je zapisano. Dla pełnej kontroli. |
 
 Tryb, w jakim otwierają się notatki, zależy od Ciebie: wybierz **Widok domyślny** w **Ustawienia → Aplikacja → Edytor i notatki** (czytanie, na żywo lub źródło). Ręczna zmiana trybu w edytorze obowiązuje dla tego pliku w bieżącej sesji. Świeżo utworzona notatka zawsze otwiera się do pisania — gdy domyślnym widokiem jest **Tryb czytania**, otwiera się w trybie **Podgląd na żywo**.
 
@@ -105,7 +105,7 @@ Przycisk **Notatka dzienna** na lewym pasku akcji otwiera lub tworzy dzisiejszą
 
 Format daty używa tych samych znaczników co Obsidian: `YYYY` rok, `MM` miesiąc, `DD` dzień, `dddd` nazwa dnia tygodnia — `YYYY-MM-DD dddd` daje `2026-07-29 Wednesday`. Tekst, który ma pozostać bez zmian, umieszcza się w nawiasach kwadratowych: `[Dziennik] YYYY-MM-DD`. Nazwy miesięcy i dni są zawsze angielskie, dzięki czemu zmiana języka aplikacji nigdy nie sprawi, że istniejące notatki dzienne staną się nie do znalezienia.
 
-**Kalendarz** po prawej to podgląd dnia: **kliknięcie** daty otwiera [kartę kalendarza](Calendar_and_Tasks.md) na ten dzień; **kliknięcie prawym przyciskiem** otwiera menu, które u góry nazywa dany dzień i oferuje **Otwórz kalendarz**, **Notatka dzienna** oraz wydarzenia i zadania z terminem tego dnia. Dni z notatką dzienną są pogrubione i otoczone dyskretnym pierścieniem, dni z wydarzeniami mają kolorowe kropki dla każdego kalendarza. Przycisk **Dziś** przywraca bieżący miesiąc; kliknięcie etykiety miesiąca otwiera szybki wybór miesiąca i roku. Tam możesz też włączyć **Pokaż numery tygodni**, aby dodać kolumnę tygodnia ISO — ustawienie jest zapamiętywane i obowiązuje dla każdego kalendarza na tym urządzeniu (zob. [Kalendarz](Calendar_and_Tasks.md)).
+**Kalendarz** po prawej to podgląd dnia: **kliknięcie** daty otwiera [kartę kalendarza](Calendar_and_Tasks.md) na ten dzień — bez konta kalendarza jego notatkę dzienną, bo kalendarz mógłby tylko powiedzieć, że żadne nie jest połączone; **kliknięcie prawym przyciskiem** otwiera menu, które u góry nazywa dany dzień i oferuje **Otwórz kalendarz**, **Notatka dzienna** oraz wydarzenia i zadania z terminem tego dnia. Dni z notatką dzienną są pogrubione i otoczone dyskretnym pierścieniem, dni z wydarzeniami mają kolorowe kropki dla każdego kalendarza. Przycisk **Dziś** przywraca bieżący miesiąc; kliknięcie etykiety miesiąca otwiera szybki wybór miesiąca i roku. Tam możesz też włączyć **Pokaż numery tygodni**, aby dodać kolumnę tygodnia ISO — ustawienie jest zapamiętywane i obowiązuje dla każdego kalendarza na tym urządzeniu (zob. [Kalendarz](Calendar_and_Tasks.md)).
 
 Najszybszą drogą do dzisiejszej notatki jest **dziennik**: `Ctrl+Shift+J` bierze jedną linijkę, stempluje godzinę i dopisuje ją pod nagłówkiem **Journal** dzisiejszej notatki dziennej — bez otwierania notatki. **Otwórz dziennik** na pasku akcji pokazuje wpisy wszystkich dni jako jeden strumień. Zobacz [Dziennik](Journal.md).
 

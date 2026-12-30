@@ -1,6 +1,6 @@
 # Assistente de IA (Beta)
 
-Última revisão: 2026-12-18
+Última revisão: 2026-12-28
 
 O Plainva pode responder perguntas sobre suas notas com um modelo de IA da sua escolha. Ele lê seu vault, cita as notas que usou, abre notas e visualizações para você e propõe alterações — como sugestões em uma nota, como rascunhos de algo novo ou como um plano que você confirma. Ele só muda uma nota sozinho onde você permite (**Aplicar diretamente**). O assistente é **experimental** e fica desligado até você ativá-lo, separadamente em cada dispositivo.
 
@@ -11,6 +11,8 @@ Abra **Configurações → IA**. Enquanto a IA está desligada, a página mostra
 ## Escolhendo um provedor
 
 O Plainva não traz um serviço de IA próprio: você usa um provedor à sua escolha, com sua própria chave. Qualquer provedor pode ser escolhido; o Plainva informa os termos e a retenção de cada um para que você decida — não exclui nenhum.
+
+Com GPT-5.5 e GPT-5.5 Pro, a OpenAI guarda o início de uma conversa por até 24 horas para que as perguntas seguintes sejam mais rápidas e baratas. Segundo a OpenAI, o que fica guardado não é o texto em si, mas dados calculados a partir dele. A OpenAI não oferece um tempo mais curto para esses dois modelos, então o Plainva não pode encurtá-lo.
 
 | Tipo | Provedores |
 |---|---|

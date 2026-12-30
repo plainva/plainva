@@ -81,7 +81,7 @@ Switch modes at the top right of the editor:
 |---|---|
 | **Read Mode** | Fully rendered view for reading and navigating. Links open right inside Plainva. |
 | **Live Preview** | The default for writing: Markdown renders as you type; formatting characters only appear where you are working. |
-| **Markdown Source** | The raw text without rendering — for full control. |
+| **Markdown Source** | Every Markdown character stays visible, with line numbers. Headings, bold, italics and links are still formatted; tables, formulas, diagrams and tags stay as written. For full control. |
 
 Which mode notes open in is up to you: pick the **Default view** under **Settings → App → Editor & notes** (read, live or source). Switching the mode in the editor applies to that file for the current session. A note you have just created always opens for writing — with **Read Mode** as the default it opens in **Live Preview**.
 
@@ -105,7 +105,7 @@ The **Daily note** button in the left action rail opens or creates today's note.
 
 The date format uses the same tokens as Obsidian: `YYYY` year, `MM` month, `DD` day, `dddd` weekday name — `YYYY-MM-DD dddd` gives `2026-07-29 Wednesday`. Text that should stay as it is belongs in square brackets: `[Journal] YYYY-MM-DD`. Month and weekday names are always English, so switching the app language never makes your existing daily notes unfindable.
 
-The **Calendar** on the right is a day overview: **clicking** a date opens the [calendar tab](Calendar_and_Tasks.md) at that day; a **right-click** opens a menu that names the day at the top and offers **Open calendar**, **Daily note** and that day's events and due tasks. Days with a daily note are set in bold with a quiet ring, days with events carry colored dots per calendar. The **Today** button returns to the current month; clicking the month label opens a quick month/year picker. There you can also enable **Show week numbers** to add an ISO week column — the setting is remembered and applies to every calendar on this device (see [Calendar](Calendar_and_Tasks.md)).
+The **Calendar** on the right is a day overview: **clicking** a date opens the [calendar tab](Calendar_and_Tasks.md) at that day — without a calendar account its daily note, as the calendar would only say that none is connected; a **right-click** opens a menu that names the day at the top and offers **Open calendar**, **Daily note** and that day's events and due tasks. Days with a daily note are set in bold with a quiet ring, days with events carry colored dots per calendar. The **Today** button returns to the current month; clicking the month label opens a quick month/year picker. There you can also enable **Show week numbers** to add an ISO week column — the setting is remembered and applies to every calendar on this device (see [Calendar](Calendar_and_Tasks.md)).
 
 The quickest way into today's note is the **journal**: `Ctrl+Shift+J` takes one line, stamps the time and appends it under the **Journal** heading of today's daily note — without opening the note. **Open journal** in the action rail shows the entries of all days as one stream. See [Journal](Journal.md).
 

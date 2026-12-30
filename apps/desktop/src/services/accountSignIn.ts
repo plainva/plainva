@@ -113,7 +113,9 @@ export async function readDeviceAccess(family: AccessFamily, vaultPath?: string)
 async function readDropboxDeviceAccess(stored: StoredOAuthAccess | null, vaultPath?: string): Promise<StoredOAuthAccess | null> {
   if (stored || !vaultPath) return stored;
   const records = await loadCloudAccounts(vaultPath).catch(() => []);
-  const signedIn = await credentialManager.getDropboxCredentials(vaultPath).catch(() => null);
+  // A sign-in nobody could read is no "none" (finding 2026-12-28): adopting
+  // without it could write another key over the device's choice.
+  const signedIn = await credentialManager.getDropboxCredentials(vaultPath);
   const adopted = adoptedDropboxAccess([
     ...records.filter((record) => record.family === "dropbox").map((record) => record.byoClientId),
     signedIn?.appKey,
@@ -136,6 +138,9 @@ export async function deviceAccess(family: AccessFamily, vaultPath?: string): Pr
 }
 
 async function adoptHistoricalClient(family: OAuthFamily, vaultPath: string): Promise<StoredOAuthAccess | null> {
+  // Every read here throws when it cannot say (finding 2026-12-28): what is
+  // adopted is written as the device's choice, and "found nothing" in a
+  // keychain that did not answer wrote the standard client over an own one.
   if (family !== "google") return null; // Microsoft always had Plainva's client; an own one stays opt-in.
   const plainva = plainvaGoogleClient(env(), "desktop");
   const own = (client: { clientId?: string; clientSecret?: string } | null | undefined): StoredOAuthAccess | null =>
@@ -145,17 +150,17 @@ async function adoptHistoricalClient(family: OAuthFamily, vaultPath: string): Pr
       : null;
   for (const record of await loadCloudAccounts(vaultPath)) {
     if (record.family !== "google") continue;
-    const found = own(await getAccountToken(vaultPath, record.id).catch(() => null));
+    const found = own(await getAccountToken(vaultPath, record.id));
     if (found) return found;
     if (record.services.calendar) {
-      const pim = await getPimCredentials(vaultPath, record.services.calendar.pimAccountId).catch(() => null);
+      const pim = await getPimCredentials(vaultPath, record.services.calendar.pimAccountId);
       if (pim?.kind === "google") {
         const fromPim = own(pim);
         if (fromPim) return fromPim;
       }
     }
   }
-  return own(await credentialManager.getDriveCredentials(vaultPath).catch(() => null));
+  return own(await credentialManager.getDriveCredentials(vaultPath));
 }
 
 export interface SignInRequest {

@@ -54,6 +54,7 @@ import {
   shiftDayKey,
   TaskCheckButton,
   taskDueFailureText,
+  taskDueKeptText,
   taskDueMovedText,
   taskJumpTerm,
   taskRowActions,
@@ -320,6 +321,8 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     void applyDue([change]).then((outcome) => {
       if (!outcome) return;
       if (outcome.skipped > 0) toast.warning(t("tasks.dueSkipped", { count: outcome.skipped }));
+      const kept = taskDueKeptText(outcome);
+      if (kept) toast.warning(kept);
       const failed = taskDueFailureText(outcome);
       if (failed) toast.error(failed);
       if (outcome.moved === 0) return;

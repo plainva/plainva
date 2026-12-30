@@ -62,8 +62,15 @@ test("a URL cell with a javascript: address does not open and says why; a web ad
     const hostileCell = page.locator("td", { hasText: "javascript:alert(document.domain)" });
     await expect(hostileCell).toBeVisible({ timeout: 20000 });
 
-    // The hostile value: the sheet offers "Open", the sink refuses it.
-    await hostileCell.click();
+    // The hostile value, tapped: it goes straight to the sink, which refuses it.
+    await hostileCell.getByTestId("cell-contact-link").click();
+    await expect(page.locator(".pv-toast").filter({ hasText: "This link was not opened for your safety" })).toBeVisible();
+    await page.waitForTimeout(500);
+    expect(await page.evaluate(() => (window as Window & { __opened?: string[] }).__opened)).toEqual([]);
+
+    // Through the sheet (a tap beside the value): it offers "Open", the sink refuses it.
+    const box = (await hostileCell.boundingBox())!;
+    await hostileCell.click({ position: { x: box.width - 3, y: box.height / 2 } });
     const openRow = page.locator(".m-sheet button.m-row", { hasText: /^Open$/ });
     await openRow.click();
     await expect(page.locator(".pv-toast").filter({ hasText: "This link was not opened for your safety" })).toBeVisible();
@@ -71,12 +78,17 @@ test("a URL cell with a javascript: address does not open and says why; a web ad
     await page.waitForTimeout(500);
     expect(await page.evaluate(() => (window as Window & { __opened?: string[] }).__opened)).toEqual([]);
 
-    // A web address opens as before.
+    // A web address opens with one tap (Rückmeldung 2026-12-28 no. 6), and through the sheet as before.
     await page.locator(".m-sheet-backdrop").click({ position: { x: 10, y: 10 } });
     await expect(openRow).toHaveCount(0);
-    await page.locator("td", { hasText: "https://plainva.com/docs" }).click();
-    await page.locator(".m-sheet button.m-row", { hasText: /^Open$/ }).click();
+    const friendly = page.locator("td", { hasText: "https://plainva.com/docs" });
+    await friendly.getByTestId("cell-contact-link").click();
+    await expect(page.locator(".m-sheet")).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => (window as Window & { __opened?: string[] }).__opened)).toEqual(["https://plainva.com/docs"]);
+    const fbox = (await friendly.boundingBox())!;
+    await friendly.click({ position: { x: fbox.width - 3, y: fbox.height / 2 } });
+    await page.locator(".m-sheet button.m-row", { hasText: /^Open$/ }).click();
+    await expect.poll(() => page.evaluate(() => (window as Window & { __opened?: string[] }).__opened)).toEqual(["https://plainva.com/docs", "https://plainva.com/docs"]);
   } finally {
     sql.close();
   }

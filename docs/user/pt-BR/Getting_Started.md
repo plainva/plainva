@@ -81,7 +81,7 @@ Alterne o modo no canto superior direito do editor:
 |---|---|
 | **Modo de leitura** | Visualização totalmente renderizada para ler e navegar. Os links abrem direto dentro do Plainva. |
 | **Visualização ao vivo** | O padrão para escrever: o Markdown é renderizado enquanto você digita; os caracteres de formatação só aparecem onde você está trabalhando. |
-| **Código Markdown** | O texto bruto sem renderização — para controle total. |
+| **Código Markdown** | Todos os caracteres do Markdown continuam visíveis, com números de linha. Títulos, negrito, itálico e links continuam formatados; tabelas, fórmulas, diagramas e tags ficam como foram escritos. Para controle total. |
 
 Qual modo as notas abrem é você quem escolhe: selecione a **Visualização padrão** em **Configurações → App → Editor e notas** (leitura, ao vivo ou código). Alternar o modo no editor vale para aquele arquivo durante a sessão atual. Uma nota recém-criada sempre abre para escrita — com **Modo de leitura** como padrão, ela abre em **Visualização ao vivo**.
 
@@ -105,7 +105,7 @@ O botão **Nota diária**, na barra de ações à esquerda, abre ou cria a nota 
 
 O formato de data usa os mesmos tokens do Obsidian: `YYYY` ano, `MM` mês, `DD` dia, `dddd` nome do dia — `YYYY-MM-DD dddd` resulta em `2026-07-29 Wednesday`. Texto que deve permanecer como está vai entre colchetes: `[Diário] YYYY-MM-DD`. Nomes de meses e dias estão sempre em inglês, assim mudar o idioma do aplicativo nunca torna suas notas diárias existentes impossíveis de encontrar.
 
-O **Calendário** à direita é uma visão geral do dia: **clicar** em uma data abre a [aba do calendário](Calendar_and_Tasks.md) naquele dia; um **clique com o botão direito** abre um menu que nomeia o dia no topo e oferece **Abrir calendário**, **Nota diária** e os eventos e as tarefas com vencimento daquele dia. Dias com uma nota diária aparecem em negrito com um anel discreto, dias com eventos trazem pontos coloridos por calendário. O botão **Hoje** leva você de volta ao mês atual; clicar no nome do mês abre um seletor rápido de mês/ano. Lá você também pode ativar **Mostrar números da semana** para adicionar uma coluna com a semana ISO — a configuração é lembrada e vale para todos os calendários neste dispositivo (veja [Calendário](Calendar_and_Tasks.md)).
+O **Calendário** à direita é uma visão geral do dia: **clicar** em uma data abre a [aba do calendário](Calendar_and_Tasks.md) naquele dia — sem uma conta de calendário, a nota diária dele, porque o calendário só poderia dizer que nenhuma está conectada; um **clique com o botão direito** abre um menu que nomeia o dia no topo e oferece **Abrir calendário**, **Nota diária** e os eventos e as tarefas com vencimento daquele dia. Dias com uma nota diária aparecem em negrito com um anel discreto, dias com eventos trazem pontos coloridos por calendário. O botão **Hoje** leva você de volta ao mês atual; clicar no nome do mês abre um seletor rápido de mês/ano. Lá você também pode ativar **Mostrar números da semana** para adicionar uma coluna com a semana ISO — a configuração é lembrada e vale para todos os calendários neste dispositivo (veja [Calendário](Calendar_and_Tasks.md)).
 
 A forma mais rápida de chegar à nota de hoje é o **diário**: `Ctrl+Shift+J` recebe uma linha, carimba a hora e a acrescenta sob o título **Journal** da nota diária de hoje — sem abrir a nota. **Abrir diário** na barra de ações mostra as entradas de todos os dias como um único fluxo. Veja [Diário](Journal.md).
 
