@@ -1,8 +1,10 @@
 # Zadania
 
-Stan na: 2026-12-29
+Stan na: 2026-12-30
 
 Widok Zadania zbiera w jednym miejscu każde pole wyboru w Twoim vaulcie: wszystkie elementy list `- [ ]` i `- [x]` ze wszystkich Twoich notatek, pogrupowane według notatki, w której się znajdują. To widok „co jeszcze muszę zrobić?" na zwykłym Markdownie — bez wtyczki, bez specjalnego pliku.
+
+Wiersz z polem wyboru w bloku Frontmatter na początku notatki należy do jej **Właściwości** i nie jest zadaniem: nie pojawia się na liście.
 
 ## Dlaczego osobny widok (a nie `.base`)
 

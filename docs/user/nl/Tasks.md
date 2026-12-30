@@ -1,8 +1,10 @@
 # Taken
 
-Laatst bijgewerkt: 2026-12-29
+Laatst bijgewerkt: 2026-12-30
 
 De Taken-weergave verzamelt elk selectievakje in je vault op één plek: alle `- [ ]`- en `- [x]`-lijstitems uit al je notities, gegroepeerd per notitie waarin ze staan. De Taken-weergave is de "wat moet ik nog doen?"-weergave over gewone Markdown — geen plugin, geen speciaal bestand.
+
+Een regel met een selectievakje in de Frontmatter bovenaan een notitie hoort bij de **Eigenschappen** en is geen taak: hij verschijnt niet in de lijst.
 
 ## Waarom een aparte weergave (en geen `.base`)
 

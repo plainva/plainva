@@ -1,8 +1,10 @@
 # Tâches
 
-Dernière mise à jour : 2026-12-29
+Dernière mise à jour : 2026-12-30
 
 La vue Tâches réunit en un seul endroit chaque case à cocher de votre vault : tous les éléments de liste `- [ ]` et `- [x]` de toutes vos notes, regroupés par la note où ils se trouvent. C'est la vue « qu'est-ce qu'il me reste à faire ? » sur du Markdown pur — aucun plugin, aucun fichier spécial.
+
+Une ligne de case à cocher dans le Frontmatter, en haut d'une note, fait partie de ses **Propriétés** et n'est pas une tâche : elle n'apparaît pas dans la liste.
 
 ## Pourquoi une vue séparée (et pas une `.base`)
 

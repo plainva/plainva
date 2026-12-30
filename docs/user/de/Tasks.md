@@ -1,8 +1,10 @@
 # Aufgaben
 
-Stand: 2026-12-29
+Stand: 2026-12-30
 
 Die Aufgabenansicht sammelt jede Checkbox Deines Vaults an einem Ort: alle `- [ ]`- und `- [x]`-Listeneinträge über alle Notizen hinweg, gruppiert nach der Notiz, in der sie stehen. Sie ist die „Was habe ich noch zu tun?"-Ansicht über reines Markdown — kein Plugin, keine Sonderdatei.
+
+Eine Checkbox-Zeile im Frontmatter oben in einer Notiz gehört zu ihren **Eigenschaften** und ist keine Aufgabe: Sie erscheint nicht in der Liste.
 
 ## Warum eine eigene Ansicht (und keine `.base`)
 

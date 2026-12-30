@@ -1,8 +1,10 @@
 # Tarefas
 
-Última revisão: 2026-12-29
+Última revisão: 2026-12-30
 
 A visualização de Tarefas reúne todas as caixas de seleção do seu vault em um só lugar: todos os itens de lista `- [ ]` e `- [x]` de todas as suas notas, agrupados pela nota a que pertencem. É a visualização "o que ainda preciso fazer?" sobre Markdown puro — sem plugin, sem arquivo especial.
+
+Uma linha com caixa de seleção dentro do Frontmatter, no topo de uma nota, faz parte das suas **Propriedades** e não é uma tarefa: ela não aparece na lista.
 
 ## Por que uma visualização separada (e não um `.base`)
 

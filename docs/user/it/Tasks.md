@@ -1,8 +1,10 @@
 # Attività
 
-Ultimo aggiornamento: 2026-12-29
+Ultimo aggiornamento: 2026-12-30
 
 La vista Attività raccoglie in un unico posto ogni casella di controllo del tuo vault: tutte le voci di elenco `- [ ]` e `- [x]` in tutte le tue note, raggruppate per la nota in cui si trovano. È la vista "cosa devo ancora fare?" sul puro Markdown — nessun plugin, nessun file speciale.
+
+Una riga con casella di controllo nel Frontmatter, all'inizio di una nota, fa parte delle sue **Proprietà** e non è un'attività: non compare nell'elenco.
 
 ## Perché una vista separata (e non un `.base`)
 

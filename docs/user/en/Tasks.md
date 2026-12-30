@@ -1,8 +1,10 @@
 # Tasks
 
-Last updated: 2026-12-29
+Last updated: 2026-12-30
 
 The Tasks view collects every checkbox in your vault into one place: all the `- [ ]` and `- [x]` list items across all your notes, grouped by the note they live in. It is the "what do I still have to do?" view over plain Markdown — no plugin, no special file.
+
+A checkbox line inside the frontmatter at the top of a note belongs to its **Properties** and is not a task: it does not appear in the list.
 
 ## Why a separate view (and not a `.base`)
 
