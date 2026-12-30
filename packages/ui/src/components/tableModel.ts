@@ -111,11 +111,37 @@ export function startsHtmlBlockAsMarkdown(text: string): boolean | null {
   const tag = text.match(TAG_OPENING);
   // Kinds 2 to 5 start with `<!` or `<?`; kinds 1, 6 and 7 with a tag name.
   if (!tag) return /^<[!?]/.test(text) ? readsAsHtmlBlock(text) : false;
-  // A tag alone (kind 7) is followed only by blanks: such a line ends with `>`.
-  if (/>[ \t]*$/.test(text)) return readsAsHtmlBlock(text);
+  // A tag alone (kind 7) is followed only by blanks: such a line ends with
+  // `>`, and its first tag ends there. Where the first tag ends before (the
+  // first `>` outside its quoted values, which no tag can go on past) and
+  // text follows, it is no tag alone, and the short opening below decides:
+  // a table whose every row is `<b>…</b> | <i>…</i>` asks micromark once per
+  // tag name, not once per row (review of the table stack, 25.12., F-A2: past
+  // what the cache holds, 34 ms at every keystroke anywhere in the note).
+  if (/>[ \t]*$/.test(text)) {
+    const end = firstTagEnd(text);
+    if (end === -1 || text.slice(end + 1).trim() === "") return readsAsHtmlBlock(text);
+  }
   const [, slash, name, first, second] = tag;
   const next = first === "" || first === "\t" ? " " : first;
   return readsAsHtmlBlock(`<${slash}${name.toLowerCase()}${next}${next === "/" ? second : ""} x`);
+}
+
+/**
+ * Where the first tag of a line that starts with one ends: its first `>`
+ * outside a quoted value (an unquoted value holds no `>`); -1 where a quote
+ * stays open. Not a proof that the tag is well formed: only that none goes on
+ * past this `>`.
+ */
+function firstTagEnd(text: string): number {
+  let quote = "";
+  for (let i = 1; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { if (c === quote) quote = ""; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === ">") return i;
+  }
+  return -1;
 }
 
 /** A tag's opening: `<` or `</`, its name, and the two characters after it. */
@@ -275,7 +301,7 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
   const leadOf = (line: string) => line.match(/^[ \t]*/)![0];
   // The start (see above). Containers that open on the head line are not the
   // lines' above: a table above ends where such a container starts.
-  if (before && exact && containers.length === outer!.length && !startsBelowATableAbove(before, (line) => take(line, containers.length), leadOf, (at, lead) => Math.max(0, at.col + columns(lead, at.col) - at.inside))) return null;
+  if (before && exact && containers.length === outer!.length && !startsBelowATableAbove(before, (line) => take(line, containers.length), leadOf, (at, lead) => Math.max(0, at.col + columns(lead, at.col) - at.inside), col + columns(leadOf(rest), col))) return null;
   // How far a line's text stands in beyond its innermost container.
   const indentOf = (at: { col: number; inside: number }, lead: string) => Math.max(0, at.col + columns(lead, at.col) - at.inside);
   const lead0 = leadOf(rest);
@@ -335,6 +361,8 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
 
 /** A line that opens a container whose paragraph can take a lazy line: a quote, a list item, a footnote. */
 const OPENS_A_CONTAINER = /^(?:>|[-*+](?:[ \t]|$)|\d{1,9}[.)](?:[ \t]|$)|\[\^[^\]\s]+\]:)/;
+/** An ordered list item starting at another number than 1: it cannot interrupt a paragraph. */
+const ORDERED_NOT_ONE = { test: (text: string) => { const m = text.match(/^(\d{1,9})[.)](?:[ \t]|$)/); return !!m && Number(m[1]) !== 1; } };
 /** Every container opening at the start of a line (quotes, list markers, footnote labels). */
 const CONTAINER_OPENINGS = /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\]\s]+\]:))+[ \t]*/;
 
@@ -352,6 +380,7 @@ function startsBelowATableAbove(
   take: (line: string) => { rest: string; col: number; inside: number } | null,
   leadOf: (line: string) => string,
   indentOf: (at: { col: number; inside: number }, lead: string) => number,
+  headAt: number,
 ): boolean {
   const read = (line: string) => {
     const got = take(line);
@@ -377,14 +406,26 @@ function startsBelowATableAbove(
     // paragraph, that runs on through the lines between, and the head is a
     // lazy line of it, no table to Markdown (review of tabellenende-wie-markdown,
     // round 1). Where it opens anything else (`- # h`, an empty item), the lines
-    // below stand outside it, and the head starts a table.
-    if (OPENS_A_CONTAINER.test(line.text)) {
+    // below stand outside it, and the head starts a table. An ordered list
+    // starting at another number than 1 opens nothing under paragraph text
+    // (it cannot interrupt a paragraph): the line is that paragraph's, and
+    // the lines above are read on (F-A1 b).
+    const underText = ORDERED_NOT_ONE.test(line.text) && k + 1 < before.length && paragraphText(before[k + 1], before[k].slice(0, before[k].length - line.text.length));
+    if (OPENS_A_CONTAINER.test(line.text) && !underText) {
       const content = line.text.replace(CONTAINER_OPENINGS, "");
       if (content.trim() === "" || BLOCK_START.test(content)) return true;
+      // A list item's paragraph closed again before the head: the line
+      // directly above the head ends it inside the item (a Setext underline,
+      // a heading, a break, a fence, an HTML block, a container that opens no
+      // paragraph), and the head stands left of the item's content. The head
+      // starts a table below the list (micromark, measured: `- | -` is a list
+      // item to it, never a table's delimiter row; F-A1 a).
+      if (k > 0 && closedInItem(line, before[0])) return true;
       const html = startsHtmlBlockAsMarkdown(content);
       if (html === null) return false;
       return html;
     }
+    if (underText) continue;
     if (BLOCK_START.test(line.text)) return true;
     const html = startsHtmlBlockAsMarkdown(line.text);
     if (html === null) return false;
@@ -399,6 +440,67 @@ function startsBelowATableAbove(
     }
   }
   return true;
+
+  // Whether `opening` (read in the table's containers) opens one list item
+  // whose paragraph `under` (the line directly above the head) ends inside
+  // the item, while the head stands left of the item's content (so it is no
+  // lazy line of anything the item holds). Only a single list marker followed
+  // by blanks, no tab before it: anything else, false.
+  function closedInItem(opening: NonNullable<ReturnType<typeof read>>, under: string): boolean {
+    const marker = opening.text.match(/^([-*+]|\d{1,9}[.)])( +)(?=\S)/);
+    if (!marker || opening.lead.includes("\t")) return false;
+    const at = opening.got.col + columns(opening.lead, opening.got.col);
+    const spaces = marker[2].length;
+    const content = at + marker[1].length + (spaces <= 4 ? spaces : 1);
+    if (headAt >= content) return false;
+    const u = read(under);
+    if (!u || u.text === "") return false;
+    const uAt = u.got.col + columns(u.lead, u.got.col);
+    // In the item, and no code there (four or more past its content).
+    if (uAt < content || uAt > content + 3) return false;
+    return endsAParagraph(u.text);
+  }
+  // Whether a line (its text, in the container it stands in) ends the
+  // paragraph above it and opens nothing a lazy line could go on: a Setext
+  // underline, the start of a block that is no paragraph, a container that
+  // opens none. Not known: false.
+  function endsAParagraph(text: string): boolean {
+    if (/^(?:=+|-+)[ \t]*$/.test(text)) return true;
+    if (OPENS_A_CONTAINER.test(text)) {
+      const content = text.replace(CONTAINER_OPENINGS, "");
+      if (content.trim() === "" || BLOCK_START.test(content)) return true;
+      return startsHtmlBlockAsMarkdown(content) === true;
+    }
+    if (BLOCK_START.test(text)) return true;
+    return startsHtmlBlockAsMarkdown(text) === true;
+  }
+  // Whether the line above an ordered item at another number than 1 leaves
+  // a paragraph open there, so that the item opens nothing (micromark with
+  // GFM, measured: the paragraph may stand in a container that encloses the
+  // item's own, and a quote opened on the item's line does not close it; a
+  // list item opened there does, sometimes, and is not read so). `pre` is
+  // what stands before the item's marker on its line. The line above is read
+  // in the table's containers, or, where it is not in them, as the opening
+  // line of a container the item's line goes on in: only blanks and quote
+  // marks before the marker, standing where the opening has them. Anything
+  // else, or not known: false (then the item opens its list).
+  function paragraphText(above: string, pre: string): boolean {
+    let text: string;
+    const at = read(above);
+    if (at) {
+      if (indentOf(at.got, at.lead) >= 4) return false;
+      text = at.text;
+    } else {
+      const opening = above.match(CONTAINER_OPENINGS)?.[0] ?? "";
+      if (!/^[ >]*$/.test(pre) || opening.includes("\t")) return false;
+      // The opening's quote marks stand where the item's line has them, its
+      // list markers over blanks: the item's line goes on in that container.
+      if (!pre.startsWith(opening.replace(/[-*+]|\d{1,9}[.)]|\[\^[^\]\s]+\]:/g, (m) => " ".repeat(m.length)))) return false;
+      text = above.slice(opening.length);
+    }
+    if (text.trim() === "" || OPENS_A_CONTAINER.test(text) || BLOCK_START.test(text)) return false;
+    return startsHtmlBlockAsMarkdown(text) === false;
+  }
 }
 
 /**
