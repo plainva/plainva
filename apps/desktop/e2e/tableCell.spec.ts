@@ -392,3 +392,33 @@ test("the app going with a typed field open writes it, once, without the blur (F
   expect(doc.split("zwanzig").length - 1).toBe(1);
   await expect(openField(page)).toHaveCount(0);
 });
+
+/**
+ * A cell carried over while the tree has not reached its table, in a real
+ * engine (review of the table stack, 25.12., F-B3; until then only in jsdom,
+ * with a clock that jumps). The note is long, the whole text above the table
+ * comes in anew from outside: the redraw finds the tree far above the table,
+ * the carrying over waits for it (the editor's own parse wakes it), and then
+ * what was typed is in the field again, in the same cell, with the focus.
+ * Nothing is written while it waits, and nothing is held.
+ */
+test("F-B3 a cell carried over in a long note whose tree is read anew: it waits for the tree, then the field is back with what was typed", async ({ page }) => {
+  test.setTimeout(90_000);
+  await loadProbe(page);
+  await page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.showLongNote(150_000));
+  await expect(tableCell(page, 0, 0, 1)).toBeVisible({ timeout: 30_000 });
+  await typeIn(page, tableCell(page, 0, 0, 1), "Vollkornbrot");
+  const before = await probe(page).doc();
+  await page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.replaceAboveTheTable());
+  const log = () => page.evaluate(() => (window as unknown as TableCellProbeWindow).tableCellProbe.carryLog());
+  await expect.poll(log, { timeout: 30_000 }).toContain("table cell carried over: reopened");
+  expect(await log(), "it waited for the tree first").toContain("table cell carrying over waits for the tree");
+  await expect(openField(page)).toHaveCount(1);
+  await expect(openField(page)).toBeFocused();
+  expect(await openField(page).inputValue()).toBe("Vollkornbrot");
+  // Nothing written while it waited: the note is the one that came from outside.
+  expect(await probe(page).doc()).toBe(before.replaceAll("Zeile ", "Line "));
+  await page.keyboard.press("Enter");
+  const doc = await probe(page).doc();
+  expect(doc).toBe(before.replaceAll("Zeile ", "Line ").replace(ROW("A cell with enough words to place the caret somewhere in its middle"), ROW("Vollkornbrot")));
+});

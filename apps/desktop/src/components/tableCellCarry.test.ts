@@ -13,7 +13,7 @@ import { getDiagnostics, clearDiagnosticsForTests } from "../../../../packages/u
 import { findCellLines, sharedLines } from "../../../../packages/ui/src/components/tableCellCarry";
 import { carriedCellNow, tellCarryOver, type CarryReading } from "../../../../packages/ui/src/components/LivePreviewPlugin";
 import { leaveAllTableCells, openCellFieldsOf, pendingCellCarriesOf, tableCellViewsOwingForTests } from "../../../../packages/ui/src/components/tableCellsOwed";
-import { language } from "@codemirror/language";
+import { language, syntaxTree } from "@codemirror/language";
 import { Text } from "@codemirror/state";
 import { forceFullParse } from "../test-parse";
 import uiI18n from "@plainva/ui/i18n";
@@ -1825,5 +1825,117 @@ describe("a cell's field or its carrying over never stays behind when the note i
     s.destroy();
     await sleep(200);
     expect(held("Vollkornbrot")).toBe(1);
+  });
+});
+
+/**
+ * Review of 25.12. and 28.12. (F-B2): what only a tree read part of the way
+ * tells apart. The clock jumps while the change comes in, so the editor's own
+ * tree and the text before (`reading.before`) hold one parse step; then the
+ * clock is calm again, and the carrying over reads on from there.
+ */
+describe("a carrying over read from trees that stop part of the way (review of 25.12. and 28.12., F-B2)", () => {
+  const prose = Array.from({ length: 10 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+  const waits = () => getDiagnostics().map((d) => d.message).filter((m) => m === "table cell carrying over waits for the tree").length;
+  /** `typed` in the cell `at`, carried over by a whole-text change made while each parse slice takes one step. */
+  async function waitingOnAShortTree(doc: string, at: [number, number, number], typed: string, outside = (d: string) => "Sync\n" + d) {
+    const s = session(doc);
+    type(openCell(s, ...at), typed);
+    let now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    try {
+      s.view.dispatch({ changes: { from: 0, to: s.view.state.doc.length, insert: outside(doc) } });
+      await Promise.resolve();
+      await Promise.resolve();
+    } finally { clock.mockRestore(); }
+    expect(waits(), "the carrying over waits").toBeGreaterThan(0);
+    return s;
+  }
+
+  it("the note left at once from a short tree, a row below the first: the text before and now are read to the table's end, the text lands in its row", async () => {
+    // Asked to stop one line below the delimiter row, the parse still ends
+    // the table it is in and reads the line below it (lezer ends a block
+    // before it stops), so the length check after it (mutant B1) has nothing
+    // left to catch here; this holds the reading on such a tree.
+    const doc = `${prose}\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n| Eier | 6 |\n\nEnde\n`;
+    const s = await waitingOnAShortTree(doc, [0, 1, 0], "Hafermilch");
+    try {
+      s.leaveTableCells();
+      expect(outcome()).toBe("written");
+      expect(s.view.state.doc.toString()).toBe("Sync\n" + doc.replace("| Milch | 2 |", "| Hafermilch | 2 |"));
+      expect(toastStore.get().filter((t) => t.action)).toEqual([]);
+    } finally { s.destroy(); }
+  });
+
+  it("B7 the note left while the editor's own tree stands above a table in a list item: written with the tree it was read from, the indent kept", async () => {
+    // The item begins above the table: its indent is a container of the
+    // table, read from the tree (a write that read it from the state's own,
+    // short tree would find no container and write the row without it).
+    const doc = `${prose}\n\n10. Liste\n\n    | Ware | Preis |\n    | --- | --- |\n    | Brot | 3 |\n    | Milch | 2 |\n\nEnde\n`;
+    const s = await waitingOnAShortTree(doc, [0, 1, 0], "Hafermilch");
+    try {
+      // The state's own tree (what a write without the given tree reads its
+      // quote from) has not reached the table.
+      expect(syntaxTree(s.view.state).length).toBeLessThan(s.view.state.doc.toString().indexOf("10. Liste"));
+      s.leaveTableCells();
+      expect(outcome()).toBe("written");
+      expect(s.view.state.doc.toString()).toBe("Sync\n" + doc.replace("    | Milch | 2 |", "    | Hafermilch | 2 |"));
+      expect(toastStore.get().filter((t) => t.action)).toEqual([]);
+    } finally { s.destroy(); }
+  });
+
+  it("B7 the waiting carrying over woken by its timer where the field cannot have the focus back: written with the tree it was read from, the indent kept", async () => {
+    const doc = `${prose}\n\n10. Liste\n\n    | Ware | Preis |\n    | --- | --- |\n    | Brot | 3 |\n    | Milch | 2 |\n\nEnde\n`;
+    const focus = HTMLTextAreaElement.prototype.focus;
+    const s = await waitingOnAShortTree(doc, [0, 1, 0], "Hafermilch");
+    try {
+      HTMLTextAreaElement.prototype.focus = function () {};
+      // No transaction: the state's own tree stays where it was, only the
+      // carrying over reads further, at each tick of its timer.
+      expect(syntaxTree(s.view.state).length).toBeLessThan(s.view.state.doc.toString().indexOf("10. Liste"));
+      for (let i = 0; i < 100 && outcome() === null; i++) await new Promise((r) => setTimeout(r, 60));
+      expect(outcome()).toBe("written");
+      expect(s.view.state.doc.toString()).toBe("Sync\n" + doc.replace("    | Milch | 2 |", "    | Hafermilch | 2 |"));
+    } finally {
+      HTMLTextAreaElement.prototype.focus = focus;
+      s.destroy();
+    }
+  });
+
+  it("B12 the editor's next update wakes the waiting carrying over at once, not only its timer", async () => {
+    const doc = `${prose}\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n| Milch | 2 |\n\nEnde\n`;
+    const s = await waitingOnAShortTree(doc, [0, 0, 0], "Vollkornbrot");
+    try {
+      // The tree read to the end with an update (an empty dispatch): the
+      // waiting one runs in a microtask after it, before any timer.
+      forceFullParse(s.view);
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      expect(outcome(), "it ran with the update").toBe("reopened");
+      expect(field(s)?.value).toBe("Vollkornbrot");
+    } finally { s.destroy(); }
+  });
+
+  it("N8 a waiting attempt reads at most its own short budget of the tree, not the first attempt's", async () => {
+    // The change from outside puts a text above the table long enough that no
+    // attempt reaches it: each one uses its whole budget on the text now.
+    const long = Array.from({ length: 3000 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+    const doc = `${prose}\n\n| Ware | Preis |\n| --- | --- |\n| Brot | 3 |\n\nEnde\n`;
+    const s = await waitingOnAShortTree(doc, [0, 0, 0], "Vollkornbrot", (d) => `${long}\n\n${d}`);
+    // A clock that moves one millisecond at every look: the looks one attempt
+    // takes are the milliseconds of its parse budget.
+    let now = Date.now();
+    let looks = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => { looks++; return (now += 1); });
+    try {
+      s.view.dispatch({});
+      looks = 0;
+      for (let i = 0; i < 5; i++) await Promise.resolve();
+      const taken = looks;
+      expect(outcome(), "still waiting").toBeNull();
+      // 100 ms for an attempt that waits (the first had 200), and a few looks
+      // for the short text before, which it reads to its end.
+      expect(taken).toBeGreaterThan(90);
+      expect(taken).toBeLessThan(170);
+    } finally { clock.mockRestore(); s.destroy(); }
   });
 });
