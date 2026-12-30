@@ -2,15 +2,16 @@
 // PimCacheRepository (node:sqlite, real schema) and PimWorker against a played CalDAV server: the forms of the second
 // review (2026-12-30), each with what the reread must do.
 import { afterEach, describe, expect, it } from "vitest";
-import { CalDavPimTarget, expandIcsEvents } from "../src/pim/CalDavPimTarget.ts";
+import { CalDavPimTarget, expandIcsEvents, hrefKey } from "../src/pim/CalDavPimTarget.ts";
 import { PimCacheRepository } from "../src/pim/PimCacheRepository.ts";
 import { PimWorker } from "../src/pim/PimWorker.ts";
+import { within } from "./helpers/timeBudget.ts";
 import { initializeSchema } from "../src/db/Schema.ts";
 import type { IDatabaseAdapter } from "../src/db/IDatabaseAdapter.ts";
 import type { PimEvent } from "../src/pim/types.ts";
 
 
-const { DatabaseSync } = (await import("node:sqlite")) as { DatabaseSync: new (path: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
+const { DatabaseSync } = (await import("node:sqlite")) as { DatabaseSync: new (path: string) => any };
 /** An adapter with a real transaction (BEGIN/COMMIT/ROLLBACK) and a switch that makes matching statements fail. */
 class TxAdapter implements IDatabaseAdapter {
   failOn: RegExp | null = null;
@@ -404,7 +405,7 @@ describe("replaceObjectRows", () => {
     expect(await zonesOf(db)).toEqual(["a=Asia/Tokyo", "a-far=Europe/Berlin", "a-old=?1", "b=Europe/Berlin"]);
   });
 
-  it("a series with a moved occurrence keeps every row, whichever way it moved, and none ends marked (H3, 3c)", async () => {
+  it("a series with a moved occurrence keeps every row, whichever way it moved and whichever way the device went, and none ends marked (H3, 3c)", async () => {
     expect.hasAssertions();
     const cases: Record<string, { zone: string; rid: string; moved: string }> = {
       utcAcrossWindowEarlier: { zone: "utc", rid: "20270218T100000Z", moved: "20270212T100000Z" },
@@ -415,7 +416,12 @@ describe("replaceObjectRows", () => {
       floatFirstEarlier3d: { zone: "float", rid: "20270107T100000", moved: "20270104T100000" },
       floatBeforeEarlier6d: { zone: "float", rid: "20270211T100000", moved: "20270205T100000" },
     };
-    for (const [name, c] of Object.entries(cases)) {
+    // The rows were stored in Berlin; the device then reads them again at home, or after a trip west, where floating
+    // times lie later in UTC and the last occurrence needs the wall clocks' spread at the end of the span (third
+    // review of anker-nach-zonenwechsel, mutant R22).
+    for (const travel of ["Europe/Berlin", "America/Los_Angeles", "Pacific/Pago_Pago"])
+    for (const [caseName, c] of Object.entries(cases)) {
+      const name = `${caseName} in ${travel}`;
       const z = c.zone === "utc" ? "Z" : "";
       const ics = vcal(
         ["UID:s", "DTSTAMP:20261201T000000Z", `DTSTART:20270107T100000${z}`, `DTEND:20270107T110000${z}`, "RRULE:FREQ=WEEKLY;COUNT=10", "SUMMARY:s"],
@@ -426,7 +432,7 @@ describe("replaceObjectRows", () => {
       const { db, cache, worker } = await setup(srv);
       await legacy(cache, [o], NOW - 400 * DAY, NOW + 400 * DAY);
       const before = (await rowsOf(db)).map((r) => String(r.uid));
-      process.env.TZ = "Europe/Berlin";
+      process.env.TZ = travel;
       await worker.triggerImmediate();
       const after = await rowsOf(db);
       expect(after.map((r) => String(r.uid)), name).toEqual(before);
@@ -552,6 +558,20 @@ describe("replaceObjectRows", () => {
     await worker.triggerImmediate();
     const moved = (await rowsOf(db)).find((r) => r.uid === "t#2027-01-02T08:00:00")!;
     expect(moved).toMatchObject({ title: "Standup", wall_zone: "Asia/Tokyo" });
+  });
+});
+
+describe("hrefKey", () => {
+  it("cuts the slashes at the end in linear time, also of an href with very many slashes", () => {
+    expect.hasAssertions();
+    const many = "/".repeat(200_000);
+    // Linear, this is a few milliseconds; the pattern it replaces took 13 s here, beyond the budget on any core.
+    within(200, () => {
+      expect(hrefKey(`/cal/${many}x.ics`, BASE)).toBe(`/cal/${many}x.ics`);
+      expect(hrefKey(`/cal/x${many}`, BASE)).toBe("/cal/x");
+      expect(hrefKey(many, BASE)).toBe("");
+    });
+    expect(hrefKey("https://other.example.org/cal/a%40b.ics/", BASE)).toBe("/cal/a@b.ics");
   });
 });
 
