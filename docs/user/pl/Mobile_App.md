@@ -1,6 +1,6 @@
 # Aplikacja mobilna
 
-Stan na: 2026-12-21
+Stan na: 2026-12-28
 
 Plainva jest też dostępna jako aplikacja na Androida i iOS. Działa na tych samych plikach Markdown, tym samym formacie **OKF** i tym samym mechanizmie synchronizacji co aplikacja desktopowa — Twój sejf pozostaje identyczny w obu światach.
 
@@ -335,6 +335,8 @@ Android ma dwa widgety, **Dziś** i **Szybki zapis**; na iPhonie dochodzą dwa n
 Widget niczego sam nie wylicza. Przy zamkniętej aplikacji nic z Plainvy nie działa, więc pokazuje to, co aplikacja zapisała przy ostatnim uruchomieniu — dlatego zna cały tydzień naprzód i o północy przechodzi na kolejny dzień bez otwierania czegokolwiek. Gdy to, co pokazuje, pochodzi z wcześniejszego dnia, nagłówek mówi, kiedy zostało zapisane.
 
 Odhaczenie zadania w widgecie to prośba, nie zmiana. Ptaszek pojawia się od razu, a wiersz **zostanie zastosowane po otwarciu Plainvy** mówi, czego brakuje; sama notatka zmienia się przy następnym otwarciu aplikacji, razem z powtarzaniem i synchronizacją. Zadanie ukończone w międzyczasie gdzie indziej zostaje nietknięte. Na iPhonie wymaga to iOS 17; poniżej dotknięcie wiersza otwiera zadanie.
+
+Również następne zadanie na ekranie blokady iPhone'a ma od iOS 17 pole wyboru, ale tylko wtedy, gdy **Pokaż tytuły w widgecie** jest włączone — zadania, którego nazwy ekran blokady nie pokazuje, nie odhaczysz tam. Odhaczone zadanie zostaje, z dopiskiem **zostanie zastosowane po otwarciu Plainvy**, dopóki aplikacja nie zapisze go przy następnym otwarciu; dopiero wtedy pojawia się kolejne.
 
 W **Ustawienia → Uruchamianie i zachowanie → Widgety** dwa przełączniki decydują, co może opuścić aplikację: **Pokaż tytuły w widgecie** i **Pokaż wydarzenia w widgecie**. Działają tylko na tym urządzeniu. Zablokowana zaszyfrowana przestrzeń i tak nie pokazuje niczego — Plainva opróżnia widget przy blokowaniu.
 

@@ -66,6 +66,8 @@ public final class WidgetSnapshot {
     /** The handful of fixed words, in the app's language — dates are formatted natively. */
     public static final class Labels {
         public final String today, overdue, empty, locked, pending, newTask, newJournal;
+        /** What a screen reader says for the box (issue #248); empty in a snapshot of an older app. */
+        public final String tick;
 
         Labels(JSONObject o) {
             today = o.optString("today", "Today");
@@ -75,6 +77,7 @@ public final class WidgetSnapshot {
             pending = o.optString("pending", "");
             newTask = o.optString("newTask", "");
             newJournal = o.optString("newJournal", "");
+            tick = o.optString("tick", "");
         }
     }
 

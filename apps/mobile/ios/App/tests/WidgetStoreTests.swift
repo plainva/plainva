@@ -18,12 +18,13 @@ struct WidgetStoreTests {
         if !condition() { throw NSError(domain: message, code: 1) }
     }
 
-    static func snapshot(writtenAt: Int64, locked: Bool = false, overdue: Int = 0, rows: [String] = []) -> String {
-        """
-        {"version":1,"writtenAt":\(writtenAt),"vaultName":"Notizen","locked":\(locked),"overdue":\(overdue),\
+    static func snapshot(writtenAt: Int64, locked: Bool = false, titles: Bool? = true, overdue: Int = 0, rows: [String] = []) -> String {
+        let titlesField = titles.map { "\"titles\":\($0)," } ?? ""
+        return """
+        {"version":1,"writtenAt":\(writtenAt),"vaultName":"Notizen","locked":\(locked),\(titlesField)"overdue":\(overdue),\
         "rows":[\(rows.joined(separator: ","))],\
         "labels":{"today":"Heute","overdue":"Überfällig","empty":"Nichts fällig","locked":"Gesperrt",\
-        "pending":"wird übernommen","newTask":"Aufgabe","newJournal":"Journal"}}
+        "pending":"wird übernommen","newTask":"Aufgabe","newJournal":"Journal","tick":"Abhaken"}}
         """
     }
 
@@ -55,6 +56,23 @@ struct WidgetStoreTests {
         try require(s.overdue(on: "2026-09-21") == 2, "overdue as written")
         try require(s.overdue(on: "2026-09-23") == 3, "overdue grows with the day, and only for tasks")
         try require(s.nextTask(from: "2026-09-22")?.title == "Mittwoch", "the next task the lock screen shows")
+
+        // The lock screen's task (#248): the box only while titles are on, and a
+        // ticked task stays with its pending line instead of giving way.
+        let lock = s.lockScreenTask(from: "2026-09-22", pending: [])
+        try require(lock?.row.title == "Mittwoch" && lock?.tickable == true && lock?.row.pending == false, "the next task, with a box")
+        let ticked = s.lockScreenTask(from: "2026-09-22", pending: [2])
+        try require(ticked?.row.index == 2 && ticked?.row.pending == true, "a ticked task stays, marked pending")
+        try require(s.labels.tick == "Abhaken", "the word for the box travels with the labels")
+        let blind = WidgetSnapshot.parse(snapshot(writtenAt: at, titles: false, rows: [row(0, "task", "", "2026-09-23")]))
+        try require(blind?.lockScreenTask(from: "2026-09-22", pending: [])?.tickable == false, "titles off: no box")
+        let older = WidgetSnapshot.parse(snapshot(writtenAt: at, titles: nil, rows: [row(0, "task", "Alt", "2026-09-23")]))
+        try require(older?.titles == false && older?.lockScreenTask(from: "2026-09-22", pending: [])?.tickable == false,
+                    "a snapshot that does not say whether titles are on offers no box")
+        let untitled = WidgetSnapshot.parse(snapshot(writtenAt: at, rows: [row(0, "task", "", "2026-09-23")]))
+        try require(untitled?.lockScreenTask(from: "2026-09-22", pending: [])?.tickable == false, "a task without a title: no box")
+        let sealed = WidgetSnapshot.parse(snapshot(writtenAt: at, locked: true, rows: []))
+        try require(sealed?.lockScreenTask(from: "2026-09-22", pending: []) == nil, "a sealed vault has no task to tick")
 
         // Anything this reader cannot vouch for answers the same way.
         try require(WidgetSnapshot.parse(nil) == nil, "no file")

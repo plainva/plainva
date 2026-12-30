@@ -8130,6 +8130,7 @@
     "empty": "今天没有到期项",
     "locked": "已锁定 — 在 Plainva 中打开",
     "pending": "打开 Plainva 后生效",
+    "tick": "勾选完成任务",
     "newTask": "任务",
     "newJournal": "日志",
     "redeemed_other": "已从小组件完成 {{count}} 项"

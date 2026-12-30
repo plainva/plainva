@@ -8655,6 +8655,7 @@
     "empty": "Nic na dziś",
     "locked": "Zablokowany — otwórz w Plainvie",
     "pending": "zostanie zastosowane po otwarciu Plainvy",
+    "tick": "Odhacz zadanie",
     "newTask": "Zadanie",
     "newJournal": "Dziennik",
     "redeemed_few": "Odhaczono {{count}} zadania z widgetu",

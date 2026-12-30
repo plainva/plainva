@@ -8305,6 +8305,7 @@
     "empty": "Niets vervalt",
     "locked": "Vergrendeld — open in Plainva",
     "pending": "wordt toegepast bij het openen van Plainva",
+    "tick": "Taak afvinken",
     "newTask": "Taak",
     "newJournal": "Journaal",
     "redeemed_one": "{{count}} taak afgevinkt vanaf de widget",

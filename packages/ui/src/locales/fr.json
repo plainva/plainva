@@ -8480,6 +8480,7 @@
     "empty": "Rien à faire",
     "locked": "Verrouillé — ouvrir dans Plainva",
     "pending": "appliqué à l'ouverture de Plainva",
+    "tick": "Cocher la tâche",
     "newTask": "Tâche",
     "newJournal": "Journal",
     "redeemed_many": "{{count}} de tâches cochées depuis le widget",

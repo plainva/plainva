@@ -8480,6 +8480,7 @@
     "empty": "Niente in scadenza",
     "locked": "Bloccato — apri in Plainva",
     "pending": "verrà applicato all'apertura di Plainva",
+    "tick": "Spunta attività",
     "newTask": "Attività",
     "newJournal": "Diario",
     "redeemed_many": "{{count}} di attività completate dal widget",

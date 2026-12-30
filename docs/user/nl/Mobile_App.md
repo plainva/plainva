@@ -1,6 +1,6 @@
 # De mobiele app
 
-Laatst bijgewerkt: 2026-12-21
+Laatst bijgewerkt: 2026-12-28
 
 Plainva is ook beschikbaar als app voor Android en iOS. Ze werkt met dezelfde Markdown-bestanden, hetzelfde **OKF**-formaat en dezelfde synchronisatie-engine als de desktop-app — je kluis blijft in beide werelden identiek.
 
@@ -335,6 +335,8 @@ Android biedt twee widgets, **Vandaag** en **Snel vastleggen**; op de iPhone kom
 Een widget rekent zelf niets uit. Met de app dicht draait er niets van Plainva, dus toont hij wat de app bij de laatste keer heeft opgeschreven — daarom kent hij een hele week vooruit en slaat hij om middernacht de bladzijde om zonder dat je iets opent. Zodra wat hij toont van een eerdere dag is, zegt de kop wanneer het geschreven is.
 
 Een taak afvinken in de widget is een verzoek, geen wijziging. Het vinkje verschijnt meteen en de regel **wordt toegepast bij het openen van Plainva** zegt wat nog ontbreekt; de notitie verandert bij het volgende openen, met de herhaling en de synchronisatie die erbij horen. Een taak die je intussen elders hebt afgerond blijft ongemoeid. Op de iPhone vereist dit iOS 17; daaronder opent een tik op de regel de taak.
+
+Ook de volgende taak op het vergrendelscherm van de iPhone heeft vanaf iOS 17 een vakje, maar alleen zolang **Titels in de widget tonen** aan staat — een taak waarvan het vergrendelscherm de naam niet toont, vink je daar niet af. Een afgevinkte taak blijft staan, met **wordt toegepast bij het openen van Plainva**, tot de app haar bij de volgende keer openen heeft geschreven; pas dan schuift de volgende op.
 
 Onder **Instellingen → Opstarten en gedrag → Widgets** bepalen twee schakelaars wat de app mag verlaten: **Titels in de widget tonen** en **Afspraken in de widget tonen**. Ze gelden alleen voor dit apparaat. Een vergrendelde versleutelde werkruimte toont sowieso niets — Plainva leegt de widget bij het vergrendelen.
 

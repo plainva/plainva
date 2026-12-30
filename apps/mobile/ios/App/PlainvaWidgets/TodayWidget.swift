@@ -168,6 +168,7 @@ struct TodayRow: View {
                     .foregroundStyle(row.pending ? WidgetPalette.accent : WidgetPalette.faint)
             }
             .buttonStyle(.plain)
+            .modifier(TickLabel(text: snapshot.labels.tick))
         } else {
             // Below iOS 17 a widget cannot act at all, so the box is a picture
             // and the row opens the task instead (plan risk, E3).
