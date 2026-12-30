@@ -671,6 +671,23 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-12-28",
   },
   {
+    id: "editor-replace-in-note",
+    title: "Replacing text in the note: the replace row of the find bar",
+    area: "editor",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "Both shells find in a note with the same bar and the same matches. On the " +
+      "desktop the bar has a second row that replaces one match or all of them; " +
+      "on the phone the search in a note does not reach that row, so a phone " +
+      "finds but does not replace there. To be closed (maintainer 2026-12-30), in " +
+      "the follow-up strand ersetzen-am-telefon, which first lays the ways out " +
+      "in a mockup; replacing stays where the note may be written, never in the " +
+      "reader.",
+    verified: "2026-12-30",
+  },
+  {
     id: "image-editor",
     title: "Crop, rotate and draw on an attached image",
     area: "editor",
