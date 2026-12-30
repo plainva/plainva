@@ -1,12 +1,12 @@
 # Aplikacja mobilna
 
-Stan na: 2026-12-28
+Stan na: 2026-12-29
 
 Plainva jest też dostępna jako aplikacja na Androida i iOS. Działa na tych samych plikach Markdown, tym samym formacie **OKF** i tym samym mechanizmie synchronizacji co aplikacja desktopowa — Twój sejf pozostaje identyczny w obu światach.
 
 ## Instalacja aplikacji
 
-Aplikacja mobilna działa jako **test otwarty** w Google Play. Na **Androidzie** wchodzisz od razu: otwórz link testu przez [plainva.com/android-beta](https://plainva.com/android-beta), dotknij **Zostań testerem** i zainstaluj aplikację z Google Play — bez zaproszenia i bez dołączania do grupy. Plainva jest też dostępna w Sklepie Play. Na **iPhonie** i **iPadzie** TestFlight jest publiczny: otwórz [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn) na urządzeniu, zainstaluj TestFlight, jeśli o to poprosi, a Plainva zainstaluje się stamtąd.
+Plainva na Androida jest w Google Play: wyszukaj **Plainva** w Sklepie Play i zainstaluj. Jeśli chcesz testować wersje, zanim trafią do wszystkich, dołącz do **testu otwartego** w Google Play przez [plainva.com/pl/android-beta](https://plainva.com/pl/android-beta): otwórz tam link testu i dotknij **Zostań testerem** — bez zaproszenia i bez dołączania do grupy. Zwykle test ma tę samą wersję co sklep; gdy jakąś wersję trzeba najpierw przetestować, trafia tam wcześniej. Na **iPhonie** i **iPadzie** TestFlight jest publiczny: otwórz [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn) na urządzeniu, zainstaluj TestFlight, jeśli o to poprosi, a Plainva zainstaluje się stamtąd.
 
 **Wymagania systemowe:** na iPhonie i iPadzie Plainva wymaga **iOS 16.4** lub nowszego — silnik rysujący interfejs jest tam częścią systemu, a nowszy Safari tego nie zmienia. Na Androidzie wystarczy Android 7, ale **Android System WebView** musi być aktualny; jeśli jest za stary, Plainva powie o tym przy starcie i wskaże drogę przez Sklep Play.
 
