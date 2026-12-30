@@ -1,12 +1,12 @@
 # La aplicación móvil
 
-Última actualización: 2026-12-28
+Última actualización: 2026-12-29
 
 Plainva también está disponible como aplicación para Android e iOS. Funciona sobre los mismos archivos Markdown, el mismo formato **OKF** y el mismo motor de sincronización que la aplicación de escritorio — tu bóveda se mantiene idéntica en ambos mundos.
 
 ## Instalar la aplicación
 
-La aplicación móvil está en **prueba abierta** en Google Play. En **Android** entras directamente: abre el enlace de prueba desde [plainva.com/android-beta](https://plainva.com/android-beta), toca **Convertirte en tester** e instala la aplicación desde Google Play — sin invitación y sin unirte a ningún grupo. Plainva también está publicada en la Play Store. En **iPhone** y **iPad**, TestFlight es público: abre [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn) en el dispositivo, instala TestFlight si te lo pide y Plainva se instala desde ahí.
+Plainva para Android está en Google Play: busca **Plainva** en la Play Store e instálala. Si quieres probar versiones antes de que lleguen a todos, únete a la **prueba abierta** de Google Play desde [plainva.com/es/android-beta](https://plainva.com/es/android-beta): abre allí el enlace de prueba y toca **Convertirte en tester** — sin invitación y sin unirte a ningún grupo. Casi siempre la prueba lleva la misma versión que la tienda; cuando una versión debe probarse primero, llega allí antes. En **iPhone** y **iPad**, TestFlight es público: abre [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn) en el dispositivo, instala TestFlight si te lo pide y Plainva se instala desde ahí.
 
 **Requisitos del sistema:** en iPhone y iPad, Plainva necesita **iOS 16.4** o posterior — allí el motor que dibuja la interfaz forma parte del sistema, y un Safari más nuevo no lo cambia. En Android basta con Android 7, pero **Android System WebView** debe estar actualizado; si es demasiado antiguo, Plainva lo indica al arrancar y señala el camino por la Play Store.
 

@@ -181,7 +181,12 @@ export interface PimSignInPlan {
 }
 let accountRevisions = 0;
 
-const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
+/**
+ * Every table and column one account's snapshot carries (`snapshotAccount`, `restoreAccount`). A column missing here
+ * is lost on a restore, so each table lists every column the schema gives it, the additive ones included; the guard
+ * in `test/pim-account-snapshot-columns.test.ts` compares the lists with the schema.
+ */
+export const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
   name: PimAccountCacheTable;
   accountColumn: "id" | "account_id";
   columns: readonly string[];
@@ -194,14 +199,15 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
     columns: [
       "account_id", "cal_id", "uid", "title", "start_ts", "end_ts", "start_date", "end_date",
       "all_day", "location", "description", "attendees", "status", "etag", "series_master",
-      "recurrence", "href", "color", "rsvps", "block_of",
+      "recurrence", "href", "color", "rsvps", "block_of", "blocks", "reminders", "busy", "meeting_url", "categories",
+      "status_kind", "working_loc",
     ],
   },
   { name: "pim_tasklists", accountColumn: "account_id", columns: ["account_id", "list_id", "name", "selected"] },
   {
     name: "pim_tasks",
     accountColumn: "account_id",
-    columns: ["account_id", "list_id", "uid", "title", "notes", "due", "completed", "etag", "updated_ts", "href"],
+    columns: ["account_id", "list_id", "uid", "title", "notes", "due", "completed", "etag", "updated_ts", "href", "recurring"],
   },
   { name: "pim_state", accountColumn: "account_id", columns: ["account_id", "scope", "cursor", "last_sync_ts", "last_error", "last_error_kind", "auth_revision", "last_error_verdict"] },
   {

@@ -1,12 +1,12 @@
 # L'app mobile
 
-Ultimo aggiornamento: 2026-12-28
+Ultimo aggiornamento: 2026-12-29
 
 Plainva è disponibile anche come app per Android e iOS. Funziona con gli stessi file Markdown, lo stesso formato **OKF** e lo stesso motore di sincronizzazione dell'app desktop — il tuo vault resta identico in entrambi i mondi.
 
 ## Installare l’app
 
-L’app mobile è in **test aperto** su Google Play. Su **Android** si entra direttamente: apri il link del test da [plainva.com/android-beta](https://plainva.com/android-beta), tocca **Diventa tester** e installa l’app da Google Play — nessun invito e nessun gruppo a cui iscriversi. Plainva è pubblicato anche sul Play Store. Su **iPhone** e **iPad** TestFlight è pubblico: apri [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn) sul dispositivo, installa TestFlight se te lo chiede e Plainva si installa da lì.
+Plainva per Android è su Google Play: cerca **Plainva** sul Play Store e installalo. Se vuoi provare versioni prima che arrivino a tutti, entra nel **test aperto** di Google Play da [plainva.com/it/android-beta](https://plainva.com/it/android-beta): apri lì il link del test e tocca **Diventa tester** — nessun invito e nessun gruppo a cui iscriversi. Di solito il test porta la stessa versione dello store; quando una versione va provata prima, ci arriva in anticipo. Su **iPhone** e **iPad** TestFlight è pubblico: apri [https://testflight.apple.com/join/ZRSEfZBn](https://testflight.apple.com/join/ZRSEfZBn) sul dispositivo, installa TestFlight se te lo chiede e Plainva si installa da lì.
 
 **Requisiti di sistema:** su iPhone e iPad Plainva richiede **iOS 16.4** o successivo — lì il motore che disegna l’interfaccia fa parte del sistema, e un Safari più recente non lo cambia. Su Android basta Android 7, ma **Android System WebView** deve essere aggiornato; se è troppo vecchio, Plainva lo dice all’avvio e indica la strada dal Play Store.
 
