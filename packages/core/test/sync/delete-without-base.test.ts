@@ -282,6 +282,70 @@ describe("chains through a refused or failed step, at four services (second revi
         expect(Object.values(srv.files())).toContain(THEIRS);
       });
 
+      // A row an older version left to be looked at again (`SyncState.recheck`,
+      // lossyTextBaseMigration.ts): its remote copy may be the only original.
+      // A note this device moves onto the name after the note went does not
+      // replace it (`giveWay`): the move meets it as any other device's file,
+      // and both are kept, however the note went — without the app (a deletion
+      // that never goes out), or in the app, also after a new note was written
+      // there in between (the form of seed 548 of the oracle over marked rows). Without the
+      // mark the deletion counts, and the moved note takes the name.
+      for (const how of ["gone without the app", "gone without the app, restarted after the move", "deleted in the app", "gone without the app, a new note written there and deleted in the app", "gone without the app, no mark"] as const) {
+        it(`a note to be compared again, ${how}; another note moved onto its name: ${how.includes("no mark") ? "the moved note takes the name" : "the original stays at the remote"}`, async () => {
+          const srv = server(kind);
+          const d = await device(srv.target());
+          await d.app.writeTextFile("a.md", "A:v0\n");
+          await d.app.writeTextFile("b.md", "B:v0\n");
+          await d.app.writeTextFile("keep.md", "keep\n");
+          await d.first(); await d.settle();
+          if (!how.includes("no mark")) await d.db.execute("UPDATE sync_state SET recheck = 1 WHERE path = 'b.md'");
+          if (how === "deleted in the app") await d.app.deleteItem("b.md", false, CONFIRMED);
+          else { await fs.rm(path.join(d.root, "b.md")); await d.restart(); }
+          if (how.includes("a new note written there")) {
+            await d.app.writeTextFile("b.md", "NEW\n");
+            await d.app.deleteItem("b.md", false, CONFIRMED);
+          }
+          await d.app.renameItem("keep.md", "b.md");
+          if (how.includes("restarted")) await d.restart();
+          for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+          const here = own(await d.files());
+          if (how.includes("no mark")) {
+            expect(srv.files()).toEqual({ "a.md": "A:v0\n", "b.md": "keep\n" });
+            expect(here).toEqual({ "a.md": "A:v0\n", "b.md": "keep\n" });
+          } else {
+            expect(srv.files()).toEqual({ "a.md": "A:v0\n", "b.md": "B:v0\n" });
+            expect(Object.fromEntries(Object.entries(here).filter(([k]) => !k.includes(".CONFLICT")))).toEqual({ "a.md": "A:v0\n", "b.md": "B:v0\n" });
+            expect(Object.entries(here).filter(([k]) => k.includes(".CONFLICT")).map(([, v]) => v)).toEqual(["keep\n"]);
+          }
+        });
+      }
+
+      // The same deletion, its row gone over to the moved note's (`giveWay`),
+      // the moved note then deleted in the app and another device writing the
+      // name: that deletion expects the moved note's version and is refused
+      // there, so the other device's version stays. What it kept of the row
+      // it meant (`owed_rows`) is kept for that, even where nothing of it may
+      // replace a version later. (The marked note's own remote copy goes here
+      // as on main: recheck-zeile-nach-ausweichen.)
+      it("a note to be compared again, gone without the app; another note moved onto its name and deleted there; another device writes the name: its version stays", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("a.md", "A:v0\n");
+        await d.app.writeTextFile("b.md", "B:v0\n");
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        await d.db.execute("UPDATE sync_state SET recheck = 1 WHERE path = 'b.md'");
+        await fs.rm(path.join(d.root, "b.md"));
+        await d.restart();
+        await d.app.renameItem("keep.md", "b.md");
+        await d.app.deleteItem("b.md", false, CONFIRMED);
+        await srv.put("b.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()["b.md"]).toBe(THEIRS);
+        expect(own(await d.files())["b.md"]).toBe(THEIRS);
+        expect(Object.values(srv.files())).not.toContain("keep\n");
+      });
+
       // Seed 2421 of the review oracle, reduced: after the restart, the
       // index queues a change of the moved note before its deletion; it goes
       // up with the bytes of the new note written at the name, which the

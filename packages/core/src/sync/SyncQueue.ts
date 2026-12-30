@@ -92,17 +92,24 @@ async function deletionWaits(sql: SqlStatements, id: number | null): Promise<boo
  *
  * `movedOnto`: the arriving row is that of a file this device moved onto the
  * name, which then holds the name here while the deletion waits
- * (`SyncQueue.markSynced`, `moved_over`).
+ * (`SyncQueue.markSynced`, `moved_over`). Never for a row still to be
+ * compared with the remote copy (`SyncState.recheck`): the remote copy may be
+ * the only original, and nothing this device did since may replace it
+ * unasked. A move onto the name then meets it as any other device's file,
+ * as it did before `moved_over`, whichever deletion the mark belongs to: one
+ * nobody confirmed never goes out (`SyncEngine`), and one confirmed in the
+ * app may have meant another note written there meanwhile, never the copy
+ * nobody compared (recheck-zeile-nach-ausweichen, U3).
  */
 async function giveWay(sql: SqlStatements, path: string, movedOnto = false): Promise<void> {
-  const row = await sql.queryOne<{ owed_delete_id: number | null; base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null }>(
-    `SELECT owed_delete_id, base_etag, base_sha256, pending_push_sha FROM sync_state WHERE path = ? COLLATE BINARY`,
+  const row = await sql.queryOne<{ owed_delete_id: number | null; base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null; recheck: number | null }>(
+    `SELECT owed_delete_id, base_etag, base_sha256, pending_push_sha, recheck FROM sync_state WHERE path = ? COLLATE BINARY`,
     [path]
   );
   if (row?.owed_delete_id != null && (await deletionWaits(sql, row.owed_delete_id))) {
     await sql.execute(
       `INSERT OR REPLACE INTO owed_rows (delete_id, base_etag, base_sha256, pending_push_sha, moved_onto) VALUES (?, ?, ?, ?, ?)`,
-      [row.owed_delete_id, row.base_etag, row.base_sha256, row.pending_push_sha, movedOnto ? 1 : 0]
+      [row.owed_delete_id, row.base_etag, row.base_sha256, row.pending_push_sha, movedOnto && !row.recheck ? 1 : 0]
     );
   }
   await sql.execute(`DELETE FROM sync_state WHERE path = ? COLLATE BINARY`, [path]);
