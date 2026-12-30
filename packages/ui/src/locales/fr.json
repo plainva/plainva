@@ -3709,6 +3709,8 @@
     "tableCellChangedKept": "Cette cellule a été modifiée ailleurs. Votre texte est toujours dans le champ.",
     "tableCellChangedNotAdded": "Une cellule de tableau dans laquelle vous tapiez a été modifiée ailleurs. Votre texte n’a pas été ajouté : « {{text}} »",
     "tableCellGoneNotAdded": "La cellule de tableau dans laquelle vous tapiez n’existe plus. Votre texte n’a pas été ajouté : « {{text}} »",
+    "tableCellNotAdded": "Votre texte n’a pas pu être ajouté à la cellule de tableau dans laquelle vous tapiez : « {{text}} »",
+    "tableCellReopenedNotAdded": "Vous avez rouvert cette cellule de tableau avant que votre texte précédent soit ajouté. Ce texte n’a pas été ajouté : « {{text}} »",
     "unresolvedLinkTip": "La note n'existe pas encore – cliquez pour la créer",
     "loading": "Chargement...",
     "menu": "Menu",

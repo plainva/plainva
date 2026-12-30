@@ -548,7 +548,28 @@ const tableOpeners = new WeakMap<HTMLElement, {
 }>();
 
 /** How a field that went with its table was carried over (the diagnostics log names it). */
-export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "gone";
+/**
+ * How a carrying over ended. Of those that hold what was typed in the notice,
+ * each says only what is known (review of 28.12., round 3, N3):
+ *
+ * | where (`carryOver` and the field)                         | outcome          | notice                       |
+ * |-----------------------------------------------------------|------------------|------------------------------|
+ * | taken down outside an update                              | `not-added`      | `tableCellNotAdded`          |
+ * | another note given or the editor gone before the attempt  | `not-added`      | `tableCellNotAdded`          |
+ * | the note no longer edited (read mode)                     | `not-added`      | `tableCellNotAdded`          |
+ * | the note left while the tree is unfinished                | `not-added`      | `tableCellNotAdded`          |
+ * | the wait for the tree past `CARRY_WAIT_MS`                | `not-added`      | `tableCellNotAdded`          |
+ * | a waiting one given up (editor taken down, a later one)   | `not-added`      | `tableCellNotAdded`          |
+ * | read again three times, something wrote at each opening   | `not-added`      | `tableCellNotAdded`          |
+ * | the cell not proven in the text now (`carriedCellNow`)    | `gone`           | `tableCellGoneNotAdded`      |
+ * | the table not where it was read (`replaceTableRange`)     | `gone`           | `tableCellGoneNotAdded`      |
+ * | the cell changed elsewhere                                | `kept-elsewhere` | `tableCellChangedNotAdded`   |
+ * | the same cell opened again by the person, not changed     | `kept-reopened`  | `tableCellReopenedNotAdded`  |
+ *
+ * "Gone" is said only where the cell is proven not to be there; where it may
+ * stand, the notice says the text could not be added, nothing more.
+ */
+export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "kept-reopened" | "not-added" | "gone";
 
 /**
  * A cell field whose table is drawn anew while it is open — the same note
@@ -589,8 +610,8 @@ export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "writ
  * where the field cannot have the focus, or held where that cell is open
  * again; nothing is ever written from the note read before something else
  * wrote (review of 28.12., H2). When the note is no longer being edited
- * (read mode), nothing is opened or written; what was typed is held as where
- * the cell is gone.
+ * (read mode), nothing is opened or written; what was typed is held in the
+ * notice (`CarryOverOutcome` names which notice says what).
  */
 /**
  * Where an open cell stands in the text now (`findCellLines`), with its
@@ -705,7 +726,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   // Taken down outside an update the editor is applying: nothing tells where
   // its cell went. What was typed is held, never dropped unseen.
   if (!update || update.state !== view.state) {
-    if (typed) tellCarryOver("gone", carried.text);
+    if (typed) tellCarryOver("not-added", carried.text);
     return;
   }
   const before = update.before;
@@ -713,8 +734,9 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
   const headLine = before.lineAt(oldFrom).number - 1;
   const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
   replaceWaitingCarry(view);
-  const hold = () => {
-    if (typed) tellCarryOver("gone", carried.text);
+  // Held where the cell may still stand; "gone" only where it is proven not to.
+  const hold = (outcome: "not-added" | "gone" = "not-added") => {
+    if (typed) tellCarryOver(outcome, carried.text);
   };
   // The text before, read across the attempts; when the waiting began.
   const reading: CarryReading = { before: null, budget: CARRY_TREE_BUDGET_MS };
@@ -785,7 +807,7 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       return;
     }
     if (!now) {
-      hold();
+      hold("gone");
       return;
     }
     const { table, model, row, current, tree } = now;
@@ -806,8 +828,14 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     // The note being left gets no field: what was typed is written now.
     if (settling || view.contentDOM.querySelector("textarea.cm-md-table-input")) {
       if (!typed) return;
-      if (changedElsewhere || (wrap && tableOpeners.get(wrap)?.editing(kind, row, colIndex))) {
+      // Changed elsewhere and opened again at once: the change from
+      // elsewhere is what the person needs to know of.
+      if (changedElsewhere) {
         tellCarryOver("kept-elsewhere", carried.text);
+        return;
+      }
+      if (wrap && tableOpeners.get(wrap)?.editing(kind, row, colIndex)) {
+        tellCarryOver("kept-reopened", carried.text);
         return;
       }
       const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
@@ -886,13 +914,20 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
  * notices with the info symbol). "Copy" closes the notice only once the text
  * is copied; otherwise the notice stays, and its text can be selected.
  */
+const HELD_NOTICE: Record<"kept-elsewhere" | "kept-reopened" | "not-added" | "gone", string> = {
+  "kept-elsewhere": "editor.tableCellChangedNotAdded",
+  "kept-reopened": "editor.tableCellReopenedNotAdded",
+  "not-added": "editor.tableCellNotAdded",
+  gone: "editor.tableCellGoneNotAdded",
+};
+
 export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
   logDiagnostic("editor", `table cell carried over: ${outcome}`);
   if (outcome === "reopened-changed-elsewhere") {
     toast.info(i18n.t("editor.tableCellChangedKept"));
     return;
   }
-  if (outcome !== "kept-elsewhere" && outcome !== "gone") return;
+  if (outcome === "reopened" || outcome === "written") return;
   const copy = {
     label: i18n.t("contextMenu.copy"),
     closesOnSuccess: true,
@@ -907,7 +942,7 @@ export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
       }
     },
   };
-  toast.heldText(i18n.t(outcome === "gone" ? "editor.tableCellGoneNotAdded" : "editor.tableCellChangedNotAdded", { text }), copy);
+  toast.heldText(i18n.t(HELD_NOTICE[outcome], { text }), copy);
 }
 
 /** The table whose first line holds `at`, as the table field finds it, or null. */
