@@ -2388,7 +2388,12 @@ export function hrefKey(href: string, base: string | URL): string {
       return segment;
     }
   });
-  return segments.join("/").replace(/\/+$/, "");
+  // The slashes at the end cut in one pass from the end: a pattern like `/\/+$/` is quadratic on an href of many
+  // slashes followed by anything else, and the href comes from the server (third review of anker-nach-zonenwechsel).
+  const joined = segments.join("/");
+  let end = joined.length;
+  while (end > 0 && joined.charCodeAt(end - 1) === 0x2f) end--;
+  return joined.slice(0, end);
 }
 
 /** The hrefs a multistatus answers 404 or 410 for, on the response or on every one of its propstats. */
