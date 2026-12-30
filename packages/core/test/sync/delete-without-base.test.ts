@@ -282,6 +282,46 @@ describe("chains through a refused or failed step, at four services (second revi
         expect(Object.values(srv.files())).toContain(THEIRS);
       });
 
+      // A deletion whose row gave way at its name to the row of a note moved
+      // there (`SyncQueue.giveWay`), the moved note gone from the name again
+      // before anything was sent: the deletion meets another device's version
+      // and is refused. The row at the name is the moved note's, not the
+      // deleted one's, and stays (`rowGaveWay`): dropped, the moved note's
+      // move went as an upload of nothing to compare, the other device's
+      // version was removed and the moved note came back under its old name.
+      it("a note deleted, another moved onto its name and deleted there too, another device writes the name: its version stays, the moved note does not come back", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("a.md", "A:v0\n");
+        await d.app.writeTextFile("b.md", "B:v0\n");
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        await d.app.deleteItem("b.md", false, CONFIRMED);
+        await d.app.renameItem("a.md", "b.md");
+        await d.app.deleteItem("b.md", false, CONFIRMED);
+        await srv.put("b.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()).toEqual({ "b.md": THEIRS, "keep.md": "keep\n" });
+        expect(own(await d.files())).toEqual({ "b.md": THEIRS, "keep.md": "keep\n" });
+      });
+
+      it("a note deleted, another moved onto its name and from there by another program, another device writes the name: its version stays, the moved note is not doubled", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("a.md", "A:v0\n");
+        await d.app.writeTextFile("b.md", "B:v0\n");
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        await d.app.deleteItem("b.md", false, CONFIRMED);
+        await d.app.renameItem("a.md", "b.md");
+        await fs.rename(path.join(d.root, "b.md"), path.join(d.root, "c.md"));
+        await d.restart();
+        await srv.put("b.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()).toEqual({ "b.md": THEIRS, "c.md": "A:v0\n", "keep.md": "keep\n" });
+        expect(own(await d.files())).toEqual({ "b.md": THEIRS, "c.md": "A:v0\n", "keep.md": "keep\n" });
+      });
+
       // A row an older version left to be looked at again (`SyncState.recheck`,
       // lossyTextBaseMigration.ts): its remote copy may be the only original.
       // A note this device moves onto the name after the note went does not
