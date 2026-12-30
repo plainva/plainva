@@ -43,6 +43,20 @@ export const MAX_COLUMN_WIDTH = 4000;
  */
 export const RESIZE_DEAD_ZONE = 3;
 
+/**
+ * A body cell in a column with a width, the same in both tables: capped at
+ * the width, a long value wraps anywhere onto more lines, and nothing runs
+ * past the cell's edge. The phone draws its rows one line high otherwise; in
+ * a column someone gave a width it wraps as the desktop does, so a link behind
+ * text stays visible and can be tapped (review 2026-12-29, F7). No limit on
+ * the lines, as on the desktop. A cell that holds something to press (the
+ * desktop's edited cell, a rating, a proposal) takes no cap; the shells decide
+ * that and leave this out.
+ */
+export function cappedCellStyle(width: number): { maxWidth: number; overflow: "hidden"; overflowWrap: "anywhere"; whiteSpace: "normal" } {
+  return { maxWidth: width, overflow: "hidden", overflowWrap: "anywhere", whiteSpace: "normal" };
+}
+
 /** The width a resize pulls a column to: its width at the press plus the pointer's travel, never below MIN_COLUMN_WIDTH. */
 export function pulledColumnWidth(startWidth: number, travel: number): number {
   return Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + travel));

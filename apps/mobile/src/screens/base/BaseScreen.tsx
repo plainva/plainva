@@ -48,7 +48,7 @@ import { BaseExportDialog } from "@plainva/ui";
 import { shareVaultText } from "../../services/shareFile";
 import { applyNewItemFolder, newItemFolderMode, resolveNewItemTarget, suggestNewItemFolder } from "@plainva/ui";
 import { getLastActiveView, resolveViewIndex, setLastActiveView, viewStateName } from "@plainva/ui";
-import { errorText, isFileNotFound, pinboardLabelProperty, tableColumnLayout, useStableHandler } from "@plainva/ui";
+import { cappedCellStyle, errorText, isFileNotFound, pinboardLabelProperty, tableColumnLayout, useStableHandler } from "@plainva/ui";
 import {
   commitBulkValue,
   commitCellValue,
@@ -1704,7 +1704,11 @@ export function BaseScreen({
     const layout = tableColumnLayout(["file.name", ...orderedColumns], view.widths);
     const exactWidth = layout.exactWidth === undefined ? undefined : rowSel.active ? `calc(${layout.exactWidth}px + var(--touch-sm))` : `${layout.exactWidth}px`;
     const headWidth = (c: string) => (layout.widths[c] !== undefined ? { width: layout.widths[c], minWidth: layout.widths[c], maxWidth: layout.widths[c] } : undefined);
-    const cellWidth = (c: string) => (layout.widths[c] !== undefined ? { maxWidth: layout.widths[c] } : undefined);
+    // In a column with a width a cell is drawn by the desktop's rule
+    // (cappedCellStyle): a long value wraps, where one line cut at 60 px hid a
+    // link behind the text before it (review 2026-12-29, F7). A column
+    // without a width stays one line, as phone rows always were.
+    const cellWidth = (c: string) => (layout.widths[c] !== undefined ? cappedCellStyle(layout.widths[c]) : undefined);
     return (
     <div className="m-basetable-wrap">
       <table className="m-basetable" style={exactWidth ? { width: exactWidth } : undefined} data-testid="m-basetable">

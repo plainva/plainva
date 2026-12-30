@@ -24,7 +24,7 @@ async function open(page: Page) {
   await openProbePage(page, "/__column_widths", () => !!(window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe);
 }
 const probe = (page: Page) => ({
-  mount: (o: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean; extra?: "comment" | "proposal"; title?: string; shortText?: boolean }) => page.evaluate(o => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.mount(o), o),
+  mount: (o: { widths: Record<string, number>; hostWidth: number; selection?: boolean; columns?: string[]; editing?: string; subItems?: boolean; extra?: "comment" | "proposal"; extraCol?: string; title?: string; shortText?: boolean; emptyNotes?: boolean; ratingMax?: number }) => page.evaluate(o => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.mount(o), o),
   controls: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.controls()),
   cell: (col: string) => page.evaluate(c => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.cell(c), col),
   rated: () => page.evaluate(() => [...(window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.rated]),
@@ -33,6 +33,8 @@ const probe = (page: Page) => ({
   editor: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.editor()),
   headButtonsCut: () => page.evaluate(() => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.headButtonsCut()),
   persisted: () => page.evaluate(() => [...(window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.persisted]),
+  setWidths: (w: Record<string, number>) => page.evaluate(w => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.setWidths(w), w),
+  cellState: (col: string) => page.evaluate(c => (window as unknown as ColumnWidthsProbeWindow).columnWidthsProbe.cellState(c), col),
 });
 
 /**
@@ -292,4 +294,310 @@ for (const width of [60, 200, undefined]) {
       expect(long.lines, "the text wraps").toBeGreaterThan(1);
     });
   }
+}
+
+/** Pull a column's edge by `dx` and let go; returns what was drawn just before release. */
+async function pull(page: Page, p: ReturnType<typeof probe>, col: string, dx: number, release = true): Promise<number> {
+  const handle = page.locator(`th[data-col="${col}"] .base-col-resize`);
+  const box = (await handle.boundingBox())!;
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width / 2 + dx, box.y + box.height / 2, { steps: 4 });
+  const during = (await p.drawn())[col];
+  if (release) await page.mouse.up();
+  return during;
+}
+
+// What a pull stores comes only from what the column always carries: its head's
+// buttons, a rating's marks, the disclosure of sub-items. A proposal, a comments
+// button and an open editor widen what is drawn while they are there, never what
+// is stored (review 2026-12-29, F1: beside a proposal a pull to 60 stored 184).
+for (const [label, extra] of [
+  ["a proposal", { extra: "proposal" as const, shortText: true }],
+  ["a comments button", { extra: "comment" as const, shortText: true }],
+  ["an open editor", { editing: "notes" }],
+] as const) {
+  test(`beside ${label} a pull below the narrowest width stores what the column needs without it (review 2026-12-29, F1)`, async ({ page }) => {
+    const p = probe(page);
+    const columns = ["file.name", "notes", "status"];
+    await p.mount({ widths: { notes: 200 }, hostWidth: 1000, columns });
+    await settled(p);
+    await pull(page, p, "notes", -500);
+    await expect.poll(async () => (await p.persisted()).length).toBe(1);
+    const plain = (await p.persisted())[0].width;
+
+    await p.mount({ widths: { notes: 200 }, hostWidth: 1000, columns, ...extra });
+    await settled(p);
+    const during = await pull(page, p, "notes", -500);
+    await expect.poll(async () => (await p.persisted()).length).toBe(1);
+    const [saved] = await p.persisted();
+    expect(saved).toEqual({ col: "notes", width: plain });
+    if (label === "a proposal") expect(during, "the proposal still widens what is drawn").toBeGreaterThan(plain);
+  });
+}
+
+test("a rating's marks count for what a pull stores, also with ten of them (review 2026-12-29, F1, F3)", async ({ page }) => {
+  const p = probe(page);
+  await p.mount({ widths: { score: 60 }, hostWidth: 1000, columns: ["file.name", "score", "status"], ratingMax: 10 });
+  const marks = page.locator('td[data-col="score"]').first().getByRole("radio");
+  await expect(marks).toHaveCount(10);
+  await expect.poll(() => p.controls()).toEqual({ "score@1": 0, "score@2": 0 });
+  const cell = (await page.locator('td[data-col="score"]').first().boundingBox())!;
+  const tenth = (await marks.nth(9).boundingBox())!;
+  expect(tenth.x + tenth.width).toBeLessThanOrEqual(cell.x + cell.width + 0.5);
+  await marks.nth(9).click();
+  expect(await p.rated()).toEqual([10]);
+  const drawn = (await settled(p)).score;
+  expect(drawn).toBeGreaterThan(200);
+  await pull(page, p, "score", -40);
+  await expect.poll(async () => (await p.persisted()).length).toBe(1);
+  expect((await p.persisted())[0]).toEqual({ col: "score", width: drawn });
+});
+
+test("during a pull a cell with a control keeps its class and follows the width under the pointer (review 2026-12-29, F3)", async ({ page }) => {
+  const p = probe(page);
+  await p.mount({ widths: { score: 300, notes: 200 }, hostWidth: 1200, columns: ["file.name", "score", "notes"] });
+  await settled(p);
+  await pull(page, p, "score", 60, false);
+  const td = page.locator('td[data-col="score"]').first();
+  await expect(td).toHaveClass(/base-cell--controls/);
+  expect(await td.evaluate((el) => el.style.getPropertyValue("--base-col-w"))).toBe("360px");
+  // The cell has no cap of its own: the column widens for its marks.
+  expect(await td.evaluate((el) => el.style.maxWidth)).toBe("");
+  await page.mouse.up();
+  await expect.poll(() => p.persisted()).toEqual([{ col: "score", width: 360 }]);
+});
+
+test("a capped cell clips and wraps from the first move of a pull, before React draws it (review 2026-12-29, F4)", async ({ page }) => {
+  const p = probe(page);
+  // status has no width yet: its cells carry no cap until the pull gives one.
+  await p.mount({ widths: {}, hostWidth: 1000, columns: ["file.name", "status", "notes"] });
+  await settled(p);
+  const td = page.locator('td[data-col="notes"]').first();
+  expect(await td.evaluate((el) => [el.style.overflow, el.style.overflowWrap, el.style.whiteSpace])).toEqual(["", "", ""]);
+  await pull(page, p, "notes", -80, false);
+  // All of cappedCellStyle, as React sets it (white-space too: on the desktop
+  // it draws nothing different, the DOM reads as a fresh draw; F-F, ML3).
+  expect(await td.evaluate((el) => [el.style.overflow, el.style.overflowWrap, el.style.whiteSpace])).toEqual(["hidden", "anywhere", "normal"]);
+  await page.mouse.up();
+});
+
+test("an empty cell with a proposal draws the chip alone, whole at the narrowest width (review 2026-12-29, F3)", async ({ page }) => {
+  const p = probe(page);
+  await p.mount({ widths: { notes: 60 }, hostWidth: 1000, columns: ["file.name", "notes", "status"], extra: "proposal", emptyNotes: true });
+  const td = page.locator('td[data-col="notes"]').first();
+  const chip = td.locator(".base-cell-proposed");
+  await expect(chip).toBeVisible();
+  await expect.poll(async () => (await p.controls())["notes@1"]).toBe(0);
+  // The empty text takes no line of its own above the chip.
+  await expect(td.locator(".base-cell-text")).toBeHidden();
+  const cell = (await td.boundingBox())!;
+  const c = (await chip.boundingBox())!;
+  expect(c.y - cell.y).toBeLessThan(cell.height / 2);
+});
+
+for (const how of ["Escape", "the window losing focus"] as const) {
+  test(`${how} gives a running pull up: it stores nothing and draws the width it had (review 2026-12-29, F7)`, async ({ page }) => {
+    const p = probe(page);
+    await p.mount({ widths: { status: 200 }, hostWidth: 1000 });
+    await settled(p);
+    expect(await pull(page, p, "status", -80, false)).toBe(120);
+    if (how === "Escape") await page.keyboard.press("Escape");
+    else await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+    expect((await p.drawn()).status).toBe(200);
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    expect(await p.persisted()).toEqual([]);
+    expect((await p.drawn()).status).toBe(200);
+  });
+}
+
+// Oracle head against main for what a pull stores (review 2026-12-29, F1).
+// main stored max(pulled, the width drawn at the release); the head measures
+// the drawn width without what widens a column only while it is there (a
+// proposal, a comments button, an open editor). So the two may differ only
+// where such a thing stands in the pulled column, and there the head stores
+// what the same pull stores without it. Everywhere else, every travel, both
+// directions, the dead zone, a rating, the disclosure of sub-items: the same
+// number as main.
+test("oracle: a pull stores what main stored, except beside a proposal, a comments button or an open editor, where it stores what it stores without them (review 2026-12-29, F1)", async ({ page }) => {
+  test.setTimeout(240_000);
+  const p = probe(page);
+  type Mount = Parameters<typeof p.mount>[0];
+  const cases: { label: string; col: string; mount: Mount; transient: boolean }[] = [
+    { label: "plain", col: "notes", mount: { widths: { notes: 200 }, hostWidth: 1000, columns: ["file.name", "notes", "status"] }, transient: false },
+    { label: "unset", col: "notes", mount: { widths: {}, hostWidth: 1000, columns: ["file.name", "notes", "status"] }, transient: false },
+    { label: "rating", col: "score", mount: { widths: { score: 200 }, hostWidth: 1000, columns: ["file.name", "score", "status"] }, transient: false },
+    { label: "rating ten", col: "score", mount: { widths: { score: 300 }, hostWidth: 1000, columns: ["file.name", "score", "status"], ratingMax: 10 }, transient: false },
+    { label: "sub-items", col: "file.name", mount: { widths: { "file.name": 200 }, hostWidth: 1000, columns: ["file.name", "notes", "status"], subItems: true }, transient: false },
+    { label: "proposal", col: "notes", mount: { widths: { notes: 200 }, hostWidth: 1000, columns: ["file.name", "notes", "status"], extra: "proposal", shortText: true }, transient: true },
+    { label: "comments", col: "notes", mount: { widths: { notes: 200 }, hostWidth: 1000, columns: ["file.name", "notes", "status"], extra: "comment", shortText: true }, transient: true },
+    { label: "editor", col: "notes", mount: { widths: { notes: 200 }, hostWidth: 1000, columns: ["file.name", "notes", "status"], editing: "notes" }, transient: true },
+  ];
+  const travels = [-500, -120, -10, 2, 5, 60, 300];
+  const plainOf = new Map<string, number | undefined>();
+  const differs: string[] = [];
+  for (const c of cases) {
+    for (const dx of travels) {
+      await p.mount(c.mount);
+      const before = await settled(p);
+      const startW = before[c.col];
+      const during = await pull(page, p, c.col, dx);
+      await page.waitForTimeout(100);
+      const saved = (await p.persisted()).find((x) => x.col === c.col)?.width;
+      const main = Math.abs(dx) < 3 ? undefined : Math.max(60, Math.round(startW + dx), Math.round(during));
+      const key = `${c.col}:${JSON.stringify(c.mount.widths)}:${dx}`;
+      if (!c.transient) {
+        plainOf.set(key, saved);
+        expect(saved, `${c.label} ${dx}`).toBe(main);
+      } else {
+        // Without the transient thing, the same column and pull.
+        const plain = plainOf.get(key);
+        expect(saved, `${c.label} ${dx}`).toBe(plain);
+        if (saved !== main) differs.push(`${c.label} ${dx}: main ${main}, head ${saved}`);
+      }
+    }
+  }
+  console.log(`F1 oracle, head differs from main in: ${differs.join("; ") || "none"}`);
+  // A proposal is wider than the narrowest width: a pull below it differs.
+  expect(differs.some((d) => d.startsWith("proposal -500"))).toBe(true);
+});
+
+// A pull starts from the width that lasts: beside an open editor the column is
+// drawn wider, and a pull of -120 from there stored 176 where the same pull
+// without the editor stores 84 (review 2026-12-29, F1, head-against-main oracle).
+test("beside an open editor a pull starts from the column's lasting width, not from the editor's (review 2026-12-29, F1)", async ({ page }) => {
+  const p = probe(page);
+  const columns = ["file.name", "notes", "status"];
+  await p.mount({ widths: { notes: 200 }, hostWidth: 1000, columns });
+  await settled(p);
+  await pull(page, p, "notes", -120);
+  await expect.poll(async () => (await p.persisted()).length).toBe(1);
+  const plain = (await p.persisted())[0].width;
+
+  await p.mount({ widths: { notes: 200 }, hostWidth: 1000, columns, editing: "notes" });
+  const before = await settled(p);
+  // Drawn at 296 for the editor: -120 from there would store 176.
+  expect(before.notes - 120, "the editor widens what is drawn").toBeGreaterThan(plain);
+  await pull(page, p, "notes", -120);
+  await expect.poll(async () => (await p.persisted()).length).toBe(1);
+  expect((await p.persisted())[0]).toEqual({ col: "notes", width: plain });
+});
+
+// A temporary part in ANOTHER column (an open editor, a proposal, a comments
+// button) is no reason for the pulled edge to leave the pointer: the measure
+// of the width a pull starts from and stores takes out only the pulled
+// column's own. Taking out the others' too let a table that fits share its
+// free room anew: an editor open in `notes`, a pull of +5 at `mail` drawn 369
+// jumped to 407 and stored it where main stored 374 (review round 1 of the
+// follow-up, F-A, the reviewer's case Y). Oracle: main, which measured the
+// column as drawn - the same number, every kind, a table that fits and one
+// wider than its pane, a column with and without a width.
+test("a temporary part in another column leaves a pull as main had it: the edge follows the pointer and the drawn width is stored (review round 1 of the follow-up, F-A)", async ({ page }) => {
+  test.setTimeout(300_000);
+  const p = probe(page);
+  type Mount = Parameters<typeof p.mount>[0];
+  const others: [string, Partial<Mount>][] = [
+    ["an editor in notes", { editing: "notes" }],
+    ["an editor in tags", { editing: "tags" }],
+    ["a proposal in notes", { extra: "proposal" }],
+    ["a comments button in notes", { extra: "comment" }],
+  ];
+  const tables: [string, Partial<Mount>][] = [
+    ["a table that fits", { widths: {}, hostWidth: 1000 }],
+    ["a table that fits, the other column with a width", { widths: { notes: 60, tags: 60 }, hostWidth: 1000 }],
+    ["a table wider than its pane", { widths: { notes: 700 }, hostWidth: 700 }],
+  ];
+  const wrong: string[] = [];
+  for (const [other, extra] of others) for (const [table, t] of tables) for (const col of ["status", "file.name"]) for (const dx of [-120, 5, 60]) {
+    const mount = { columns: ["file.name", "status", "notes", "tags"], ...t, ...extra } as Mount;
+    await p.mount(mount);
+    const before = await settled(p);
+    const during = await pull(page, p, col, dx);
+    await page.waitForTimeout(100);
+    const saved = (await p.persisted()).find((x) => x.col === col)?.width;
+    const pulled = Math.round(before[col] + dx);
+    // What main stored: the pull, but no less than what is drawn at the release.
+    const main = Math.max(60, pulled, Math.round(during));
+    const label = `${other}, ${table}, pull ${col} ${dx}: drawn ${before[col]}, during ${during}, stored ${saved}, main ${main}`;
+    // Out the edge goes with the pointer; in, it goes with it down to the
+    // column's narrowest width and never moves out (a jump showed as 5 -> 491
+    // from 362, or -120 -> 366).
+    if (dx > 0 ? Math.abs(during - pulled) > 1 : during > before[col]) wrong.push(`edge left the pointer: ${label}`);
+    if (saved !== main) wrong.push(label);
+  }
+  expect(wrong).toEqual([]);
+});
+
+// The comments button of the first column: the narrowest width of
+// `file.name` is 60, the button made a pull below it store 65 (review round 1
+// of the follow-up, F-F: the rule for .base-cell-comments in the measure was
+// untested, mutant MF2).
+test("a comments button in the first column does not count for what a pull below the narrowest width stores (review round 1 of the follow-up, F-F)", async ({ page }) => {
+  const p = probe(page);
+  const columns = ["file.name", "status", "notes"];
+  await p.mount({ widths: { "file.name": 200 }, hostWidth: 1000, columns });
+  await settled(p);
+  await pull(page, p, "file.name", -500);
+  await expect.poll(async () => (await p.persisted()).length).toBe(1);
+  const plain = (await p.persisted())[0].width;
+
+  await p.mount({ widths: { "file.name": 200 }, hostWidth: 1000, columns, extra: "comment", extraCol: "file.name", shortText: true });
+  await settled(p);
+  const during = await pull(page, p, "file.name", -500);
+  await expect.poll(async () => (await p.persisted()).length).toBe(1);
+  expect(during, "the button still widens what is drawn").toBeGreaterThan(plain);
+  expect((await p.persisted())[0]).toEqual({ col: "file.name", width: plain });
+});
+
+// Escape draws the widths the view holds now, not those of the first render:
+// widths saved while the pull runs (another window, a synced change) are what
+// it goes back to (review round 1 of the follow-up, F-F: a frozen handler,
+// mutant MA4, survived the suite).
+test("Escape gives a pull up to the widths the view holds now, saved while it ran (review round 1 of the follow-up, F-F)", async ({ page }) => {
+  const p = probe(page);
+  await p.mount({ widths: { notes: 150 }, hostWidth: 1000, columns: ["file.name", "notes", "status"] });
+  await settled(p);
+  await pull(page, p, "notes", 40, false);
+  await p.setWidths({ notes: 222, status: 90 });
+  await page.waitForTimeout(100);
+  await page.mouse.move(10, 10, { steps: 2 });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await page.waitForTimeout(200);
+  const d = await p.drawn();
+  expect([d.notes, d.status]).toEqual([222, 90]);
+  expect(await p.persisted()).toEqual([]);
+});
+
+// The first pull at a column WITHOUT a width whose cells hold a control: from
+// the first move its cells read as a fresh draw at the pulled width does -
+// the class that lays out text beside a control, no cap, the empty text taking
+// no line (review round 1 of the follow-up, F-F: mutants DT4, DK3 and ML4
+// survived; they act only where the column had no width).
+for (const [label, mount] of [
+  ["a rating", { columns: ["file.name", "score", "status"] }],
+  ["a proposal beside a long text", { columns: ["file.name", "notes", "status"], extra: "proposal" as const }],
+  ["a proposal in an empty cell", { columns: ["file.name", "notes", "status"], extra: "proposal" as const, emptyNotes: true }],
+] as const) {
+  test(`the first pull at a column without a width draws its cells with ${label} as a fresh draw at the pulled width (review round 1 of the follow-up, F-F)`, async ({ page }) => {
+    const p = probe(page);
+    const col = mount.columns[1];
+    for (const dx of [-80, 200]) {
+      await p.mount({ widths: {}, hostWidth: 1200, ...mount });
+      await settled(p);
+      await pull(page, p, col, dx, false);
+      const during = await p.cellState(col);
+      const width = (await p.drawn())[col];
+      await page.keyboard.press("Escape");
+      await page.mouse.up();
+      await p.mount({ widths: { [col]: width }, hostWidth: 1200, ...mount });
+      await settled(p);
+      expect(during, `${dx}: drawn ${width}`).toEqual(await p.cellState(col));
+      expect(during.some((c) => c.includes("base-cell--controls")), `${dx}: a control cell`).toBe(true);
+      // The empty text takes no line above the chip: not drawn at all, which a
+      // comparison with a fresh draw cannot see if both lack the rule (DK3).
+      if ("emptyNotes" in mount) expect(during[0].endsWith("| none"), `${dx}: ${during[0]}`).toBe(true);
+    }
+  });
 }

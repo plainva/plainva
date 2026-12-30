@@ -2071,10 +2071,13 @@ textarea {
   font-weight: 600;
 }
 /* A tappable e-mail, phone or URL value - the cell's whole value - stays
-   whole inside its column: it ellipsizes in its own box instead of running
-   past the cell's edge, where the cell cut it off (review 2026-12-29, F6: an
-   address 322 px wide in a stored width of 60). Only that value: a link
-   inside a text value (InlineTextLinks) stays inline in its line, as before. */
+   inside its column in its own box. In a column with a width it wraps like
+   the rest of the row (cappedCellStyle), as on the desktop, so the whole
+   address stands there and is hit (review 2026-12-29, F7; it ellipsized
+   there before). In a column without a width the row stays one line and the
+   value ellipsizes instead of running past the cell's edge (review
+   2026-12-29, F6). Only that value: a link inside a text value
+   (InlineTextLinks) stays inline in its line. */
 .m-basetable td .m-cell-contact {
   display: inline-block;
   max-width: 100%;
@@ -4055,6 +4058,12 @@ textarea {
   align-items: center;
   gap: var(--space-2);
   padding: 10px 12px;
+  /* CodeMirror sets the close button absolutely in the top right corner
+     (right: 4px), and below it is a touch target: the row keeps that
+     place free, or "next" ran under it and a tap on its right half closed
+     the panel (finding 2026-12-29). All rows keep the same right edge:
+     which controls share the first row changes with the width. */
+  padding-right: calc(var(--touch-sm) + var(--space-1));
 }
 .m-editor .cm-panel.cm-search .cm-textfield {
   flex: 1 1 auto;
