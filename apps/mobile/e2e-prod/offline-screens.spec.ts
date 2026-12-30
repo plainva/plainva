@@ -31,12 +31,25 @@ const PATHS: Record<string, string> = { base: "Probe.base", imageviewer: "probe.
 const SAME_AS_START = new Set(["folder", "cloudaccount", "accountservice"]);
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
-async function open(page: Page, kind: string) {
+/**
+ * The session the next load restores. It is not written into the running page: the app writes its own navigation
+ * 250 ms after a change and at the latest on `pagehide` (`sessionState.ts`), so a reload wrote the screen the app had
+ * open over the test's — every time on the first screen, and under load on any of them, which then drew the start or,
+ * unseen, the screen before (trace 2026-12-30). The test's init script writes it in the next document, before the app
+ * reads it; the app's own write on `pagehide` stays as it is.
+ */
+const NEXT_NAV = "e2e-next-nav";
+
+async function restore(page: Page, overlay: { kind: string; path: string }[]) {
   await page.evaluate(
-    ({ kind, path }) => localStorage.setItem("plainva-nav-local", JSON.stringify({ activeTab: "notes", stacks: {}, overlay: [{ kind, path }] })),
-    { kind, path: PATHS[kind] ?? "" },
+    ([key, value]) => sessionStorage.setItem(key, value),
+    [NEXT_NAV, JSON.stringify({ activeTab: "notes", stacks: {}, overlay })] as const,
   );
   await page.reload();
+}
+
+async function open(page: Page, kind: string) {
+  await restore(page, [{ kind, path: PATHS[kind] ?? "" }]);
   await expect(page.locator("#root > *").first()).toBeVisible();
   await page.waitForLoadState("networkidle");
   return shown(page);
@@ -71,6 +84,13 @@ test("every screen of the phone opens from the bundle without a network", async 
   page.on("pageerror", (error) => errors.push(String(error.stack || error.message).slice(0, 300)));
   const sql = await installSqlBridge(context);
   try {
+    await context.addInitScript((key) => {
+      const next = sessionStorage.getItem(key);
+      if (next !== null) {
+        localStorage.setItem("plainva-nav-local", next);
+        sessionStorage.removeItem(key);
+      }
+    }, NEXT_NAV);
     await context.addInitScript(() => {
       if (localStorage.getItem("CapacitorStorage.mobile-settings")) return;
       localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off", whatsNewSeen: "999" }));
@@ -82,8 +102,7 @@ test("every screen of the phone opens from the bundle without a network", async 
       await fs.writeFile({ path: "vault/Probe.base", data: "views:\n  - type: table\n    name: Table\n", directory: "DATA", encoding: "utf8", recursive: true });
       await fs.writeFile({ path: "vault/probe.png", data: png, directory: "DATA", recursive: true });
     }, PNG);
-    await page.evaluate(() => localStorage.setItem("plainva-nav-local", JSON.stringify({ activeTab: "notes", stacks: {}, overlay: [] })));
-    await page.reload();
+    await restore(page, []);
     await expect(page.locator("#root > *").first()).toBeVisible();
     await page.waitForLoadState("networkidle");
     const start = await shown(page);
