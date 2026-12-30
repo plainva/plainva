@@ -23,7 +23,6 @@ const ALPHA = [
 ].join('\n');
 
 test.beforeEach(async ({ page }) => {
-  page.on('pageerror', (err) => console.log('PAGE ERROR:', err.message));
   await page.addInitScript(installMenuVault);
   await page.addInitScript((alpha) => {
     (window as any).mockFs['/test-vault/Projekte/Alpha.md'] = alpha;
@@ -42,6 +41,10 @@ test('a backlink shows the line before and after its place, the link marked, the
   await entry.click();
   await expect(page.locator('.cm-content').getByText('Hello.')).toBeVisible();
 
+  // The section stands folded in the right column; its head names the count.
+  const head = page.getByRole('button', { name: /^Backlinks\s*1$/ });
+  await expect(head).toBeVisible({ timeout: 15000 });
+  if ((await head.getAttribute('aria-expanded')) !== 'true') await head.click();
   const place = page.getByTestId('backlink-place');
   await expect(place).toHaveCount(1, { timeout: 15000 });
   await expect(place).toContainText('Alpha');
