@@ -143,6 +143,68 @@ describe("each rule of the reading upwards is held (F-A3, the mutants A3, A7, A8
   });
 });
 
+describe("two forms `main` drew and wrote over wrongly (review of the table stack, 25.12., Bestand)", () => {
+  // A line that opens, on itself, more containers than the table's it does
+  // not hold as indentation, and a paragraph in the innermost: the head is a
+  // lazy line of it. No table to Markdown; none drawn, nothing written.
+  const LAZY: [string, string[], string][] = [
+    ["a list item in a list item, in a list item", ["- x", "  - - foo"], "    "],
+    ["a list item in a list item, free", ["- - foo"], ""],
+    ["a quote in a list item, in a quote", ["> - > foo"], "> "],
+    ["a quote in a list item, in a list item", ["- x", "  - > foo"], "    "],
+  ];
+  for (const [name, above, cont] of LAZY) {
+    it(`a lazy line into ${name}: nothing drawn, as Markdown reads it`, () => {
+      expect(startsAt(docOf(above, cont), above.length)).toEqual({ drawn: false, markdown: false });
+    });
+  }
+  // Where the line opens no more than the table's containers, or opens what
+  // holds no paragraph, the head starts the table: drawn where Markdown reads one.
+  const STARTS: [string, string[], string][] = [
+    ["one list item the table is in", ["- x", "  - foo"], "    "],
+    ["a heading in the innermost", ["- x", "  - - # h"], "    "],
+    ["an empty item in the innermost", ["- x", "  - -"], "    "],
+    ["an ordered list at 2 innermost (micromark opens none there)", ["- x", "  - 2) foo"], "    "],
+  ];
+  for (const [name, above, cont] of STARTS) {
+    it(`a line that opens ${name}: drawn as Markdown reads it`, () => {
+      const r = startsAt(docOf(above, cont), above.length);
+      expect(r.drawn).toBe(r.markdown);
+    });
+  }
+  // `<search>` starts an HTML block to Markdown (not to lezer), which runs on
+  // to a blank line: the head stands in it.
+  const IN_HTML: [string, string[], string][] = [
+    ["alone above", ["<search>"], ""],
+    ["under text", ["foo", "<search>"], ""],
+    ["in a list item, under its text", ["- foo", "  <search>"], "  "],
+    ["in a quote", ["> foo", "> <search>"], "> "],
+  ];
+  for (const [name, above, cont] of IN_HTML) {
+    it(`\`<search>\` ${name}: nothing drawn, as Markdown reads it`, () => {
+      expect(startsAt(docOf(above, cont), above.length)).toEqual({ drawn: false, markdown: false });
+    });
+  }
+  it("`</search>` and `<search x>` as well; a `<searchx>` is no block", () => {
+    expect(startsAt(docOf(["foo", "</search>"], ""), 2)).toEqual({ drawn: false, markdown: false });
+    expect(startsAt(docOf(["<search role=\"x\">"], ""), 1)).toEqual({ drawn: false, markdown: false });
+    const r = startsAt(docOf(["foo", "<searchx>"], ""), 2);
+    expect(r.drawn).toBe(r.markdown);
+  });
+  it("every other HTML line above reads as before: drawn where Markdown reads a table", () => {
+    // A lone tag under paragraph text is text (it cannot interrupt one); an
+    // open comment in a list item opened above leaves the head below the list.
+    expect(startsAt(docOf(["- x", "  <br>"], "  "), 2)).toEqual({ drawn: true, markdown: true });
+    expect(startsAt(docOf(["a | b", "- | -", "   <!--"], ""), 3)).toEqual({ drawn: true, markdown: true });
+    for (const html of ["<!-- c -->", "<? x ?>", "<!X y>", "<![CDATA[ x ]]>", "<script>x</script>"]) {
+      expect(startsAt(docOf(["foo", html], ""), 2), html).toEqual({ drawn: true, markdown: true });
+    }
+  });
+  it("`<source>` above (a named limit): Markdown reads a table, the editor draws none, so nothing is written over it", () => {
+    expect(startsAt(docOf(["foo", "<source>"], ""), 2)).toEqual({ drawn: false, markdown: true });
+  });
+});
+
 describe("a line that starts with a tag costs one reading per tag name, not per line (F-A2)", () => {
   const html = (l: string) => (parseCommonMarkTree(l) as MdNode).children?.[0]?.type === "html";
   it("answers as reading the whole line does, for tags with text after them and quoted values", () => {

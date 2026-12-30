@@ -127,6 +127,9 @@ export function startsHtmlBlockAsMarkdown(text: string): boolean | null {
   return readsAsHtmlBlock(`<${slash}${name.toLowerCase()}${next}${next === "/" ? second : ""} x`);
 }
 
+/** A line that starts the HTML block `search`, which micromark's list of block names has and lezer's not. */
+const SEARCH_BLOCK = /^<\/?search(?:[ \t/>]|$)/i;
+
 /**
  * Where the first tag of a line that starts with one ends: its first `>`
  * outside a quoted value (an unquoted value holds no `>`); -1 where a quote
@@ -301,7 +304,7 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
   const leadOf = (line: string) => line.match(/^[ \t]*/)![0];
   // The start (see above). Containers that open on the head line are not the
   // lines' above: a table above ends where such a container starts.
-  if (before && exact && containers.length === outer!.length && !startsBelowATableAbove(before, (line) => take(line, containers.length), leadOf, (at, lead) => Math.max(0, at.col + columns(lead, at.col) - at.inside), col + columns(leadOf(rest), col))) return null;
+  if (before && exact && containers.length === outer!.length && !startsBelowATableAbove(before, (line, upTo = containers.length) => take(line, upTo), leadOf, (at, lead) => Math.max(0, at.col + columns(lead, at.col) - at.inside), col + columns(leadOf(rest), col), containers.length)) return null;
   // How far a line's text stands in beyond its innermost container.
   const indentOf = (at: { col: number; inside: number }, lead: string) => Math.max(0, at.col + columns(lead, at.col) - at.inside);
   const lead0 = leadOf(rest);
@@ -377,10 +380,11 @@ export const ABOVE_LIMIT = 1000;
  */
 function startsBelowATableAbove(
   before: readonly string[],
-  take: (line: string) => { rest: string; col: number; inside: number } | null,
+  take: (line: string, upTo?: number) => { rest: string; col: number; inside: number } | null,
   leadOf: (line: string) => string,
   indentOf: (at: { col: number; inside: number }, lead: string) => number,
   headAt: number,
+  depth: number,
 ): boolean {
   const read = (line: string) => {
     const got = take(line);
@@ -394,7 +398,8 @@ function startsBelowATableAbove(
     const line = read(before[k]);
     // What ends a table read downwards ends one above here: a line not in the
     // table's containers, a blank line, the start of a block.
-    if (!line || line.text === "") return true;
+    if (!line) return !lazyIntoOpened(k);
+    if (line.text === "") return true;
     // A line indented four or more ends a table above it (code follows), but
     // under a paragraph it is no code (code cannot interrupt one): it is read
     // on, as part of what stands above.
@@ -429,7 +434,17 @@ function startsBelowATableAbove(
     if (BLOCK_START.test(line.text)) return true;
     const html = startsHtmlBlockAsMarkdown(line.text);
     if (html === null) return false;
-    if (html) return true;
+    // The block names of lezer and of micromark differ in one each (G2,
+    // measured against @lezer/markdown 1.8.3 and micromark-util-html-tag-name
+    // 2.0.1): `search` starts an HTML block (kind 6) to Markdown and none to
+    // lezer. That block runs on to a blank line, and the head stands in it:
+    // no table to Markdown, and the one lezer reads would be written over the
+    // block's text (review of the table stack, 25.12., Bestand). Where lezer
+    // starts a block too, it draws no table below it, and every other kind
+    // reads as before. The other way round, `source` (in lezer's list, not in
+    // micromark's): the editor draws nothing where Markdown reads a table, so
+    // nothing is written wrong (a named limit).
+    if (html) return !SEARCH_BLOCK.test(line.text);
     const cells = splitCells(line.text);
     if (cells.length > 0 && cells.every((c) => DELIM_CELL.test(c)) && k + 1 < before.length) {
       // The head above it may stand behind its own container's opening (a
@@ -440,6 +455,39 @@ function startsBelowATableAbove(
     }
   }
   return true;
+
+  // Whether a line not in the table's containers opens, on itself, more
+  // containers than the table's it does not hold as indentation, and a
+  // paragraph in the innermost: the head (in fewer of them) is then a lazy
+  // line of that paragraph, no table to Markdown (`- x` over `  - - foo` over
+  // the table at four; review of the table stack, 25.12., Bestand at `:383`).
+  // Where the line opens no more than the table's, or opens something that is
+  // no paragraph, it starts the table's containers: the head starts a table.
+  function lazyIntoOpened(k: number): boolean {
+    const raw = before[k];
+    for (let n = depth - 1; n >= 0; n--) {
+      const got = take(raw, n);
+      if (!got) continue;
+      const text = got.rest.slice(leadOf(got.rest).length);
+      const opening = OPENS_A_CONTAINER.test(text) ? text.match(CONTAINER_OPENINGS)?.[0] : undefined;
+      if (!opening) return false;
+      const markers = opening.match(/>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^[^\]\s]+\]:/g) ?? [];
+      if (markers.length <= depth - n) return false;
+      // An ordered list at another number than 1 innermost, under paragraph
+      // text: it opens nothing there (it cannot interrupt a paragraph, also
+      // one in a container around its own; `- x` over `  - 2) foo` over the
+      // table at four reads a table, measured), and the reading stays as it
+      // was. Without paragraph text above it opens its list (`- 2) foo`).
+      const last = markers[markers.length - 1];
+      if (/^\d/.test(last) && Number(last.slice(0, -1)) !== 1 && k + 1 < before.length) {
+        const above = before[k + 1].replace(CONTAINER_OPENINGS, "").replace(/^[ \t]*/, "");
+        if (above !== "" && !BLOCK_START.test(above) && startsHtmlBlockAsMarkdown(above) === false) return false;
+      }
+      const content = text.slice(opening.length);
+      return content.trim() !== "" && !BLOCK_START.test(content) && startsHtmlBlockAsMarkdown(content) !== true;
+    }
+    return false;
+  }
 
   // Whether `opening` (read in the table's containers) opens one list item
   // whose paragraph `under` (the line directly above the head) ends inside
