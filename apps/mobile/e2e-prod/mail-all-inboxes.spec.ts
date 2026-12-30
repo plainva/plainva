@@ -353,7 +353,8 @@ test("all inboxes: the mailbox line carries no unread count of the folder behind
   }
 });
 
-test("all inboxes: pulled down, the merged list is read again — every inbox, not the folder behind it", async ({ page, context }) => {
+test("all inboxes: pulled down, the merged list is read again — every inbox, not the folder behind it", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // A pull reads again what is shown. In "All inboxes" it read the folder
   // behind the merged list — the first mailbox's inbox — and the second
   // mailbox's mail stayed as it was.
@@ -373,7 +374,8 @@ test("all inboxes: pulled down, the merged list is read again — every inbox, n
   }
 });
 
-test("all inboxes: a row offers what it offers on the desktop — no move, spam or delete, which would act in the open mailbox", async ({ page, context }) => {
+test("all inboxes: a row offers what it offers on the desktop — no move, spam or delete, which would act in the open mailbox", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // Swiped in "All inboxes", a row of the second mailbox offered Spam and
   // Delete, and they acted in the OPEN mailbox: with IMAP on the message with
   // the row's number there, into that mailbox's trash and junk. The desktop
@@ -423,7 +425,8 @@ async function hold(page: Page, row: Locator) {
 const patchedWith = (mail: Observed, id: string) =>
   (mail.requests as GraphRequest[]).filter((r) => r.method === "PATCH" && r.path === `/me/messages/${id}`).map((r) => r.authorization);
 
-test("all inboxes: a row names its mailbox, its sheet opens, and read, star and a selection act in the row's own mailbox", async ({ page, context }) => {
+test("all inboxes: a row names its mailbox, its sheet opens, and read, star and a selection act in the row's own mailbox", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // The selection there held no row of the merged list — its id put the open
   // account in front of the row's address — so a hold opened no sheet, and
   // read and the star were reached only through the opened message (plan P1,
@@ -461,7 +464,8 @@ test("all inboxes: a row names its mailbox, its sheet opens, and read, star and 
   }
 });
 
-test("all inboxes: a row put aside leaves the merged list and its own inbox", async ({ page, context }) => {
+test("all inboxes: a row put aside leaves the merged list and its own inbox", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // Put aside in the merged list, a row was noted under the OPEN mailbox and
   // the folder behind the list: it went from the merged list only while that
   // folder stood behind it, and never from its own (open-items plan 3.137 no. 5).
@@ -485,7 +489,8 @@ test("all inboxes: a row put aside leaves the merged list and its own inbox", as
   }
 });
 
-test("all inboxes: Undo on the notice of a snooze brings the row back, in the merged list and in its own inbox", async ({ page, context }) => {
+test("all inboxes: Undo on the notice of a snooze brings the row back, in the merged list and in its own inbox", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // Decision E17: snooze is offered here, put aside where the row lies - and
   // a snooze by mistake is taken back from its notice.
   test.setTimeout(120_000);
@@ -513,7 +518,8 @@ test("all inboxes: Undo on the notice of a snooze brings the row back, in the me
   }
 });
 
-test("all inboxes: the Snoozed list shows what is put aside and brings a message back now; conversations name the mailbox too", async ({ page, context }) => {
+test("all inboxes: the Snoozed list shows what is put aside and brings a message back now; conversations name the mailbox too", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // The phone's half of the desktop's Snoozed button (open-items plan 3.175 no. 4),
   // and the mailbox on the rows of conversations (3.110 no. 2).
   test.setTimeout(120_000);
@@ -564,7 +570,8 @@ test("all inboxes: back from a message, the merged list is still what is shown",
   }
 });
 
-test("all inboxes: a pull that is still reading goes with the merged list, and the folder takes a pull at once", async ({ page, context }) => {
+test("all inboxes: a pull that is still reading goes with the merged list, and the folder takes a pull at once", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // The circle ran until the read it was pulled for had ended — over the
   // folder chosen meanwhile, which took no pull of its own until then
   // (open-items plan 3.137 no. 6).

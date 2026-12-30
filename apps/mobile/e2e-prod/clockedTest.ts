@@ -11,7 +11,15 @@
  *
  * The one escape: a test that is about the REAL clock says
  * `test.use({ testClock: "real" })` and why.
+ *
+ * `persistentContext`, set by the WebKit project only (`playwright.prod.webkit.config.ts`): each test runs in a
+ * browser context of its own profile, removed after the test. Playwright's short-lived WebKit context on Linux does
+ * not store a Blob in IndexedDB ("Error preparing Blob/File data to be stored in object store"), where the web
+ * shell's file storage keeps bytes; an iPhone writes them natively (measured 2026-12-30: 18 tests red only for that).
  */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test as base, type BrowserContext } from "@playwright/test";
 import { TEST_HOUR_CYCLE, TEST_NOW_MS, installPageDate, pinDefaultHourCycle, realDateNow, releasePageDate } from "../../../scripts/test-clock.mjs";
 
@@ -44,8 +52,33 @@ function handOverOnFirstClockCall(context: BrowserContext): void {
   }
 }
 
-export const test = base.extend<{ testClock: "fixed" | "real"; deviceHourCycle: "h12" | "h23"; installTestClock: void }>({
+export const test = base.extend<{ testClock: "fixed" | "real"; deviceHourCycle: "h12" | "h23"; persistentContext: boolean; installTestClock: void }>({
   testClock: ["fixed", { option: true }],
+  persistentContext: [false, { option: true }],
+  context: async ({ context, persistentContext, playwright, browserName, baseURL, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, timezoneId, locale }, use) => {
+    if (!persistentContext) {
+      await use(context);
+      return;
+    }
+    const profile = mkdtempSync(join(tmpdir(), "plainva-e2e-profile-"));
+    const own = await playwright[browserName].launchPersistentContext(profile, { baseURL, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, timezoneId, locale });
+    try {
+      await use(own);
+    } finally {
+      await own.close();
+      rmSync(profile, { recursive: true, force: true });
+    }
+  },
+  // A persistent context opens with a page of its own; a second one would run behind it, as a tab in the background.
+  page: async ({ page, context, persistentContext }, use) => {
+    if (!persistentContext) {
+      await use(page);
+      return;
+    }
+    const first = context.pages().find((p) => p !== page);
+    await page.close();
+    await use(first ?? (await context.newPage()));
+  },
   // The device's 12/24-hour setting where no native side answers (interface plan O2): 24 hours unless a spec says 12.
   deviceHourCycle: [TEST_HOUR_CYCLE, { option: true }],
   installTestClock: [

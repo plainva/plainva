@@ -112,7 +112,9 @@ test("a link inside a free-text database cell opens its target while tapping pla
     await expect(cell).toContainText("See Target or https://plainva.com/guide", { timeout: 20000 });
 
     // Tapping plain text opens the cell editor sheet.
-    await cell.locator("span", { hasText: "See " }).first().click();
+    // The plain text itself, not the span around the whole value: in WebKit
+    // that span's middle lies over the web link, and the tap opened the URL.
+    await cell.getByText(/^See\s*$/).click();
     await expect(page.locator(".m-sheet").filter({ hasText: "summary" })).toBeVisible();
     await page.locator(".m-sheet-backdrop").last().click({ position: { x: 5, y: 5 } });
 
