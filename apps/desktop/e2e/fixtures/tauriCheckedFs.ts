@@ -16,8 +16,8 @@
  * A `checked_*` command this script does not know fails with its name instead of answering nothing: the guard
  * `src/e2eCheckedFs.test.ts` holds that every `checked_*` command the Rust handler lists is answered here.
  *
- * `read_clipboard_text` (`src-tauri/src/clipboard_read.rs`, the system's clipboard text where WebKitGTK refuses a
- * script read) is answered here too: the pages' "system" is the browser, so its answer is the browser's clipboard.
+ * `read_clipboard_text` and `read_clipboard_formats` (`src-tauri/src/clipboard_read.rs`, the system's clipboard
+ * text, and its text and HTML, where WebKitGTK refuses a script read) are answered here too: the pages' "system" is the browser, so its answer is the browser's clipboard.
  * The desktop asks it only under Linux after the web view refused; a Linux runner's WebKit can refuse where a spec
  * granted no clipboard permission, and then the page gets what the browser holds, as WebKitGTK's reader would.
  *
@@ -43,6 +43,19 @@ export function installTauriCheckedFsCommands(): void {
     const text = await navigator.clipboard.readText().catch(() => null);
     if (typeof text !== "string") throw "clipboard read unavailable";
     return text;
+  };
+  // And its text and HTML (the stand-in of `read_clipboard_formats`): neither is a refusal, as the Rust side says.
+  const clipboardFormats = async (): Promise<{ plain: string; html: string }> => {
+    const items = await navigator.clipboard.read().catch(() => null);
+    if (!items) return { plain: await clipboardText(), html: "" };
+    let plain = "";
+    let html = "";
+    for (const item of items) {
+      if (!plain && item.types.includes("text/plain")) plain = await (await item.getType("text/plain")).text();
+      if (!html && item.types.includes("text/html")) html = await (await item.getType("text/html")).text();
+    }
+    if (!plain && !html) throw "no text on the clipboard";
+    return { plain, html };
   };
   const answer = async (cmd: string, args: any, options: unknown): Promise<unknown> => {
     switch (cmd) {
@@ -104,6 +117,7 @@ export function installTauriCheckedFsCommands(): void {
     async function invoke(this: unknown, cmd: string, args: any, options: unknown) {
       if (typeof cmd === "string" && cmd.startsWith("checked_")) return answer(cmd, args, options);
       if (cmd === "read_clipboard_text") return clipboardText();
+      if (cmd === "read_clipboard_formats") return clipboardFormats();
       return inner.call(this, cmd, args, options);
     };
   // Another init script (the transaction commands, `tauriTransactions.ts`) may wrap the same property and the same

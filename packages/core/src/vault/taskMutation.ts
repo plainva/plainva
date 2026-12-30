@@ -55,6 +55,11 @@ export function setChecklistTaskDone(content: string, index: number, checked: bo
       if (!tasks.some(t => t.taskId === nextId)) {
         // The block id stays with the original line, where every link to it points (F2).
         let nextBody = setTasksField(withoutBlockId(body), "taskId", nextId);
+        // A named limit (here and at the un-tick below): taking `✅` or `❌` away can bring a second
+        // sign (`📆`, `🗓`, `⌛`) into the field block at the end of the line, where it was words
+        // before (`… ⌛ 2026-01-04 ^abc ✅ 2026-01-05`). Plainva then reads it as the Tasks plugin
+        // reads that line, and writes over nothing. A refusal here, as `setTasksField` makes for
+        // the same field, would break taking a tick back and give the next task a done date.
         nextBody = setTasksField(nextBody, "completed", null);
         // The next occurrence is neither done nor cancelled, as in the Tasks plugin.
         nextBody = setTasksField(nextBody, "cancelled", null);
@@ -64,6 +69,7 @@ export function setChecklistTaskDone(content: string, index: number, checked: bo
       }
     }
   }
+  // Un-ticking takes `✅` away: the named limit above holds here too.
   if (hasFields) body = setTasksField(body, "completed", checked ? today : null);
   lines[task.line] = { text: lead + (checked ? "x" : " ") + suffix + body, eol: lines[task.line].eol };
   if (successor !== null) lines.splice(task.line, 0, { text: successor, eol });

@@ -1,10 +1,14 @@
 // @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it, vi, beforeAll } from "vitest";
+import { afterEach, describe, expect, it, vi, beforeAll } from "vitest";
 import type { i18n as I18nInstance } from "i18next";
 import { createEditorSession, type EditorSessionDeps } from "@plainva/ui";
 import { COPY_CORPUS } from "../../desktop/src/components/copyPasteCorpus";
+import { forgetCodeMirrorLinewiseCopy } from "../../desktop/src/components/linewiseCopyForTests";
+
+// Each test starts without CodeMirror's last line-wise copy of another view (review 4 of issue 209, F-F).
+afterEach(() => forgetCodeMirrorLinewiseCopy());
 
 /**
  * Copy and paste on the phone give back the Markdown as on the desktop (issue

@@ -1,6 +1,6 @@
 # Notities & Markdown
 
-Laatst bijgewerkt: 2026-12-21
+Laatst bijgewerkt: 2026-12-29
 
 Elke notitie in Plainva is een gewoon Markdown-bestand (`.md`). Deze pagina legt uit hoe je comfortabel schrijft en wat er daadwerkelijk in het bestand terechtkomt — want juist dat maakt je notities draagbaar: elke teksteditor, Obsidian of een git-diff kan ze lezen.
 
@@ -31,9 +31,9 @@ Het blok tussen de `---`-regels heet **frontmatter** (YAML): daar staan de eigen
 
 ### Het slash-menu
 
-Typ `/` aan het begin van een regel om het invoegmenu te openen. Het is gegroepeerd in secties:
+Typ `/` om het invoegmenu te openen: aan het begin van een regel, na een spatie, een haakje, een leesteken of een emoji; een `/` direct na een letter of cijfer, zoals in `en/of`, blijft een schuine streep. De knop ＋ op de telefoon en Ctrl+Spatie openen het menu overal. Het is gegroepeerd in secties:
 
-- **Basisblokken** — Tekst, Kop 1–6, Opsomming, Genummerde lijst, Takenlijst, Citaat, Codeblok, Tabel, Scheidingslijn, **Formule (LaTeX)**, **Mermaid-diagram**
+- **Basisblokken** — Tekst, Kop 1–6, Opsomming, Genummerde lijst, Takenlijst, Citaat, Codeblok, Tabel, Scheidingslijn, **Datum**, **Tijd**, **Datum en tijd**, **Formule (LaTeX)**, **Mermaid-diagram**
 - **Opmaak** — Vet, Cursief, Doorhalen, Inline-code, Markering, **Emoji**
 - **Links & media** — Link, Interne link, Afbeelding (web), Interne afbeelding, Insluiten, Database insluiten, Inline-database aanmaken
 - **Document** — Documenticoon, Headerkleur, Sjabloon invoegen
@@ -43,10 +43,11 @@ Typ `/` aan het begin van een regel om het invoegmenu te openen. Het is gegroepe
 
 - **Selectie-werkbalk** — selecteer wat tekst en een kleine balk biedt **Vet**, **Cursief**, **Doorhalen**, **Inline-code**, **Markering** en **Link** aan.
 - **`@`-vermeldingen** — typ `@` ergens in de tekst om een **Datum** (Vandaag, Morgen, Gisteren of **Kies een datum…**, opgeslagen als ISO-datum), een link naar een **Notitie** of een **Database**-insluiting toe te voegen.
+- **Datum en tijd** — de slash-opdrachten **Datum**, **Tijd** en **Datum en tijd** (`/datum`, `/tijd`, `/datetime`) schrijven de datum van vandaag als `YYYY-MM-DD` en de huidige tijd als `HH:mm`, de datum zoals `@` **Vandaag**, de tijd zoals het dagboek. Het is gewone tekst: die blijft zoals hij geschreven is en loopt niet met de klok mee.
 - **Emoji** — het slash-commando **Emoji** (`/emoji`) opent een emojikiezer bij de cursor; of typ `:name` (bijvoorbeeld `:rocket`) voor inline-suggesties. In beide gevallen voegt Plainva het eigenlijke **emojiteken** in (draagbare Unicode), nooit een `:shortcode:` — zodat de notitie leesbaar blijft in Obsidian, op GitHub en overal elders. (Dit is iets anders dan het **Documenticoon** van de notitie, dat wordt opgeslagen in de frontmatter.)
 - **Blokgrepen** — bij het overgaan met de muis verschijnt links van elke alinea een greep: sleep hem om het blok te verplaatsen, klik erop om **Blokacties** te openen (**Omzetten in** Tekst/Kop/Lijst/To-do/Citaat/Codeblok, **Dupliceren**, **Omhoog**/**Omlaag**, **Blok verwijderen**). Als je een lijst naast een andere lijst van hetzelfde soort sleept, voegt Plainva een onzichtbare scheidingsregel `<!-- -->` toe zodat beide lijsten gescheiden blijven — in Markdown zouden gelijksoortige lijsten anders ondanks de lege regel samensmelten (ook in Obsidian).
-- **Tabellen** — weergegeven als widget met klik-om-te-bewerken-cellen. De celweergave rendert opmaak (**vet**, *cursief*, `code`, markering), klikbare links (`[[Interne link]]`, webadressen) en `<br>` als regeleinde; tijdens het bewerken zie je de ruwe tekst. Het tabelmenu biedt rijen/kolommen invoegen en verwijderen plus uitlijning (**Links uitlijnen**/**Centreren**/**Rechts uitlijnen**). De cel opent in een veld dat met de tekst meegroeit en afbreekt: **Enter** slaat op, **Shift+Enter** voegt een regeleinde toe (geschreven als `<br>`), **Esc** verwerpt. Een tabel mag ook in een citaat, een callout of een lijstitem staan; het **Live-voorbeeld** tekent hem daar als tabel, en wat je in een cel of via het tabelmenu wijzigt, schrijft Plainva op zijn plek, zonder de andere regels aan te raken. Laat onder de tabel een lege regel; anders blijft hij in een lijstitem tekst.
-- **Lijsten zetten zichzelf voort** (Enter voegt het volgende lijstteken in), codeblokken krijgen taalbewuste kleuraccentuering (ook in de leesmodus), geplakte inhoud wordt omgezet naar Markdown (smart paste), en koppen kunnen worden ingeklapt.
+- **Tabellen** — weergegeven als widget met klik-om-te-bewerken-cellen. De celweergave rendert opmaak (**vet**, *cursief*, `code`, markering), klikbare links (`[[Interne link]]`, webadressen) en `<br>` als regeleinde; tijdens het bewerken zie je de ruwe tekst. Het tabelmenu biedt rijen/kolommen invoegen en verwijderen plus uitlijning (**Links uitlijnen**/**Centreren**/**Rechts uitlijnen**). De cel opent in een veld dat met de tekst meegroeit en afbreekt: **Enter** slaat op, **Shift+Enter** voegt een regeleinde toe (geschreven als `<br>`), **Esc** verwerpt. Een tabel mag ook in een citaat, een callout of een lijstitem staan; het **Live-voorbeeld** tekent hem daar als tabel, en wat je in een cel of via het tabelmenu wijzigt, schrijft Plainva op zijn plek, zonder de andere regels aan te raken. Laat onder de tabel een lege regel (in een citaat of callout een regel met alleen `>`): een regel direct eronder wordt een extra rij van de tabel, ook zonder `|`, zoals in Markdown.
+- **Lijsten zetten zichzelf voort** (Enter voegt het volgende lijstteken in), codeblokken krijgen taalbewuste kleuraccentuering (ook in de leesmodus), geplakte inhoud wordt omgezet naar Markdown (smart paste), en koppen kunnen worden ingeklapt. Wat je in Plainva kopieert of knipt en weer in Plainva plakt, behoudt zijn Markdown: koppen, links, taken en ingesprongen lijsten; hetzelfde geldt voor een stuk dat je binnen een notitie sleept.
 - **Lijsten invouwen** — een klik op het opsommingsteken van een item met subitems vouwt ze in; het teken krijgt de accentkleur en een „…” markeert de plek, een tweede klik vouwt weer uit. Het bestand verandert nooit. De tekens wisselen per niveau (• ◦ ▪) en vervolgregels staan precies onder de tekst van hun item — ook op de telefoon, waar het teken de enige vouwknop is.
 - **Scrollpositie** — elke notitie opent waar je haar verliet; per apparaat onthouden, niet gesynchroniseerd.
 - **Zoeken & vervangen** binnen de huidige notitie: `Ctrl+F` (zie [Zoeken](Search.md)).
@@ -148,6 +149,8 @@ Stel een **Sjablonenmap** in onder **Instellingen → Vault → Notities en orde
 | `\{{date}}` | De plaatshouder zelf, onopgelost |
 
 **Taal van datums**: namen van weekdagen en maanden (`dddd`, `MMMM`) volgen de taal van de app — in een Duitse interface schrijft `{{date:dddd, D. MMMM YYYY}}` dus *Mittwoch, 29. Juli 2026*. De **bestandsnaam** van een dagnotitie blijft bewust Engels: die moet overeenkomen met het formaat waarmee hij is aangemaakt, anders vindt Plainva bestaande dagnotities niet meer terug.
+
+**Invoegen in een dagnotitie**: een sjabloon dat je in een dagnotitie invoegt, vult `{{date}}`, `{{date+1}}` en `{{daily-1}}` met de dag van die notitie, niet met vandaag — net als wanneer de dagnotitie uit haar sjabloon wordt aangemaakt. `{{time}}` blijft de huidige tijd; in elke andere notitie is `{{date}}` vandaag.
 
 Als een sjabloon iets vraagt, stelt Plainva **alle** vragen in één dialoogvenster, voordat de notitie wordt geschreven — of je nu invoegt of aanmaakt; annuleren maakt niets aan. Alleen bij notities die op de achtergrond ontstaan (bijvoorbeeld bij het synchroniseren van taken) wordt nooit iets gevraagd: daar blijven de antwoorden leeg. Een plaatshouder die Plainva niet kent, blijft zichtbaar staan — zo ziet een typefout eruit als een typefout.
 

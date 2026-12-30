@@ -65,16 +65,19 @@ export function mobileAccountRepairPorts(vaultId: string, accountMapKey: string)
     ),
     saveAccountMap: (map) => persist(accountMapKey, map),
     usableBindings: async () => {
+      // A binding nobody could read is no unusable one (finding 2026-12-28): the
+      // merge would hand its service to another card and the cleanup remove its
+      // secrets. A read that fails ends the repair before anything is planned.
       const bindings = new Set<string>();
       for (const account of await loadCloudAccounts(vaultId)) {
-        const token = await getAccountToken(vaultId, account.id).catch(() => null);
+        const token = await getAccountToken(vaultId, account.id);
         // A system-sheet grant (Android) holds no refresh token and is still a grant.
         if (hasStoredAccountGrant(token)) {
           bindings.add(accountRepairBindingKey("account", account.id));
         }
         const calendarId = account.services.calendar?.pimAccountId;
         if (calendarId) {
-          const credentials = await getPimCredentials(vaultId, calendarId).catch(() => null);
+          const credentials = await getPimCredentials(vaultId, calendarId);
           if (
             (credentials?.kind === "caldav" && hasText(credentials.pass))
             || (credentials?.kind !== "caldav" && hasText(credentials?.refreshToken))
@@ -86,8 +89,7 @@ export function mobileAccountRepairPorts(vaultId: string, accountMapKey: string)
         const mailId = account.services.mail?.mailAccountId;
         if (mailId) {
           const credentials = await getPlatformServices().credentials
-            .readSecret<{ pass?: string; refreshToken?: string }>(mailSecretKey(vaultId, mailId))
-            .catch(() => null);
+            .readSecret<{ pass?: string; refreshToken?: string }>(mailSecretKey(vaultId, mailId));
           if (hasText(credentials?.pass) || hasText(credentials?.refreshToken)) {
             bindings.add(accountRepairBindingKey("mail", mailId));
           }
@@ -97,7 +99,7 @@ export function mobileAccountRepairPorts(vaultId: string, accountMapKey: string)
         // it was free to hand that service to a record this device cannot open.
         // The desktop has counted it since the repair flow existed.
         const filesProvider = account.services.files?.provider;
-        if (filesProvider && (await usableFileBinding(vaultId, filesProvider).catch(() => false))) {
+        if (filesProvider && (await usableFileBinding(vaultId, filesProvider))) {
           bindings.add(accountRepairBindingKey("files", filesProvider));
         }
       }

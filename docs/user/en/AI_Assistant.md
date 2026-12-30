@@ -1,6 +1,6 @@
 # AI Assistant (Beta)
 
-Last reviewed: 2026-12-18
+Last reviewed: 2026-12-28
 
 Plainva can answer questions about your notes with an AI model of your choice. It reads your vault, cites the notes it used, opens notes and views for you and proposes changes — as suggestions on a note, as drafts of something new, or as a plan you confirm. It changes a note itself only where you let it (**Apply directly**). The assistant is **experimental** and switched off until you switch it on, separately on every device.
 
@@ -11,6 +11,8 @@ Open **Settings → AI**. While the AI is off, the page shows two cards: **Plain
 ## Choosing a provider
 
 Plainva does not bring its own AI service: you use a provider you choose, with your own key. Every provider can be chosen; Plainva names their terms and retention so that you decide — it excludes none.
+
+With GPT-5.5 and GPT-5.5 Pro, OpenAI keeps the start of a conversation for up to 24 hours so that follow-up questions are faster and cheaper. According to OpenAI, what is kept is not the text itself but data computed from it. OpenAI offers no shorter time for these two models, so Plainva cannot shorten it.
 
 | Kind | Providers |
 |---|---|

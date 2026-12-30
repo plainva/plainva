@@ -34,6 +34,8 @@ export interface ContextMenuState {
   selection: string;
   /** The editable field under the click, or null for plain text. */
   editable: EditableTarget | null;
+  /** Over a note's editor that takes no text (the reader), with a selection in it: Copy copies through it (review 3 of #209, F3). */
+  copyFrom?: EditableTarget | null;
   /** Set when the click landed on a vault image — shows Copy / Save image as… */
   image?: ImageContextTarget | null;
   /** Set over a note's editor: "Copy link" / "Copy block link" for the clicked line (F2). */

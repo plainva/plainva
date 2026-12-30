@@ -20,6 +20,7 @@ vi.mock("./CredentialManager", () => ({
     readSecret: vi.fn(async (key: string) => h.secrets.get(key) ?? null),
     writeSecret: vi.fn(async (key: string, value: unknown) => { h.secrets.set(key, value); }),
     saveWebDavCredentials: vi.fn(async (_v: string, creds: unknown) => { h.secrets.set("webdav", creds); }),
+    getWebDavCredentials: vi.fn(async () => null),
     getDropboxCredentials: vi.fn(async () => h.secrets.get("dropbox") ?? null),
     saveDropboxCredentials: vi.fn(async (_v: string, creds: unknown) => { h.secrets.set("dropbox", creds); }),
     clearWebDavCredentials: vi.fn(async () => undefined),
@@ -88,7 +89,7 @@ const { slot } = await import("./keychainSlots");
 const fastmail = {
   family: "fastmail" as const,
   services: ["files", "calendar", "mail"] as const,
-  webdav: { filesUrl: "https://webdav.fastmail.com", caldavUrl: "https://caldav.fastmail.com", user: "anna@fastmail.example", pass: "app-pass" },
+  webdav: { filesUrl: "https://webdav.fastmail.com/Plainva/vault", caldavUrl: "https://caldav.fastmail.com", user: "anna@fastmail.example", pass: "app-pass" },
   imap: { email: "anna@fastmail.example", host: "imap.fastmail.com", port: 993, pass: "app-pass" },
 };
 

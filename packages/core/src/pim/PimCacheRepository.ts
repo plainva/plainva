@@ -181,7 +181,12 @@ export interface PimSignInPlan {
 }
 let accountRevisions = 0;
 
-const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
+/**
+ * Every table and column one account's snapshot carries (`snapshotAccount`, `restoreAccount`). A column missing here
+ * is lost on a restore, so each table lists every column the schema gives it, the additive ones included; the guard
+ * in `test/pim-account-snapshot-columns.test.ts` compares the lists with the schema.
+ */
+export const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
   name: PimAccountCacheTable;
   accountColumn: "id" | "account_id";
   columns: readonly string[];
@@ -194,14 +199,15 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
     columns: [
       "account_id", "cal_id", "uid", "title", "start_ts", "end_ts", "start_date", "end_date",
       "all_day", "location", "description", "attendees", "status", "etag", "series_master",
-      "recurrence", "href", "color", "rsvps", "block_of",
+      "recurrence", "href", "color", "rsvps", "block_of", "blocks", "reminders", "busy", "meeting_url", "categories",
+      "status_kind", "working_loc",
     ],
   },
   { name: "pim_tasklists", accountColumn: "account_id", columns: ["account_id", "list_id", "name", "selected"] },
   {
     name: "pim_tasks",
     accountColumn: "account_id",
-    columns: ["account_id", "list_id", "uid", "title", "notes", "due", "completed", "etag", "updated_ts", "href"],
+    columns: ["account_id", "list_id", "uid", "title", "notes", "due", "completed", "etag", "updated_ts", "href", "recurring"],
   },
   { name: "pim_state", accountColumn: "account_id", columns: ["account_id", "scope", "cursor", "last_sync_ts", "last_error", "last_error_kind", "auth_revision", "last_error_verdict"] },
   {
@@ -994,6 +1000,42 @@ export class PimCacheRepository {
       `SELECT list_id, uid, note_path FROM pim_task_state WHERE note_path IS NOT NULL`
     );
     return rows.flatMap((r) => (r.note_path ? [{ listId: r.list_id, uid: r.uid, notePath: r.note_path }] : []));
+  }
+
+  /**
+   * Moves on how long a kept task deletion has waited (`confirmedDeletion`'s
+   * `waited` and `seen`), only if the row still holds what was read: the one
+   * statement compares the whole stored fields, so a reconcile that wrote the
+   * row in between - its etag, its own write, the mark itself - is never
+   * written over, on any adapter, in a transaction or not
+   * (`aufgaben-loeschung-nachzug-2`). Returns whether it wrote.
+   */
+  async advanceKeptDeletionWait(
+    accountId: string,
+    listId: string,
+    uid: string,
+    from: { waited: unknown; seen: unknown },
+    to: { waited: number; seen: number }
+  ): Promise<boolean> {
+    const key = [accountId, listId, uid];
+    const row = await this.db.queryOne<{ base_fields: string | null }>(
+      `SELECT base_fields FROM pim_task_state WHERE account_id = ? AND list_id = ? AND uid = ?`,
+      key
+    );
+    const read = row?.base_fields ?? null;
+    const base = read ? (safeJson(read) as Record<string, unknown> | null) : null;
+    const mark = base?.confirmedDeletion as Record<string, unknown> | undefined;
+    if (!read || !base || !mark || typeof mark !== "object" || mark.waited !== from.waited || mark.seen !== from.seen) return false;
+    const next = JSON.stringify({ ...base, confirmedDeletion: { ...mark, waited: to.waited, seen: to.seen } });
+    await this.db.execute(
+      `UPDATE pim_task_state SET base_fields = ? WHERE account_id = ? AND list_id = ? AND uid = ? AND base_fields = ?`,
+      [next, ...key, read]
+    );
+    const after = await this.db.queryOne<{ base_fields: string | null }>(
+      `SELECT base_fields FROM pim_task_state WHERE account_id = ? AND list_id = ? AND uid = ?`,
+      key
+    );
+    return after?.base_fields === next;
   }
 
   async upsertTaskState(row: PimTaskStateRow): Promise<void> {

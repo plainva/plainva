@@ -12,7 +12,7 @@ import { frontmatterBlock } from "../../../../packages/ui/src/components/frontma
 import { anchorAwareHtmlBlock, startsHtmlBlock } from "../../../../packages/ui/src/components/anchorBlockParser";
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
 import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wikiLinkInline";
-import { tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { tableDecorationsFromScratch, tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
 import { HTML_LINE_CACHE_SIZE, startsHtmlBlockAsMarkdown } from "../../../../packages/ui/src/components/tableModel";
 import CASES from "./fixtures/table-in-container-review-1.json";
 
@@ -95,30 +95,36 @@ function opOf(name: string): (m: TableModel) => TableModel {
 }
 
 type Read = { state: EditorState; doc: string; starts: number[]; tree: MdNode; target: MdNode | undefined; range: { from: number; to: number } | null; model: TableModel | null; write?: (m: TableModel) => string | null };
-/** The whole tree of `state`, parsed to its end however long that takes. */
-function fullTree(state: EditorState) {
-  for (;;) {
-    const tree = ensureSyntaxTree(state, state.doc.length, 1_000);
-    if (tree) return tree;
-  }
-}
 /**
- * The note's state with its tree read to the end, on no clock: the parse
- * goes on until it is done (each call resumes it), and the state takes the
- * tree over. A deadline here made the test a measure of the machine's load
- * (strand wackler-tabelle-im-container: under a full suite the tree stayed at
- * its first slice, and a table was "not drawn" for no named reason).
+ * A state of `docText` whose own tree (`syntaxTree`, what the drawing and the
+ * containers read) holds the whole note, however long the first parse took.
+ * Driving the parse alone is not enough: the state's tree stays the one the
+ * first parse (a 20 ms slice at creation) left, and under load that one stops
+ * early (strand wackler-tabelle-im-container-last, 29.12.: a table in a list
+ * item read with no containers, "not drawn"). So the parse runs to its end and
+ * the next state takes the tree over. What a short first tree draws is a case
+ * of its own below.
  */
-function parsedState(docText: string): EditorState {
-  const created = EditorState.create({ doc: docText, extensions: [lang] });
+function parsedState(docText: string, create = (d: string) => EditorState.create({ doc: d, extensions: [lang] })): EditorState {
+  const created = create(docText);
+  // On no clock: the parse goes on until it is done (each call resumes it), so
+  // a deadline never makes this a measure of the machine's load, and a test
+  // that makes the clock jump (below) reads the same (strand
+  // wackler-tabelle-im-container).
   while (!ensureSyntaxTree(created, created.doc.length, 1_000));
   const state = created.update({}).state;
   expect(syntaxTree(state).length, "the tree is read to the end").toBe(state.doc.length);
   return state;
 }
-
-function readAt(docText: string, line: number): Read {
-  const state = parsedState(docText);
+/** A state of `docText` whose first parse had time for one step only: what load leaves. */
+function stateAfterAShortFirstParse(docText: string) {
+  let reads = 0;
+  // The first read sets the slice's end, every later one is past it.
+  const clock = vi.spyOn(Date, "now").mockImplementation(() => (reads++ < 1 ? 0 : 1e12));
+  try { return EditorState.create({ doc: docText, extensions: [lang] }); } finally { clock.mockRestore(); }
+}
+function readAt(docText: string, line: number, create?: (d: string) => EditorState): Read {
+  const state = parsedState(docText, create);
   const lezer = syntaxTree(state);
   const doc = state.doc.toString();
   const starts = lineStarts(doc);
@@ -526,8 +532,8 @@ describe("a table starts where Markdown starts it (tabellenende-wie-markdown, ro
     let starts = 0, drawn = 0;
     for (const form of FORMS.flatMap((f) => (f.startsWith(T) ? [f, quoted(f), inItem(f)] : [f]))) {
       const doc = form + "\n\nEnde\n";
-      const state = EditorState.create({ doc, extensions: [lang] });
-      const tree = fullTree(state);
+      const state = parsedState(doc);
+      const tree = syntaxTree(state);
       const lezer = new Set<number>();
       tree.iterate({ enter: (n) => { if (n.name === "Table") lezer.add(state.doc.lineAt(n.from).number - 1); } });
       for (let line = 0; line < form.split("\n").length; line++) {
@@ -544,6 +550,57 @@ describe("a table starts where Markdown starts it (tabellenende-wie-markdown, ro
     expect(starts, "lezer starts tables in the forms").toBeGreaterThan(FORMS.length);
     expect(drawn, "and some are drawn").toBeGreaterThan(0);
     expect(starts - drawn, "and some are not").toBeGreaterThan(0);
+    expect(wrong).toEqual([]);
+  });
+});
+
+describe("a table past a first tree that load left short (wackler-tabelle-im-container-last)", () => {
+  // The note of the report of 29.12.: under load the state's first tree ended
+  // above the second table, a table in a list item. The editor draws it once
+  // the tree reaches it; before, it draws nothing there and reads no table.
+  const T = "| x |\n| - |\n| 1 |";
+  const inItem = (f: string) => f.split("\n").map((l, i) => (i === 0 ? "- " : "  ") + l).join("\n");
+  const quoted = (f: string) => f.split("\n").map((l) => "> " + l).join("\n");
+  const NOTES = [
+    `${T}\n    deep\n=\n| a |\n| - |\n| 2 |`, `${T}\n=\n| a |\n| - |\n| 2 |`, "p\n\n| a | b |\n| - | - |\n| 1 | 2 |", "- q\n  | a | b |\n  | - | - |\n  | 1 | 2 |",
+    "> - q\n>   | a | b |\n>   | - | - |\n>   | 1 | 2 |",
+  ].flatMap((f) => [f, inItem(f), quoted(f)]).map((f) => f + "\n\nEnde\n");
+  const drawn = (state: EditorState) => { const out: string[] = []; for (const it = tableDecorationsFromScratch(state).iter(); it.value; it.next()) out.push(`${it.from}-${it.to}`); return out; };
+
+  it("draws nothing past the short tree and reads no table there; drawn as Markdown reads it once the tree reaches it", () => {
+    const doc = inItem(`${T}\n    deep\n=\n| a |\n| - |\n| 2 |`) + "\n\nEnde\n";
+    const head = doc.indexOf("  | a |");
+    const short = stateAfterAShortFirstParse(doc);
+    expect(syntaxTree(short).length, "the first tree ends above the table").toBeLessThanOrEqual(head);
+    const full = parsedState(doc);
+    expect(drawn(full)).toEqual([`${head}-${doc.indexOf("| 2 |") + 5}`]);
+    expect(drawn(short), "nothing is drawn past the tree").toEqual([]);
+    // A reader that drives the parse (`tableStartingAt`) sees the table, the
+    // containers are still read from the short tree: no table is read, so
+    // nothing can be written through it.
+    const range = tableStartingAt(short, head);
+    expect(range).not.toBeNull();
+    expect(tableInRange(short, range!.from, range!.to).model).toBeNull();
+    // The next state takes the tree the parse reached: drawn, as Markdown reads it.
+    const next = short.update({}).state;
+    expect(drawn(next)).toEqual(drawn(full));
+    const r = readAt(doc, next.doc.lineAt(head).number - 1);
+    expect(raw(tableInRange(next, range!.from, range!.to).model!)).toBe(raw(mdModel(doc, r.target!)));
+  });
+
+  it("the review's reading is the same however short the first tree was", () => {
+    const wrong: string[] = [];
+    let tables = 0;
+    for (const doc of NOTES) {
+      const lines = doc.split("\n").length;
+      for (let line = 0; line < lines; line++) {
+        const loaded = readAt(doc, line, stateAfterAShortFirstParse);
+        const calm = readAt(doc, line);
+        if (calm.model) tables++;
+        if (JSON.stringify(loaded.range) !== JSON.stringify(calm.range) || JSON.stringify(loaded.model) !== JSON.stringify(calm.model)) wrong.push(`${JSON.stringify(doc)}, line ${line}`);
+      }
+    }
+    expect(tables, "the notes hold tables").toBeGreaterThan(NOTES.length / 2);
     expect(wrong).toEqual([]);
   });
 });

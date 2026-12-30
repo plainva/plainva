@@ -1,4 +1,4 @@
-import { createFenceTracker, joinSourceLines, scanTasks, taskNameText, sourceLinesOf, trimEndChars, updateVaultText, wikiTargetForPath, type TextUpdateFiles } from "@plainva/core";
+import { createFenceTracker, joinSourceLines, withoutTasksDueDate, scanTasks, taskNameText, sourceLinesOf, trimEndChars, updateVaultText, wikiTargetForPath, type TextUpdateFiles } from "@plainva/core";
 import { TASK_LINE_RE } from "./taskToggle";
 import { parseBaseConfig } from "../base/baseFormat";
 import { resolveNewItemTarget } from "../base/baseRelations";
@@ -24,16 +24,20 @@ import type { TaskPriority } from "./taskPlanner";
  * wrong line.
  */
 
-const TITLE_DUE = /📅\s*\d{4}-\d{2}-\d{2}/gu;
 const TITLE_TAG = /(^|\s)#[\p{L}\p{N}][\p{L}\p{N}_/-]*/gu;
 const MAX_STEM_LENGTH = 60;
 
 /** Cleaned title for a promoted task: the checkbox text without its `#tags` and
- * `📅` due marker (both move into structured fields), whitespace collapsed.
+ * its due date (both move into structured fields), whitespace collapsed.
+ * Only the due date the scan reads — the one that lands in the date column —
+ * leaves the title, at its place (`withoutTasksDueDate`): a date in code, a
+ * second one, or one Plainva reads as text stays in the words, else promoting
+ * the task would take it out of the note. And only where it has a column to
+ * go to: a database without a date column (`dueColumn: false`) keeps the date
+ * in the title, where it is the only place the date is left.
  * Empty when the text was only tags/date — the caller supplies a fallback. */
-export function taskTextToTitle(text: string): string {
-  return text
-    .replace(TITLE_DUE, " ")
+export function taskTextToTitle(text: string, options: { dueColumn?: boolean } = {}): string {
+  return (options.dueColumn === false ? text : withoutTasksDueDate(text))
     .replace(TITLE_TAG, "$1")
     .replace(/\s+/g, " ")
     .trim();
@@ -227,7 +231,9 @@ export async function promoteTask(opts: PromoteTaskOptions): Promise<PromoteTask
   }
 
   // A journal task's time stamp is when it was noted, not part of its title.
-  const title = taskTextToTitle(taskNameText(task)) || fallbackTitle;
+  // The due date leaves the title only for the database's date column; without one it stays in the words.
+  const dueKey = findColumnKey(config, (c) => c.input === "date" || c.input === "datetime");
+  const title = taskTextToTitle(taskNameText(task), { dueColumn: dueKey !== null }) || fallbackTitle;
   const notePath = await freePath(adapter, target.folder, taskFileStem(title) ?? fallbackTitle);
   const templateText = await readTemplate(adapter, config);
 
@@ -235,7 +241,6 @@ export async function promoteTask(opts: PromoteTaskOptions): Promise<PromoteTask
   // into the first status option (a done checkbox gets no status guess), and
   // the backlink to the source note. Template-defined keys win downstream.
   const prefills: Record<string, unknown> = {};
-  const dueKey = findColumnKey(config, (c) => c.input === "date" || c.input === "datetime");
   if (task.due && dueKey) prefills[dueKey] = task.due;
   const statusKey = findColumnKey(
     config,

@@ -1,7 +1,8 @@
 import { describe, it, expect } from "vitest";
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { syntaxTree } from "@codemirror/language";
+import { forceFullParse } from "../test-parse";
 import { parseMarkdownTree } from "@plainva/core";
 import { insertRow, setCell, tableContainersAt, tableInRange, type TableModel } from "@plainva/ui";
 
@@ -26,9 +27,9 @@ function markdownTables(doc: string): string[][][] {
 }
 
 function stateOf(doc: string) {
-  const state = EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] });
-  ensureSyntaxTree(state, doc.length, 10_000);
-  return state;
+  // The state's own tree is what the containers read: a short first parse
+  // under load stays there unless the state takes the full one (`forceFullParse`).
+  return forceFullParse(EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage })] }));
 }
 
 /** The tables the editor draws in `doc`: each with its range, read as the widget reads it. */

@@ -1,6 +1,6 @@
 [package]
 name = "plainva-desktop"
-version = "0.9.4"
+version = "0.9.5"
 description = "Plainva - a Markdown vault editor"
 authors = ["Plainva contributors"]
 edition = "2021"
@@ -177,3 +177,11 @@ gtk = "0.18"
 tauri = { version = "2", features = ["test"] }
 # Scope-coverage test only: the same glob the fs plugin matches paths with.
 glob = "0.3"
+
+# keyring 3.6.3 with one line of its manifest changed and nothing else
+# (docs/engineering/Dependency_Updates.md, "keyring: patched manifest"):
+# `crypto-rust` no longer names the weak edge `secret-service?/crypto-rust`,
+# which kept the never-built async backend and zbus 4.4.0
+# (RUSTSEC-2026-0724) in Cargo.lock. Goes when keyring moves past 3.x.
+[patch.crates-io]
+keyring = { path = "patches/keyring-3.6.3" }

@@ -1,6 +1,6 @@
 # Note e Markdown
 
-Ultimo aggiornamento: 2026-12-21
+Ultimo aggiornamento: 2026-12-29
 
 Ogni nota in Plainva è un normale file Markdown (`.md`). Questa pagina spiega come scrivere comodamente e cosa finisce effettivamente nel file — perché è proprio questo che rende le tue note portabili: qualsiasi editor di testo, Obsidian o un diff di git può leggerle.
 
@@ -31,9 +31,9 @@ Il blocco tra le righe `---` è il **frontmatter** (YAML): è lì che vivono le 
 
 ### Il menu slash
 
-Digita `/` all'inizio di una riga per aprire il menu di inserimento. È suddiviso in sezioni:
+Digita `/` per aprire il menu di inserimento: all'inizio di una riga, dopo uno spazio, una parentesi, un segno di punteggiatura o un emoji; una `/` subito dopo una lettera o una cifra, come in `e/o`, resta una barra. Il pulsante ＋ sul telefono e Ctrl+Spazio aprono il menu ovunque. È suddiviso in sezioni:
 
-- **Blocchi di base** — Testo, Titolo 1–6, Elenco puntato, Elenco numerato, Elenco di cose da fare, Citazione, Blocco di codice, Tabella, Separatore, **Formula (LaTeX)**, **Diagramma Mermaid**
+- **Blocchi di base** — Testo, Titolo 1–6, Elenco puntato, Elenco numerato, Elenco di cose da fare, Citazione, Blocco di codice, Tabella, Separatore, **Data**, **Ora**, **Data e ora**, **Formula (LaTeX)**, **Diagramma Mermaid**
 - **Formattazione** — Grassetto, Corsivo, Barrato, Codice in linea, Evidenziazione, **Emoji**
 - **Link e media** — Link, Link interno, Immagine (web), Immagine interna, Incorpora, Incorpora database, Crea database in linea
 - **Documento** — Icona del documento, Colore dell'intestazione, Inserisci modello
@@ -43,10 +43,11 @@ Digita `/` all'inizio di una riga per aprire il menu di inserimento. È suddivis
 
 - **Barra degli strumenti di selezione** — seleziona del testo e una piccola barra offre **Grassetto**, **Corsivo**, **Barrato**, **Codice in linea**, **Evidenziazione** e **Link**.
 - **Menzioni `@`** — digita `@` ovunque nel testo per inserire una **Data** (Oggi, Domani, Ieri o **Scegli una data…**, memorizzata come data ISO), un link a una **Nota**, o un incorporamento di **Database**.
+- **Data e ora** — i comandi slash **Data**, **Ora** e **Data e ora** (`/data`, `/ora`, `/datetime`) scrivono la data di oggi come `YYYY-MM-DD` e l'ora attuale come `HH:mm`, la data come `@` **Oggi**, l'ora come il diario. È testo semplice: resta com'è stato scritto e non avanza con l'orologio.
 - **Emoji** — il comando slash **Emoji** (`/emoji`) apre un selettore di emoji alla posizione del cursore; oppure digita `:name` (ad esempio `:rocket`) per ottenere suggerimenti in linea. In entrambi i casi Plainva inserisce il carattere emoji vero e proprio (Unicode portabile), mai uno `:shortcode:` — così la nota resta leggibile in Obsidian, su GitHub e ovunque altro. (Questa funzione è indipendente dall'**Icona del documento** della nota, memorizzata nel frontmatter.)
 - **Maniglie dei blocchi** — al passaggio del mouse compare una maniglia a sinistra di ogni paragrafo: trascinala per spostare il blocco, clicca per aprire **Azioni sul blocco** (**Trasforma in** Testo/Titolo/Elenco/Da fare/Citazione/Blocco di codice, **Duplica**, **Sposta su**/**Sposta giù**, **Elimina blocco**). Se trascini un elenco accanto a un altro elenco dello stesso tipo, Plainva inserisce una riga separatrice invisibile `<!-- -->` in modo che i due elenchi restino separati — in Markdown, elenchi dello stesso stile si fonderebbero altrimenti nonostante la riga vuota (anche in Obsidian).
-- **Tabelle** — renderizzate come widget con celle modificabili con un clic. La visualizzazione della cella rende la formattazione (**grassetto**, *corsivo*, `codice`, evidenziazione), i link cliccabili (`[[Link interno]]`, indirizzi web) e `<br>` come interruzione di riga; durante la modifica vedi il testo grezzo. Il menu della tabella offre l'inserimento/eliminazione di righe e colonne oltre all'allineamento (**Allinea a sinistra**/**Allinea al centro**/**Allinea a destra**). La cella si apre in un campo che cresce e va a capo con il testo: **Enter** salva, **Shift+Enter** aggiunge un’interruzione di riga (scritta come `<br>`), **Esc** annulla. Una tabella può stare anche in una citazione, in un callout o in una voce di elenco; l'**Anteprima dal vivo** la disegna lì come tabella, e ciò che modifichi in una cella o con il menu della tabella Plainva lo scrive al suo posto, senza toccare le altre righe. Lascia una riga vuota sotto la tabella; altrimenti, in una voce di elenco, resta testo.
-- **Gli elenchi continuano da soli** (Invio inserisce il prossimo marcatore di elenco), i blocchi di codice ottengono un'evidenziazione sensibile al linguaggio (anche in modalità lettura), il contenuto incollato viene convertito in Markdown (incolla intelligente) e i titoli possono essere ripiegati.
+- **Tabelle** — renderizzate come widget con celle modificabili con un clic. La visualizzazione della cella rende la formattazione (**grassetto**, *corsivo*, `codice`, evidenziazione), i link cliccabili (`[[Link interno]]`, indirizzi web) e `<br>` come interruzione di riga; durante la modifica vedi il testo grezzo. Il menu della tabella offre l'inserimento/eliminazione di righe e colonne oltre all'allineamento (**Allinea a sinistra**/**Allinea al centro**/**Allinea a destra**). La cella si apre in un campo che cresce e va a capo con il testo: **Enter** salva, **Shift+Enter** aggiunge un’interruzione di riga (scritta come `<br>`), **Esc** annulla. Una tabella può stare anche in una citazione, in un callout o in una voce di elenco; l'**Anteprima dal vivo** la disegna lì come tabella, e ciò che modifichi in una cella o con il menu della tabella Plainva lo scrive al suo posto, senza toccare le altre righe. Lascia una riga vuota sotto la tabella (in una citazione o in un callout, una riga con solo `>`): una riga subito sotto diventa un'altra riga della tabella, anche senza `|`, come in Markdown.
+- **Gli elenchi continuano da soli** (Invio inserisce il prossimo marcatore di elenco), i blocchi di codice ottengono un'evidenziazione sensibile al linguaggio (anche in modalità lettura), il contenuto incollato viene convertito in Markdown (incolla intelligente) e i titoli possono essere ripiegati. Ciò che copi o tagli in Plainva e incolli di nuovo in Plainva mantiene il suo Markdown: titoli, link, attività ed elenchi rientrati; lo stesso vale per un passaggio che trascini all'interno di una nota.
 - **Ripiegare gli elenchi**: un clic sul punto di una voce con sottovoci le ripiega; il punto assume il colore di accento e un «…» segna il punto, un secondo clic le riapre. Il file non cambia mai. I punti si alternano per livello (• ◦ ▪) e le righe di continuazione stanno esattamente sotto il testo della voce, anche sul telefono, dove il punto è l’unico comando di ripiegatura.
 - **Posizione di scorrimento**: ogni nota si apre dove l’avevi lasciata; ricordata per dispositivo, non sincronizzata.
 - **Trova e sostituisci** all'interno della nota corrente: `Ctrl+F` (vedi [Ricerca](Search.md)).
@@ -148,6 +149,8 @@ Imposta una **Cartella dei modelli** in **Impostazioni → Vault → Note e arch
 | `\{{date}}` | Il segnaposto stesso, non risolto |
 
 **Lingua delle date**: i nomi dei giorni e dei mesi (`dddd`, `MMMM`) seguono la lingua dell'app — in un'interfaccia tedesca `{{date:dddd, D. MMMM YYYY}}` scrive quindi *Mittwoch, 29. Juli 2026*. Il **nome del file** di una nota giornaliera resta volutamente in inglese: deve corrispondere al formato che l'ha creato, altrimenti Plainva non ritrova più le note giornaliere esistenti.
+
+**Inserire in una nota giornaliera**: un modello che inserisci in una nota giornaliera riempie `{{date}}`, `{{date+1}}` e `{{daily-1}}` con il giorno di quella nota, non con oggi — come quando la nota giornaliera viene creata dal suo modello. `{{time}}` resta l'ora attuale; in ogni altra nota `{{date}}` è oggi.
 
 Quando un modello chiede qualcosa, Plainva pone **tutte** le domande in un unico dialogo prima che la nota venga scritta — sia che tu inserisca sia che tu crei; annullare non crea nulla. Solo per le note create in background (per esempio nella sincronizzazione delle attività) non viene chiesto nulla: lì le risposte restano vuote. Un segnaposto che Plainva non conosce resta visibile — così un errore di battitura sembra un errore di battitura.
 

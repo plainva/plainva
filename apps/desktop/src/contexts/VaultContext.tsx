@@ -5,10 +5,11 @@ import { FEATURES_SAVED_EVENT, featuresSavedFor } from "../services/vaultFeature
 import { indexDatabaseFailureKind, indexDatabaseFailureMessage, indexDatabaseRebuildOffered, indexDatabaseWorkspace, type IndexDatabaseFailureKind, type IndexDatabaseWorkspace } from "@plainva/ui";
 import { CLOUD_ACCOUNTS_EVENT } from "../services/cloudAccounts";
 import { announceCredentials } from "../services/credentialsAnnouncement";
-import { FILE_MOVED_EVENT, takeChainRelocated, tellPathChange, type FileMovedDetail } from "../services/fileMoved";
+import { FILE_MOVED_EVENT, takeChainRelocated, type FileMovedDetail } from "../services/fileMoved";
 import { MANUAL_REFRESH_TRIGGER, keptErrorText, readFullTextDamage, sameStoredValue, updateVaultText, vaultFolderIsThere } from "@plainva/core";
 import { perfMeasure } from "../services/perfMetrics";
 import { relocateDrafts } from "../services/draftJournal";
+import { listenForPathChanges, pathChangesListening, receivePathChange } from "../services/pathChangeOrder";
 import { desktopChainPorts } from "../services/vaultChainPorts";
 import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useMemo, useRef, ReactNode } from "react";
 import { useApp } from "./AppContext";
@@ -54,7 +55,7 @@ import { askHeldWork, holdsUnsavedWork } from "../services/windowCloseGuard";
 import { LoadStarts } from "../services/loadStarts";
 import { currentWindowParams } from "../services/windowContext";
 import { createContentRefResolver, tauriSyncUploader } from "../services/syncUpload";
-import { createIndexNotices, indexFailureSaid, createLimiter, entryEventWindow, runEntryEventSync, formatListingReport, formatTaskSync, logDiagnostic, logIndexDiagnostics, noteLargeFileTrimmed, plainvaProducer, profileDefault, sayLineEndsConverted, setExtraTextExtensions, toast, useStableHandler } from "@plainva/ui";
+import { createIndexNotices, indexFailureSaid, createLimiter, entryEventWindow, runEntryEventSync, formatListingReport, formatTaskSync, logDiagnostic, logIndexDiagnostics, noteLargeFileTrimmed, plainvaProducer, profileDefault, sayLineEndsConverted, setExtraTextExtensions, sayDriveRootBound, toast, useStableHandler } from "@plainva/ui";
 import { appConfirm, appPrompt } from "../services/appDialogs";
 import { askMassDeletion as askMassDeletionWith, askSuspendedDeletions as askSuspendedDeletionsWith, type MassDeletionAnswers, type SuspendedDeletionAnswers, type SuspendedDeletionInfo } from "@plainva/ui";
 
@@ -88,7 +89,7 @@ import type { PreparedPersonalWorkspace } from "../services/workspaceSecurity/wo
 import { workspaceProviderName } from "../services/workspaceSecurity/workspaceProvider";
 const workspaceLifecycle = () => loadPart(() => import("../services/workspaceSecurity/workspaceLifecycle"));
 import { WORKSPACE_MINIMUM_CLIENT_VERSION, changeWorkspaceFallbackPassphrase, clearPublicationRuntimes, clearWorkspaceRuntime, persistPublicationRuntime, readPublicationRuntime, describeWorkspaceKeyStorage, getWorkspaceSecurityStatus, scrubWorkspaceSecurityStatus, readWorkspaceRuntime, beginWorkspaceLock, lockWorkspaceRuntime, persistWorkspaceRuntime, saveWorkspaceSecurityStatus, unlockWorkspaceRuntime, updateWorkspaceRuntime, type WorkspaceKeyStorage, type WorkspaceSecurityPublicStatus } from "../services/workspaceSecurity/workspaceKeychain";
-import { WORKSPACE_KEY_BUNDLE_MISSING } from "../services/workspaceSecurity/workspaceClosed";
+import { readWorkspaceAccess, workspaceWithoutRuntime } from "../services/workspaceSecurity/workspaceKeyUnreadable";
 import { beginWorkspaceJoin as beginWorkspaceJoinFlow, cancelWorkspaceJoin, completeWorkspaceJoin, detectRemoteWorkspace, hasPendingWorkspaceJoin, type PendingJoin, type WorkspaceInvite } from "../services/workspaceSecurity/workspacePairing";
 import { startBackupScheduler } from "../services/backupScheduler";
 import { REMINDER_SOURCES_CHANGED, startReminderScheduler } from "../services/reminderScheduler";
@@ -117,6 +118,7 @@ import { AUTO_REFRESH_LIMITS, buildRefreshToast, planAutoRefresh, runVaultRefres
 import type { PimRuntime } from "../services/pim/pimRuntime";
 import { recordConfirmedTaskDeletions, runTaskSync } from "../services/pim/taskSync";
 import {
+  endTaskDeletionSession,
   initTaskDeletion,
   pendingTaskDeletions,
   taskDeletionsInFlight,
@@ -956,7 +958,12 @@ export const VaultProvider: React.FC<{
       if (workspaceSecurityStatus) void scrubWorkspaceSecurityStatus(path).catch(reportingTo("workspace:status-cut"));
       // "Locked" and "no key bundle here" are different answers and need different offers
       // (finding 2026-08-25, B6). They used to arrive as the same null.
-      const workspaceAccess = workspaceSecurityStatus ? await readWorkspaceRuntime(path) : null;
+      // A key bundle nobody could read is neither missing nor locked (finding
+      // 2026-12-28): the vault says the keychain could not be read, and the
+      // saved status stays as it was.
+      const { access: workspaceAccess, unreadable: workspaceKeyUnreadable } = workspaceSecurityStatus
+        ? await readWorkspaceAccess(() => readWorkspaceRuntime(path))
+        : { access: null, unreadable: false };
       const workspaceRuntime = workspaceAccess?.state === "unlocked" ? workspaceAccess.runtime : null;
       // The module before the runtime: whatever reads the runtime from here on finds the module loaded.
       if (workspaceSecurityStatus) await workspaceModule();
@@ -1597,6 +1604,8 @@ export const VaultProvider: React.FC<{
           const webdavTarget = new xml.WebDavSyncTarget(webdavCreds, fetch, undefined, tauriSyncUploader);
           webdavTarget.allowRootCreation = !hasSyncedBefore;
           target = webdavTarget;
+          // Bound to a whole Nextcloud drive (issue #231): said once, never changed by itself.
+          sayDriveRootBound(path, webdavCreds.url, () => window.dispatchEvent(new CustomEvent("plainva-open-sync-settings")));
         }
 
         if (target) {
@@ -1673,17 +1682,11 @@ export const VaultProvider: React.FC<{
               // A locked workspace can be opened with what is on this device; a missing key
               // bundle cannot, and offering "enter your passphrase" for a bundle that is not
               // there sends the user looking for the wrong thing (finding 2026-08-25, B6).
-              const missing = workspaceAccess?.state === "absent";
-              const nextStatus: WorkspaceSecurityPublicStatus = missing
-                ? { ...workspaceSecurityStatus, phase: "error", lastError: WORKSPACE_KEY_BUNDLE_MISSING }
-                : { ...workspaceSecurityStatus, phase: "locked" };
-              resolvedWorkspaceSecurityStatus = nextStatus;
-              await saveWorkspaceSecurityStatus(path, nextStatus);
-              syncStatusStore.set(path, {
-                status: "error",
-                message: i18n.t(missing ? "workspaceSecurity.keyBundleMissingMessage" : "workspaceSecurity.lockedMessage"),
-                provider: syncProvider,
-              });
+              // One nobody could read is neither (finding 2026-12-28).
+              const outcome = workspaceWithoutRuntime(workspaceSecurityStatus, workspaceAccess, workspaceKeyUnreadable);
+              resolvedWorkspaceSecurityStatus = outcome.resolved;
+              if (outcome.save) await saveWorkspaceSecurityStatus(path, outcome.save);
+              syncStatusStore.set(path, { status: "error", message: i18n.t(outcome.messageKey), provider: syncProvider });
             } else {
               if (runtime.workspaceId !== workspaceSecurityStatus.workspaceId) {
                 throw new Error("The stored workspace key bundle does not match this vault.");
@@ -2221,10 +2224,14 @@ export const VaultProvider: React.FC<{
         // as the owner's do.
         offs.push(
           // Filed under the vault the owner named; the bus already left out another vault's.
-          await bus.onBroadcast("path-changed", ({ change }, _from, vault) => {
-            if (vault) tellPathChange(vault, change);
+          // Told in the order the owner's chain landed them (F8), not as the bus delivers them.
+          await bus.onBroadcast("path-changed", (message, from, vault) => {
+            if (vault) receivePathChange(vault, from, message);
           }),
         );
+        // Listening now: what the owner tells from here on, this window hears;
+        // it asks where the owner's count stands (second review of the follow-up, H1).
+        if (!cancelled) pathChangesListening(true);
         // There is one sync worker, in the owner. This window has no way to
         // observe it, so without the mirror its status bar would say "local"
         // for a vault that syncs — honest-looking and wrong (C3).
@@ -2271,10 +2278,16 @@ export const VaultProvider: React.FC<{
       .catch((e) => console.warn("[VaultContext] no window bus in this window", e));
     return () => {
       cancelled = true;
+      pathChangesListening(false);
       stop?.();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isClient]);
+  // The vault this window listens for: at its first load and back from another,
+  // it asks where the owner's count stands there.
+  useEffect(() => {
+    if (isClient) listenForPathChanges(state.vaultPath);
+  }, [isClient, state.vaultPath]);
 
   /**
    * Client mode: open the vault read-mostly (services/clientVault.ts) and put
@@ -2674,6 +2687,9 @@ export const VaultProvider: React.FC<{
     worker?.stop();
     state.indexQueue?.stop();
     state.pimRuntime?.stop();
+    // A kept task deletion of this vault counts no more while it is closed
+    // (review B2 of `aufgaben-loeschung-nachzug-2`); the next vault handed over begins anew.
+    endTaskDeletionSession();
     syncTargetRef.current = null;
     syncProviderRef.current = null;
     workspacePlaneVaultRef.current = null;

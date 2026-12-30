@@ -635,7 +635,18 @@ export function PimCalendarScreen({
               marksRevision={bump}
               onOpenDailyNote={onOpenDate ? (key) => { setJumpOpen(false); onOpenDate(key); } : undefined}
               band={(view === "week" || view === "3day") && days.length > 0 ? { from: isoOf(days[0]), to: isoOf(days[days.length - 1]) } : null}
-              onPick={(key) => jumpTo(new Date(`${key}T00:00:00`))}
+              // Without any calendar account the calendar can only say that
+              // none is connected: "Go to date" opens the day's daily note,
+              // as a click on a day of the desktop's sidebar calendar does
+              // then (Rückmeldung 2026-12-28 no. 10, issue 222).
+              onPick={(key) => {
+                if (hasAccounts === false && onOpenDate) {
+                  setJumpOpen(false);
+                  onOpenDate(key);
+                  return;
+                }
+                jumpTo(new Date(`${key}T00:00:00`));
+              }}
               onToday={() => jumpTo(new Date())}
               onClose={() => setJumpOpen(false)}
               showWeekNumbers={showWeeks}

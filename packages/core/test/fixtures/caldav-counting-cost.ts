@@ -57,11 +57,21 @@ const timed = (body: () => void) => {
 let plain = Infinity;
 let counted = Infinity;
 let same = true;
-for (let round = 0; round < 5; round++) {
+// Two rounds each to warm both copies up, then twelve, the order turned
+// every round (the side measured second ran on a warmer engine, and a
+// burst of load on a shared runner hit whichever side ran then): the best
+// of each side.
+const ROUNDS = 14;
+for (let round = 0; round < ROUNDS; round++) {
   let a = 0;
   let b = 0;
-  plain = Math.min(plain, timed(() => (a = expand(plainIcal))));
-  counted = Math.min(counted, timed(() => withMeteredIcal(meter, () => (b = expand(ICAL)))));
+  const plainRun = () => timed(() => (a = expand(plainIcal)));
+  const countedRun = () => timed(() => withMeteredIcal(meter, () => (b = expand(ICAL))));
+  const [p, c] = round % 2 === 0 ? [plainRun(), countedRun()] : (() => { const c = countedRun(); return [plainRun(), c]; })();
+  if (round >= 2) {
+    plain = Math.min(plain, p);
+    counted = Math.min(counted, c);
+  }
   same &&= a === b && a > 0;
 }
 process.stdout.write(JSON.stringify({ ratio: counted / plain, plainMs: Math.round(plain), same }));

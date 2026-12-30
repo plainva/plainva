@@ -13,6 +13,7 @@ import { cancelInFlightTaskDeletion } from "@plainva/ui";
 
 export {
   initTaskDeletion,
+  endTaskDeletionSession,
   collectTaskAnchors,
   requestTaskDeletion,
   taskDeletionsInFlight,
