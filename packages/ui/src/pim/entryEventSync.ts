@@ -3,6 +3,7 @@ import {
   setFrontmatterPath,
   PLAINVA_NAMESPACE_KEY,
   deviceZone,
+  hasFixedTimes,
   pimWindowRange,
   updateVaultText,
   type IVaultAdapter,
@@ -142,7 +143,7 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
   const known = new Set(accounts.filter((a) => a.enabled !== false).map((a) => a.id));
   // Only a CalDAV time can lean on the device's zone (floating, or a TZID the object does not define). A row of
   // another provider stored before the cache knew (`wallZone === null`) holds in every zone, and is judged as one.
-  const fixedTimes = new Set(accounts.filter((a) => a.provider !== undefined && a.provider !== "caldav").map((a) => a.id));
+  const fixedTimes = new Set(accounts.filter((a) => hasFixedTimes(a.provider)).map((a) => a.id));
 
   for (const [path, anchors] of anchored) {
     try {

@@ -3,7 +3,7 @@
 // no pull writes a row before the window again, so without this they would never be judged.
 import { afterEach, describe, expect, it } from "vitest";
 import { CalDavPimTarget, expandIcsEvents } from "../src/pim/CalDavPimTarget.ts";
-import { PimCacheRepository, WALL_ZONE_UNKNOWN } from "../src/pim/PimCacheRepository.ts";
+import { PimCacheRepository, WALL_ZONE_ASK_AGAIN } from "../src/pim/PimCacheRepository.ts";
 import { PimWorker } from "../src/pim/PimWorker.ts";
 import { initializeSchema } from "../src/db/Schema.ts";
 import type { IDatabaseAdapter } from "../src/db/IDatabaseAdapter.ts";
@@ -136,8 +136,8 @@ describe("rows of a zone not known are read again (H2, anker-nach-zonenwechsel)"
       "2027-01-01T23:00:00.000Z",
       "2027-01-02T23:00:00.000Z",
     ]);
-    // What the server does not have keeps its row, marked, and is not asked for again.
-    expect(of("gone")).toMatchObject({ wall_zone: WALL_ZONE_UNKNOWN });
+    // What the server does not have keeps its row, marked; it is asked again only at the next two full refreshes.
+    expect(of("gone")).toMatchObject({ wall_zone: WALL_ZONE_ASK_AGAIN[0] });
     expect(rows.filter((r) => r.wall_zone === null)).toEqual([]);
     expect(st.multigets).toHaveLength(1);
 

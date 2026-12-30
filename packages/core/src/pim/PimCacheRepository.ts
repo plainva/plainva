@@ -214,13 +214,29 @@ const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
 const CHUNK = 80;
 
 /**
- * The `wall_zone` of a row read in a zone nobody knows any more: one stored before the cache knew whose object could
- * not be read again (`markZoneUnknown`). No zone is called that, so the entry reconcile never judges such a row.
+ * The `wall_zone` of a row read in a zone nobody knows any more: an object stored before the cache knew, that could not
+ * be read again (`markZoneUnknown`). No zone is called that, so the entry reconcile never judges such a row.
  */
 export const WALL_ZONE_UNKNOWN = "?";
+/**
+ * The marks before it (review 2026-12-30, F11): an object not read again is asked twice more, each time at a full
+ * refresh of its calendar (`unzonedEventObjects` with `marked`); a one-time failure does not make the mark final.
+ */
+export const WALL_ZONE_ASK_AGAIN = ["?2", "?1"] as const;
 
 /** `start_ts` of a row that is not a series master, else NULL (for the spans of `unzonedEventObjects`). */
 const OCCURRENCE_START = "CASE WHEN recurrence IS NOT NULL AND series_master IS NULL THEN NULL ELSE start_ts END";
+/**
+ * The instant of the RECURRENCE-ID a CalDAV occurrence's uid carries after its last `#` (`<uid>#<recurrence-id>`),
+ * read as UTC (a floating or zoned id lies within a day of it), else null.
+ */
+function recurrenceIdTs(uid: string): number | null {
+  const rid = uid.slice(uid.lastIndexOf("#") + 1);
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}))?/.exec(rid);
+  if (!m) return null;
+  const ts = Date.parse(`${m[1]}T${m[2] ?? "00:00:00"}Z`);
+  return Number.isFinite(ts) ? ts : null;
+}
 
 /** The event columns every read selects — one list, so a new field cannot reach one query and miss another. */
 const EVENT_COLUMNS =
@@ -759,47 +775,100 @@ export class PimCacheRepository {
 
   /**
    * The objects of a calendar whose timed rows say nothing about the zone they were read in (`wallZone === null`:
-   * stored before the cache knew), each with the span of those rows, at most `limit` of them. Rows the server writes
-   * again lose the mark by themselves; the rest are what `replaceObjectRows` or `markZoneUnknown` settle.
+   * stored before the cache knew), each with the span to read it again over, at most `limit` of them, those not in
+   * `skip`. With `marked`, also objects whose rows are marked to be asked again (`WALL_ZONE_ASK_AGAIN`). Rows the
+   * server writes again lose the mark by themselves; the rest are what `replaceObjectRows` or `markZoneUnknown` settle.
+   *
+   * The span covers the rows' starts and, for an occurrence, the start it was made for (its RECURRENCE-ID, the part
+   * of the uid after `#`): an occurrence moved away from its place comes back from an expansion over its RECURRENCE-ID,
+   * not over its own start (review 2026-12-30, H3). The id is read as UTC; the caller widens by a day either way.
    */
-  async unzonedEventObjects(accountId: string, calId: string, limit: number): Promise<Array<{ href: string; firstStartTs: number; lastStartTs: number }>> {
+  async unzonedEventObjects(
+    accountId: string,
+    calId: string,
+    limit: number,
+    opts: { marked?: boolean; skip?: readonly string[] } = {}
+  ): Promise<Array<{ href: string; firstStartTs: number; lastStartTs: number }>> {
+    const pending = opts.marked ? `(wall_zone IS NULL OR wall_zone IN (${WALL_ZONE_ASK_AGAIN.map(() => "?").join(", ")}))` : "wall_zone IS NULL";
+    const skip = opts.skip ?? [];
     const rows = await this.db.query<{ href: string; first_start: number; last_start: number }>(
       // A series master starts at its DTSTART, maybe years back; its span would ask for the whole series again. The
       // span is the occurrences' (the master comes back with them), the master's own only when it is alone.
       `SELECT href, COALESCE(MIN(${OCCURRENCE_START}), MIN(start_ts)) AS first_start, ` +
         `COALESCE(MAX(${OCCURRENCE_START}), MAX(start_ts)) AS last_start FROM pim_events ` +
-        `WHERE account_id = ? AND cal_id = ? AND wall_zone IS NULL AND all_day = 0 AND href IS NOT NULL AND href <> '' ` +
+        `WHERE account_id = ? AND cal_id = ? AND ${pending} AND all_day = 0 AND href IS NOT NULL AND href <> '' ` +
+        (skip.length > 0 ? `AND href NOT IN (${skip.map(() => "?").join(", ")}) ` : "") +
         `GROUP BY href ORDER BY href LIMIT ?`,
-      [accountId, calId, limit]
+      [accountId, calId, ...(opts.marked ? WALL_ZONE_ASK_AGAIN : []), ...skip, limit]
     );
-    return rows.map((r) => ({ href: String(r.href), firstStartTs: Number(r.first_start), lastStartTs: Number(r.last_start) }));
+    const spans = new Map(rows.map((r) => [String(r.href), { first: Number(r.first_start), last: Number(r.last_start) }]));
+    for (const group of chunk([...spans.keys()], CHUNK)) {
+      const occurrences = await this.db.query<{ href: string; uid: string }>(
+        `SELECT href, uid FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${pending} AND all_day = 0 AND instr(uid, '#') > 0 ` +
+          `AND href IN (${group.map(() => "?").join(", ")})`,
+        [accountId, calId, ...(opts.marked ? WALL_ZONE_ASK_AGAIN : []), ...group]
+      );
+      for (const o of occurrences) {
+        const at = recurrenceIdTs(String(o.uid));
+        const span = spans.get(String(o.href));
+        if (span && at !== null) [span.first, span.last] = [Math.min(span.first, at), Math.max(span.last, at)];
+      }
+    }
+    return [...spans].map(([href, span]) => ({ href, firstStartTs: span.first, lastStartTs: span.last }));
   }
 
   /**
-   * Replaces one object's rows that start in [`rangeStartTs`, `rangeEndTs`) with the rows read again for that range,
-   * in one step: the way a single object comes back that no window refresh writes (`IPimTarget.readEventObjects`).
+   * Writes an object read again (`IPimTarget.readEventObjects`) over the rows it had without a known zone, in one
+   * step. Only those rows are touched, and only the ones the reading brings back (by uid: an occurrence's uid names its
+   * RECURRENCE-ID, so a moved one is the same row): a row of the object that a full refresh or a delta wrote in its
+   * zone stays as it is, and so does one the reading did not bring (it is marked, `markZoneUnknown`), never lost
+   * (review 2026-12-30, H3). A row the reading brings that the cache did not hold without a zone is not written here;
+   * the window's own refreshes write what lies in the window.
    */
-  async replaceObjectRows(accountId: string, calId: string, href: string, rangeStartTs: number, rangeEndTs: number, events: PimEvent[]): Promise<void> {
-    await this.writeAtomic([
-      {
-        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND href = ? AND start_ts >= ? AND start_ts < ?`,
-        params: [accountId, calId, href, rangeStartTs, rangeEndTs],
-      },
-      ...this.eventInsertStatements(accountId, calId, events.filter((e) => e.href === href)),
-    ]);
+  async replaceObjectRows(accountId: string, calId: string, href: string, events: PimEvent[]): Promise<void> {
+    const pending = `(wall_zone IS NULL OR wall_zone IN (${WALL_ZONE_ASK_AGAIN.map(() => "?").join(", ")}))`;
+    const held = new Set(
+      (
+        await this.db.query<{ uid: string }>(`SELECT uid FROM pim_events WHERE account_id = ? AND cal_id = ? AND href = ? AND ${pending}`, [
+          accountId,
+          calId,
+          href,
+          ...WALL_ZONE_ASK_AGAIN,
+        ])
+      ).map((r) => String(r.uid))
+    );
+    const again = events.filter((e) => e.href === href && held.has(e.uid));
+    const statements: BatchStatement[] = [];
+    for (const group of chunk(again, CHUNK)) {
+      statements.push({
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND href = ? AND ${pending} AND uid IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, href, ...WALL_ZONE_ASK_AGAIN, ...group.map((e) => e.uid)],
+      });
+    }
+    statements.push(...this.eventInsertStatements(accountId, calId, again));
+    // What is still without a zone was not brought back: it stays, marked, as an object not read again.
+    statements.push(this.markStatement(accountId, calId, href));
+    await this.writeAtomic(statements);
   }
 
   /**
-   * Marks an object's unmarked rows as read in a zone that cannot be known any more (`WALL_ZONE_UNKNOWN`): the
-   * object could not be read again, so they stay as they are and are not asked for again.
+   * Marks an object's rows without a known zone as read in a zone that cannot be known now: a row never asked about
+   * gets the first mark to be asked again, each later mark the next, the last is final (`WALL_ZONE_UNKNOWN`). Rows
+   * with a zone are left as they are.
    */
   async markZoneUnknown(accountId: string, calId: string, href: string): Promise<void> {
-    await this.db.execute(`UPDATE pim_events SET wall_zone = ? WHERE account_id = ? AND cal_id = ? AND href = ? AND wall_zone IS NULL`, [
-      WALL_ZONE_UNKNOWN,
-      accountId,
-      calId,
-      href,
-    ]);
+    const m = this.markStatement(accountId, calId, href);
+    await this.db.execute(m.sql, m.params);
+  }
+
+  private markStatement(accountId: string, calId: string, href: string): BatchStatement {
+    const [first, second] = WALL_ZONE_ASK_AGAIN;
+    return {
+      sql:
+        `UPDATE pim_events SET wall_zone = CASE WHEN wall_zone IS NULL THEN ? WHEN wall_zone = ? THEN ? ELSE ? END ` +
+        `WHERE account_id = ? AND cal_id = ? AND href = ? AND (wall_zone IS NULL OR wall_zone IN (?, ?))`,
+      params: [first, first, second, WALL_ZONE_UNKNOWN, accountId, calId, href, first, second],
+    };
   }
 
   /** The insert both paths share — one column list, so a new field cannot
