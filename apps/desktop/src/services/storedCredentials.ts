@@ -109,22 +109,27 @@ async function candidateSlots(vaultPath: string): Promise<string[]> {
  *
  * `recentVaults` decides only whether an entry is flagged as a leftover; the
  * listing itself never depends on it, because the leftovers are the point.
+ * A slot that could not be read is no absent one: it is left out of the list
+ * (it may hold nothing) and said through `onUnreadable`, once per listing
+ * (review of 2026-12-29, F8).
  */
-export async function listStoredCredentials(): Promise<StoredCredentialEntry[]> {
+export async function listStoredCredentials(onUnreadable?: () => void): Promise<StoredCredentialEntry[]> {
   const store = await getSettingsStore();
   const recent = new Set((await store.get<string[]>("recentVaults")) ?? []);
   const active = await store.get<string>("lastVaultPath");
   if (active) recent.add(active);
 
   const entries: StoredCredentialEntry[] = [];
+  let unreadable = false;
   for (const vaultPath of await knownVaultPathsFromSettings()) {
     for (const slot of await candidateSlots(vaultPath)) {
       let present: boolean;
       try {
         present = (await credentialManager.readSecret(slot)) !== null;
       } catch {
-        // An unreadable slot is reported as absent rather than failing the
-        // whole listing: one locked entry must not hide the other findings.
+        // One locked entry must not hide the other findings: the listing goes
+        // on, and says that something could not be read.
+        unreadable = true;
         present = false;
       }
       if (!present) continue;
@@ -136,6 +141,7 @@ export async function listStoredCredentials(): Promise<StoredCredentialEntry[]> 
       });
     }
   }
+  if (unreadable) onUnreadable?.();
   // Leftovers first — they are what the user came to decide about.
   return entries.sort((a, b) =>
     a.orphaned === b.orphaned ? a.vaultPath.localeCompare(b.vaultPath) || a.slot.localeCompare(b.slot) : a.orphaned ? -1 : 1,

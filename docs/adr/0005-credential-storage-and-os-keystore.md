@@ -4,6 +4,55 @@ Status: Accepted
 
 Date: 2026-06-25
 
+> Update (2026-12-28, finding of the same day; corrected after the review of
+> 2026-12-29): "no entry" and "the keychain did not answer" are two answers.
+> How a device takes them is its note, kept by the app process with the key
+> of the secrets marks (`settingsSyncSecretsMarkKeyHome`), never an error text.
+>
+> - `keychain`: only the keychain counts. When it does not answer, a read
+>   throws `SecretStoreUnreadableError` without reading the file, and a write
+>   or removal fails with it; a dropout never puts a secret into the file in
+>   plain text. A copy the file holds moves in only once the keychain answers
+>   and the slot there is empty, as before. Callers decide by the type
+>   (`isUnreadableSecret`), never by a text, and no write follows such a read
+>   (guard `apps/desktop/src/secretReadFailures.test.ts`).
+> - `file`: it says only that the keychain did not answer when the key of the
+>   marks was made (D-Bus not ready at login, a cancelled prompt), not that the
+>   device has none. Reads, writes and removals are those of the version
+>   before (`d35eed76b`): the keychain first, the file only where it did not
+>   answer. The note moves to `keychain` only in the app process
+>   (`move_to_keychain`, as `MoveGate` allows); each window asks for it at its
+>   first access and again after the keychain answered since, at most three
+>   times. No entry moves with the note.
+> - no note (a fresh install before any vault): the app process decides it
+>   first, by the same rule as at a vault open.
+>
+> Named limits (corrected after the review of 2026-12-29, second round):
+> (a) a device without a note whose key of the marks is damaged in the file
+> while the keychain holds none, and (b) one whose keychain held that key and
+> never answers again, cannot decide the note: the keychain counts as the
+> home, so every secret reads as unreadable while the keychain is silent and
+> is read as usual while it answers; such a device stays without a note, see
+> (g); (c) on a `file` device, while the keychain is silent, a slot reads the
+> file's copy or nothing and a write lands in the file; once the keychain
+> answers again, a value written in the dropout loses against the keychain's
+> older entry, and an account removed in the dropout comes back -- all as
+> before this change; (d) a device already noted `keychain` that still holds
+> file copies from older versions keeps them until the keychain answers with
+> an empty slot (follow-up `schluesselbund-klartext-reste`); (e) a device
+> noted `keychain` whose keychain is gone for good reads every secret as
+> unreadable, with no way in the app to make the file its place (a decision
+> of the maintainer); (f) under either note, taking a file copy into an empty
+> keychain slot is not under one lock with a write or removal of the same
+> slot: when they interleave (two windows), the old copy wins over the new
+> value or brings a removed account back -- as before this change (follow-up
+> `schluesselbund-klartext-reste`); (g) without a note, with marks on the
+> device and a silent keychain, every access asks the app process again, with
+> no limit; (h) the store plugin loads an unreadable `credentials.bin` as
+> empty; under `file` the app process then makes a new key of the marks and
+> saves the file over the old one. Every save did so before this change; the
+> ask of a window now can do it at the first access of a run that only reads.
+>
 > Sequencing update (2026-06-25): At the request of Phase 8, native OS keychain
 > integration is moved forward to **Phase 5.1 (A6)**. The concrete implementation
 > plan and the native verification prerequisite (maintainer) below remain

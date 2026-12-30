@@ -14,6 +14,7 @@ import {
 import { credentialManager } from "./CredentialManager";
 import { loadCloudAccounts } from "./cloudAccounts";
 import { getSettingsStore } from "./settingsStore";
+import { isSecretsRecordKey, LEGACY_META_PREFIX, META_PREFIX } from "./markKeyHome";
 import { SECRETS_MARK_KEY_SLOT, mergeLegacySecretsMeta, secretImportedFor, secretsMarker, sealSecretsMetaInStore, storeHoldsSecretsMarks } from "@plainva/ui";
 import { listMailAccounts, mailAccountKind, mailSecretKey } from "@plainva/ui/mail";
 import { getPimCredentials, pimSecretKey, type PimStoredCredentials } from "./pim/pimCredentials";
@@ -25,8 +26,6 @@ const b64 = (p: string) => btoa(unescape(encodeURIComponent(p)));
  * 0.8.7 reads (`LEGACY_META_PREFIX`) is left empty once sealed, so a device
  * that goes back to 0.8.7 starts like a new one (`secretsMark.ts`, F67).
  */
-const META_PREFIX = "settingsSyncSecretMarks_";
-const LEGACY_META_PREFIX = "settingsSyncSecretMeta_";
 const metaKey = (vaultPath: string) => `${META_PREFIX}${b64(vaultPath)}`;
 const legacyMetaKey = (vaultPath: string) => `${LEGACY_META_PREFIX}${b64(vaultPath)}`;
 /**
@@ -172,7 +171,7 @@ const markKeySlots = {
   // One owner for every window: the app process (round fourteen).
   ownedKey: (fresh: string, marksOnDevice: boolean) => credentialManager.secretsMarkKey(fresh, marksOnDevice),
   // One key for the device: the records of every vault count (round twelve).
-  marksOnDevice: async () => storeHoldsSecretsMarks(await getSettingsStore(), (key) => key.startsWith(META_PREFIX) || key.startsWith(LEGACY_META_PREFIX)),
+  marksOnDevice: async () => storeHoldsSecretsMarks(await getSettingsStore(), isSecretsRecordKey),
 };
 
 /**
