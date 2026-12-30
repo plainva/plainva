@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installSqlBridge } from "../scripts/screenshot-fixture.mjs";
+import { NO_ANSWER_SENTENCES } from "../../../packages/core/src/sync/noAnswer";
 import { waitForVaultDirectory, waitForIndexSchema, openSettings } from "./exampleVault";
 
 const LOCALES = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "packages", "ui", "src", "locales");
@@ -76,8 +77,10 @@ test("a calendar account is one card, and its failure a note that says who faile
     await expect(note.locator("strong")).toHaveText(de.connectRun.noConnection);
     await expect(note).toContainText(de.pim.authNetwork);
     // The seeded words, or those of the cycle that ran since (the provider is
-    // blocked in this run): both are a missing network, said the same way.
-    await expect(note.locator("code")).toHaveText(/^(HTTP_NETWORK_ERROR|Failed to fetch)$/);
+    // blocked in this run), in the engine's own words ("Failed to fetch",
+    // WebKit's "Load failed"; the core's table): all a missing network, said the same way.
+    const noAnswer = NO_ANSWER_SENTENCES.filter((entry) => entry.blindRetry).map((entry) => entry.sentence.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    await expect(note.locator("code")).toHaveText(new RegExp(`^(${noAnswer.join("|")})$`));
     const noteBox = await note.boundingBox();
     const cardBox = await card.boundingBox();
     expect(noteBox!.y).toBeGreaterThan(cardBox!.y + cardBox!.height);
