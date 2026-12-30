@@ -12,6 +12,7 @@ Plainva 0.9.5 keeps the Markdown of what you copy and paste within Plainva, lets
 - **Date and time from the slash menu (issue #223):** **Date**, **Time** and **Date and time** in the slash menu write the date as `@` Today writes it (`YYYY-MM-DD`) and the time as the journal stamps it (`HH:mm`), from this device's clock. They are found by `/date`, `/time`, `/datetime`, `/today`, `/now` and their words in the app's language. The menu now opens at the start of a line and after a space, a bracket, a punctuation mark or an emoji; a `/` right after a letter or a digit, as in `and/or`, stays a slash. The **+** button on the phone and Ctrl+Space open it anywhere.
 - **Renaming a tag:** a tag is renamed only to a name Plainva still reads as that tag. In a note's text a name such as `a.b`, `📚` or `1984` is refused, and Plainva says why; in the properties any name without blank space works, as before. One refusal renames nothing, in no note.
 - **Journal in very large daily notes:** in a rare form, with link definitions at the start of a paragraph, an entry could be written under the wrong heading. It now goes under the journal's heading.
+- **Find in a note:** on the phone the close button no longer covers **next** (on the iPhone a tap there closed the search), and in a narrow desktop window the find field stays clear of the close button.
 
 ## Databases and templates
 
@@ -46,7 +47,7 @@ Plainva 0.9.5 keeps the Markdown of what you copy and paste within Plainva, lets
 
 - **A keychain that does not answer:** on the desktop a locked or briefly unreachable keychain is no longer read as "no entry". Plainva then writes nothing over your stored access and deletes nothing from it: before, a sign-in from another device, the device's own sign-in client, an account repair or a mailbox save could replace or remove an entry, and a write could land in the credentials file in plain text. Plainva says **The keychain could not be read.**; sync, calendar and mail wait until the keychain answers. On the phone a damaged entry of the secure store is no longer read as empty.
 - The last ways in which an excerpt of a damaged stored entry could stay in a message, in the stored status of an encrypted workspace or on the error screen at start-up are closed, on the desktop and the phone. Two windows no longer overwrite each other's stored workspace status.
-- Dependencies of the desktop app: `tao` 0.37.2 (RUSTSEC-2026-0717).
+- Dependencies of the desktop app: `tao` 0.37.2 (RUSTSEC-2026-0717); on Linux `zbus` 5.19.2 and `zvariant` 5.15.2 (RUSTSEC-2026-0740, RUSTSEC-2026-0741), used for notifications, “Open with” and the single running instance.
 
 ## Maintenance
 
