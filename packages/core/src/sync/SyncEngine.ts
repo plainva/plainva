@@ -741,6 +741,14 @@ export class SyncEngine {
               throw err;
             }
          }
+        if (op.operation === "delete" && this.stateRepo && await this.queue.uploadWaitsForMove(op.id, op.file_path)) {
+          // What this deletion would remove is the version an upload of the
+          // file written at its name since put there, and that file's move
+          // away from the name is yet to go: it goes first.
+          await this.queue.requeueDeletionBehind(op);
+          consecutiveFailures = 0;
+          continue;
+        }
         if (op.operation === "delete" && this.stateRepo) {
           // The row this deletion marked when it was queued names the version
           // the deletion is meant for (abgleich-eigene-notiz-verloren), also
@@ -980,6 +988,12 @@ export class SyncEngine {
           }
         }
         const syncedPath = op.operation === "rename" && op.new_path ? op.new_path : op.file_path;
+        // An upload a deletion of its name overtook carried another file's
+        // bytes; what it put there is that deletion's to remove
+        // (`SyncQueue.uploadWentForDeletion`), not the row's at the name.
+        const overtaken = op.operation === "write" && this.stateRepo && (pushedSha || op.content)
+          ? await this.queue.deletionAfterUpload(op.id, op.file_path)
+          : null;
         // The row at the path of a deletion whose own row gave way there
         // (`SyncQueue.giveWay`) describes the file moved onto the name since,
         // not the copy that went: it stays (seed 993 of the reviewer's oracle).
@@ -1010,7 +1024,13 @@ export class SyncEngine {
               return false;
             }
           })());
-        if (folderMoved && this.stateRepo) {
+        const uploadedSha = overtaken ? pushedSha ?? await sha256Bytes(op.content!) : null;
+        if (overtaken && !overtaken.brought && this.stateRepo) {
+          await this.queue.uploadWentForDeletion(overtaken.id, syncedPath, false, result?.etag ?? null, uploadedSha!);
+        }
+        if (overtaken?.brought && this.stateRepo) {
+          await this.queue.uploadWentForDeletion(overtaken.id, syncedPath, true, result?.etag ?? null, uploadedSha!);
+        } else if (folderMoved && this.stateRepo) {
           await this.stateRepo.deleteSyncState(syncedPath);
         } else if (this.stateRepo) {
            const etag = result && result.etag ? result.etag : null;

@@ -176,14 +176,132 @@ describe("chains through a refused or failed step, at four services (second revi
         expect(own(await d.files())).toEqual({ "z.md": "K:v1\n", "k.md": "Y:v0\n" });
       });
 
-      // Not yet on Drive (seed 678 of the review oracle, worse than main): the
-      // change of the deleted note, queued before its deletion, goes when the
-      // other note is already at the name and uploads that note's bytes; its
-      // deletion then expects that version, finds the one its move brought,
-      // and keeps it. Main deletes without a condition. Dropping that upload
-      // made other chains worse (it carries a new note under a name whose
-      // note the remote never had); open for the next round.
-      (kind === "drive" ? it.fails : it)(`a new note moved and deleted, another note moved onto its name and changed, then deleted too: nothing comes back (seed 678)${kind === "drive" ? " (not yet)" : ""}`, async () => {
+      // Seed 29 of the review oracle (Auflage 4), reduced: the change of a
+      // synced note queued before its deletion went up with the bytes of the
+      // new note written at the name since, and was recorded as that note's
+      // version; its deletion then came back on WebDAV.
+      it("a synced note moved and changed, then deleted and a new note written at its name; a cycle breaks off; the new note moved and deleted, another note moved onto that name: only that note stays (seed 29)", async () => {
+        const srv = server(kind);
+        const { target, gate } = failing(srv.target());
+        const d = await device(target);
+        await d.app.createDir("S");
+        for (const p of ["k.md", "S/a.md", "S/b.md"]) await d.app.writeTextFile(p, `${p}:v0\n`);
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        await d.app.writeTextFile("n.md", "N:v0\n");
+        await d.indexer.indexPath("n.md");
+        await d.app.createDir("U");
+        await d.app.renameItem("n.md", "U/r1.md");
+        await d.app.renameItem("k.md", "r2.md");
+        await d.app.writeTextFile("r2.md", "k.md:v1\n");
+        await d.cycle();
+        await d.app.deleteItem("r2.md", false, CONFIRMED);
+        await d.app.writeTextFile("r2.md", "NEW:v0\n");
+        await d.app.renameItem("U/r1.md", "n.md");
+        await d.app.renameItem("n.md", "N.md");
+        Object.assign(gate, { pass: 2, pushes: 0, mode: "before" });
+        await d.cycle().catch(() => undefined);
+        gate.pass = Infinity;
+        await d.app.renameItem("r2.md", "r3.md");
+        await d.app.deleteItem("r3.md", false, CONFIRMED);
+        await d.app.renameItem("N.md", "r3.md");
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        const files = (f: Record<string, string>) => Object.fromEntries(Object.entries(f).filter(([k]) => !k.startsWith("U/") && k !== "U"));
+        const left = { "keep.md": "keep\n", "S/a.md": "S/a.md:v0\n", "S/b.md": "S/b.md:v0\n", "r3.md": "N:v0\n" };
+        expect(files(srv.files())).toEqual(left);
+        expect(files(own(await d.files()))).toEqual(left);
+      });
+
+      // Seed 595 of the review oracle, reduced: the change queued before the
+      // deletion went up with the bytes of the new note written at the name,
+      // and the deletion, finding that note here, stayed here. That upload is
+      // the new note's version at the remote, and its move takes it along
+      // (the case-only move keeps the change queued apart from the deletion).
+      it("a synced note moved by letter case and changed, deleted, a new note written at its name; the new note moved on, another note moved onto the name: each at its own name once (seed 595)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.createDir("S");
+        for (const p of ["k.md", "S/a.md", "S/b.md"]) await d.app.writeTextFile(p, `${p}:v0\n`);
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        await d.app.renameItem("k.md", "K.md");
+        await d.app.writeTextFile("K.md", "k.md:v1\n");
+        await d.app.deleteItem("K.md", false, CONFIRMED);
+        await d.app.writeTextFile("K.md", "NEW:v0\n");
+        await d.app.renameItem("S/b.md", "S/B.md");
+        await d.cycle();
+        await d.app.renameItem("S/B.md", "S/r1.md");
+        await d.app.renameItem("S", "S2");
+        await d.cycle();
+        await d.app.createDir("U");
+        await d.app.renameItem("S2/r1.md", "U/r3.md");
+        await d.app.renameItem("K.md", "r4.md");
+        await d.app.renameItem("U/r3.md", "K.md");
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        const left = { "keep.md": "keep\n", "S2/a.md": "S/a.md:v0\n", "r4.md": "NEW:v0\n", "K.md": "S/b.md:v0\n" };
+        expect(srv.files()).toEqual(left);
+        expect(own(await d.files())).toEqual(left);
+      });
+
+      // Seed 251 of the review oracle, reduced: after a deletion went, the
+      // row at its name goes only where it is the deleted copy's
+      // (`SyncQueue.forgetRowAt`); dropped there regardless, the row of
+      // another device's file the refused folder move had placed at the name
+      // went with it, and that file was lost at the remote. (That the file
+      // does not come here at Drive, Dropbox and S3 is another matter, the
+      // oracle's "foreign-not-here"; this test holds the remote.)
+      it("another device's file in the folder a synced folder is moved to; the moved note moved on, deleted, a new note written at its name and moved: the other device's file stays at the remote (seed 251)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.first();
+        await d.app.createDir("S");
+        for (const p of ["k1.md", "keep.md", "S/k2.md", "S/k3.md", "S/keepS.md"]) await d.app.writeTextFile(p, `${p}:v0\n`);
+        await d.settle();
+        await d.app.writeTextFile("n1.md", "N:v0\n");
+        await srv.put("S2/k2.md", THEIRS);
+        await d.app.renameItem("S", "S2");
+        await d.app.renameItem("S2", "S23");
+        await d.app.createDir("S2");
+        await d.app.renameItem("S23/k2.md", "S2/r1.md");
+        await d.app.deleteItem("S2/r1.md", false, CONFIRMED);
+        await d.app.writeTextFile("S2/r1.md", "NEW:v0\n");
+        await d.app.renameItem("S2/r1.md", "S2/r4.md");
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(Object.values(srv.files())).toContain(THEIRS);
+      });
+
+      it("a synced note deleted, a new note under its name deleted too, another device's file at the name: it stays (the second deletion reads what the first settled)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("k.md", "K:v0\n");
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        await d.app.deleteItem("k.md", false, CONFIRMED);
+        await d.app.writeTextFile("k.md", "NEW:v0\n");
+        await d.app.deleteItem("k.md", false, CONFIRMED);
+        await srv.put("k.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()).toEqual({ "keep.md": "keep\n", "k.md": THEIRS });
+        expect(own(await d.files())).toEqual({ "keep.md": "keep\n", "k.md": THEIRS });
+      });
+
+      it("a synced note deleted, another device changes it, another synced note moved onto its name: the other device's version stays, the moved note is kept here", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("a.md", "A:v0\n");
+        await d.app.writeTextFile("b.md", "B:v0\n");
+        await d.first(); await d.settle();
+        await d.app.deleteItem("b.md", false, CONFIRMED);
+        await d.app.renameItem("a.md", "b.md");
+        await srv.put("b.md", THEIRS);
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        const there = Object.values(srv.files()).sort();
+        const here = Object.values(own(await d.files())).sort();
+        expect(there).toEqual([THEIRS]);
+        expect(here).toEqual(["A:v0\n", THEIRS].sort());
+      });
+
+      it("a new note moved and deleted, another note moved onto its name and changed, then deleted too: nothing comes back (seed 678)", async () => {
         const srv = server(kind);
         const d = await device(srv.target());
         await d.app.writeTextFile("S/k4.md", "K4:v0\n");
@@ -229,6 +347,59 @@ describe("chains through a refused or failed step, at four services (second revi
     });
   }
 
+});
+
+describe("what a deletion expects where its row gave way (owed_rows, abgleich-eigene-notiz-verloren)", () => {
+  const world = async () => {
+    const db = await realSqlite();
+    closers.push(async () => { await db.close(); });
+    return { db, queue: new SyncQueue(db) };
+  };
+  const row = (db: Awaited<ReturnType<typeof realSqlite>>, p: string, etag: string, owed: number | null = null) =>
+    db.execute(`INSERT INTO sync_state (path, base_etag, base_sha256, owed_delete_id) VALUES (?, ?, ?, ?)`, [p, etag, `sha-${etag}`, owed]);
+  const opOf = async (db: Awaited<ReturnType<typeof realSqlite>>, id: number) =>
+    (await db.queryOne<SyncOperation>(`SELECT * FROM offline_queue WHERE id = ?`, [id]))!;
+
+  it("a deletion moved to the end of the queue keeps what it expects of a row that gave way", async () => {
+    const { db, queue } = await world();
+    await row(db, "a.md", "E1");
+    await row(db, "b.md", "E2");
+    await queue.queueDelete("a.md", CONFIRMED);
+    const d = (await db.queryOne<{ id: number }>(`SELECT id FROM offline_queue WHERE operation = 'delete'`))!.id;
+    await queue.queueRename("b.md", "a.md");
+    expect(await queue.owedRowOf(d)).toMatchObject({ path: null, base_etag: "E1" });
+    await queue.requeueDeletionBehind(await opOf(db, d));
+    const renewed = (await db.queryOne<{ id: number }>(`SELECT id FROM offline_queue WHERE operation = 'delete'`))!.id;
+    expect(renewed).toBeGreaterThan(d);
+    expect(await queue.owedRowOf(renewed)).toMatchObject({ path: null, base_etag: "E1" });
+  });
+
+  it("a move refused where its old name holds another file again: the deletion that marked the moved row keeps what it expects of it", async () => {
+    const { db, queue } = await world();
+    await db.execute(`INSERT INTO offline_queue (file_path, operation, queued_at, remote_known) VALUES ('a.md', 'delete', 1, 1)`);
+    const d = (await db.queryOne<{ id: number }>(`SELECT max(id) AS id FROM offline_queue`))!.id;
+    await db.execute(`INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known) VALUES ('a.md', 'rename', 'b.md', 2, 1)`);
+    const m = (await db.queryOne<{ id: number }>(`SELECT max(id) AS id FROM offline_queue`))!.id;
+    // The new note that came to a.md while its deletion waited was uploaded
+    // and marked with it; it moved on to b.md, and another file lies at a.md.
+    await row(db, "b.md", "ENEW", d);
+    await row(db, "a.md", "EOTHER");
+    await queue.replaceRefusedRename(await opOf(db, m));
+    expect(await queue.owedRowOf(d)).toMatchObject({ path: null, base_etag: "ENEW" });
+  });
+
+  it("a mark that names more than one row gives the deletion no row to expect", async () => {
+    const { db, queue } = await world();
+    await db.execute(`INSERT INTO offline_queue (file_path, operation, queued_at, remote_known) VALUES ('a.md', 'delete', 1, 1)`);
+    const d = (await db.queryOne<{ id: number }>(`SELECT max(id) AS id FROM offline_queue`))!.id;
+    await row(db, "a.md", "E1", d);
+    expect(await queue.owedRowOf(d)).toMatchObject({ path: "a.md", base_etag: "E1" });
+    await db.execute(`INSERT INTO owed_rows (delete_id, base_etag, base_sha256) VALUES (?, 'E2', 'sha-E2')`, [d]);
+    expect(await queue.owedRowOf(d)).toBeNull();
+    await db.execute(`DELETE FROM owed_rows`);
+    await row(db, "b.md", "E3", d);
+    expect(await queue.owedRowOf(d)).toBeNull();
+  });
 });
 
 describe("Google Drive: an upload that expects no file at its name (drive-ziel-ueberschrieben)", () => {

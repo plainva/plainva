@@ -173,8 +173,10 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
     // What a deletion still waiting expects of the copy it means, where that
     // copy's row gave way at its path to the row of another file moved there
     // (abgleich-eigene-notiz-verloren; `SyncQueue.giveWay`). By the
-    // deletion's id; gone with the deletion. `moved_onto`: the row gave way to
-    // a file this device moved onto the name.
+    // deletion's id; gone with the deletion. `moved_onto`: 1, the row gave way
+    // to a file this device moved onto the name; 2, the version is the one an
+    // upload of the file written at the name since put there
+    // (`SyncQueue.uploadWentForDeletion`).
     `CREATE TABLE IF NOT EXISTS owed_rows (
       delete_id INTEGER PRIMARY KEY,
       base_etag TEXT,
