@@ -1,4 +1,4 @@
-import { readContentBinary, reportingTo, suggestionRoundEnds, suggestionToSend } from "@plainva/ui";
+import { readContentBinary, reportingTo, suggestionRoundEnds, suggestionToSend, templateTimeInNote } from "@plainva/ui";
 import { chromeScrollPublisher, getChromeScroll, readerScrollSource, resetChromeScroll, scrolledToEnd } from "./services/chromeScroll";
 import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { SheetGrip } from "./components/SheetGrip";
@@ -1394,9 +1394,11 @@ export function EditorHost({
       // The vault's pieces (`{{vault}}`, `{{daily±N}}`, the week start) and
       // the clipboard are added by the pipeline.
       const body = noteBodyOf(raw);
+      // In a daily note `{{date}}` is the note's day, elsewhere today (templateTimeInNote).
+      const ms = getMobileSettings();
       const answered = await applyTemplateInteractive(body, {
         title: stem,
-        now: new Date(),
+        ...templateTimeInNote(path, { folder: ms.dailyFolder, format: ms.dailyFormat }),
         folder: path.split("/").slice(0, -1).join("/"),
         vaultName: (await phoneTemplateVault()).name,
         hostPath: path,

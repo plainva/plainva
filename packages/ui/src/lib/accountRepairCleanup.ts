@@ -138,9 +138,12 @@ export async function cleanupRepairedAccount(
   const slots = secretSlots(resources, cleanup);
   const entries: AccountRepairSecretBackup["entries"] = [];
   for (const slot of slots) {
+    // A slot nobody could read is never backed up as "was empty" (finding
+    // 2026-12-28): the rollback would then remove it instead of restoring it.
+    // The read throws, and the cleanup stops before it removes anything.
     entries.push({
       slot,
-      value: await resources.credentials.readSecret<unknown>(slot).catch(() => null),
+      value: await resources.credentials.readSecret<unknown>(slot),
     });
   }
   await resources.credentials.writeSecret<AccountRepairSecretBackup>(resources.backupSlot, {

@@ -27,7 +27,7 @@
 
 import { EditorSelection, Facet, type EditorState, type SelectionRange } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import type { SyntaxNode } from "./incrementalBlocks";
 import { isEditorInteractive } from "./editorInteractive";
 import { readAsTextTouches } from "./readAsText";
@@ -286,7 +286,7 @@ export function copyStart(state: EditorState, from: number, to: number, view?: E
   const line = state.doc.lineAt(from);
   if (from === line.from || to < line.to || isEditorInteractive(state)) return from;
   if (!HEADING_PREFIX.test(state.sliceDoc(line.from, from)) || readAsTextTouches(state, line.from, from)) return from;
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(from, -1); node; node = node.parent) {
+  for (let node: SyntaxNode | null = treeThrough(state, line.to).resolveInner(from, -1); node; node = node.parent) {
     if (!/^ATXHeading[1-6]$/.test(node.name)) continue;
     // An ATX heading is one line, and `HEADING_PREFIX` put its marks in front of `from`.
     return !view || drawsNothingBefore(view, from) ? line.from : from;
@@ -348,6 +348,18 @@ export function copiedRanges(state: EditorState, live = false, view?: EditorView
   return { markdown: content.join(state.lineBreak), ranges, linewise: true, lead: 0 };
 }
 
+/**
+ * The syntax tree read at least through `upto`. The editor's first parse has 20 ms and the rest
+ * comes later, in idle time: until then `syntaxTree` hands out a tree that may end before the line
+ * a copy or a paste asks about, and a heading there reads as no heading (a CI runner under load,
+ * 28.12.: `$$`/`# m`/`$$` gave 5 for 3). The line is parsed first, within a bound; past it the
+ * tree as it stands is the answer, as before.
+ */
+function treeThrough(state: EditorState, upto: number) {
+  return ensureSyntaxTree(state, upto, PARSE_FOR_COPY_MS) ?? syntaxTree(state);
+}
+const PARSE_FOR_COPY_MS = 200;
+
 /** Where a heading's marks make a heading: at a line's start, behind blanks, quote marks and list markers only. */
 const HEADING_PLACE = /^(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])[ \t])*$/;
 
@@ -355,7 +367,7 @@ const HEADING_PLACE = /^(?:[ \t>]|(?:[-*+]|\d{1,9}[.)])[ \t])*$/;
 const LITERAL_BLOCK = /^(?:FencedCode|CodeBlock|HTMLBlock|CommentBlock|FrontMatter)$/;
 
 function inLiteralBlock(state: EditorState, pos: number): boolean {
-  const tree = syntaxTree(state);
+  const tree = treeThrough(state, state.doc.lineAt(pos).to);
   for (const side of [-1, 1] as const) {
     for (let node: SyntaxNode | null = tree.resolveInner(pos, side); node; node = node.parent) {
       if (LITERAL_BLOCK.test(node.name)) return true;
@@ -390,7 +402,7 @@ function continuesHtmlBlock(state: EditorState, lineNumber: number): boolean {
   if (lineNumber <= 1) return false;
   const above = state.doc.line(lineNumber - 1);
   if (above.text.trim() === "") return false;
-  for (let node: SyntaxNode | null = syntaxTree(state).resolveInner(above.to, -1); node; node = node.parent) {
+  for (let node: SyntaxNode | null = treeThrough(state, above.to).resolveInner(above.to, -1); node; node = node.parent) {
     if (node.name === "HTMLBlock") return true;
   }
   return false;

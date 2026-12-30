@@ -1,6 +1,6 @@
 # Asystent AI (Beta)
 
-Stan na: 2026-12-18
+Stan na: 2026-12-28
 
 Plainva potrafi odpowiadać na pytania o notatki za pomocą wybranego modelu AI. Czyta vault, przywołuje notatki, z których korzystała, otwiera notatki oraz widoki i proponuje zmiany — jako propozycje w notatce, jako szkice czegoś nowego albo jako plan, który potwierdzasz. Sama zmienia notatkę tylko tam, gdzie na to pozwolisz (**Zastosuj od razu**). Asystent jest **eksperymentalny** i wyłączony, dopóki nie zostanie włączony, osobno na każdym urządzeniu.
 
@@ -11,6 +11,8 @@ Otwórz **Ustawienia → AI** i włącz **Używaj AI na tym urządzeniu**. Dopó
 ## Wybór dostawcy
 
 Plainva nie ma własnej usługi AI: korzysta się z wybranego dostawcy, z własnym kluczem. Każdego dostawcę można wybrać; Plainva podaje ich warunki i czas przechowywania, aby decyzja należała do użytkownika — sama nikogo nie wyklucza.
+
+Przy GPT-5.5 i GPT-5.5 Pro OpenAI przechowuje początek rozmowy do 24 godzin, aby kolejne pytania były szybsze i tańsze. Według OpenAI przechowywany jest nie sam tekst, lecz obliczone z niego dane. Dla tych dwóch modeli OpenAI nie oferuje krótszego czasu, dlatego Plainva nie może go skrócić.
 
 | Rodzaj | Dostawcy |
 |---|---|

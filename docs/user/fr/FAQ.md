@@ -1,6 +1,6 @@
 # FAQ & dépannage
 
-Dernière mise à jour : 2026-12-24
+Dernière mise à jour : 2026-12-29
 
 Réponses aux questions les plus courantes — de la compatibilité Obsidian aux fichiers en conflit et aux sauvegardes.
 
@@ -145,6 +145,10 @@ Tant qu'il n'y a pas encore de releases publiques, la vérification des mises à
 ### « Plainva a refusé la mise à jour »
 
 Avant toute installation, Plainva vérifie que le téléchargement est signé avec la clé du projet Plainva, et précisément pour la version proposée. Si la vérification échoue, la mise à jour est refusée : rien n'est installé et votre version continue de fonctionner telle quelle. Si le refus se répète, le téléchargement a été modifié en chemin ; signalez-le dans une issue.
+
+### « Le trousseau n'a pas pu être lu. »
+
+Plainva n'a pas pu lire vos accès enregistrés dans le trousseau du système d'exploitation. Dans cette situation, Plainva n'écrit rien dans vos **Accès enregistrés** et n'y supprime rien : tout reste en place. Vos notes restent lisibles et modifiables. La synchronisation, le calendrier et la messagerie sont en pause jusqu'à ce que le trousseau réponde, et un workspace chiffré dont la clé se trouve dans le trousseau ne s'ouvre pas. Déverrouillez le trousseau ou démarrez son service (statut : **Paramètres → App → À propos et diagnostic → Trousseau du système**) ; dès qu'il répond, Plainva reprend sans redémarrage. Un appareil qui conservait jusqu'ici ses accès dans le trousseau en a toujours besoin : si le trousseau ne répond plus du tout, par exemple parce que son service manque dans cette session, il n'existe pour l'instant aucun moyen de continuer sans le trousseau. Un appareil qui a fonctionné sans trousseau dès le départ n'est pas concerné.
 
 ### Y a-t-il des fonctionnalités cachées ?
 

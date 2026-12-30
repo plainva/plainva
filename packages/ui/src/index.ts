@@ -332,6 +332,7 @@ export * from "./lib/wordCount";
 // (never hand-written YAML).
 export * from "./base/baseConfigCatalog";
 export * from "./base/ColumnSummary";
+export * from "./base/tableColumnLayout";
 export * from "./base/InlineTextLinks";
 export * from "./base/useFilterRuleDraft";
 export * from "./base/baseFilterCatalog";

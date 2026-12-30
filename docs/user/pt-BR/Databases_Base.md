@@ -1,6 +1,6 @@
 # Bancos de Dados (.base)
 
-Última revisão: 2026-12-03
+Última revisão: 2026-12-29
 
 Com arquivos `.base` você transforma notas em bancos de dados: tabelas, quadros, calendários — com filtros, propriedades tipadas e relações entre bancos de dados. O conceito lembra os bancos de dados do Notion, com uma diferença decisiva: **os dados não vivem no banco de dados, eles vivem nas suas notas.**
 
@@ -35,7 +35,7 @@ Um banco de dados pode ter qualquer número de visualizações; cada uma tem um 
 | Visualização | Para que serve |
 |---|---|
 | **Tabela** | Grade clássica, ordenável, com edição inline e subitens opcionais |
-| **Lista** | Lista compacta de linhas |
+| **Lista** | Um bloco por entrada: o título e, abaixo, cada coluna visível com rótulo e valor, com quebra de linha, no computador e no celular. No celular ainda faltam as propriedades do arquivo, como tamanho e data de modificação. |
 | **Galeria** | Cartões com uma **Imagem de capa** opcional |
 | **Quadro** | Colunas Kanban agrupadas por uma propriedade (**Agrupar por**) — arrastar cartões entre colunas altera o valor; arrastar um **cabeçalho de coluna** reordena as colunas |
 | **Calendário** | Itens por **Campo de data** em **Mês**, **Semana** ou **Dia**, arrastáveis |
@@ -79,7 +79,8 @@ Relações conectam notas entre si — como no Notion, mas armazenadas como `[[w
 
 - **Criando**: adicione uma propriedade do tipo de campo **Relação**. Opcionalmente, escolha um **Banco de dados de destino (.base)** — o seletor então só sugere notas desse banco de dados (vazio = **Qualquer nota**; **Este banco de dados** habilita autorrelações). A **Cardinalidade** limita a **Exatamente 1** ou permite **Sem limite**.
 - **Definindo valores**: o seletor busca notas, exclui o item atual e pode criar um destino na hora via **Criar nova nota**. Um chip dizendo "A nota vinculada não existe" marca um link quebrado (destino excluído/renomeado fora do Plainva).
-- **Relação reversa**: a opção **Mostrar em "X"** cria uma coluna calculada no banco de dados de destino mostrando os links no sentido inverso — ela é diretamente editável (as edições gravam nas notas que fazem o link). Excluir a relação remove também sua coluna reversa. No celular, um toque nessa célula abre o seletor com as notas do banco de dados que cria o vínculo; escolher uma grava o link nessa nota.
+- **Abrir uma nota vinculada**: um clique em um chip abre a nota dele; um clique ao lado dos chips abre o seletor. No celular, um toque faz o mesmo, na tabela e em um cartão. Um valor em uma coluna do tipo e-mail ou telefone também abre com um clique ou toque, e uma URL também; no computador, a URL precisa começar com `http://` ou `https://`.
+- **Relação reversa**: a opção **Mostrar em "X"** cria uma coluna calculada no banco de dados de destino mostrando os links no sentido inverso — ela é diretamente editável (as edições gravam nas notas que fazem o link). Excluir a relação remove também sua coluna reversa. No celular, um toque ao lado dos chips dessa célula abre o seletor com as notas do banco de dados que cria o vínculo; escolher uma grava o link nessa nota.
 - **Subitens**: para autorrelações, você pode **Ativar subitens** — itens com uma relação de pai aparecem recolhíveis sob o item pai na tabela (ciclos são tratados; quando desativado, a lista permanece plana e os valores são mantidos).
 - **Quadro por relação**: quadros podem ser agrupados por uma relação; arrastar cartões entre colunas reescreve o link.
 - **Filtrando por relações**: contém / não contém / está vazio / não está vazio, com um seletor de notas.
@@ -167,6 +168,7 @@ Observação para vaults sincronizados: se dois dispositivos organizarem o mural
 - **Edição inline**: um único clique em uma célula (ou no valor de um cartão) a torna editável — em todas as visualizações. Um valor de texto abre em um campo que cresce e quebra junto com o texto, de modo que um valor longo continua totalmente legível enquanto você o altera. Ele continua sendo um único valor: **Enter** salva, e uma quebra de linha colada vira um espaço.
 - **Abrindo**: clicar no título de um item abre a nota na janela de pré-visualização — uma janela flutuante que você pode arrastar pela barra de título e redimensionar pelo canto. Ela mantém seu próprio histórico de **Voltar**/**Avançar** para as notas que você abre dentro dela, tem um alternador que revela uma coluna de **Propriedades** para a nota exibida e oferece **Abrir como aba** e **Abrir na divisão**. `Ctrl`+clique abre diretamente na divisão; alternativamente, arraste um cartão para a zona de soltar **Solte aqui: abrir na divisão**. A coluna de propriedades pode ser alargada ou estreitada arrastando sua borda esquerda (mínimo 232 px); abaixo de 280 px ela coloca o rótulo acima do valor, como a barra lateral direita.
 - **Arrastando**: ao arrastar cartões (Quadro, Calendário, Linha do tempo), um cartão fantasma acompanha o ponteiro. Em um **Quadro** você também pode arrastar um **cabeçalho de coluna** para reordenar as colunas — em quadros de **Seleção**/**Status** isso reordena as opções da propriedade (então os menus suspensos em toda parte passam a seguir essa ordem); quadros de relação e de texto livre lembram a ordem por visualização.
+- **Largura das colunas**: na tabela, arraste a borda direita do cabeçalho de uma coluna para deixá-la mais larga ou mais estreita. A largura é salva na visualização e aparece igual no celular; colunas sem largura continuam se ajustando ao conteúdo, e uma tabela mais larga que a janela rola para os lados. Uma coluna nunca fica mais estreita que os botões do seu cabeçalho e, enquanto você edita uma de suas células, ela se alarga para o editor. Ela também se alarga para as marcas de uma **Avaliação**, que você pressiona diretamente na célula.
 - **Cor da coluna**: nas configurações de **Visualização** de um quadro, **Cor da coluna** permite que uma coluna assuma a cor do seu grupo — **Coluna inteira** (a coluna inteira fica colorida) ou **Apenas o chip** (apenas o chip do cabeçalho, o padrão). Vale para grupos de Seleção/Status/Seleção múltipla.
 - **Cor do cartão**: um cartão do quadro é tingido com a cor própria da nota — **Cor** no menu do cartão a define; é a mesma cor que o cabeçalho da nota e o cartão dela no mural mostram. **Cor do cartão por** nas configurações de **Visualização** tinge os demais cartões com a cor da opção de uma propriedade de Seleção/Status/Seleção múltipla; a cor própria de uma nota tem prioridade.
 - **Lista de tarefas no cartão**: um cartão cuja nota contém linhas `- [ ]` mostra uma barra de progresso com a contagem; um clique expande as linhas, onde você as marca ou adiciona uma subtarefa no campo abaixo (ela entra depois da última caixa de seleção da nota). A contagem também é a coluna **Lista de tarefas**, disponível em cada visualização em **Propriedades**.

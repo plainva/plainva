@@ -23,6 +23,7 @@ import {
   HISTORY_DAY_CHOICES,
   modeFacts,
   profileFacts,
+  providerHintLine,
   providerStatus,
   savingsLine,
   takeAiSettingsIntent,
@@ -198,7 +199,7 @@ export function AiSettingsScreen({ onBack }: { onBack: () => void }) {
     const groups = addableProviders(state, { localServers: false, platformOs: platformOs() });
     const options = [
       // The system's own model first: the phone's way without a key (plan P2c).
-      ...[...groups.device, ...groups.cloud, ...groups.gateways].map((p) => ({ value: p.id, label: p.label, desc: p.hints.map((h) => t(h)).join(" ") })),
+      ...[...groups.device, ...groups.cloud, ...groups.gateways].map((p) => ({ value: p.id, label: p.label, desc: providerHintLine(t, p) })),
       { value: "__custom", label: t("ai.add.custom"), desc: t("ai.add.customDesc") },
     ];
     const picked = await mActions({ title: t("ai.add.title"), message: t("ai.add.lead"), options });

@@ -1,6 +1,6 @@
 # Databases (.base)
 
-Last reviewed: 2026-12-03
+Last reviewed: 2026-12-29
 
 With `.base` files you turn notes into databases: tables, boards, calendars — with filters, typed properties and relations between databases. The concept resembles Notion databases, with one decisive difference: **the data does not live in the database, it lives in your notes.**
 
@@ -35,7 +35,7 @@ A database can have any number of views; each has a **View type**:
 | View | What for |
 |---|---|
 | **Table** | Classic grid, sortable, with inline editing and optional sub-items |
-| **List** | Compact row list |
+| **List** | One block per entry: the title, below it every shown column with its label and value, wrapping, on the computer and on the phone. On the phone the file properties, such as size and modified date, are still missing. |
 | **Gallery** | Cards with an optional **Cover image** |
 | **Board** | Kanban columns grouped by a property (**Group by**) — dragging cards between columns changes the value; dragging a **column header** reorders the columns |
 | **Calendar** | Entries by **Date field** in **Month**, **Week** or **Day**, draggable |
@@ -79,7 +79,8 @@ Relations link notes to each other — like in Notion, but stored as perfectly n
 
 - **Creating**: add a property of field type **Relation**. Optionally pick a **Target database (.base)** — the picker then only suggests notes from that database (empty = **Any note**; **This database** enables self-relations). The **Cardinality** limits to **Exactly 1** or allows **No limit**.
 - **Setting values**: the picker searches notes, excludes the current entry, and can create a target on the fly via **Create new note**. A chip saying "Linked note does not exist" marks a broken link (target deleted/renamed outside Plainva).
-- **Reverse relation**: the option **Show on "X"** creates a computed column in the target database showing the links in reverse — it is directly editable (edits write into the linking notes). Deleting the relation removes its reverse column too. On the phone a tap on such a cell opens the picker over the notes of the linking database; a pick writes the link into that note.
+- **Opening a linked note**: a click on a chip opens its note; a click beside the chips opens the picker. On the phone a tap does the same, in the table and on a card. A value in a column of type email or phone opens with one click or tap as well, and so does a URL; on the computer a URL needs to start with `http://` or `https://`.
+- **Reverse relation**: the option **Show on "X"** creates a computed column in the target database showing the links in reverse — it is directly editable (edits write into the linking notes). Deleting the relation removes its reverse column too. On the phone a tap beside the chips of such a cell opens the picker over the notes of the linking database; a pick writes the link into that note.
 - **Sub-items**: for self-relations you can **Enable sub-items** — entries with a parent relation appear collapsible under their parent entry in the table (cycles are handled; switched off, the list stays flat and the values are kept).
 - **Board by relation**: boards can group by a relation; dragging cards between columns rewrites the link.
 - **Filtering on relations**: contains / does not contain / is empty / is not empty, with a note picker.
@@ -167,6 +168,7 @@ Note for synced vaults: if two devices arrange the board at the same time, a `.C
 - **Inline editing**: a single click into a cell (or onto a card value) makes it editable — in every view. A text value opens in a field that grows and wraps with its text, so a long value stays fully readable while you change it. It remains one value: **Enter** saves, and a pasted line break becomes a space.
 - **Opening**: clicking an entry title opens the note in the peek window — a free-floating window you can drag by its title bar and resize from the corner. It keeps its own **Back**/**Forward** history for the notes you open inside it, has a toggle that reveals a **Properties** column for the shown note, and offers **Open as tab** and **Open in split**. `Ctrl`+click opens directly in the split; alternatively drag a card onto the drop zone **Drop here: open in split**. The properties column can be dragged wider or narrower at its left edge (232 px at least); below 280 px it puts the label above the value, as the right sidebar does.
 - **Dragging**: while dragging cards (Board, Calendar, Timeline) a ghost card follows the pointer. On a **Board** you can also drag a **column header** to reorder the columns — for **Select**/**Status** boards this reorders the property's options (so the dropdowns everywhere follow); relation and free-text boards remember the order per view.
+- **Column widths**: in the table, drag the right edge of a column head to make the column wider or narrower. The width is saved in the view and shown the same on the phone; columns without a width keep sizing by their content, and a table wider than the window scrolls sideways. A column never gets narrower than its head's buttons, and while you edit one of its cells it widens for the editor. It widens as well for the marks of a **Rating**, which you press right in the cell.
 - **Board colour**: in a board's **View** settings, **Column colour** lets a column take its group's colour — either **Whole list** (the whole column is tinted) or **Chip only** (just the header chip, the default). It applies to Select/Status/Multi-select groups.
 - **Card colour**: a board card is tinted with the note's own colour — **Color** in the card's menu sets it; it is the same colour the note's header and its pinboard card show. **Card colour by** in the **View** settings tints the remaining cards with the option colour of a Select/Status/Multi-select property; a note's own colour takes precedence.
 - **Checklist on the card**: a card whose note holds `- [ ]` lines shows a progress bar with the count; click it to unfold the lines, tick them off right there, or add a sub-task in the field below (it lands after the last checkbox of the note). The count is also the **Checklist** column, available in every view under **Properties**.

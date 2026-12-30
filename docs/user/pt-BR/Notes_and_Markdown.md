@@ -1,6 +1,6 @@
 # Notas & Markdown
 
-Última revisão: 2026-12-28
+Última revisão: 2026-12-30
 
 Toda nota no Plainva é um arquivo Markdown (`.md`) comum. Esta página explica como escrever com conforto e o que realmente acaba indo para o arquivo — porque é exatamente isso que torna suas notas portáteis: qualquer editor de texto, o Obsidian ou um diff do git conseguem lê-las.
 
@@ -31,9 +31,9 @@ A **Visualização ao vivo** é o modo padrão: o Markdown é renderizado enquan
 
 ### O menu de barra
 
-Digite `/` no início de uma linha para abrir o menu de inserção. Ele é agrupado em seções:
+Digite `/` para abrir o menu de inserção: no início de uma linha, depois de um espaço, um parêntese, um sinal de pontuação ou um emoji; uma `/` logo depois de uma letra ou um dígito, como em `e/ou`, continua sendo uma barra. O botão ＋ no celular e Ctrl+Espaço abrem o menu em qualquer lugar. Ele é agrupado em seções:
 
-- **Blocos básicos** — Texto, Título 1–6, Lista com marcadores, Lista numerada, Lista de tarefas, Citação, Bloco de código, Tabela, Divisor, **Fórmula (LaTeX)**, **Diagrama Mermaid**
+- **Blocos básicos** — Texto, Título 1–6, Lista com marcadores, Lista numerada, Lista de tarefas, Citação, Bloco de código, Tabela, Divisor, **Data**, **Hora**, **Data e hora**, **Fórmula (LaTeX)**, **Diagrama Mermaid**
 - **Formatação** — Negrito, Itálico, Tachado, Código inline, Destaque, **Emoji**
 - **Links e mídia** — Link, Link interno, Imagem (web), Imagem interna, Incorporar, Incorporar banco de dados, Criar banco de dados embutido
 - **Documento** — Ícone do documento, Cor do cabeçalho, Inserir modelo
@@ -43,10 +43,11 @@ Digite `/` no início de uma linha para abrir o menu de inserção. Ele é agrup
 
 - **Barra de formatação da seleção** — selecione um trecho de texto e uma pequena barra oferece **Negrito**, **Itálico**, **Tachado**, **Código inline**, **Destaque** e **Link**.
 - **Menções com `@`** — digite `@` em qualquer lugar do texto para inserir uma **Data** (Hoje, Amanhã, Ontem ou **Escolher data…**, armazenada como data ISO), um link para uma **Nota**, ou uma incorporação de **Banco de dados**.
+- **Data e hora** — os comandos de barra **Data**, **Hora** e **Data e hora** (`/data`, `/hora`, `/datetime`) escrevem a data de hoje como `YYYY-MM-DD` e a hora atual como `HH:mm`, a data como `@` **Hoje**, a hora como o diário. É texto simples: fica como foi escrito e não avança com o relógio.
 - **Emoji** — o comando de barra **Emoji** (`/emoji`) abre um seletor de emojis no cursor; ou digite `:name` (por exemplo, `:rocket`) para sugestões em linha. De qualquer forma, o Plainva insere o **caractere** real do emoji (Unicode portátil), nunca um `:shortcode:` — assim a nota continua legível no Obsidian, no GitHub e em qualquer outro lugar. (Isso é diferente do **Ícone do documento** da nota, que é armazenado no frontmatter.)
 - **Alças de bloco** — uma alça aparece à esquerda de cada parágrafo ao passar o mouse: arraste-a para mover o bloco, clique nela para abrir **Ações do bloco** (**Transformar em** Texto/Título/Lista/Tarefa/Citação/Bloco de código, **Duplicar**, **Mover para cima**/**Mover para baixo**, **Excluir bloco**). Se você arrastar uma lista para o lado de outra lista do mesmo tipo, o Plainva insere uma linha separadora invisível `<!-- -->` para que as duas listas continuem separadas — em Markdown, listas do mesmo estilo normalmente se fundiriam apesar da linha em branco (também no Obsidian).
-- **Tabelas** — renderizadas como um widget com edição por clique em cada célula. A exibição da célula renderiza formatação (**negrito**, *itálico*, `código`, destaque), links clicáveis (`[[Link Interno]]`, endereços da web) e `<br>` como quebra de linha; ao editar, você vê o texto bruto. O menu da tabela oferece inserir/excluir linhas e colunas, além do alinhamento (**Alinhar à esquerda**/**Centralizar**/**Alinhar à direita**). A célula abre em um campo que cresce e quebra junto com o texto: **Enter** salva, **Shift+Enter** adiciona uma quebra de linha (escrita como `<br>`), **Esc** descarta. Uma tabela também pode ficar em uma citação, um callout ou um item de lista; a **Visualização ao vivo** a desenha ali como tabela, e o que você altera em uma célula ou pelo menu da tabela o Plainva grava no lugar dela, sem tocar nas outras linhas. Deixe uma linha em branco abaixo da tabela; caso contrário, dentro de um item de lista ela continua como texto.
-- **Listas continuam sozinhas** (Enter insere o próximo marcador de lista), blocos de código recebem destaque de sintaxe conforme a linguagem (também no modo de leitura), o conteúdo colado é convertido para Markdown (colagem inteligente), e os títulos podem ser recolhidos.
+- **Tabelas** — renderizadas como um widget com edição por clique em cada célula. A exibição da célula renderiza formatação (**negrito**, *itálico*, `código`, destaque), links clicáveis (`[[Link Interno]]`, endereços da web) e `<br>` como quebra de linha; ao editar, você vê o texto bruto. O menu da tabela oferece inserir/excluir linhas e colunas, além do alinhamento (**Alinhar à esquerda**/**Centralizar**/**Alinhar à direita**). A célula abre em um campo que cresce e quebra junto com o texto: **Enter** salva, **Shift+Enter** adiciona uma quebra de linha (escrita como `<br>`), **Esc** descarta. Uma tabela também pode ficar em uma citação, um callout ou um item de lista; a **Visualização ao vivo** a desenha ali como tabela, e o que você altera em uma célula ou pelo menu da tabela o Plainva grava no lugar dela, sem tocar nas outras linhas. Deixe uma linha em branco abaixo da tabela (em uma citação ou um callout, uma linha só com `>`): uma linha logo abaixo dela vira mais uma linha da tabela, mesmo sem `|`, como em Markdown.
+- **Listas continuam sozinhas** (Enter insere o próximo marcador de lista), blocos de código recebem destaque de sintaxe conforme a linguagem (também no modo de leitura), o conteúdo colado é convertido para Markdown (colagem inteligente), e os títulos podem ser recolhidos. O que você copia ou recorta no Plainva e cola de volta no Plainva mantém seu Markdown: títulos, links, tarefas e listas recuadas; o mesmo vale para um trecho que você arrasta dentro de uma nota.
 - **Dobrar listas** — um clique no marcador de um item com subitens os dobra; o marcador fica na cor de destaque e um “…” marca o lugar, um segundo clique desdobra. O arquivo nunca muda. Os marcadores alternam por nível (• ◦ ▪) e as linhas de continuação ficam exatamente sob o texto do item — também no celular, onde o marcador é o único controle de dobra.
 - **Dobrar seções** — depois de cada título há uma pequena seta; um clique (no celular, um toque) dobra a seção até o próximo título do mesmo nível ou de um nível acima, a seta fica na cor de destaque e aponta para o lado, e um segundo clique a desdobra. No teclado, Ctrl/Cmd-Shift-[ e -] fazem o mesmo. O arquivo nunca muda e, ao fechar a nota, tudo volta a ficar desdobrado. Quando o sumário, um link ou a busca levam você a um ponto dentro de uma seção dobrada, ela se desdobra sozinha. Títulos dentro de citações, callouts e listas não têm seta própria; eles dobram junto com o seu bloco.
 - **Posição de rolagem** — cada nota abre onde você a deixou; lembrada por dispositivo, não sincronizada.
@@ -149,6 +150,8 @@ Defina uma **Pasta de modelos** em **Configurações → Vault → Notas e organ
 | `\{{date}}` | O próprio placeholder, sem resolver |
 
 **Idioma das datas**: os nomes de dias e meses (`dddd`, `MMMM`) seguem o idioma do aplicativo — em uma interface alemã, `{{date:dddd, D. MMMM YYYY}}` escreve *Mittwoch, 29. Juli 2026*. O **nome do arquivo** de uma nota diária permanece deliberadamente em inglês: ele precisa corresponder ao formato que o criou, caso contrário o Plainva deixa de encontrar as notas diárias existentes.
+
+**Inserir em uma nota diária**: um modelo que você insere em uma nota diária preenche `{{date}}`, `{{date+1}}` e `{{daily-1}}` com o dia dessa nota, não com hoje — como ao criar a nota diária a partir do modelo dela. `{{time}}` continua sendo a hora atual; em qualquer outra nota, `{{date}}` é hoje.
 
 Quando um modelo pergunta algo, o Plainva faz **todas** as perguntas em um único diálogo antes de a nota ser escrita — seja ao inserir, seja ao criar; cancelar não cria nada. Só nas notas criadas em segundo plano (na sincronização de tarefas, por exemplo) nada é perguntado: ali as respostas ficam vazias. Um placeholder que o Plainva não conhece permanece visível — assim, um erro de digitação parece um erro de digitação.
 

@@ -342,13 +342,22 @@ export const editorTheme = EditorView.theme({
     color: "var(--text-main)",
     borderBottom: "1px solid var(--border-color)",
   },
+  // CodeMirror sets the close button absolutely in the top right corner
+  // (right: 4px): the panel keeps that place free, or in a narrow editor pane
+  // the field ran under it (finding 2026-12-29; the phone's touch optics do the
+  // same in mobile.css). A field never runs past a pane narrower than itself.
   ".cm-panel.cm-search": {
-    padding: "6px 8px",
+    padding: "6px 22px 6px 8px",
     fontFamily: "var(--font-ui)",
   },
   ".cm-panel.cm-search input, .cm-panel.cm-search button, .cm-panel.cm-search label": {
     fontFamily: "var(--font-ui)",
     fontSize: "var(--text-sm)",
+  },
+  // The find and replace fields carry no type attribute, only the class.
+  ".cm-panel.cm-search .cm-textfield": {
+    maxWidth: "100%",
+    boxSizing: "border-box",
   },
   ".cm-panel.cm-search input[type=text]": {
     background: "var(--bg-primary)",

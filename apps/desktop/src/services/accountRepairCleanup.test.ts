@@ -3,6 +3,7 @@ import type { PimAccountCacheSnapshot, PimCacheRepository } from "@plainva/core"
 import {
   cleanupRepairedAccount,
   recoverAccountRepairCleanup,
+  SecretStoreUnreadableError,
   type AccountRepairCleanupJournal,
   type AccountRepairCleanupResources,
   type ICredentialStore,
@@ -10,7 +11,7 @@ import {
 } from "@plainva/ui";
 import type { MailAccountConfig } from "@plainva/ui/mail";
 
-function harness(failSlot?: string) {
+function harness(failSlot?: string, unreadableSlot?: string) {
   const stored = new Map<string, unknown>();
   const secrets = new Map<string, unknown>([
     ["account-source", { refreshToken: "source-refresh-marker" }],
@@ -35,7 +36,10 @@ function harness(failSlot?: string) {
     save: async () => {},
   };
   const credentials: ICredentialStore = {
-    readSecret: async <T,>(slot: string) => (secrets.get(slot) ?? null) as T | null,
+    readSecret: async <T,>(slot: string) => {
+      if (slot === unreadableSlot) throw new SecretStoreUnreadableError("read");
+      return (secrets.get(slot) ?? null) as T | null;
+    },
     writeSecret: async (slot, value) => void secrets.set(slot, structuredClone(value)),
     removeSecret: async (slot) => {
       if (slot === failSlot && !failed) {
@@ -110,6 +114,20 @@ describe("confirmed account cleanup", () => {
     await expect(cleanupRepairedAccount(h.resources, cleanup)).rejects.toThrow(
       "injected secret cleanup failure",
     );
+
+    expect(h.secrets.get("account-source")).toEqual({ refreshToken: "source-refresh-marker" });
+    expect(h.secrets.has("account-target")).toBe(false);
+    expect(h.secrets.get("pim-p1")).toEqual({ pass: "calendar-password-marker" });
+    expect(h.secrets.get("mail-m1")).toEqual({ pass: "mail-password-marker" });
+    expect(h.pimRows).toEqual(new Set(["p1", "p2"]));
+    expect(h.mail().map((account) => account.id)).toEqual(["m1", "m2"]);
+    expect(h.stored.has("cleanup-journal")).toBe(false);
+  });
+
+  it("a sign-in nobody could read is never backed up as empty: the cleanup stops before it removes anything (finding 2026-12-28)", async () => {
+    const h = harness(undefined, "account-source");
+
+    await expect(cleanupRepairedAccount(h.resources, cleanup)).rejects.toBeInstanceOf(SecretStoreUnreadableError);
 
     expect(h.secrets.get("account-source")).toEqual({ refreshToken: "source-refresh-marker" });
     expect(h.secrets.has("account-target")).toBe(false);
