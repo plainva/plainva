@@ -59,6 +59,14 @@ describe("a request without an answer, as each runtime words it", () => {
     }
   }
 
+  it("a part of the app that could not be loaded is no network failure for the update check", async () => {
+    const { PartLoadError } = await import("@plainva/ui/partLoad");
+    const browser = new TypeError("Failed to fetch dynamically imported module: http://tauri.localhost/assets/leaveFlush-x.js");
+    expect(classifyUpdateFailure(browser)).toBe("other");
+    expect(classifyUpdateFailure(new PartLoadError("failed", browser))).toBe("other");
+    expect(classifyUpdateFailure(new PartLoadError("timeout"))).toBe("other");
+  });
+
   it("holds the engines the app runs in", () => {
     expect(NO_ANSWER_SENTENCES.map((entry) => entry.sentence)).toEqual(
       expect.arrayContaining(["Failed to fetch", "Load failed", "HTTP_NETWORK_ERROR", "error sending request"]),
