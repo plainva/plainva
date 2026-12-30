@@ -41,6 +41,11 @@ class Owed extends Set<() => void> {
     if (owesNothing(this.view)) viewsOwing.delete(this.view);
     return had;
   }
+  /** Emptied at once: lets the editor go as `delete` of the last entry does. */
+  override clear(): void {
+    super.clear();
+    if (owesNothing(this.view)) viewsOwing.delete(this.view);
+  }
 }
 
 function owedOf(map: WeakMap<EditorView, Set<() => void>>, view: EditorView): Set<() => void> {

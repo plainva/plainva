@@ -12,7 +12,7 @@ import { buildNoteEmbedCoreExtension, createEditorSession, toast, toastStore, To
 import { getDiagnostics, clearDiagnosticsForTests } from "../../../../packages/ui/src/services/diagnosticsLog";
 import { findCellLines, sharedLines } from "../../../../packages/ui/src/components/tableCellCarry";
 import { carriedCellNow, tellCarryOver, type CarryReading } from "../../../../packages/ui/src/components/LivePreviewPlugin";
-import { leaveAllTableCells, tableCellViewsOwingForTests } from "../../../../packages/ui/src/components/tableCellsOwed";
+import { leaveAllTableCells, openCellFieldsOf, pendingCellCarriesOf, tableCellViewsOwingForTests } from "../../../../packages/ui/src/components/tableCellsOwed";
 import { language } from "@codemirror/language";
 import { Text } from "@codemirror/state";
 import { forceFullParse } from "../test-parse";
@@ -1724,6 +1724,28 @@ describe("a cell's field or its carrying over never stays behind when the note i
     await sleep(200);
     expect(held("Vollkornbrot")).toBe(1);
     expect(tableCellViewsOwingForTests()).toBe(0);
+  });
+
+  it("F1 a list emptied at once lets the editor go as the last entry's own leaving does", () => {
+    expect(tableCellViewsOwingForTests()).toBe(0);
+    const s = session(DOC);
+    const fields = openCellFieldsOf(s.view), carries = pendingCellCarriesOf(s.view);
+    const a = () => {}, b = () => {};
+    fields.add(a);
+    carries.add(b);
+    expect(tableCellViewsOwingForTests()).toBe(1);
+    // One list emptied, the other still owes: the editor stays.
+    fields.clear();
+    expect(tableCellViewsOwingForTests()).toBe(1);
+    // Both empty: it goes, at once.
+    carries.clear();
+    expect(tableCellViewsOwingForTests()).toBe(0);
+    // And it comes back with the next entry.
+    fields.add(a);
+    expect(tableCellViewsOwingForTests()).toBe(1);
+    fields.clear();
+    expect(tableCellViewsOwingForTests()).toBe(0);
+    s.destroy();
   });
 
   it("one that waited and is then taken down without being left: held once", async () => {
