@@ -534,7 +534,13 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "desktop by pulling the edge of a column head, the phone by the steps " +
       "of a column's sheet (Automatic, 80, 140, 220; a tap on the head opens " +
       "it, the name column's sheet holds only the width; maintainer " +
-      "2026-12-29). They draw alike except below a column's needs: the " +
+      "2026-12-29). The phone sets only those three steps and Automatic, " +
+      "never a width of its own: a deliberately different interaction " +
+      "model (maintainer 2026-12-29), because an edge dragged under the " +
+      "finger would fight the sideways scroll the head's swipe starts; a " +
+      "width pulled on the desktop is shown and kept until a step replaces " +
+      "it. Only a column the table draws offers its width (review " +
+      "2026-12-30, F6), as only those have an edge on the desktop. They draw alike except below a column's needs: the " +
       "desktop head carries sort and menu buttons, so a desktop column is " +
       "never narrower than them (about 84 px), nor than a rating's marks or " +
       "the disclosure of sub-items, which also set the floor a pull stores; " +
@@ -548,7 +554,7 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "room for buttons it does not have. In a column with a width a long " +
       "value wraps in both tables; a column without one wraps on the desktop " +
       "and stays one line on the phone, whose rows are one line high.",
-    verified: "2026-12-29",
+    verified: "2026-12-30",
   },
   {
     id: "base-file-columns-phone",

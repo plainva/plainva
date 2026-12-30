@@ -157,8 +157,9 @@ export function setViewOrder(config: BaseConfig, index: number, order: string[],
 export function setViewWidth(config: BaseConfig, index: number, column: string, width: number | null, options: ViewEditOptions = {}): ViewEdit {
   return updateView(config, index, (v) => {
     const widths: Record<string, number> = { ...(v.widths && typeof v.widths === "object" ? v.widths : {}) };
+    // Defined, not assigned: a column named `__proto__` gets its own entry instead of the map's prototype.
     if (width === null) delete widths[column];
-    else widths[column] = width;
+    else Object.defineProperty(widths, column, { value: width, enumerable: true, writable: true, configurable: true });
     const view: BaseView = { ...v };
     if (Object.keys(widths).length > 0) view.widths = widths;
     else delete view.widths;

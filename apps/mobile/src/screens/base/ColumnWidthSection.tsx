@@ -79,7 +79,7 @@ export function ColumnWidthSheet({
   const { t } = useTranslation();
   return (
     <div className="m-sheet-backdrop" onClick={onClose}>
-      <div className="pv-sheet m-sheet" onClick={(e) => e.stopPropagation()}>
+      <div className="pv-sheet m-sheet" role="dialog" aria-modal="true" aria-label={t("properties.columnSheet", { column: label })} onClick={(e) => e.stopPropagation()}>
         <SheetGrip onClose={onClose} />
         <p className="m-sheet-title">{t("properties.columnSheet", { column: label })}</p>
         <ColumnWidthSection column={column} widths={widths} onPick={onPick} />

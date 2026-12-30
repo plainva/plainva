@@ -4,6 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import i18n from "@plainva/ui/i18n";
 import { ColumnWidthSection, ColumnWidthSheet } from "./ColumnWidthSection";
+import { closeTopSheet, openSheetCount } from "../../services/sheetStack";
 
 /**
  * "Width in this view" (maintainer 2026-12-29, mockup
@@ -96,5 +97,21 @@ describe("width in this view", () => {
     expect(host.querySelectorAll(".m-sectionlabel")).toHaveLength(1);
     await press("Narrow · 80");
     expect(onPick.mock.calls).toEqual([[80]]);
+  });
+
+  it("is a dialog on the sheet stack: Back closes the sheet and nothing below it, and writes nothing", async () => {
+    expect.hasAssertions();
+    const onPick = vi.fn();
+    const onClose = vi.fn();
+    await act(async () => root.render(<ColumnWidthSheet column="file.name" label="Name" widths={undefined} onPick={onPick} onClose={onClose} />));
+    expect(host.querySelector(".m-sheet")?.getAttribute("role")).toBe("dialog");
+    expect(host.querySelector(".m-sheet")?.getAttribute("aria-label")).toBe("Column: Name");
+    expect(openSheetCount()).toBe(1);
+    // The Back handler (App.tsx) asks the stack first and stops when a sheet took the press.
+    let consumed = false;
+    await act(async () => { consumed = closeTopSheet(); });
+    expect(consumed).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(onPick).not.toHaveBeenCalled();
   });
 });

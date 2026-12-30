@@ -516,3 +516,186 @@ test("a pick the column already has writes nothing", async ({ page, context }) =
   }
 });
 
+
+const closeSheet = async (page: Page) => {
+  await page.locator(".m-sheet-backdrop").last().click({ position: { x: 8, y: 8 } });
+  await expect(page.locator(".m-sheet")).toHaveCount(0);
+};
+const twoViews = [
+  "filters:", "  and:", '    - file.folder == "Projekte"',
+  "views:",
+  "  - type: table", "    name: A", "    order:", "      - file.name", "      - note.status", "    plainva:", "      widths:", "        status: 80",
+  "  - type: table", "    name: B", "    order:", "      - file.name", "      - note.status", "    plainva:", "      widths:", "        status: 220",
+  "",
+].join("\n");
+
+test("with two views the sheet shows and writes the active one's width: the second active, the first stays as it was (review 2026-12-30, F2)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [["vault/Zwei.base", twoViews], ...notes]);
+    await page.getByText(/^Zwei$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    await page.getByRole("radio", { name: "B" }).click();
+    await expect.poll(async () => (await drawn(page)).status).toBe(220);
+    await page.locator('th[data-col="status"] .m-th-button').click();
+    // The second view's width is the marked step, not the first's.
+    await expect(chip(page, "Wide · 220")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip(page, "Narrow · 80")).toHaveAttribute("aria-pressed", "false");
+    await chip(page, "Medium · 140").click();
+    await expect.poll(() => readText(page, "vault/Zwei.base")).toBe(twoViews.replace("        status: 220", "        status: 140"));
+    await expect.poll(async () => (await drawn(page)).status).toBe(140);
+  } finally {
+    sql.close();
+  }
+});
+
+/** The sheet of the status property, opened from "Configure" (the way a view without a table has). */
+async function statusSheetFromConfigure(page: Page, property = "Status"): Promise<void> {
+  await page.getByRole("button", { name: "Configure", exact: true }).click();
+  const config = page.locator(".m-sheet--config");
+  await config.getByRole("button", { name: /^Properties/ }).click();
+  await config.getByRole("button", { name: new RegExp(`^Property: ${property}$`) }).first().click();
+  await expect(page.locator(".m-sheet .m-sheet-title", { hasText: new RegExp(property, "i") })).toBeVisible();
+}
+
+const otherViews: Record<string, string[]> = {
+  gallery: ["  - type: cards", "    name: G"],
+  list: ["  - type: list", "    name: L"],
+  board: ["  - type: table", "    name: Bo", "    plainva:", "      render: board", "      groupBy: status"],
+  calendar: ["  - type: table", "    name: K", "    plainva:", "      render: calendar", "      dateField: due"],
+  pinboard: ["  - type: table", "    name: P", "    plainva:", "      render: pinboard"],
+};
+for (const [kind, head] of Object.entries(otherViews)) {
+  test(`a ${kind} view has no head to tap and its property sheet no width (review 2026-12-30, F2)`, async ({ page, context }) => {
+    const sql = await installSqlBridge(context);
+    await context.addInitScript(settings);
+    try {
+      const text = [
+        "filters:", "  and:", '    - file.folder == "Projekte"',
+        "properties:", "  note.due:", "    plainva:", "      input: date",
+        "views:", head[0]!, head[1]!, "    order:", "      - file.name", "      - note.status", ...head.slice(2), "",
+      ].join("\n");
+      await open(page, [["vault/Andere.base", text], ["vault/Projekte/Alpha.md", "---\nstatus: active\nowner: Ada\ndue: 2026-12-30\n---\n# Alpha\n"]]);
+      await page.getByText(/^Andere$/).first().click();
+      await expect(page.getByRole("button", { name: "Configure", exact: true })).toBeVisible({ timeout: 20000 });
+      await page.waitForTimeout(1500);
+      await expect(page.locator(".m-th-button")).toHaveCount(0);
+      await statusSheetFromConfigure(page);
+      await expect(page.locator(".m-sheet").getByText("Width in this view")).toHaveCount(0);
+      await expect(page.locator(".m-sheet").getByTestId("column-width-steps")).toHaveCount(0);
+      expect(await readText(page, "vault/Andere.base")).toBe(text);
+    } finally {
+      sql.close();
+    }
+  });
+}
+
+test("the width is the sheet's first section, before the field type (mockup; review 2026-12-30, F2)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [["vault/Breiten.base", base([])], ...notes]);
+    await page.getByText(/^Breiten$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    await page.locator('th[data-col="status"] .m-th-button').click();
+    const labels = page.locator(".m-sheet .m-sectionlabel");
+    await expect(labels.first()).toHaveText("Width in this view");
+    expect(await labels.count()).toBeGreaterThan(1);
+    // The steps stand under it, before anything of the second section (document order: the sheet may still slide in).
+    const before = await page.locator(".m-sheet").evaluate((sheet) => {
+      const steps = sheet.querySelector('[data-testid="column-width-steps"]')!;
+      const second = sheet.querySelectorAll(".m-sectionlabel")[1]!;
+      return Boolean(steps.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING);
+    });
+    expect(before).toBe(true);
+  } finally {
+    sql.close();
+  }
+});
+
+test("a column the view hides gets no width from its sheet (review 2026-12-30, F6)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    // `owner` is a property of the notes and of the database, but the view does not show it.
+    const text = base([]).replace("      - note.owner\n", "");
+    await open(page, [["vault/Breiten.base", text], ...notes]);
+    await page.getByText(/^Breiten$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    await expect(page.locator('th[data-col="owner"]')).toHaveCount(0);
+    await statusSheetFromConfigure(page, "Owner");
+    await expect(page.locator(".m-sheet").getByText("Width in this view")).toHaveCount(0);
+    expect(await readText(page, "vault/Breiten.base")).toBe(text);
+  } finally {
+    sql.close();
+  }
+});
+
+test("the whole head cell is hit, its corner too; the head names its sheet (review 2026-12-30, F1)", async ({ page, context }) => {
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    await open(page, [["vault/Breiten.base", base(["status: 80"])], ...notes]);
+    await page.getByText(/^Breiten$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    for (const col of ["status", "owner", "file.name"]) {
+      const th = page.locator(`th[data-col="${col}"]`);
+      const box = (await th.boundingBox())!;
+      // The button fills its cell: the cell's size is the button's, and a tap 2 px inside the corner hits it.
+      const button = (await th.locator(".m-th-button").boundingBox())!;
+      expect(Math.round(button.width), col).toBe(Math.round(box.width));
+      // Its height to the cell's border line (1 px).
+      expect(box.height - button.height, col).toBeLessThanOrEqual(1.5);
+      await expect(th.locator(".m-th-button")).toHaveAttribute("aria-haspopup", "dialog");
+      await th.tap({ position: { x: 2, y: 2 } });
+      await expect(page.locator(".m-sheet[role=dialog]"), col).toHaveCount(1);
+      await closeSheet(page);
+    }
+    // The cell keeps the width the view stores.
+    expect((await drawn(page)).status).toBe(80);
+  } finally {
+    sql.close();
+  }
+});
+
+test("a swipe that begins on a head scrolls the table and opens no sheet; a long press opens no selection (review 2026-12-30, F1)", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
+  const sql = await installSqlBridge(context);
+  await context.addInitScript(settings);
+  try {
+    const wide = base(["file.name: 80", "status: 220", "owner: 220"]);
+    await open(page, [["vault/Breiten.base", wide], ...notes]);
+    await page.getByText(/^Breiten$/).first().click();
+    await expect(page.locator('tr[data-row-title="Alpha"]')).toBeVisible({ timeout: 20000 });
+    const wrap = page.locator(".m-basetable-wrap");
+    const box = (await page.locator('th[data-col="status"]').boundingBox())!;
+    // In the head's top 4 px, where only its padding stood before; the finger moves 200 px to the left from there.
+    const [x, y] = [box.x + 204, box.y + 4];
+    const cdp = await context.newCDPSession(page);
+    const point = (px: number, py = y) => ({ x: px, y: py, radiusX: 12, radiusY: 12, force: 1 });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point(x)] });
+    for (let i = 1; i <= 12; i++) {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [point(x - (200 * i) / 12)] });
+      await page.waitForTimeout(16);
+    }
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(() => wrap.evaluate((el) => el.scrollLeft)).toBeGreaterThan(100);
+    await page.waitForTimeout(500);
+    await expect(page.locator(".m-sheet")).toHaveCount(0);
+    // A long press on a head: no row selection begins, no row menu; at most the head's own sheet.
+    const head = (await page.locator('th[data-col="owner"]').boundingBox())!;
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point(head.x + head.width / 2, head.y + head.height / 2)] });
+    await page.waitForTimeout(900);
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await page.waitForTimeout(600);
+    await expect(page.getByTestId("base-sheet-select-many")).toHaveCount(0);
+    await expect(page.getByText(/selected/)).toHaveCount(0);
+    const titles = await page.locator(".m-sheet .m-sheet-title").allTextContents();
+    expect(titles.every((t) => /owner/i.test(t)), JSON.stringify(titles)).toBe(true);
+    await cdp.detach();
+    expect(await readText(page, "vault/Breiten.base")).toBe(wide);
+  } finally {
+    sql.close();
+  }
+});

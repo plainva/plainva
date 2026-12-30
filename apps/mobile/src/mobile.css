@@ -2058,8 +2058,10 @@ textarea {
 }
 .m-basetable th,
 .m-basetable td {
+  /* One cell padding, which a column head's button takes over (below). */
+  --m-cell-pad: 10px 10px;
   text-align: left;
-  padding: 10px 10px;
+  padding: var(--m-cell-pad);
   border-bottom: 1px solid var(--border-color-light);
   white-space: nowrap;
   max-width: 40vw;
@@ -2072,12 +2074,17 @@ textarea {
 }
 /* A column's head is a button that opens the column's sheet, where its
    width is set (maintainer 2026-12-29). It draws as the head did: the head's
-   text, colour and weight, cut with an ellipsis inside the head's width. */
+   text, colour and weight, cut with an ellipsis inside the head's width. The
+   head's padding lies inside the button, so the whole head cell is hit, its
+   corners too (review 2026-12-30, F1); the cell keeps its size (border-box). */
+.m-basetable th.m-th-head {
+  padding: 0;
+}
 .m-basetable th .m-th-button {
   display: block;
   width: 100%;
   max-width: 100%;
-  padding: 0;
+  padding: var(--m-cell-pad);
   margin: 0;
   border: 0;
   background: none;

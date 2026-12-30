@@ -1737,14 +1737,14 @@ export function BaseScreen({
           <tr>
             {rowSel.active && <th className="m-selcell" aria-hidden="true" />}
             {/* A tap on a column's head opens its sheet, where its width is set (maintainer 2026-12-29); the name column's sheet holds only that. */}
-            <th style={headWidth("file.name")} data-col="file.name">
-              <button type="button" className="m-th-button" onClick={() => setNameWidthSheet(true)}>
+            <th className="m-th-head" style={headWidth("file.name")} data-col="file.name">
+              <button type="button" className="m-th-button" aria-haspopup="dialog" onClick={() => setNameWidthSheet(true)}>
                 {t("mobile.baseName")}
               </button>
             </th>
             {orderedColumns.map((c) => (
-              <th key={c} style={headWidth(c)} data-col={c}>
-                <button type="button" className="m-th-button" onClick={() => setPropEdit(c)}>
+              <th key={c} className="m-th-head" style={headWidth(c)} data-col={c}>
+                <button type="button" className="m-th-button" aria-haspopup="dialog" onClick={() => setPropEdit(c)}>
                   {columnLabel(c)}
                 </button>
               </th>
@@ -3107,7 +3107,9 @@ export function BaseScreen({
           }}
           rows={rows ?? []}
           vault={vault}
-          width={showsTable ? { widths: view.widths, onPick: (w) => pickColumnWidth(propEdit, w) } : undefined}
+          // Only a column the table draws has a width to set here (review 2026-12-30, F6): the sheet also opens from
+          // "Configure" for a hidden column, which the desktop gives no width either.
+          width={showsTable && orderedColumns.includes(propEdit) ? { widths: view.widths, onPick: (w) => pickColumnWidth(propEdit, w) } : undefined}
         />
         </AreaBoundary>
       )}

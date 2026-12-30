@@ -372,4 +372,35 @@ describe("shared view edits (R16)", () => {
     // Removing a width the view does not keep changes nothing.
     expect(serializeBaseConfig(setViewWidth(cfg, 0, "status", null).config)).toBe(serializeBaseConfig(cfg));
   });
+
+  it("give a column of any name its width: `__proto__` and `constructor` get an entry of their own", () => {
+    expect.hasAssertions();
+    const cfg = loadBaseConfigText("views:\n  - type: table\n    name: A\n");
+    for (const column of ["__proto__", "constructor"]) {
+      const widths = setViewWidth(cfg, 0, column, 80).config.views[0].widths!;
+      expect(Object.keys(widths)).toEqual([column]);
+      expect(Object.getPrototypeOf(widths)).toBe(Object.prototype);
+      expect(serializeBaseConfig(setViewWidth(cfg, 0, column, 80).config)).toContain(`\n        ${column}: 80\n`);
+      expect(setViewWidth(setViewWidth(cfg, 0, column, 80).config, 0, column, null).config.views[0].widths).toBeUndefined();
+    }
+  });
+
+  it("take a width a legacy file kept at the view top level along when the widths change (legacyTop)", () => {
+    expect.hasAssertions();
+    const text = "views:\n  - type: table\n    name: A\n    widths:\n      status: 140\n";
+    const cfg = loadBaseConfigText(text);
+    expect(cfg.views[0].widths).toEqual({ status: 140 });
+    // Unchanged: the file stays as it was.
+    expect(serializeBaseConfig(cfg)).toBe(text);
+    // "Automatic" on it: gone, and it does not come back from the old key on the next read.
+    const auto = serializeBaseConfig(setViewWidth(cfg, 0, "status", null).config);
+    expect(auto).not.toContain("widths");
+    expect(loadBaseConfigText(auto).views[0].widths).toBeUndefined();
+    // Another column's step: the old width moves into `plainva.widths`, one copy only.
+    const other = serializeBaseConfig(setViewWidth(cfg, 0, "owner", 80).config);
+    expect(other.match(/widths:/g)).toHaveLength(1);
+    expect(loadBaseConfigText(other).views[0].widths).toEqual({ status: 140, owner: 80 });
+    // A change elsewhere in the view leaves the old key as it was.
+    expect(serializeBaseConfig(setViewSort(cfg, 0, [{ property: "status", direction: "ASC" }]).config)).toContain("    widths:\n      status: 140\n");
+  });
 });

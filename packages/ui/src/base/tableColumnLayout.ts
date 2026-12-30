@@ -140,7 +140,10 @@ const ownWidth = (stored: unknown, column: string): { has: boolean; drawn: numbe
 /**
  * A column's width as the steps name it, read like the table draws it
  * ({@link drawnColumnWidth}): no usable width is "auto", a drawn width equal
- * to a step is that step, any other is "custom".
+ * to a step is that step, any other is "custom". A custom chip names the
+ * drawn width, not the stored one (55 shows as 60, 9999 as 4000): the chip
+ * says how wide the column stands on this screen, and a step replaces the
+ * stored value whatever it was (review 2026-12-30, F5).
  */
 export function columnWidthChoice(stored: unknown, column: string): ColumnWidthChoice {
   const { drawn } = ownWidth(stored, column);
