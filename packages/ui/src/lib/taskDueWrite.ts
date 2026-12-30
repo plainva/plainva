@@ -171,9 +171,11 @@ function sameDue(a: string, b: string): boolean {
  * only where that is proven, else -1.
  *
  * Proven means: the line the write left is a task whose text stands on no
- * other task, in the note as the write left it and in the note now; and the
- * line lies among the leading or the trailing lines that are the same in both,
- * compared as whole lines with their ends. The common lines are taken both ways
+ * other task, in the note as the write left it and in the note now; it is
+ * still the same task by count (its ordinal), so that a task of the same words
+ * from further down cannot take its place (review 1, Q3c); and the line lies
+ * among the leading or the trailing lines that are the same in both, compared
+ * as whole lines with their ends. The common lines are taken both ways
  * round (leading first, trailing first), and the line has to lie in them
  * either way, so that two edits apart cannot slide one into the other. A run of
  * equal characters is not enough: it can end inside a line, and the line found
@@ -181,7 +183,9 @@ function sameDue(a: string, b: string): boolean {
  *
  * `read` is the note this Undo reads; `content` is that note with this Undo's
  * earlier changes applied, which keep its lines where they are. Every text the
- * write left is asked, and they have to agree.
+ * write left is asked; one that proves the line is enough, and one that proves
+ * nothing does not count against it. Two cannot prove different lines: what
+ * they prove is always the one task that carries the words now.
  */
 export function provenTaskOrdinal(noteAfter: readonly string[], read: string, content: string, ref: TaskDueLineRef): number {
   if (ref.taskId) return resolveTaskOrdinal(content, ref);
@@ -189,8 +193,9 @@ export function provenTaskOrdinal(noteAfter: readonly string[], read: string, co
   const now = scanTasks(content);
   const nowSame = now.filter((task) => task.text === ref.text);
   if (nowSame.length !== 1) return -1;
+  const task = nowSame[0];
+  if (task.ordinal !== ref.ordinal) return -1;
   const B = lines(read);
-  let found = -1;
   for (const after of noteAfter) {
     const then = scanTasks(after);
     const was = then[ref.ordinal];
@@ -204,12 +209,11 @@ export function provenTaskOrdinal(noteAfter: readonly string[], read: string, co
     if (was.line < leadAfterTrail) at = was.line;
     else if (was.line >= A.length - trailAfterLead) at = was.line + (B.length - A.length);
     else continue;
-    const task = nowSame[0];
-    if (task.line !== at) continue;
-    if (found >= 0 && found !== task.ordinal) return -1;
-    found = task.ordinal;
+    // The one task with the words now has to stand on the line the common lines map it to:
+    // otherwise it is another line of the same words, one with a quote or an indent (Q6).
+    if (task.line === at) return task.ordinal;
   }
-  return found;
+  return -1;
 }
 
 /**

@@ -593,6 +593,73 @@ describe("Undo in a note changed elsewhere: only where the line is proven (follo
       expect(store.get("N.md"), start).toBe(second);
     }
   });
+  it("a task with a 🆔 moved again to the same day at another time: Undo of the first move keeps the newer time", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Report 📅 2026-01-08 🆔 r1\n";
+    const { deps, store } = vault({ "N.md": start });
+    const first = await applyTaskDueChanges(deps, [{ ...at(start, 0, "2026-03-01", "r1"), time: "10:00" }]);
+    await applyTaskDueChanges(deps, [{ ...at(store.get("N.md")!, 0, "2026-03-01", "r1"), time: "11:00" }]);
+    const second = store.get("N.md")!;
+    expect(second).toContain("11:00");
+    const back = await applyTaskDueChanges(deps, first.undo);
+    expect(back).toMatchObject({ moved: 0, skipped: 1, kept: 0 });
+    expect(store.get("N.md")).toBe(second);
+  });
+  it("a second task of the same words moved to the same day, its own line deleted: Undo does not give that one the old date (review 1, Q3c)", async () => {
+    expect.hasAssertions();
+    // The note left is byte for byte the one where only the lines above were deleted; but the line
+    // that stands there now is the second task, a place further up, so nothing is proven.
+    const start = "- [ ] Bins\n- [ ] Report 📅 2026-01-09\n- [ ] Report 📅 2026-01-08\n";
+    const { deps, store } = vault({ "N.md": start });
+    const first = await applyTaskDueChanges(deps, [at(start, 2, "2026-03-01")]);
+    expect(first.moved).toBe(1);
+    await applyTaskDueChanges(deps, [at(store.get("N.md")!, 1, "2026-03-01")]);
+    expect(store.get("N.md")).toBe("- [ ] Bins\n- [ ] Report 📅 2026-03-01\n- [ ] Report 📅 2026-03-01\n");
+    store.set("N.md", "- [ ] Report 📅 2026-03-01\n");
+    const back = await applyTaskDueChanges(deps, first.undo);
+    expect(back).toMatchObject({ moved: 0, skipped: 1 });
+    expect(store.get("N.md")).toBe("- [ ] Report 📅 2026-03-01\n");
+  });
+  it("its line duplicated and words typed into the upper one: Undo leaves the note alone, which of the two is its own is not proven", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Report 📅 2026-01-08\n";
+    const { deps, store } = vault({ "N.md": start });
+    const removed = await applyTaskDueChanges(deps, [at(start, 0, "2026-03-01")]);
+    const since = "- [ ] Report 📅 2026-03-01 more\n- [ ] Report 📅 2026-03-01\n";
+    store.set("N.md", since);
+    const back = await applyTaskDueChanges(deps, removed.undo);
+    expect(back).toMatchObject({ moved: 0, skipped: 1 });
+    expect(store.get("N.md")).toBe(since);
+  });
+  it("its line now inside an open code block, a quoted task of the same words above: Undo leaves the quoted line alone (review 1, Q6)", async () => {
+    expect.hasAssertions();
+    // The trailing lines map its line where it stands; the one task with its words is the quoted
+    // line, at the same count, but on another line.
+    const start = "y\n- [ ] Report 📅 2026-01-08\n";
+    const { deps, store } = vault({ "N.md": start });
+    const removed = await applyTaskDueChanges(deps, [at(start, 0, "2026-03-01")]);
+    const since = "> - [ ] Report 📅 2026-03-01\n```\n- [ ] Report 📅 2026-03-01\n";
+    expect(scanTasks(since).map((task) => task.line)).toEqual([0]);
+    store.set("N.md", since);
+    const back = await applyTaskDueChanges(deps, removed.undo);
+    expect(back).toMatchObject({ moved: 0, skipped: 1 });
+    expect(store.get("N.md")).toBe(since);
+  });
+  it("two texts the write left, one that proves the line and one that proves nothing: the one that proves it is enough", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Bins\n- [ ] Report 📅 2026-01-08\n";
+    const { deps, store } = vault({ "N.md": start });
+    const removed = await applyTaskDueChanges(deps, [at(start, 1)]);
+    const left = store.get("N.md")!;
+    const since = `${left}- [ ] Call Anna\n`;
+    store.set("N.md", since);
+    // A second text, as a conflict copy leaves one: its words at its count, but between lines that
+    // differ from the note now on both sides, so it proves nothing, and it is asked first.
+    const undo = removed.undo.map((back) => (back.source === "note" ? { ...back, noteAfter: ["- [ ] Zed\n- [ ] Report\n- [ ] Q\n", ...back.noteAfter!] } : back));
+    const back = await applyTaskDueChanges(deps, undo);
+    expect(back).toMatchObject({ moved: 1, skipped: 0 });
+    expect(store.get("N.md")).toBe(`${start}- [ ] Call Anna\n`);
+  });
 });
 
 describe("Undo through the vault's chain: the note as the chain left it (follow-up review 1, F-B and F-C)", () => {
