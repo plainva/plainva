@@ -6,7 +6,8 @@ vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 import { EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { syntaxTree } from "@codemirror/language";
+import { forceFullParse } from "../test-parse";
 import { frontmatterBlock } from "../../../../packages/ui/src/components/frontmatterBlockParser";
 import { anchorAwareHtmlBlock } from "../../../../packages/ui/src/components/anchorBlockParser";
 import { markdownDecorationPlugin, tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
@@ -28,8 +29,8 @@ const lang = markdown({ base: markdownLanguage, extensions: [frontmatterBlock, a
 
 function decorated(doc: string) {
   const plugin = markdownDecorationPlugin(true);
-  const state = EditorState.create({ doc, selection: { anchor: 0 }, extensions: [lang, plugin] });
-  ensureSyntaxTree(state, state.doc.length, 10_000);
+  // The state's own tree is what the plugin draws from (`forceFullParse`).
+  const state = forceFullParse(EditorState.create({ doc, selection: { anchor: 0 }, extensions: [lang, plugin] }));
   const view = new EditorView({ state, parent: document.body });
   const ranges: [number, number][] = [];
   const set = view.plugin(plugin)!.decorations;

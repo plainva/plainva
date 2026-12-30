@@ -1,6 +1,6 @@
 # FAQ i rozwiązywanie problemów
 
-Stan na: 2026-12-24
+Stan na: 2026-12-29
 
 Odpowiedzi na najczęstsze pytania — od zgodności z Obsidian, przez pliki konfliktów, po kopie zapasowe.
 
@@ -145,6 +145,10 @@ Dopóki nie ma jeszcze publicznych wydań, sprawdzanie aktualizacji zgłasza: �
 ### „Plainva odrzuciła aktualizację”
 
 Zanim cokolwiek zostanie zainstalowane, Plainva sprawdza, czy pobrany plik jest podpisany kluczem projektu Plainva i to dokładnie dla oferowanej wersji. Jeśli sprawdzenie się nie powiedzie, aktualizacja zostaje odrzucona: nic nie jest instalowane, a Twoja wersja działa dalej bez zmian. Jeśli odrzucenie się powtarza, plik został zmieniony po drodze; zgłoś to jako issue.
+
+### „Nie udało się odczytać pęku kluczy.”
+
+Plainva nie mogła odczytać Twoich zapisanych dostępów z pęku kluczy systemu operacyjnego. W tej sytuacji Plainva niczego nie zapisuje ani nie usuwa w sekcji **Zapisane dostępy**: wszystko zostaje na miejscu. Twoje notatki pozostają czytelne i można je edytować. Synchronizacja, kalendarz i poczta czekają, aż pęk kluczy odpowie, a zaszyfrowany workspace, którego klucz leży w pęku kluczy, się nie otwiera. Odblokuj pęk kluczy albo uruchom jego usługę (status: **Ustawienia → Aplikacja → Informacje i diagnostyka → Pęk kluczy systemu**); gdy tylko odpowie, Plainva działa dalej bez ponownego uruchomienia. Urządzenie, które dotąd trzymało swoje dostępy w pęku kluczy, nadal go potrzebuje: jeśli pęk kluczy w ogóle przestanie odpowiadać, na przykład dlatego, że w tej sesji brakuje jego usługi, obecnie nie da się pracować dalej bez pęku kluczy. Urządzenia, które od początku działało bez pęku kluczy, to nie dotyczy.
 
 ### Czy są ukryte funkcje?
 

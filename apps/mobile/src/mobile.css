@@ -4055,6 +4055,12 @@ textarea {
   align-items: center;
   gap: var(--space-2);
   padding: 10px 12px;
+  /* CodeMirror sets the close button absolutely in the top right corner
+     (right: 4px), and below it is a touch target: the row keeps that
+     place free, or "next" ran under it and a tap on its right half closed
+     the panel (finding 2026-12-29). All rows keep the same right edge:
+     which controls share the first row changes with the width. */
+  padding-right: calc(var(--touch-sm) + var(--space-1));
 }
 .m-editor .cm-panel.cm-search .cm-textfield {
   flex: 1 1 auto;
