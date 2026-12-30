@@ -1,4 +1,4 @@
-import { deleteFrontmatterPath, readFrontmatterPath, readTasksMetadata, resolveTaskOrdinal, rewriteChecklistTaskText, scanTasks, setFrontmatterPath, setTasksDue, tasksDayNumber, type ChecklistMutationResult, type TextChange } from "@plainva/core";
+import { deleteFrontmatterPath, readFrontmatterPath, readTasksMetadata, resolveTaskOrdinal, rewriteChecklistTaskText, scanTasks, setFrontmatterPath, setTasksDue, sourceLinesOf, tasksDayNumber, type ChecklistMutationResult, type TextChange } from "@plainva/core";
 import i18n from "i18next";
 import { parseDueValue } from "../pim/dueTime";
 import { formatPickedDay } from "./dueLabel";
@@ -57,10 +57,17 @@ export interface TaskDueLineRef {
  * left it — the file as the chain put it on disk (in its shape's line ends), and
  * the working copy of an open conflict as the change left it (review 1 of the
  * follow-up, F-B and F-C). While the note is still exactly one of these, Undo finds its line where the
- * write left it; once anything in the note changed, only the task's `🆔` finds
- * it, and without one Undo leaves the note alone (counted as skipped). Its place
- * and its text do not prove the line: a deleted line's twin moves up to both
- * (review 3, F7).
+ * write left it. Once anything in the note changed, it finds the line only where
+ * that is proven (`provenTaskOrdinal`): by the task's `🆔`, or, without one,
+ * where the line stands among the leading or trailing lines that stayed exactly
+ * as the write left them, whole lines with their ends, and its text stands on
+ * no other task, then or now. Anywhere else Undo leaves the note alone (counted
+ * as skipped): a line's place or its text alone does not prove it, a deleted
+ * line's twin moves up to both (review 3, F7), and a run of equal characters
+ * can end inside a line whose lead (indent, quote) is another's (F-A). Once the
+ * note changed, Undo also leaves a line alone whose due date (day and time) is
+ * no longer the one the write left (`exact.written`): a task moved again since
+ * keeps its newer date (F-E), while words typed into the line do not stop it.
  */
 export type TaskDueChange =
   | { source: "database"; path: string; day: string | null; time?: string | null; exact?: string }
@@ -152,6 +159,59 @@ function storedDay(raw: unknown): string | null {
   return head ? head[1] : null;
 }
 
+/** Whether two texts behind a box carry the same due date, day and time. */
+function sameDue(a: string, b: string): boolean {
+  const x = readTasksMetadata(a), y = readTasksMetadata(b);
+  return x.due === y.due && x.dueTime === y.dueTime;
+}
+
+/**
+ * Where an Undo's line is now, in a note that is none of the texts its write
+ * left (`noteAfter`): by the task's `🆔` alone, where it has one; otherwise
+ * only where that is proven, else -1.
+ *
+ * Proven means: the line the write left is a task whose text stands on no
+ * other task, in the note as the write left it and in the note now; and the
+ * line lies among the leading or the trailing lines that are the same in both,
+ * compared as whole lines with their ends. The common lines are taken both ways
+ * round (leading first, trailing first), and the line has to lie in them
+ * either way, so that two edits apart cannot slide one into the other. A run of
+ * equal characters is not enough: it can end inside a line, and the line found
+ * then has another's lead, an indent or a quote (review of the follow-up, F-A).
+ *
+ * `read` is the note this Undo reads; `content` is that note with this Undo's
+ * earlier changes applied, which keep its lines where they are. Every text the
+ * write left is asked, and they have to agree.
+ */
+export function provenTaskOrdinal(noteAfter: readonly string[], read: string, content: string, ref: TaskDueLineRef): number {
+  if (ref.taskId) return resolveTaskOrdinal(content, ref);
+  const lines = (text: string) => sourceLinesOf(text).map((line) => line.text + line.eol);
+  const now = scanTasks(content);
+  const nowSame = now.filter((task) => task.text === ref.text);
+  if (nowSame.length !== 1) return -1;
+  const B = lines(read);
+  let found = -1;
+  for (const after of noteAfter) {
+    const then = scanTasks(after);
+    const was = then[ref.ordinal];
+    if (!was || was.text !== ref.text || then.filter((task) => task.text === ref.text).length !== 1) continue;
+    const A = lines(after), min = Math.min(A.length, B.length);
+    let leadFirst = 0; while (leadFirst < min && A[leadFirst] === B[leadFirst]) leadFirst++;
+    let trailAfterLead = 0; while (trailAfterLead < min - leadFirst && A[A.length - 1 - trailAfterLead] === B[B.length - 1 - trailAfterLead]) trailAfterLead++;
+    let trailFirst = 0; while (trailFirst < min && A[A.length - 1 - trailFirst] === B[B.length - 1 - trailFirst]) trailFirst++;
+    let leadAfterTrail = 0; while (leadAfterTrail < min - trailFirst && A[leadAfterTrail] === B[leadAfterTrail]) leadAfterTrail++;
+    let at: number;
+    if (was.line < leadAfterTrail) at = was.line;
+    else if (was.line >= A.length - trailAfterLead) at = was.line + (B.length - A.length);
+    else continue;
+    const task = nowSame[0];
+    if (task.line !== at) continue;
+    if (found >= 0 && found !== task.ordinal) return -1;
+    found = task.ordinal;
+  }
+  return found;
+}
+
 /**
  * Applies the changes. One file is written once however many of its tasks
  * move; a task that cannot be found any more is counted, not guessed at.
@@ -223,14 +283,17 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
         let skipped = 0, kept = 0;
         for (const change of list) {
           // The ordinal comes from a listing; the note may have changed since. An Undo whose note
-          // is no longer the one its write left finds its line by the task's 🆔 only.
+          // is no longer the one its write left finds its line only where that is proven.
           const changedSince = change.noteAfter !== undefined && !change.noteAfter.includes(read);
-          const ordinal = changedSince && !change.task.taskId ? -1 : resolveTaskOrdinal(content, change.task);
+          const ordinal = changedSince ? provenTaskOrdinal(change.noteAfter!, read, content, change.task) : resolveTaskOrdinal(content, change.task);
           const time = change.day === null ? undefined : change.time;
-          let was = "", written = "", restored = false;
+          let was = "", written = "", restored = false, movedSince = false;
           const next = ordinal < 0 ? null : rewriteChecklistTaskText(content, ordinal, (body) => {
             // As `setChecklistTaskDue` did: a day that has the shape of one but is none is refused.
             if (change.day !== null && tasksDayNumber(change.day) === null) throw new Error("invalid_task_due_day");
+            // In a note changed since, a line whose due date is no longer the one the write left was
+            // moved again since: it keeps the newer date (F-E). Words typed into it are no move.
+            if (changedSince && change.exact !== undefined && !sameDue(body, change.exact.written)) { movedSince = true; return body; }
             was = body;
             restored = change.exact !== undefined && body === change.exact.written;
             written = restored ? change.exact!.was : setTasksDue(body, change.day, time);
@@ -238,7 +301,7 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
           });
           if (!next || !next.changed) {
             // A due date that stays because taking it would make a second one the due date is said as such.
-            if (next && change.day === null && readTasksMetadata(scanTasks(content)[ordinal]?.text ?? "").due !== null) kept += 1;
+            if (next && !movedSince && change.day === null && readTasksMetadata(scanTasks(content)[ordinal]?.text ?? "").due !== null) kept += 1;
             else skipped += 1;
             continue;
           }
