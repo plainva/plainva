@@ -2011,6 +2011,48 @@ textarea {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+/* The list view (issue 243): the title, then every shown column as a label
+   over its value, wrapping, as the desktop's list (BaseListView). */
+.m-baselist-row {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--border-color-light);
+  padding-bottom: var(--space-2);
+}
+/* A long title without a break wraps instead of pushing the page sideways
+   (review 2026-12-29, F7); only the database list, other lists keep theirs. */
+.m-baselist-row .m-row-main { min-width: 0; }
+.m-baselist-title { overflow-wrap: anywhere; min-width: 0; }
+.m-baselist-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding: 0 var(--space-2);
+}
+.m-baselist-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  flex: 1 1 140px;
+  min-width: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  color: var(--text-main);
+}
+.m-baselist-label {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  text-transform: uppercase;
+  /* A long property name wraps inside its field (review 2026-12-29, F2). */
+  overflow-wrap: anywhere;
+}
+.m-baselist-value {
+  font-size: var(--text-ui);
+  overflow-wrap: anywhere;
+}
 .m-basecard-prop {
   border: none;
   background: transparent;
@@ -2045,6 +2087,18 @@ textarea {
 .m-basetable th {
   color: var(--text-muted);
   font-weight: 600;
+}
+/* A tappable e-mail, phone or URL value - the cell's whole value - stays
+   whole inside its column: it ellipsizes in its own box instead of running
+   past the cell's edge, where the cell cut it off (review 2026-12-29, F6: an
+   address 322 px wide in a stored width of 60). Only that value: a link
+   inside a text value (InlineTextLinks) stays inline in its line, as before. */
+.m-basetable td .m-cell-contact {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
 }
 
 /* ---- Calendar screen (R2.3) ---- */
@@ -4019,6 +4073,12 @@ textarea {
   align-items: center;
   gap: var(--space-2);
   padding: 10px 12px;
+  /* CodeMirror sets the close button absolutely in the top right corner
+     (right: 4px), and below it is a touch target: the row keeps that
+     place free, or "next" ran under it and a tap on its right half closed
+     the panel (finding 2026-12-29). All rows keep the same right edge:
+     which controls share the first row changes with the width. */
+  padding-right: calc(var(--touch-sm) + var(--space-1));
 }
 .m-editor .cm-panel.cm-search .cm-textfield {
   flex: 1 1 auto;

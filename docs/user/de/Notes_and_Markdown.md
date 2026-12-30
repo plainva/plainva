@@ -1,6 +1,6 @@
 # Notizen & Markdown
 
-Stand: 2026-12-28
+Stand: 2026-12-30
 
 Jede Notiz in Plainva ist eine gewöhnliche Markdown-Datei (`.md`). Diese Seite erklärt, wie Du komfortabel schreibst und was dabei tatsächlich in der Datei landet — denn genau das macht Deine Notizen portabel: Jeder Text-Editor, Obsidian oder ein Git-Diff kann sie lesen.
 
@@ -31,9 +31,9 @@ Die **Live-Vorschau** ist der Standard-Modus: Markdown wird beim Tippen gerender
 
 ### Das Slash-Menü
 
-Tippe `/` am Zeilenanfang, um das Einfüge-Menü zu öffnen. Es ist in Sektionen gegliedert:
+Tippe `/`, um das Einfüge-Menü zu öffnen: am Zeilenanfang, nach einem Leerzeichen, einer Klammer, einem Satzzeichen oder einem Emoji; ein `/` direkt hinter einem Buchstaben oder einer Ziffer, wie in `und/oder`, bleibt ein Schrägstrich. Der Knopf ＋ am Telefon und Strg+Leertaste öffnen das Menü überall. Es ist in Sektionen gegliedert:
 
-- **Grundlagen** — Text, Überschrift 1–6, Aufzählung, Nummerierte Liste, Aufgabenliste, Zitat, Code-Block, Tabelle, Trennlinie, **Formel (LaTeX)**, **Mermaid-Diagramm**
+- **Grundlagen** — Text, Überschrift 1–6, Aufzählung, Nummerierte Liste, Aufgabenliste, Zitat, Code-Block, Tabelle, Trennlinie, **Datum**, **Uhrzeit**, **Datum und Uhrzeit**, **Formel (LaTeX)**, **Mermaid-Diagramm**
 - **Text formatieren** — Fett, Kursiv, Durchgestrichen, Inline-Code, Markierung, **Emoji**
 - **Verknüpfen & Einbetten** — Link, Interner Link, Bild (Web), Internes Bild, Einbettung, Datenbank einbetten, Inline-Datenbank erstellen
 - **Dokument** — Dokument-Icon, Header-Farbe, Vorlage einfügen
@@ -43,10 +43,11 @@ Tippe `/` am Zeilenanfang, um das Einfüge-Menü zu öffnen. Es ist in Sektionen
 
 - **Auswahl-Toolbar** — markiere Text, und eine kleine Leiste bietet **Fett**, **Kursiv**, **Durchgestrichen**, **Inline-Code**, **Markierung** und **Link** an.
 - **`@`-Mentions** — tippe `@` mitten im Text: fügt **Datum** (Heute, Morgen, Gestern oder **Datum wählen…**, gespeichert als ISO-Datum), Links auf **Notizen** oder **Datenbanken** ein.
+- **Datum und Uhrzeit** — die Slash-Befehle **Datum**, **Uhrzeit** und **Datum und Uhrzeit** (`/datum`, `/uhrzeit`, `/datetime`) schreiben das heutige Datum als `YYYY-MM-DD` und die aktuelle Uhrzeit als `HH:mm`, das Datum wie `@` **Heute**, die Uhrzeit wie das Journal. Es ist reiner Text: Er bleibt, wie er geschrieben wurde, und läuft nicht mit der Uhr mit.
 - **Emoji** — der Slash-Befehl **Emoji** (`/emoji`) öffnet an der Schreibmarke einen Emoji-Picker; oder tippe `:name` (zum Beispiel `:rocket`) für Inline-Vorschläge. In beiden Fällen fügt Plainva das echte Emoji-**Zeichen** ein (portables Unicode), nie einen `:shortcode:` — so bleibt die Notiz in Obsidian, auf GitHub und überall sonst lesbar. (Das ist unabhängig vom **Dokument-Icon** der Notiz, das im Frontmatter liegt.)
 - **Block-Griffe** — links neben jedem Absatz erscheint beim Überfahren ein Griff: per Drag verschiebst Du den Block, per Klick öffnet sich das Menü **Block-Aktionen** (**Umwandeln in** Text/Überschrift/Liste/Aufgabe/Zitat/Code-Block, **Duplizieren**, **Nach oben**/**Nach unten**, **Block löschen**). Ziehst Du eine Liste neben eine gleichartige Liste, fügt Plainva eine unsichtbare Trennzeile `<!-- -->` ein, damit beide Listen getrennt bleiben — in Markdown verschmelzen gleichartige Listen sonst trotz Leerzeile (auch in Obsidian).
-- **Tabellen** — als Widget mit Klick-Editing in jeder Zelle. Die Zellen-Anzeige rendert Formatierung (**fett**, *kursiv*, `Code`, Markierung), klickbare Links (`[[Interner Link]]`, Web-Adressen) und `<br>` als Zeilenumbruch; beim Bearbeiten siehst Du den Rohtext. Das Tabellen-Menü bietet Zeilen/Spalten einfügen und löschen sowie die Ausrichtung (**Linksbündig**/**Zentriert**/**Rechtsbündig**). Die Zelle öffnet sich in einem Feld, das mit dem Text wächst und umbricht: **Eingabe** speichert, **Umschalt+Eingabe** setzt einen Zeilenumbruch (geschrieben als `<br>`), **Esc** verwirft. Eine Tabelle darf auch in einem Zitat, einem Callout oder einem Listenpunkt stehen; die **Live-Vorschau** zeichnet sie dort als Tabelle, und was Du in einer Zelle oder über das Tabellen-Menü änderst, schreibt Plainva an ihren Platz, ohne die übrigen Zeilen anzufassen. Lass unter der Tabelle eine Leerzeile, sonst bleibt sie in einem Listenpunkt Text.
-- **Listen** schreiben sich weiter (Enter setzt das nächste Listenzeichen), Code-Blöcke werden je Sprache farbig hervorgehoben (auch im Lesemodus), eingefügte Inhalte werden als Markdown übernommen (Smart-Paste), Überschnitte lassen sich einklappen (Faltung).
+- **Tabellen** — als Widget mit Klick-Editing in jeder Zelle. Die Zellen-Anzeige rendert Formatierung (**fett**, *kursiv*, `Code`, Markierung), klickbare Links (`[[Interner Link]]`, Web-Adressen) und `<br>` als Zeilenumbruch; beim Bearbeiten siehst Du den Rohtext. Das Tabellen-Menü bietet Zeilen/Spalten einfügen und löschen sowie die Ausrichtung (**Linksbündig**/**Zentriert**/**Rechtsbündig**). Die Zelle öffnet sich in einem Feld, das mit dem Text wächst und umbricht: **Eingabe** speichert, **Umschalt+Eingabe** setzt einen Zeilenumbruch (geschrieben als `<br>`), **Esc** verwirft. Eine Tabelle darf auch in einem Zitat, einem Callout oder einem Listenpunkt stehen; die **Live-Vorschau** zeichnet sie dort als Tabelle, und was Du in einer Zelle oder über das Tabellen-Menü änderst, schreibt Plainva an ihren Platz, ohne die übrigen Zeilen anzufassen. Lass unter der Tabelle eine Leerzeile (in einem Zitat oder Callout eine Zeile nur mit `>`): eine Zeile direkt darunter wird eine weitere Zeile der Tabelle, auch ohne `|`, wie in Markdown.
+- **Listen** schreiben sich weiter (Enter setzt das nächste Listenzeichen), Code-Blöcke werden je Sprache farbig hervorgehoben (auch im Lesemodus), eingefügte Inhalte werden als Markdown übernommen (Smart-Paste), Überschnitte lassen sich einklappen (Faltung). Was Du in Plainva kopierst oder ausschneidest und in Plainva wieder einfügst, behält sein Markdown: Überschriften, Links, Aufgaben und eingerückte Listen; das gilt auch für einen Abschnitt, den Du innerhalb einer Notiz ziehst.
 - **Listen falten** — ein Klick auf den Punkt eines Listeneintrags mit Untereinträgen klappt sie ein; der Punkt wird zur Akzentfarbe und ein „…“ markiert die Stelle, ein zweiter Klick klappt wieder auf. Die Datei ändert sich dabei nie. Die Punkte wechseln je Ebene (• ◦ ▪), Folgezeilen stehen exakt unter dem Text ihres Eintrags — auch am Telefon, wo der Punkt die einzige Falt-Fläche ist.
 - **Scrollposition** — jede Notiz öffnet dort, wo Du sie verlassen hast; gemerkt wird das je Gerät, nicht synchronisiert.
 - **Suchen & Ersetzen** in der aktuellen Notiz: `Strg+F` (siehe [Suche](Search.md)).
@@ -148,6 +149,8 @@ Lege einen **Vorlagen-Ordner** in den **Einstellungen → Vault → Notizen & Ab
 | `\{{date}}` | Den Platzhalter selbst, unaufgelöst |
 
 **Sprache der Datumsangaben**: Wochentage und Monatsnamen (`dddd`, `MMMM`) erscheinen in der Sprache der App — in einer deutschen Oberfläche schreibt `{{date:dddd, D. MMMM YYYY}}` also *Mittwoch, 29. Juli 2026*. Der **Dateiname** einer Tagesnotiz bleibt bewusst englisch: er muss zu dem Format passen, mit dem er angelegt wurde, sonst findet Plainva bestehende Tagesnotizen nicht mehr wieder.
+
+**Einfügen in eine Tagesnotiz**: Eine Vorlage, die Du in eine Tagesnotiz einfügst, füllt `{{date}}`, `{{date+1}}` und `{{daily-1}}` mit dem Tag dieser Notiz, nicht mit heute — wie beim Anlegen der Tagesnotiz aus ihrer Vorlage. `{{time}}` bleibt die aktuelle Uhrzeit; in jeder anderen Notiz ist `{{date}}` heute.
 
 Fragt eine Vorlage etwas, stellt Plainva **alle** Fragen zusammen in einem Dialog, bevor die Notiz geschrieben wird — beim Einfügen wie beim Anlegen; ein Abbruch legt nichts an. Nur bei Notizen, die im Hintergrund entstehen (etwa beim Aufgaben-Abgleich), wird nicht gefragt: dort bleiben die Antworten leer. Ein Platzhalter, den Plainva nicht kennt, bleibt sichtbar stehen — so sieht ein Tippfehler wie ein Tippfehler aus.
 

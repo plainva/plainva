@@ -2,7 +2,8 @@ import React, { useState, useEffect, useRef } from "react";
 import { useVault } from "../contexts/VaultContext";
 import { Search, FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { ICON, templateInsertInEditor, useFocusTrap } from "@plainva/ui";
+import { ICON, templateInsertInEditor, templateTimeInNote, useFocusTrap } from "@plainva/ui";
+import { readDailyNoteConfig } from "../services/dailyNotes";
 import { noteBodyOf, checkedContentPath } from "@plainva/core";
 import { getTemplateFolder, listTemplates } from "../services/newItemFlow";
 import { activeDocument } from "../services/activeDocument";
@@ -82,9 +83,11 @@ export function TemplatePickerModal({ isOpen, onClose, onPick, title }: Template
       const title = activePath ? (activePath.split("/").pop() ?? "").replace(/\.md$/i, "") : "";
       const folder = activePath ? activePath.split("/").slice(0, -1).join("/") : "";
       const body = noteBodyOf(raw);
+      // In a daily note `{{date}}` is the note's day, elsewhere today (templateTimeInNote).
+      const when = templateTimeInNote(activePath, vaultPath ? await readDailyNoteConfig(vaultPath) : null);
       const result = await applyTemplateInteractive(
         body,
-        { title, now: new Date(), folder, hostPath: activePath ?? undefined, vaultPath: vaultPath ?? null },
+        { title, ...when, folder, hostPath: activePath ?? undefined, vaultPath: vaultPath ?? null },
         t("templatePicker.answersTitle", { defaultValue: "Angaben für die Vorlage" })
       );
       if (!result) return; // cancelled → nothing is inserted

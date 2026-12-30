@@ -1,6 +1,6 @@
 # Notas y Markdown
 
-Última actualización: 2026-12-28
+Última actualización: 2026-12-30
 
 Cada nota en Plainva es un archivo Markdown normal (`.md`). Esta página explica cómo escribir cómodamente y qué termina realmente en el archivo — porque eso es exactamente lo que hace que tus notas sean portables: cualquier editor de texto, Obsidian o un diff de git pueden leerlas.
 
@@ -31,9 +31,9 @@ El bloque entre las líneas `---` es el **frontmatter** (YAML): ahí es donde vi
 
 ### El menú de barra oblicua
 
-Escribe `/` al principio de una línea para abrir el menú de inserción. Está agrupado en secciones:
+Escribe `/` para abrir el menú de inserción: al principio de una línea, después de un espacio, un paréntesis, un signo de puntuación o un emoji; una `/` justo después de una letra o un dígito, como en `y/o`, se queda como barra. El botón ＋ del teléfono y Ctrl+Espacio abren el menú en cualquier lugar. Está agrupado en secciones:
 
-- **Bloques básicos** — Texto, Encabezado 1–6, Lista de viñetas, Lista numerada, Lista de tareas, Cita, Bloque de código, Tabla, Separador, **Fórmula (LaTeX)**, **Diagrama Mermaid**
+- **Bloques básicos** — Texto, Encabezado 1–6, Lista de viñetas, Lista numerada, Lista de tareas, Cita, Bloque de código, Tabla, Separador, **Fecha**, **Hora**, **Fecha y hora**, **Fórmula (LaTeX)**, **Diagrama Mermaid**
 - **Formato** — Negrita, Cursiva, Tachado, Código en línea, Resaltado, **Emoji**
 - **Enlaces y medios** — Enlace, Enlace interno, Imagen (web), Imagen interna, Incrustación, Incrustar base de datos, Crear base de datos integrada
 - **Documento** — Icono del documento, Color de cabecera, Insertar plantilla
@@ -43,10 +43,11 @@ Escribe `/` al principio de una línea para abrir el menú de inserción. Está 
 
 - **Barra de herramientas de selección** — selecciona algo de texto y una pequeña barra ofrece **Negrita**, **Cursiva**, **Tachado**, **Código en línea**, **Resaltado** y **Enlace**.
 - **Menciones con `@`** — escribe `@` en cualquier parte del texto para insertar una **Fecha** (Hoy, Mañana, Ayer o **Elegir una fecha…**, guardada como fecha ISO), un enlace a una **Nota**, o una incrustación de **Base de datos**.
+- **Fecha y hora** — los comandos de barra **Fecha**, **Hora** y **Fecha y hora** (`/date`, `/time`, `/datetime`) escriben la fecha de hoy como `YYYY-MM-DD` y la hora actual como `HH:mm`, la fecha como `@` **Hoy**, la hora como el diario. Es texto normal: queda como se escribió y no avanza con el reloj.
 - **Emoji** — el comando de barra oblicua **Emoji** (`/emoji`) abre un selector de emojis en el cursor; o escribe `:name` (por ejemplo `:rocket`) para sugerencias en línea. En cualquier caso, Plainva inserta el **carácter** emoji real (Unicode portable), nunca un `:shortcode:` — así la nota se mantiene legible en Obsidian, en GitHub y en cualquier otro sitio. (Esto es independiente del **icono del documento** de la nota, que se guarda en el frontmatter.)
 - **Manejadores de bloque** — al pasar el cursor aparece un manejador a la izquierda de cada párrafo: arrástralo para mover el bloque, haz clic para abrir **Acciones de bloque** (**Convertir en** Texto/Encabezado/Lista/Tarea/Cita/Bloque de código, **Duplicar**, **Mover arriba**/**Mover abajo**, **Eliminar bloque**). Si arrastras una lista junto a otra lista del mismo tipo, Plainva inserta una línea separadora invisible `<!-- -->` para que ambas listas se mantengan separadas — en Markdown, las listas del mismo estilo se fusionarían de otro modo pese a la línea en blanco (también en Obsidian).
-- **Tablas** — se renderizan como un widget con celdas editables con un clic. La vista de la celda renderiza el formato (**negrita**, *cursiva*, `código`, resaltado), enlaces en los que se puede hacer clic (`[[Enlace interno]]`, direcciones web) y `<br>` como salto de línea; al editar ves el texto sin procesar. El menú de la tabla ofrece insertar/eliminar filas y columnas además de alineación (**Alinear a la izquierda**/**Centrar**/**Alinear a la derecha**). La celda se abre en un campo que crece y se ajusta con el texto: **Enter** guarda, **Shift+Enter** añade un salto de línea (escrito como `<br>`), **Esc** descarta. Una tabla también puede estar dentro de una cita, un callout o un elemento de lista; la **Vista previa en vivo** la dibuja allí como tabla, y lo que cambias en una celda o con el menú de la tabla, Plainva lo escribe en su sitio, sin tocar las demás líneas. Deja una línea en blanco debajo de la tabla; si no, dentro de un elemento de lista se queda como texto.
-- **Las listas se continúan solas** (Enter inserta el siguiente marcador de lista), los bloques de código reciben resaltado según el lenguaje (también en el modo lectura), el contenido pegado se convierte a Markdown (pegado inteligente) y los encabezados se pueden plegar.
+- **Tablas** — se renderizan como un widget con celdas editables con un clic. La vista de la celda renderiza el formato (**negrita**, *cursiva*, `código`, resaltado), enlaces en los que se puede hacer clic (`[[Enlace interno]]`, direcciones web) y `<br>` como salto de línea; al editar ves el texto sin procesar. El menú de la tabla ofrece insertar/eliminar filas y columnas además de alineación (**Alinear a la izquierda**/**Centrar**/**Alinear a la derecha**). La celda se abre en un campo que crece y se ajusta con el texto: **Enter** guarda, **Shift+Enter** añade un salto de línea (escrito como `<br>`), **Esc** descarta. Una tabla también puede estar dentro de una cita, un callout o un elemento de lista; la **Vista previa en vivo** la dibuja allí como tabla, y lo que cambias en una celda o con el menú de la tabla, Plainva lo escribe en su sitio, sin tocar las demás líneas. Deja una línea en blanco debajo de la tabla (en una cita o un callout, una línea solo con `>`): una línea justo debajo se convierte en otra fila de la tabla, incluso sin `|`, como en Markdown.
+- **Las listas se continúan solas** (Enter inserta el siguiente marcador de lista), los bloques de código reciben resaltado según el lenguaje (también en el modo lectura), el contenido pegado se convierte a Markdown (pegado inteligente) y los encabezados se pueden plegar. Lo que copias o cortas en Plainva y vuelves a pegar en Plainva conserva su Markdown: encabezados, enlaces, tareas y listas con sangría; lo mismo vale para un fragmento que arrastras dentro de una nota.
 - **Plegar listas**: un clic en la viñeta de un elemento con subelementos los pliega; la viñeta toma el color de acento y un «…» marca el lugar, un segundo clic los despliega. El archivo nunca cambia. Las viñetas alternan por nivel (• ◦ ▪) y las líneas de continuación quedan justo bajo el texto de su elemento, también en el teléfono, donde la viñeta es el único control de plegado.
 - **Posición de desplazamiento**: cada nota se abre donde la dejaste; se recuerda por dispositivo, sin sincronizar.
 - **Buscar y reemplazar** dentro de la nota actual: `Ctrl+F` (ver [Buscar](Search.md)).
@@ -148,6 +149,8 @@ Configura una **Carpeta de plantillas** en **Configuración → Vault → Notas 
 | `\{{date}}` | El propio marcador de posición, sin resolver |
 
 **Idioma de las fechas**: los nombres de días y meses (`dddd`, `MMMM`) siguen el idioma de la aplicación — en una interfaz alemana, `{{date:dddd, D. MMMM YYYY}}` escribe *Mittwoch, 29. Juli 2026*. El **nombre de archivo** de una nota diaria permanece deliberadamente en inglés: debe coincidir con el formato que lo creó, o Plainva dejará de encontrar las notas diarias que ya tienes.
+
+**Insertar en una nota diaria**: una plantilla que insertas en una nota diaria rellena `{{date}}`, `{{date+1}}` y `{{daily-1}}` con el día de esa nota, no con hoy, igual que al crear la nota diaria a partir de su plantilla. `{{time}}` sigue siendo la hora actual; en cualquier otra nota `{{date}}` es hoy.
 
 Cuando una plantilla pregunta algo, Plainva hace **todas** las preguntas en un único diálogo antes de escribir la nota — tanto si insertas como si creas; cancelar no crea nada. Solo en las notas creadas en segundo plano (por ejemplo, en la sincronización de tareas) nunca se pregunta nada: allí las respuestas quedan vacías. Un marcador de posición que Plainva no conoce permanece visible — así, una errata parece una errata.
 

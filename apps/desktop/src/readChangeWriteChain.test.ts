@@ -9,7 +9,7 @@ import {
   BackupVaultAdapter, ConflictAwareVaultAdapter, DEFAULT_BACKUP_RETENTION, QueueingVaultAdapter, SyncQueue, SyncStateRepository,
   VaultIndexer, VersionHistoryService, isOpenTaskState, resolveTaskOrdinal, updateVaultText, type IDatabaseAdapter, type SqlStatements, type TaskRecord,
 } from "@plainva/core";
-import { BaseConfigChangeRefusedError, TaskMutationGate, bulkSetProperty, composeLineage, errorText, lineageBetween, loadBaseConfigText, serializeBaseConfig, toggleTaskAtIndex, writeBaseConfigChange, writeNoteProperty, type BulkSetResult } from "@plainva/ui";
+import { BaseConfigChangeRefusedError, TaskMutationGate, isComputedCellColumn, bulkSetProperty, composeLineage, errorText, lineageBetween, loadBaseConfigText, serializeBaseConfig, toggleTaskAtIndex, writeBaseConfigChange, writeNoteProperty, type BulkSetResult } from "@plainva/ui";
 import { LocalVaultAdapter } from "../../../packages/core/src/vault/LocalVaultAdapter";
 import { realSqlite } from "../../../packages/core/test/helpers/realSqlite";
 import { sourceFile } from "./test-sourceTree";
@@ -148,7 +148,7 @@ function writeCell(path: string, col: string, value: unknown): Promise<boolean> 
   return run<(path: string, col: string, value: unknown) => Promise<boolean>>(cellCode, "commitCellValue", {
     vaultAdapter, dbData: rows, settledRef: { current: new Map() },
     setDbData: (change: (prev: Record<string, unknown>[]) => Record<string, unknown>[]) => { rows = change(rows); },
-    writeNoteProperty, errorText, ...surface,
+    writeNoteProperty, errorText, isComputedCellColumn, getColumnSchema: () => undefined, ...surface,
   })(path, col, value);
 }
 /** The statement of the database view for a selection, run with what it names there. */

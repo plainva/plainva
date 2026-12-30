@@ -1,6 +1,6 @@
 # Tâches
 
-Dernière mise à jour : 2026-12-10
+Dernière mise à jour : 2026-12-28
 
 La vue Tâches réunit en un seul endroit chaque case à cocher de votre vault : tous les éléments de liste `- [ ]` et `- [x]` de toutes vos notes, regroupés par la note où ils se trouvent. C'est la vue « qu'est-ce qu'il me reste à faire ? » sur du Markdown pur — aucun plugin, aucun fichier spécial.
 
@@ -226,7 +226,7 @@ Les tâches d’une liste de tâches de votre fournisseur deviennent des notes d
 <!-- tasks-jex-2026-09-14 -->
 ## Métadonnées Tasks et répétition
 
-Sur ordinateur, mobile et en aperçu direct : ➕ création, ✅ fin, 📅 échéance, ⏳ planification, 🛫 début, 🆔 ID et 🔁 répétition. Les dates utilisent YYYY-MM-DD. Les ID existants suivent les déplacements de lignes ; les données inconnues restent dans le Markdown.
+Sur ordinateur, mobile et en aperçu direct : ➕ création, ✅ fin, 📅 échéance (aussi 📆 ou 🗓), ⏳ planification (aussi ⌛), 🛫 début, 🆔 ID et 🔁 répétition. Les dates utilisent YYYY-MM-DD. Les ID existants suivent les déplacements de lignes ; les données inconnues restent dans le Markdown.
 
 Seules les règles anglaises `every [N] day/week/month/year[s] [when done]` (N : 1–999) sont automatiques. La fin avance d’une période, même encore en retard ; `when done` part du jour de fin. Les écarts entre dates sont conservés et les fins de mois limitées. Sans date, la suite reste sans date. Règles complexes, dépendances, ID de bloc ou en double, dates invalides, contenu indenté, répétition native et tâches de fournisseur désactivent cette génération.
 
