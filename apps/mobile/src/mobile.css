@@ -569,7 +569,8 @@ textarea {
   animation: m-evt-sending var(--dur-progress) ease-in-out infinite;
 }
 @keyframes m-evt-sending { 0%, 100% { opacity: 0.85; } 50% { opacity: 0.5; } }
-@media (prefers-reduced-motion: reduce) { .m-evt--sending { animation: none; opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .m-evt--sending { animation: none; opacity: 0.6; } }
+:root[data-motion="off"] .m-evt--sending { animation: none; opacity: 0.6; }
 .m-evt-state {
   flex: 0 0 auto;
   font-size: var(--text-xs);
@@ -1615,9 +1616,12 @@ textarea {
   animation: m-ptr-rotate var(--m-spin-dur) linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .m-ptr-circle.is-spin {
+  :root:not([data-motion="on"]) .m-ptr-circle.is-spin {
     animation: none;
   }
+}
+:root[data-motion="off"] .m-ptr-circle.is-spin {
+  animation: none;
 }
 @keyframes m-ptr-rotate {
   to {
@@ -1631,9 +1635,12 @@ textarea {
   animation: m-ptr-rotate var(--m-spin-dur) linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .m-spin {
+  :root:not([data-motion="on"]) .m-spin {
     animation: none;
   }
+}
+:root[data-motion="off"] .m-spin {
+  animation: none;
 }
 /* Scroll region filling the remaining screen height (PIM agenda/time grid).
    Referenced from TSX, previously undefined (P0). */
@@ -2541,9 +2548,8 @@ textarea {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(333%); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .m-progress-bar[data-indeterminate="true"] { animation: none; width: 100%; opacity: 0.5; }
-}
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .m-progress-bar[data-indeterminate="true"] { animation: none; width: 100%; opacity: 0.5; } }
+:root[data-motion="off"] .m-progress-bar[data-indeterminate="true"] { animation: none; width: 100%; opacity: 0.5; }
 
 /* Package F — Security & Sharing: readable pairing, feedback, on-ramp. */
 /* Stacked info cell: short code / instruction / fingerprint each on their own
@@ -2559,7 +2565,8 @@ textarea {
   border-top-color: var(--accent-color);
   animation: m-ptr-rotate var(--m-spin-dur) linear infinite;
 }
-@media (prefers-reduced-motion: reduce) { .m-actionspin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .m-actionspin { animation: none; } }
+:root[data-motion="off"] .m-actionspin { animation: none; }
 
 /* On-ramp for the join state (Punkt 12): status + 2 steps + desktop note. */
 .m-onramp { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-3); }
@@ -5270,9 +5277,12 @@ textarea {
   transition: transform var(--dur-2) var(--ease-1);
 }
 @media (prefers-reduced-motion: reduce) {
-  .m-pager.is-settling {
+  :root:not([data-motion="on"]) .m-pager.is-settling {
     transition: none;
   }
+}
+:root[data-motion="off"] .m-pager.is-settling {
+  transition: none;
 }
 
 /* Focused setup and a stationary comparison context share the sheet rhythm. */

@@ -1,6 +1,6 @@
 # FAQ & dépannage
 
-Dernière mise à jour : 2026-12-24
+Dernière mise à jour : 2026-12-28
 
 Réponses aux questions les plus courantes — de la compatibilité Obsidian aux fichiers en conflit et aux sauvegardes.
 
@@ -128,7 +128,7 @@ Plainva ignore les fichiers système : `.DS_Store`, `Thumbs.db`, `desktop.ini`, 
 
 ### Pourquoi ne vois-je aucune animation ?
 
-Plainva respecte le réglage « réduire les animations » de votre système. Si les transitions et les effets sont absents (les boutons, menus et surlignages ne bougent pas), les animations sont désactivées dans votre système d'exploitation. Sous **Windows** : Paramètres → Accessibilité → Effets visuels → activez **Effets d'animation**. Sous **macOS** : Réglages Système → Accessibilité → Écran → désactivez **Réduire les animations**.
+Plainva respecte le réglage « réduire les animations » de votre système. Si les transitions et les effets sont absents (les boutons, menus et surlignages ne bougent pas), les animations sont désactivées dans votre système d'exploitation. Sous **Windows** : Paramètres → Accessibilité → Effets visuels → activez **Effets d'animation**. Sous **macOS** : Réglages Système → Accessibilité → Écran → désactivez **Réduire les animations**. Pour les voir quand même dans Plainva, réglez **Animations** sur **Activées** sous **Paramètres → App → Apparence** (sur le téléphone **Paramètres → Apparence**) ; **Désactivées** fait l'inverse et ne les retire que dans Plainva.
 
 ### Comment changer la langue ?
 
