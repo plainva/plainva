@@ -14,7 +14,8 @@
  * letters past the box, where the clip hides them; WebKit lays them out with no width at the ellipsis. Such a letter
  * counts as drawn where no one sees it, in its place, only when that is proven: the nearest box above it that cuts
  * with an ellipsis (`text-overflow: ellipsis`, `white-space: nowrap`, `overflow-x: hidden`) runs past its width, and
- * the letter comes after every letter that box shows, in the text and on the line. Anything
+ * the letter comes after every letter that box shows, in the text and on its line, and stands where the ellipsis
+ * does, within 2 em of the box's right content edge; a box that shows no letter cuts none so. Anything
  * else without width (a font size of 0, a box of width 0) still counts as not drawn, and a field that may not shorten
  * (the reader) never has a letter read this way. Left-to-right boxes only: a right-to-left ellipsis is not read so.
  *
@@ -99,15 +100,22 @@ export function fieldWordsRead(root: Element, words: readonly string[], mayShort
       i += ch.length;
     }
   }
-  // A letter without width is behind its box's ellipsis only in the cut-off tail (after every letter the box shows,
-  // in the text) and where the ellipsis stands: not before the last letter the box shows, which the ellipsis may
-  // cover in part (WebKit: that letter ends at 134 px, the cut ones stand at 133).
+  // A letter without width is behind its box's ellipsis only in the cut-off tail and where the ellipsis stands: after
+  // the last letter the box shows, in the text and along its line, and within 2 em of the box's content edge on the
+  // right. Not before that last letter, which the ellipsis may cover in part (WebKit: it ends at 134 px, the cut ones
+  // stand at 133); not on another line (a <br> in the row); not in a box that shows no letter at all (review
+  // telefon-e2e-webkit-1, H1: each of these let a letter of width 0 through that no ellipsis hides).
   for (const box of new Set(glyphs.flatMap((g) => (g.cutBy ? [g.cutBy] : [])))) {
     // What the box shows: a later text of the box is laid out past it with its width (WebKit cuts only the text the
     // ellipsis falls in), where the clip hides it.
     const drawn = glyphs.filter((g) => !g.cutBy && g.shown && box.contains(g.in));
     const last = drawn.reduce<Glyph | null>((a, g) => (!a || g.at > a.at ? g : a), null);
-    for (const g of glyphs) if (g.cutBy === box && last && (g.at < last.at || g.l < last.l)) g.cutBy = undefined;
+    const style = view.getComputedStyle(box);
+    const edge = box.getBoundingClientRect().right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight);
+    const atEllipsis = (g: Glyph) => g.l >= edge - 2 * parseFloat(style.fontSize);
+    const onLine = (g: Glyph, of: Glyph) => Math.abs((g.t + g.b) / 2 - (of.t + of.b) / 2) <= 0.4 * (of.b - of.t);
+    const behind = (g: Glyph) => last !== null && g.at > last.at && g.l >= last.l && onLine(g, last) && atEllipsis(g);
+    for (const g of glyphs) if (g.cutBy === box && !behind(g)) g.cutBy = undefined;
   }
   for (let k = glyphs.length - 1; k >= 0; k -= 1) if (glyphs[k]!.l === glyphs[k]!.r && !glyphs[k]!.cutBy) glyphs.splice(k, 1);
   const paragraphRtl = view.getComputedStyle(root).direction === "rtl";
