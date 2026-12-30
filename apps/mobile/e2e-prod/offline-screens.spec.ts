@@ -16,6 +16,11 @@ import { waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
  *
  * The screens of unfinished input (a mail being written, a wizard) are never restored by the app; their chunks are
  * loaded on their own by `chunk-load.spec.ts`.
+ *
+ * Each screen must also be the one asked for: the app's session names it once the app runs, and it draws something
+ * else than the screen before it, which a load that restored the session before the test's draws. A screen carries
+ * no mark of its own, so this is as far as the test can prove it; the three of `SAME_AS_START` it cannot tell apart
+ * from the start at all.
  */
 
 const NAVIGATION = readFileSync(fileURLToPath(new URL("../src/navigation.ts", import.meta.url)), "utf8");
@@ -53,6 +58,31 @@ async function open(page: Page, kind: string) {
   await expect(page.locator("#root > *").first()).toBeVisible();
   await page.waitForLoadState("networkidle");
   return shown(page);
+}
+
+/**
+ * The screen the app restored, as its own session names it once it is running: the last entry of the overlay. A load
+ * that restored another session than the test's (trace 2026-12-30) names that one.
+ */
+function restored(page: Page): Promise<string | null> {
+  return page.evaluate(() => {
+    try {
+      const nav = JSON.parse(localStorage.getItem("plainva-nav-local") ?? "null") as { overlay?: { kind: string }[] } | null;
+      return nav?.overlay?.at(-1)?.kind ?? null;
+    } catch {
+      return null;
+    }
+  });
+}
+
+/** Whether the screen comes to draw something else than `before` — a screen still loading can look like the last one. */
+async function drawsOther(page: Page, before: string): Promise<boolean> {
+  try {
+    await expect.poll(() => shown(page), { timeout: 5000 }).not.toBe(before);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /** What the app draws, as text and controls: a screen that renders nothing leaves this as the start screen's. */
@@ -108,13 +138,21 @@ test("every screen of the phone opens from the bundle without a network", async 
     const start = await shown(page);
     const broken: string[] = [];
     const empty: string[] = [];
+    const other: string[] = [];
+    const asBefore: string[] = [];
+    let before = start;
     for (const kind of NAV_KINDS.filter((k) => !INPUT_KINDS.has(k))) {
       const drawn = await open(page, kind);
       if ((await page.getByTestId("area-fallback").count()) > 0) broken.push(kind);
       else if ((drawn.trim().length === 0 || drawn === start) && !SAME_AS_START.has(kind)) empty.push(kind);
+      else if (drawn === before && !SAME_AS_START.has(kind) && !(await drawsOther(page, before))) asBefore.push(kind);
+      if (!SAME_AS_START.has(kind) && (await restored(page)) !== kind) other.push(`${kind} (${await restored(page)})`);
+      before = await shown(page);
     }
     expect(broken, `screens that showed a failed area: ${broken.join(", ")}`).toEqual([]);
     expect(empty, `screens that stood empty: ${empty.join(", ")}`).toEqual([]);
+    expect(other, `screens whose load restored another session: ${other.join(", ")}`).toEqual([]);
+    expect(asBefore, `screens that drew the screen before them: ${asBefore.join(", ")}`).toEqual([]);
     expect(failed, `files of the bundle that did not load: ${failed.join(", ")}`).toEqual([]);
     expect(foreign.filter((url) => /\.(m?js|css)(\?|$)/.test(url)), "a script or style sheet asked of another host").toEqual([]);
     expect(errors, errors.join("\n")).toEqual([]);
