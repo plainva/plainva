@@ -142,6 +142,7 @@ export { migratePathIdentity, PATH_IDENTITY_VERSION, type PathIdentityReport } f
 export * from "./db/batch.js";
 export * from "./pim/types.js";
 export * from "./pim/deviceZone.js";
+export * from "./pim/providerTimes.js";
 export * from "./pim/confirmedAccess.js";
 export * from "./pim/eventSubstance.js";
 export * from "./pim/blockLinks.js";

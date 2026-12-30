@@ -803,6 +803,18 @@ describe("PimWorker delta pull (S18)", () => {
       expect(fulls(target)).toBe(1);
     });
 
+    it("costs a provider of fixed instants no full refresh, and keeps no zone in its cursor (F13)", async () => {
+      process.env.TZ = "Europe/Berlin";
+      await cache.upsertAccount({ id: "a1", provider: "google", label: "G", config: {}, enabled: true });
+      const { target } = deltaTarget({ full: [ev("e1", "cal1", "2026-08-02T10:00:00Z")], steps: [{}, {}, {}] });
+      const worker = new PimWorker({ cache, buildTarget: async () => target, now: () => NOW });
+      await worker.triggerImmediate();
+      process.env.TZ = "Asia/Tokyo";
+      await worker.triggerImmediate();
+      expect(fulls(target)).toBe(1);
+      expect(JSON.parse((await cache.getScopeState("a1", "events:cal1"))!.cursor!).z).toBeUndefined();
+    });
+
     it("counts a cursor written before the zone was recorded as another zone, once", async () => {
       process.env.TZ = "Europe/Berlin";
       const { target } = deltaTarget({ full: [ev("e1", "cal1", "2026-08-02T10:00:00Z")], steps: [{}, {}] });

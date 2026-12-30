@@ -172,7 +172,8 @@ describe("reconcileEntryEvents", () => {
   it("leaves the anchor of a timed row read in another zone, or in one not known, as it is (anker-nach-zonenwechsel)", () => {
     const at = (wallZone: string | null | undefined, allDay = false) => ({ ...row("evt-1"), allDay, wallZone });
     const judge = (r: ReturnType<typeof at>) => reconcileEntryEvents([anchor()], [r], known, () => "2026-08-20", () => (r.allDay ? undefined : 4 * 60), undefined, "Asia/Tokyo", none);
-    for (const other of ["Europe/Berlin", null]) {
+    // A mark ("?", and "?2"/"?1" while it is asked again) is a zone not known: never judged (N12 of the second review).
+    for (const other of ["Europe/Berlin", null, "?", "?2", "?1"]) {
       const out = judge(at(other));
       expect(out.moves, String(other)).toEqual([]);
       expect(out.keep).toEqual([anchor()]);

@@ -38,6 +38,7 @@ import { sortedMinutes } from "./eventFields.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
 import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./eventSubstance.js";
 import { deviceZone } from "./deviceZone.js";
+import { parseRetryAfterMs } from "../sync/httpRetry.js";
 import type { EventLookupResult, EventObjectRead, ReadEventObjectsResult } from "./types.js";
 import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 
@@ -743,7 +744,12 @@ export class CalDavPimTarget implements IPimTarget {
       res = await send();
     }
     if (res.status === 207) return await res.text();
-    throw new Error(`caldav ${method} ${res.status} for ${new URL(url).pathname}`);
+    // The status and the server's wish for a pause go with the error (`CalDavRequestError`): the reread of objects
+    // waits by them (`readUnzonedAgain`).
+    throw Object.assign(new Error(`caldav ${method} ${res.status} for ${new URL(url).pathname}`), {
+      status: res.status,
+      retryAfterMs: parseRetryAfterMs(res.headers.get("Retry-After")),
+    } satisfies Omit<CalDavRequestError, keyof Error>);
   }
 
   /** Resolves an href from a multistatus against the server origin. */
@@ -1023,22 +1029,24 @@ export class CalDavPimTarget implements IPimTarget {
     const gone: string[] = [];
     const zone = deviceZone();
     for (const group of chunkList([...wanted], 50)) {
-      const byHref = new Map(group.map((w) => [w.href, w]));
+      // The answer is matched by the href's spelling as a path (`hrefKey`): a server may write it otherwise than it
+      // listed it (review 2026-12-30, F8). It is asked by its path, as the server lists it.
+      const byKey = new Map(group.map((w) => [hrefKey(w.href, this.base), w]));
       const body =
         `<?xml version="1.0" encoding="utf-8"?>
          <c:calendar-multiget xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
            <d:prop><d:getetag/><c:calendar-data/></d:prop>
            ` +
-        group.map((w) => `<d:href>${escapeXmlText(w.href)}</d:href>`).join("\n           ") +
+        group.map((w) => `<d:href>${escapeXmlText(hrefPath(w.href, this.base))}</d:href>`).join("\n           ") +
         `
          </c:calendar-multiget>`;
       const xml = await this.davRequest(calendarId, "REPORT", "1", body);
       const jobs: CalDavExpandJob[] = [];
       for (const e of parseCalDavMultistatus(xml)) {
         if (!e.href || !e.calendarData) continue;
-        const job = this.jobOf(e.href, e.calendarData, e.etag, calendarId, 0, 0, zone);
-        const w = job && byHref.get(job.href);
-        if (job && w) jobs.push({ ...job, rangeStartTs: w.rangeStartTs, rangeEndTs: w.rangeEndTs });
+        const w = byKey.get(hrefKey(e.href, this.base));
+        const job = w && this.jobOf(w.href, e.calendarData, e.etag, calendarId, 0, 0, zone);
+        if (job && w) jobs.push({ ...job, href: w.href, rangeStartTs: w.rangeStartTs, rangeEndTs: w.rangeEndTs });
       }
       // Expanded as a pull expands (`expander`); an object that cannot be read, or not in time, is in neither list.
       const results = await this.expander().expand(jobs);
@@ -1051,8 +1059,8 @@ export class CalDavPimTarget implements IPimTarget {
         found.push({ href: job.href, events: result.rows });
       });
       for (const href of multistatusGone(xml)) {
-        const resolved = this.resolve(href);
-        if (byHref.has(resolved)) gone.push(resolved);
+        const w = byKey.get(hrefKey(href, this.base));
+        if (w) gone.push(w.href);
       }
     }
     return { found, gone };
@@ -2502,6 +2510,43 @@ function excludesOccurrence(ics: string, recurrenceId: string): boolean {
   } catch {
     return false;
   }
+}
+
+/** What a failed CalDAV request says: its status, and the pause a server asks for (`Retry-After`), if any. */
+export interface CalDavRequestError extends Error {
+  status: number;
+  retryAfterMs: number | null;
+}
+
+/** An href as the path it names, as sent in a request (against the server's base). */
+function hrefPath(href: string, base: string | URL): string {
+  try {
+    const url = new URL(href, base);
+    return url.pathname + url.search;
+  } catch {
+    return href;
+  }
+}
+
+/**
+ * The spelling of an href two answers are compared by: the path alone (absolute or relative, any host), every escape
+ * decoded (so `%40` is `@` and `%3a` is `%3A`), without a slash at the end.
+ */
+export function hrefKey(href: string, base: string | URL): string {
+  let path = href;
+  try {
+    path = new URL(href, base).pathname;
+  } catch {
+    // An href no URL reads is compared as it is.
+  }
+  const segments = path.split("/").map((segment) => {
+    try {
+      return decodeURIComponent(segment);
+    } catch {
+      return segment;
+    }
+  });
+  return segments.join("/").replace(/\/+$/, "");
 }
 
 /** The hrefs a multistatus answers 404 or 410 for, on the response or on every one of its propstats. */

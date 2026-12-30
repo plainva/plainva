@@ -8,6 +8,7 @@ import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnCo
 import { inheritSeriesTitles } from "./seriesTitle.js";
 import { decodeEventCursor, encodeEventCursor, FULL_REFRESH_MAX_AGE_MS, needsFullRefresh } from "./eventCursor.js";
 import { deviceZone } from "./deviceZone.js";
+import { hasFixedTimes } from "./providerTimes.js";
 // One wall clock in two zones lies at most this apart: the margin around the rows of an object read again.
 import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 import { REFUSED_SIGN_IN_RETRY_MS, refusedSignInRetryDelayMs } from "../sync/retryPause.js";
@@ -214,6 +215,12 @@ const LOOKUPS_PER_CYCLE = 10;
 const LOOKUP_KEEP_MS = 30 * 86_400_000;
 /** Objects with rows of a zone not known read again per calendar and cycle (`readUnzonedAgain`): one request. */
 const UNZONED_READS_PER_CYCLE = 50;
+/** Failed requests of an object asked about alone before it is left out (`readUnzonedAgain`). */
+const UNZONED_STRIKES = 2;
+/** Failed cycles in a row before a calendar's reread pauses, the first pause, and the longest. */
+const UNZONED_FAILURES_BEFORE_PAUSE = 3;
+const UNZONED_PAUSE_MS = 5 * 60_000;
+const UNZONED_PAUSE_MAX_MS = 6 * 60 * 60_000;
 /** Accounts refreshed at once; each of them pulls its calendars in batches too. */
 const ACCOUNT_CONCURRENCY = 3;
 
@@ -290,6 +297,8 @@ export class PimWorker {
    * "in a row, in this run".
    */
   private retries = new Map<string, { failures: number; notBefore: number; message: string }>();
+  /** Per account and calendar, how the reread of rows without a zone goes (`readUnzonedAgain`); for this run only. */
+  private rereads = new Map<string, { size: number; succeeded: boolean; failures: number; notBefore: number; strikes: Map<string, number>; skip: Set<string> }>();
   /**
    * What each account looked like at the end of its last cycle, part by part
    * (F21): the calendars and lists with their selection, a fingerprint of
@@ -390,27 +399,51 @@ export class PimWorker {
    * Reads again the objects whose timed rows were stored before the cache knew the zone they were read in
    * (`unzonedEventObjects`), at most `UNZONED_READS_PER_CYCLE` of a calendar per cycle in one request, and writes their
    * rows back in this zone. Until then those rows are not judged (`readHere` in the entry reconcile). An object the
-   * server does not give back keeps its rows, marked as read in a zone not known, and is not asked for again. A
-   * failed request changes nothing and is tried next cycle.
+   * server does not give back keeps its rows, marked as read in a zone not known; it is asked twice more, each time
+   * at a full refresh of its calendar (`marked`), then the mark stays.
+   *
+   * A request that fails as a whole changes no row (review 2026-12-30, F6): the next cycle asks half as many, down
+   * to one object; an object that fails a request on its own twice, in a calendar where a request went through in
+   * this run, is left out for the run of this worker, so it does not hold the others back. From the third failed cycle in a row the calendar waits before it asks again (five
+   * minutes, doubling, at most six hours), and never sooner than a server's `Retry-After`. A request that succeeds
+   * asks as many as before again.
    */
-  private async readUnzonedAgain(accountId: string, calId: string, target: IPimTarget, cache: PimCacheRepository): Promise<void> {
-    const objects = await cache.unzonedEventObjects(accountId, calId, UNZONED_READS_PER_CYCLE).catch(() => []);
-    if (objects.length === 0 || !target.readEventObjects) return;
+  private async readUnzonedAgain(accountId: string, calId: string, target: IPimTarget, cache: PimCacheRepository, full: boolean, now: number): Promise<void> {
+    if (!target.readEventObjects) return;
+    const key = `${accountId} ${calId}`;
+    const state = this.rereads.get(key) ?? { size: UNZONED_READS_PER_CYCLE, succeeded: false, failures: 0, notBefore: 0, strikes: new Map<string, number>(), skip: new Set<string>() };
+    this.rereads.set(key, state);
+    if (now < state.notBefore) return;
+    const objects = await cache.unzonedEventObjects(accountId, calId, state.size, { marked: full, skip: [...state.skip] }).catch(() => []);
+    if (objects.length === 0) return;
     const wanted = objects.map((o) => ({ href: o.href, rangeStartTs: o.firstStartTs - WALL_CLOCK_SPREAD_MS, rangeEndTs: o.lastStartTs + WALL_CLOCK_SPREAD_MS + 1 }));
     let read: ReadEventObjectsResult;
     try {
       read = await target.readEventObjects(calId, wanted);
-    } catch {
+    } catch (e) {
+      state.failures++;
+      // Alone and failing, while a request of this calendar went through in this run: the object, not the server.
+      if (wanted.length === 1 && state.succeeded) {
+        const href = wanted[0]!.href;
+        const strikes = (state.strikes.get(href) ?? 0) + 1;
+        state.strikes.set(href, strikes);
+        if (strikes >= UNZONED_STRIKES) state.skip.add(href);
+      }
+      state.size = Math.max(1, Math.floor(wanted.length / 2));
+      const asked = (e as { retryAfterMs?: unknown }).retryAfterMs;
+      const serverPause = typeof asked === "number" && asked > 0 ? asked : 0;
+      const ownPause = state.failures >= UNZONED_FAILURES_BEFORE_PAUSE ? Math.min(UNZONED_PAUSE_MAX_MS, UNZONED_PAUSE_MS * 2 ** (state.failures - UNZONED_FAILURES_BEFORE_PAUSE)) : 0;
+      if (serverPause > 0 || ownPause > 0) state.notBefore = now + Math.max(serverPause, ownPause);
       return;
     }
+    state.size = UNZONED_READS_PER_CYCLE;
+    state.succeeded = true;
+    state.failures = 0;
+    state.notBefore = 0;
     const found = new Map(read.found.map((f) => [f.href, f.events]));
     for (const w of wanted) {
       const events = found.get(w.href);
-      await this.store(() =>
-        events
-          ? cache.replaceObjectRows(accountId, calId, w.href, w.rangeStartTs, w.rangeEndTs, inheritSeriesTitles(events))
-          : cache.markZoneUnknown(accountId, calId, w.href)
-      );
+      await this.store(() => (events ? cache.replaceObjectRows(accountId, calId, w.href, inheritSeriesTitles(events)) : cache.markZoneUnknown(accountId, calId, w.href)));
     }
   }
 
@@ -949,7 +982,8 @@ export class PimWorker {
     // a different "now" than the events it guards.
     const now = this.opts.now ? this.opts.now() : Date.now();
     // The zone this cycle reads floating times in: a calendar last read fully in another goes full now (`needsFullRefresh`).
-    const zone = deviceZone();
+    // Only where times can float (CalDAV): a provider of instants reads the same in every zone (review 2026-12-30, F13).
+    const zone = hasFixedTimes(account.provider) ? undefined : deviceZone();
     type Pulled = {
       calId: string;
       /** Full refresh: replace the window. Delta: upsert + the named deletions. */
@@ -1096,7 +1130,7 @@ export class PimWorker {
     if (target.readEventObjects) {
       for (const r of pulled) {
         if (gen !== this.generation) return stoppedHere();
-        if (!r.error) await this.readUnzonedAgain(account.id, r.calId, target, cache);
+        if (!r.error) await this.readUnzonedAgain(account.id, r.calId, target, cache, r.full, now);
       }
     }
     // Anchors whose event has no row asked whether it is deleted (anker-loeschurteil-ohne-beleg): asked of the
