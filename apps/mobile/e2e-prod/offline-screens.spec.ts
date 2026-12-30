@@ -107,8 +107,10 @@ test("every screen of the phone opens from the bundle without a network", async 
     return route.abort("internetdisconnected");
   });
   page.on("requestfailed", (request) => {
-    // A load the next reload cut off (a part loaded ahead while the app idled) is no file that did not load.
-    if (request.failure()?.errorText === "net::ERR_ABORTED") return;
+    // A load the next reload cut off (a part loaded ahead while the app idled) is no file that did not load. Chromium
+    // names it net::ERR_ABORTED, WebKit "Load request cancelled" (trace 2026-12-30: RecentScreen-*.js, status -1).
+    const cut = request.failure()?.errorText;
+    if (cut === "net::ERR_ABORTED" || cut === "Load request cancelled") return;
     if (/\.(js|css|json)(\?|$)/.test(request.url()) && new URL(request.url()).origin === origin) failed.push(request.url());
   });
   page.on("pageerror", (error) => errors.push(String(error.stack || error.message).slice(0, 300)));

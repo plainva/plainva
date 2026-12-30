@@ -187,7 +187,8 @@ async function cdpTouch(page: Page) {
   };
 }
 
-test("board grouped by a rollup: a card carried to another column goes back, and the note is not written", async ({ page, context }) => {
+test("board grouped by a rollup: a card carried to another column goes back, and the note is not written", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(60_000);
   const sql = await installSqlBridge(context);
   await context.addInitScript(settings);

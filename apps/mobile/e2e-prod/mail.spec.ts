@@ -173,7 +173,8 @@ test("the list reads its mailbox again when mail may have come, not on every cha
   await expect.poll(() => mail.lists).toBe(lists + 1);
 });
 
-test("a link in a mail: a tap opens it through the app, a hold shows where it leads", async ({ page, context }, testInfo) => {
+test("a link in a mail: a tap opens it through the app, a hold shows where it leads", async ({ page, context, browserName }, testInfo) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   const { sql } = await bootMail(context, page);
   try {
     await openFolder(page, "Archiv");
@@ -285,7 +286,8 @@ test("the composer offers Send by the sender: a Microsoft mailbox sends, one tha
   }
 });
 
-test("a plain-text mail has links, and they behave like the others", async ({ page, context }) => {
+test("a plain-text mail has links, and they behave like the others", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   const { sql } = await bootMail(context, page);
   try {
     await openFolder(page, "Archiv");
