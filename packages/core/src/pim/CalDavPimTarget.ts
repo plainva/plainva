@@ -37,6 +37,7 @@ import { normalizeTitle } from "./seriesTitle.js";
 import { sortedMinutes } from "./eventFields.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
 import { eventSubstanceOf, sameEventSubstance, type PimEventSubstance } from "./eventSubstance.js";
+import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 
 /**
  * CalDAV read adapter (stage 2): RFC 4791 on top of the WebDAV conventions the
@@ -654,6 +655,20 @@ const xmlText = (text: string): string => text.replace(/&/g, "&amp;").replace(/<
 /** The pause before a read that got a 401 is sent once more (`davRequest`). */
 export const CALDAV_UNAUTHORIZED_RETRY_MS = 1000;
 
+/**
+ * Where a pull expands the objects it read: a wall-clock spread before the window. The cache clears the rows of a
+ * read object by the instants it STORED (`replaceEventWindow`, `applyEventDelta`), which for an all-day or floating
+ * time are the device zone's of the pull that wrote them; this pull reads them in the device zone of now. After the
+ * device's zone moved east, an unchanged occurrence that reached into the window by the old reckoning ends before
+ * it by the new one, so an expansion from the window's start alone cleared it and wrote nothing back (review
+ * 2026-12-29, H2). Two device zones read one wall clock at most the spread apart (`WALL_CLOCK_SPREAD_MS`), so from
+ * here every row the cache clears comes back. The server's `time-range` stays the window: which objects are read is
+ * unchanged, only how far back their occurrences are written.
+ */
+function expansionStart(rangeStartTs: number): number {
+  return rangeStartTs - WALL_CLOCK_SPREAD_MS;
+}
+
 export class CalDavPimTarget implements IPimTarget {
   readonly provider = "caldav" as const;
   private base: URL;
@@ -858,7 +873,7 @@ export class CalDavPimTarget implements IPimTarget {
     const jobs: CalDavExpandJob[] = [];
     for (const e of parseCalDavMultistatus(xml)) {
       if (!e.href || !e.calendarData) continue;
-      const job = this.jobOf(e.href, e.calendarData, e.etag, calendarId, rangeStartTs, rangeEndTs);
+      const job = this.jobOf(e.href, e.calendarData, e.etag, calendarId, expansionStart(rangeStartTs), rangeEndTs);
       if (job) jobs.push(job);
     }
     const events: PimEvent[] = [];
@@ -954,7 +969,7 @@ export class CalDavPimTarget implements IPimTarget {
       const jobs: CalDavExpandJob[] = [];
       for (const e of parseCalDavMultistatus(multi)) {
         if (!e.href || !e.calendarData) continue;
-        const job = this.jobOf(e.href, e.calendarData, e.etag, calendarId, rangeStartTs, rangeEndTs);
+        const job = this.jobOf(e.href, e.calendarData, e.etag, calendarId, expansionStart(rangeStartTs), rangeEndTs);
         if (job) jobs.push(job);
       }
       const results = await this.expander().expand(jobs, options?.signal);
@@ -979,7 +994,7 @@ export class CalDavPimTarget implements IPimTarget {
         // and the cache query keeps it out of the day grid anyway; one no row
         // points to any more is removed by `applyEventDelta`, as by a full refresh.
         for (const ev of result.rows) {
-          const inWindow = ev.start.ts < rangeEndTs && ev.end.ts > rangeStartTs;
+          const inWindow = ev.start.ts < rangeEndTs && ev.end.ts > expansionStart(rangeStartTs);
           if (inWindow || ev.recurrence || ev.seriesMaster) events.push(ev);
         }
       });

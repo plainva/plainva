@@ -336,8 +336,13 @@ describe("a CalDAV delta replaces what it read anew", () => {
           // What the full refresh kept of it before the window, the delta kept as well (H1). A row of the old version
           // that reaches into the window is the delta's to clear (it read the object) and the full refresh's named
           // limit to keep (it did not list it): compared are the rows that end by the window's start.
+          // Besides, the delta writes the new version's rows that end within the spread before the window (review
+          // 2026-12-29, H2: it expands from there, as a device that moved east may have stored such a row as reaching
+          // in), which the full refresh, not listing the object, has not read: those are left out of the comparison.
+          const newEtag = s2.get(`/cal/${href.slice(CAL.length)}`)?.etag;
+          const fresh = (r: Record<string, unknown>) => r.etag === newEtag && (r.end_ts as number) > WINDOW_START - WALL_CLOCK_SPREAD_MS;
           const before = (xs: Array<Record<string, unknown>>) =>
-            xs.filter((r) => r.href === href && !r.recurrence && (r.start_ts as number) < WINDOW_START && !((r.end_ts as number) > WINDOW_START)).map(key);
+            xs.filter((r) => r.href === href && !r.recurrence && (r.start_ts as number) < WINDOW_START && !((r.end_ts as number) > WINDOW_START) && !fresh(r)).map(key);
           expect(before(delta), href).toEqual(before(full));
         }
         for (const href of deleted) expect(delta.filter((r) => r.href === href), href).toEqual([]);
@@ -506,9 +511,10 @@ describe("what a delta's replacing touches", () => {
     expect(left.map((r) => `${r.cal_id}:${r.uid}`)).toEqual(["c1:kept", `c1:kept#${before + 7 * DAY}`, `c2:elsewhere#${NOW}`]);
   });
 
-  it("a delta minutes after the full refresh keeps what lies between the two windows' starts", async () => {
+  it("a delta minutes after the full refresh writes what lies between the two windows' starts as a full refresh does", async () => {
     // Weekly from a week before the full refresh's window start plus five minutes: its second occurrence starts in
-    // that window but before the delta's, 59 minutes later. A full refresh then keeps the old version of it.
+    // that window but before the delta's, 59 minutes later. Both read the object from a spread before their window
+    // (review 2026-12-29, H2), so both write the new version of it.
     const series = (summary: string) =>
       ["BEGIN:VCALENDAR", "VERSION:2.0", "PRODID:-//t//EN", "BEGIN:VEVENT", "UID:edge", "DTSTAMP:20260101T000000Z", `DTSTART:${at(WINDOW_START + 5 * 60_000 - 7 * DAY)}`, "DURATION:PT30M", "RRULE:FREQ=WEEKLY;COUNT=30", `SUMMARY:${summary}`, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
     const s1: State = new Map([["/cal/edge.ics", { etag: '"1"', ics: series("A") }]]);
@@ -517,7 +523,7 @@ describe("what a delta's replacing touches", () => {
     const { rows: delta } = await cacheAfter(s1, s2, "delta", run);
     const { rows: full } = await cacheAfter(s1, s2, "full", run);
     const strip = delta.filter((r) => r.start_ts === WINDOW_START + 5 * 60_000);
-    expect(strip.map((r) => r.title)).toEqual(["A"]);
+    expect(strip.map((r) => r.title)).toEqual(["B"]);
     expect(delta).toEqual(full);
   });
 
