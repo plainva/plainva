@@ -56,7 +56,8 @@ test("a note link from the system opens the note at its heading; one clicked in 
   }
 });
 
-test("the note menu copies the note's address; the block sheet writes an id and copies [[Hub#^id]]", async ({ page, context }, testInfo) => {
+test("the note menu copies the note's address; the block sheet writes an id and copies [[Hub#^id]]", async ({ page, context, browserName }, testInfo) => {
+  test.skip(browserName !== "chromium", "the clipboard-write permission exists only in Chromium");
   test.setTimeout(90_000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const sql = await start(page, context);

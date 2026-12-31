@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./clockedTest";
 import { seedExampleNote, type MobileTestGlobals, vaultFolderNames } from "./exampleVault";
+import { selectAllInEditor } from "./selectAll";
 
 /**
  * D1 of the data-safety plan of 2026-11-06, on the phone: there is no trash,
@@ -84,7 +85,7 @@ test("without a snapshot it asks; \"Cancel\" keeps the file, \"Delete anyway\" d
 // warned "Version snapshot … failed" — its text read of a file stored as text
 // threw when read as bytes, the snapshot before deleting the working copy
 // failed, and the copy went without one. The copy's snapshot is there now.
-test("\"Delete copy\" of a conflict keeps the copy's text as a snapshot, and asks where it cannot", async ({ page }) => {
+test("\"Delete copy\" of a conflict keeps the copy's text as a snapshot, and asks where it cannot", async ({ page, browserName }) => {
   test.setTimeout(90_000);
   await start(page);
   await page.locator(".m-swipe-front").filter({ hasText: "Example" }).first().click();
@@ -95,7 +96,7 @@ test("\"Delete copy\" of a conflict keeps the copy's text as a snapshot, and ask
     await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/Example.md", directory: "DATA" as never, encoding: "utf8" as never, data });
   }, "---\ntype: Note\n---\n# Example\n\nForeign text.\n");
   await editor.click();
-  await page.keyboard.press("ControlOrMeta+A");
+  await selectAllInEditor(page, browserName);
   await page.keyboard.insertText("# Example\n\nLocal text.\n");
   await expect.poll(async () => (await vaultFolderNames(page)).filter((n) => n.includes(".CONFLICT-")).length).toBe(1);
   const copy = (await vaultFolderNames(page)).find((n) => n.includes(".CONFLICT-"))!;

@@ -5,7 +5,7 @@ import { PLAINVA_NAMESPACE_KEY } from "./metadata.js";
 import { findInlineTags } from "./tagRule.js";
 import { wikiLinkInner, wikiLinkParts } from "./wikiLink.js";
 import { inBoundedRanges as inRanges, readAsTextParts, type BoundedRange } from "./inlineParseBudget.js";
-import { definitionReachOf, forEachReadPiece } from "./markdown-parser.js";
+import { definitionReachOf, forEachReadPiece, parseMarkdownTree } from "./markdown-parser.js";
 import { fixedTag, type DefinitionReach } from "./definitionReach.js";
 
 export type TagOccurrence = {
@@ -224,4 +224,41 @@ function placesOf(ast: MarkdownAst, count: number, blocks: BoundedRange[], reach
   };
   visit(ast);
   return places.slice(0, count);
+}
+
+/** A link in a short text, where it stands and what it names as the index keeps it (`links.target_path`, `links.link_type`). */
+export interface LinkSpan {
+  from: number;
+  to: number;
+  type: LinkOccurrence["type"];
+  target: string;
+}
+
+/** The longest text `linkSpansIn` parses: an excerpt is a line, and a longer line is read up to here. */
+export const LINK_SPAN_TEXT_LIMIT = 4000;
+
+/**
+ * Where the links of a short text stand (issue #239: a backlink's excerpt marks
+ * the link that leads to the note). Read by the parser the index reads a note
+ * with, and named as `extractLinksAndTags` names them, so a span and an index
+ * row of the same link carry the same target and type — never a second reading
+ * of what a link is. Only the first `LINK_SPAN_TEXT_LIMIT` characters are read.
+ */
+export function linkSpansIn(text: string): LinkSpan[] {
+  const source = text.length > LINK_SPAN_TEXT_LIMIT ? text.slice(0, LINK_SPAN_TEXT_LIMIT) : text;
+  const spans: LinkSpan[] = [];
+  const visit = (node: any): void => {
+    const from = node.position?.start?.offset;
+    const to = node.position?.end?.offset;
+    if (typeof from === "number" && typeof to === "number") {
+      if (node.type === "wikiLink") {
+        spans.push({ from, to, type: node.embed ? "embed" : "wikilink", target: wikiLinkParts(wikiLinkInner(node)).target });
+      } else if (node.type === "link" && typeof node.url === "string") {
+        spans.push({ from, to, type: "markdown-link", target: markdownLinkTarget(node.url).target });
+      }
+    }
+    for (const child of node.children ?? []) visit(child);
+  };
+  visit(parseMarkdownTree(source));
+  return spans;
 }
