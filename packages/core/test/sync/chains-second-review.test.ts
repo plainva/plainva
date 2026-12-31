@@ -44,6 +44,16 @@ const B11 = { verdict: "own-lost-device", why: "B11: the note stays on the serve
 // (drive and dropbox, 36 each); the rest end clean here and with a deleted
 // note back at main.
 const TIMING = { verdict: "foreign-moved S/r1.md -> S/r3.md", why: "chain 40109 reaches this at main too, by timing (main 3 of 72 runs under load, this branch 4 of 72)" };
+// Chains that end as badly as on main, by a cause this branch does not
+// touch, with its follow-up's name. Each still ends so here: when the
+// follow-up lands, the chain no longer does, this test says so, and the entry
+// goes. Chain 449 (`orx`, Drive and Dropbox): an upload queued for a name
+// goes out over another device's file that later moves of this device
+// carried there without a condition (folgestrang hochladen-behaelt-erwartung).
+const LIKE_MAIN: Record<string, { verdict: string; why: string }> = {
+  "orx:drive:449": { verdict: "foreign-lost-server S/k3.md", why: "hochladen-behaelt-erwartung" },
+  "orx:dropbox:449": { verdict: "foreign-lost-server S/k3.md", why: "hochladen-behaelt-erwartung" },
+};
 const KNOWN: Record<string, ReadonlyArray<{ verdict: string; why: string }>> = {
   "orx:drive:40109": [TIMING],
   "orx:dropbox:40109": [TIMING],
@@ -133,7 +143,9 @@ describe.skipIf(folderFoldsCase())("the chains of the second review (oracle)", (
           const { v, line } = await judged(name, kind, seed);
           if (range) { process.stdout.write(`R2 ${line}\n`); continue; }
           if (process.env.REVIEW_ORACLE_RECORD) process.stdout.write(`MAIN ${name} ${kind}:${seed} ${JSON.stringify(v.filter((x) => x.startsWith("crash") || rankOf(x) >= 2))}\n`);
-            const allowed = KNOWN[`${name}:${kind}:${seed}`];
+          const alike = LIKE_MAIN[`${name}:${kind}:${seed}`];
+          if (alike && !v.includes(alike.verdict)) worse.push(`seed ${seed}: no longer "${alike.verdict}" (${alike.why} landed? take it from LIKE_MAIN)`);
+          const allowed = KNOWN[`${name}:${kind}:${seed}`];
           for (const x of worseThanMain(v, MAIN[name]?.[`${kind}:${seed}`] ?? [])) {
             if (process.env.REVIEW_ORACLE_SHOW) process.stdout.write(`WORSE ${name}:${kind}:${seed} ${x}\n`);
             if (!allowed?.some((k) => x.startsWith(k.verdict))) worse.push(`seed ${seed}: ${x}`);
