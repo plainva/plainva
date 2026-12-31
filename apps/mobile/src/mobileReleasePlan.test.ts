@@ -1,0 +1,173 @@
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+import { badgingMismatch, judgeCandidate, pickCandidate, resolveVersion } from "../scripts/mobile-release-plan.mjs";
+
+/**
+ * The candidate (`mobile-vX.Y.Z-rc.N`) is the build Play's open test carries
+ * the day before a release; the release tag on its commit must release that
+ * build unchanged and never something else silently (ADR 0011).
+ */
+
+const repositoryRoot = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const workflow = readFileSync(resolve(repositoryRoot, ".github/workflows/release-mobile.yml"), "utf8");
+
+const C1 = "1111111111111111111111111111111111111111";
+const C2 = "2222222222222222222222222222222222222222";
+
+/** The text of one job of the workflow, up to the next job. */
+function job(name: string): string {
+  const start = workflow.indexOf(`\n  ${name}:\n`);
+  expect(start).toBeGreaterThan(0);
+  const next = workflow.slice(start + 1).search(/\n {2}[a-z][\w-]*:\n/);
+  return next < 0 ? workflow.slice(start) : workflow.slice(start, start + 1 + next);
+}
+
+describe("tag names", () => {
+  const tag = (refName: string, packageVersion = "0.9.6") =>
+    resolveVersion({ refType: "tag", refName, requested: undefined, packageVersion });
+
+  it("reads a candidate as the release version without a suffix", () => {
+    expect(tag("mobile-v0.9.6-rc.1")).toEqual({ version: "0.9.6", base: "0.9.6", kind: "candidate", rc: 1 });
+    expect(tag("mobile-v0.9.6-rc.12").rc).toBe(12);
+  });
+
+  it("keeps releases and interim builds as before", () => {
+    expect(tag("mobile-v0.9.6")).toEqual({ version: "0.9.6", base: "0.9.6", kind: "release", rc: null });
+    expect(tag("mobile-v0.9.5.3", "0.9.5")).toEqual({ version: "0.9.5.3", base: "0.9.5", kind: "interim", rc: null });
+  });
+
+  it("refuses a candidate that is not on the release commit", () => {
+    // After 0.9.5, interim builds still carry 0.9.5 in package.json.
+    expect(() => tag("mobile-v0.9.6-rc.1", "0.9.5")).toThrow(/package\.json at 0\.9\.6, found 0\.9\.5/);
+  });
+
+  it("refuses other tag shapes", () => {
+    for (const bad of ["mobile-v0.9.6-rc.0", "mobile-v0.9.6-rc1", "mobile-v0.9.6-beta.1", "mobile-v0.9", "mobile-v0.9.6.1-rc.1"]) {
+      expect(() => tag(bad)).toThrow(/tag must be/);
+    }
+  });
+
+  it("never makes a candidate from a manual run", () => {
+    const manual = (requested: string) => resolveVersion({ refType: "branch", refName: "main", requested, packageVersion: "0.9.6" });
+    expect(manual("").kind).toBe("release");
+    expect(manual("0.9.6.2").kind).toBe("interim");
+    expect(() => manual("0.9.6-rc.1")).toThrow("Android version name must be X.Y.Z or X.Y.Z.N");
+  });
+});
+
+describe("which candidate a release tag releases", () => {
+  it("builds as before only when no candidate of the version exists", () => {
+    const pick = pickCandidate("0.9.6", C1, [{ tag: "mobile-v0.9.5-rc.1", commit: C1 }]);
+    expect(pick.action).toBe("build");
+  });
+
+  it("takes the highest candidate on the commit", () => {
+    const pick = pickCandidate("0.9.6", C2, [
+      { tag: "mobile-v0.9.6-rc.1", commit: C1 },
+      { tag: "mobile-v0.9.6-rc.2", commit: C2 },
+      { tag: "mobile-v0.9.6-rc.3", commit: C2 },
+    ]);
+    expect(pick).toEqual({ action: "candidate", tag: "mobile-v0.9.6-rc.3", rc: 3 });
+  });
+
+  it("refuses when the candidates are on another commit", () => {
+    const pick = pickCandidate("0.9.6", C2, [{ tag: "mobile-v0.9.6-rc.1", commit: C1 }]);
+    expect(pick.action).toBe("refuse");
+    expect(pick.action === "refuse" && pick.reason).toMatch(/tag mobile-v0\.9\.6-rc\.2 at this commit/);
+  });
+});
+
+describe("whether the candidate can be released", () => {
+  const green = [{ number: 280, status: "completed", conclusion: "success", headSha: C1 }];
+  const draft = (assets: string[], isDraft = true) => [
+    { tagName: "mobile-v0.9.6-rc.1", draft: isDraft, assets: assets.map((name, i) => ({ id: i + 1, name })) },
+  ];
+  const both = ["app-release.aab", "app-release.apk"];
+
+  it("releases the files of a green run with the run number as versionCode", () => {
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, draft(both))).toEqual({
+      ok: true,
+      versionCode: 280,
+      aab: { id: 1, name: "app-release.aab" },
+      apk: { id: 2, name: "app-release.apk" },
+    });
+  });
+
+  it("refuses a missing, unfinished or red run", () => {
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, [], draft(both)).ok).toBe(false);
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, [{ ...green[0], headSha: C2 }], draft(both)).ok).toBe(false);
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, [{ ...green[0], status: "in_progress", conclusion: null }], draft(both)).ok).toBe(false);
+    // The newest run of the tag decides, not an older green one.
+    const newerRed = [...green, { number: 281, status: "completed", conclusion: "failure", headSha: C1 }];
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, newerRed, draft(both)).ok).toBe(false);
+  });
+
+  it("refuses a missing, published, doubled or incomplete draft", () => {
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, []).ok).toBe(false);
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, draft(both, false)).ok).toBe(false);
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, [...draft(both), ...draft(both)]).ok).toBe(false);
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, draft(["app-release.aab"])).ok).toBe(false);
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, draft([...both, "app-release-unsigned.apk"])).ok).toBe(false);
+  });
+
+  it("reads a published release only for the read-only probe", () => {
+    expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, draft(both, false), { allowPublished: true }).ok).toBe(true);
+  });
+});
+
+describe("the candidate's APK", () => {
+  const badging = (name: string, code: string, versionName: string) =>
+    `package: name='${name}' versionCode='${code}' versionName='${versionName}' platformBuildVersionName='16'\nsdkVersion:'24'\n`;
+
+  it("passes only with the package, name and code of the candidate", () => {
+    expect(badgingMismatch(badging("com.plainva.app", "280", "0.9.6"), "0.9.6", 280)).toBeNull();
+    expect(badgingMismatch(badging("com.plainva.app", "281", "0.9.6"), "0.9.6", 280)).toMatch(/versionCode is 281/);
+    expect(badgingMismatch(badging("com.plainva.app", "280", "0.9.5.4"), "0.9.6", 280)).toMatch(/versionName is 0\.9\.5\.4/);
+    expect(badgingMismatch(badging("com.plainva.labs", "280", "0.9.6"), "0.9.6", 280)).toMatch(/package is com\.plainva\.labs/);
+    expect(badgingMismatch("", "0.9.6", 280)).toMatch(/no package line/);
+  });
+});
+
+describe("release-mobile.yml", () => {
+  it("decides in the plan job and asks for the candidate only on a release tag", () => {
+    const plan = job("plan");
+    expect(plan).toContain("node apps/mobile/scripts/mobile-release-plan.mjs resolve");
+    expect(plan).toContain("node apps/mobile/scripts/mobile-release-plan.mjs candidate");
+    expect(plan).toContain("if: github.ref_type == 'tag' && steps.mobile_version.outputs.kind == 'release'");
+    expect(plan).toContain("Refuse commits that are not on main");
+  });
+
+  it("does not build again when a candidate is on the commit", () => {
+    const android = job("android");
+    expect(android).toContain("needs: plan");
+    expect(android).toContain("if: needs.plan.outputs.reuse != 'true'");
+    expect(android).toContain("bundleRelease");
+    expect(android).toContain("Upload AAB to the Play internal test track");
+
+    const release = job("release-candidate");
+    expect(release).toContain("if: needs.plan.outputs.reuse == 'true'");
+    expect(release).not.toContain("gradlew");
+    expect(release).not.toContain("upload-google-play");
+  });
+
+  it("checks the candidate's APK before it releases the files", () => {
+    const release = job("release-candidate");
+    const check = release.indexOf("mobile-release-plan.mjs verify-apk");
+    const publish = release.indexOf("softprops/action-gh-release");
+    expect(release).toContain("dump badging");
+    expect(release).toContain("VERSION_CODE: ${{ needs.plan.outputs.version_code }}");
+    expect(check).toBeGreaterThan(0);
+    expect(publish).toBeGreaterThan(check);
+  });
+
+  it("lets the probe check a released tag without building or releasing", () => {
+    const plan = job("plan");
+    expect(plan).toContain("if: github.event_name == 'workflow_dispatch' && inputs.probe_candidate != ''");
+    expect(plan).toContain('mobile-release-plan.mjs probe "$PROBE_TAG"');
+    const release = job("release-candidate");
+    const step = release.slice(release.indexOf("Prepare GitHub release with the candidate's files"));
+    expect(step).toMatch(/^[^\n]*\n\s*if: needs\.plan\.outputs\.probe != 'true'\n/);
+  });
+});

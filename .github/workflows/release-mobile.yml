@@ -7,6 +7,13 @@ name: Release Mobile
 # (store uploads always need the signed path). iOS ships separately through
 # the existing ios.yml TestFlight workflow (workflow_dispatch).
 #
+# Candidates (`mobile-vX.Y.Z-rc.N`, ADR 0011): the build from the release
+# commit, named X.Y.Z, that goes into Play's open test the day before the
+# release (scripts/play-tracks.mjs promote, a separate step outside this
+# workflow). The release tag `mobile-vX.Y.Z` on the same commit then builds
+# nothing: job `release-candidate` releases the candidate's AAB and APK, so
+# the open test, production and the GitHub release carry one binary.
+#
 # Required secrets for signed builds:
 #   ANDROID_KEYSTORE_BASE64   base64 of the release .jks/.keystore
 #   ANDROID_KEYSTORE_PASSWORD store password
@@ -23,6 +30,10 @@ on:
         description: "Android version name (X.Y.Z or X.Y.Z.N); defaults to apps/mobile/package.json"
         type: string
         required: false
+      probe_candidate:
+        description: "Read-only rehearsal: a built and released tag (e.g. mobile-v0.9.5) to download and check as if it were a candidate. Builds, uploads and releases nothing."
+        type: string
+        required: false
 
 permissions:
   contents: write
@@ -32,8 +43,26 @@ env:
   PLAINVA_BUILD_CHANNEL: release
 
 jobs:
-  android:
+  # Decides what this run does (scripts/mobile-release-plan.mjs, tested by
+  # apps/mobile/src/mobileReleasePlan.test.ts): build a release, an interim
+  # build or a candidate — or, for a release tag on the commit of a candidate
+  # (`mobile-vX.Y.Z-rc.N`), release that candidate's files without building.
+  plan:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.probe.outputs.version || steps.mobile_version.outputs.version }}
+      release_base: ${{ steps.probe.outputs.release_base || steps.mobile_version.outputs.release_base }}
+      kind: ${{ steps.mobile_version.outputs.kind }}
+      interim: ${{ steps.mobile_version.outputs.interim }}
+      release_name: ${{ steps.mobile_version.outputs.release_name }}
+      reuse: ${{ steps.probe.outputs.reuse || steps.candidate.outputs.reuse }}
+      rc_tag: ${{ steps.probe.outputs.rc_tag || steps.candidate.outputs.rc_tag }}
+      version_code: ${{ steps.probe.outputs.version_code || steps.candidate.outputs.version_code }}
+      aab_id: ${{ steps.probe.outputs.aab_id || steps.candidate.outputs.aab_id }}
+      aab_name: ${{ steps.probe.outputs.aab_name || steps.candidate.outputs.aab_name }}
+      apk_id: ${{ steps.probe.outputs.apk_id || steps.candidate.outputs.apk_id }}
+      apk_name: ${{ steps.probe.outputs.apk_name || steps.candidate.outputs.apk_name }}
+      probe: ${{ steps.probe.outputs.probe }}
     steps:
       - uses: actions/checkout@v7
 
@@ -53,6 +82,113 @@ jobs:
             exit 1
           fi
 
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Tag mobile-vX.Y.Z → X.Y.Z; mobile-vX.Y.Z.N → X.Y.Z.N, an interim build
+      # between coordinated releases, whose only addressee is the maintainer —
+      # so it stays a draft; mobile-vX.Y.Z-rc.N → X.Y.Z, the candidate from the
+      # release commit (the script refuses it unless apps/mobile/package.json
+      # says X.Y.Z), also a draft. A manual run takes the requested or package
+      # version. Coordinated releases are prepared as drafts too, then
+      # published with their release notes after the builds have finished.
+      - name: Resolve Android version name
+        id: mobile_version
+        env:
+          REQUESTED_VERSION: ${{ inputs.version_name }}
+        run: node apps/mobile/scripts/mobile-release-plan.mjs resolve
+
+      # A release tag on the commit of a candidate releases the candidate:
+      # the open test has carried exactly that build since the day before, and
+      # production gets it unchanged (scripts/play-tracks.mjs). Without any
+      # candidate of X.Y.Z the release builds as before (hotfix path, with a
+      # warning); a candidate on another commit, a run that is not green, a
+      # missing or incomplete draft stop the run — it never ships something
+      # else silently.
+      - name: Find the candidate this release tag releases
+        id: candidate
+        if: github.ref_type == 'tag' && steps.mobile_version.outputs.kind == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_BASE: ${{ steps.mobile_version.outputs.release_base }}
+        run: node apps/mobile/scripts/mobile-release-plan.mjs candidate
+
+      # The rehearsal (input probe_candidate): the lookup, download and APK
+      # check of a release from a candidate, against a tag that was built and
+      # released before. No build (job android is skipped) and no release.
+      - name: Probe the release from a candidate (read only)
+        id: probe
+        if: github.event_name == 'workflow_dispatch' && inputs.probe_candidate != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE_TAG: ${{ inputs.probe_candidate }}
+        run: node apps/mobile/scripts/mobile-release-plan.mjs probe "$PROBE_TAG"
+
+  # The candidate's own files, checked and released: nothing is built and
+  # nothing goes to Play (it is there already, under the same versionCode).
+  release-candidate:
+    needs: plan
+    if: needs.plan.outputs.reuse == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Download the candidate's AAB and APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AAB_ID: ${{ needs.plan.outputs.aab_id }}
+          AAB_NAME: ${{ needs.plan.outputs.aab_name }}
+          APK_ID: ${{ needs.plan.outputs.apk_id }}
+          APK_NAME: ${{ needs.plan.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/candidate"
+          gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${AAB_ID}" > "$RUNNER_TEMP/candidate/${AAB_NAME}"
+          gh api -H "Accept: application/octet-stream" "repos/${GITHUB_REPOSITORY}/releases/assets/${APK_ID}" > "$RUNNER_TEMP/candidate/${APK_NAME}"
+          ls -l "$RUNNER_TEMP/candidate"
+          sha256sum "$RUNNER_TEMP/candidate"/*
+
+      # The APK must be the candidate: package, versionName X.Y.Z and the
+      # versionCode of the candidate's run (= what Play holds). The AAB comes
+      # from the same draft of the same green run; aapt2 cannot read its
+      # proto manifest, so its checksum is printed above for the record.
+      - name: Check the candidate's APK
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          VERSION_CODE: ${{ needs.plan.outputs.version_code }}
+          APK_NAME: ${{ needs.plan.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          aapt2="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2"
+          "$aapt2" dump badging "$RUNNER_TEMP/candidate/${APK_NAME}" > "$RUNNER_TEMP/badging.txt"
+          node apps/mobile/scripts/mobile-release-plan.mjs verify-apk "$RUNNER_TEMP/badging.txt" "$VERSION" "$VERSION_CODE"
+
+      - name: Prepare GitHub release with the candidate's files
+        if: needs.plan.outputs.probe != 'true'
+        uses: softprops/action-gh-release@v3
+        with:
+          draft: true
+          prerelease: true
+          make_latest: false
+          body_path: docs/releases/mobile-v${{ needs.plan.outputs.release_base }}.md
+          fail_on_unmatched_files: true
+          name: ${{ needs.plan.outputs.release_name }}
+          files: |
+            ${{ runner.temp }}/candidate/${{ needs.plan.outputs.aab_name }}
+            ${{ runner.temp }}/candidate/${{ needs.plan.outputs.apk_name }}
+
+  android:
+    needs: plan
+    if: needs.plan.outputs.reuse != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
       - uses: pnpm/action-setup@v6
 
       - uses: actions/setup-node@v7
@@ -64,37 +200,6 @@ jobs:
         with:
           distribution: temurin
           java-version: 21
-
-      - name: Resolve Android version name
-        id: mobile_version
-        env:
-          REQUESTED_VERSION: ${{ inputs.version_name }}
-        run: |
-          version="$REQUESTED_VERSION"
-          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
-            version="${GITHUB_REF_NAME#mobile-v}"
-          elif [ -z "$version" ]; then
-            version="$(node -p "require('./apps/mobile/package.json').version")"
-          fi
-
-          if [[ ! "$version" =~ ^([0-9]+\.[0-9]+\.[0-9]+)(\.[0-9]+)?$ ]]; then
-            echo "::error::Android version name must be X.Y.Z or X.Y.Z.N, got '$version'."
-            exit 1
-          fi
-
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "release_base=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
-
-          # A fourth segment means an interim build between coordinated releases.
-          # Its only addressee is the maintainer, on two devices — so it becomes a
-          # draft rather than something everyone browsing the releases page walks
-          # past. Coordinated releases are also prepared as drafts, then
-          # published with their release notes after the builds have finished.
-          if [ -n "${BASH_REMATCH[2]}" ]; then
-            echo "interim=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "interim=false" >> "$GITHUB_OUTPUT"
-          fi
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -136,7 +241,7 @@ jobs:
           # duplicate versionCode. VERSION_NAME is independently user-visible:
           # regular releases use X.Y.Z, internal builds may use X.Y.Z.N.
           VERSION_CODE: ${{ github.run_number }}
-          VERSION_NAME: ${{ steps.mobile_version.outputs.version }}
+          VERSION_NAME: ${{ needs.plan.outputs.version }}
         run: |
           # The gradle wrapper needs its execute bit on the Linux runner
           # (cap sync regenerates the android project; the checkout carries no
@@ -240,11 +345,11 @@ jobs:
           draft: true
           prerelease: true
           make_latest: false
-          body_path: docs/releases/mobile-v${{ steps.mobile_version.outputs.release_base }}.md
+          body_path: docs/releases/mobile-v${{ needs.plan.outputs.release_base }}.md
           fail_on_unmatched_files: true
           # The tag is `mobile-v0.5.14`; the title should read the version, not
-          # repeat the namespace back at the reader.
-          name: Plainva Mobile ${{ steps.mobile_version.outputs.version }}
+          # repeat the namespace back at the reader (a candidate adds "(rc.N)").
+          name: ${{ needs.plan.outputs.release_name }}
           files: |
             apps/mobile/android/app/build/outputs/bundle/release/app-release.aab
             apps/mobile/android/app/build/outputs/apk/release/app-release*.apk
