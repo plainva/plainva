@@ -36,6 +36,14 @@ above the core could be reused by a second shell.
 5. **Releases stay independent.** Desktop releases keep their tag namespace;
    mobile releases will use a separate tag namespace and workflow, so neither
    app's release ever blocks the other.
+   In that namespace (`.github/workflows/release-mobile.yml`), `mobile-vX.Y.Z`
+   is a release, `mobile-vX.Y.Z.N` an interim build, and (since 2026-12-31)
+   `mobile-vX.Y.Z-rc.N` the candidate: the build from the release commit,
+   named `X.Y.Z`, that goes into Play's open test the day before the release.
+   A release tag on the commit of a candidate builds nothing; it releases the
+   candidate's AAB and APK after checking the APK's name and code, so the open
+   test, production and the GitHub release carry one binary
+   (`apps/mobile/scripts/mobile-release-plan.mjs`).
 
 ## Consequences
 
