@@ -140,7 +140,7 @@ Ein Eintrag mit Datum kann ein **echter Termin** bei Deinem Anbieter werden. Im 
 Danach bleiben beide verknüpft, und zwar nach drei festen Regeln:
 
 * **Verschiebst Du den Termin** bei Google, Outlook oder auf dem CalDAV-Server, **zieht das Datumsfeld der Notiz nach.**
-  Nachgezogen wird nur bei einer echten Verschiebung; die neue Uhrzeit steht dann in der Zeitzone des Geräts, das die Verschiebung zuerst abgleicht. Reist Du in eine andere Zeitzone oder arbeitet ein zweites Gerät in einer anderen Zeitzone am selben Vault, bleibt das Datumsfeld, wie es ist.
+  Nachgezogen wird nur bei einer echten Verschiebung; die neue Uhrzeit steht dann in der Zeitzone des Geräts, das die Verschiebung zuerst abgleicht. Reist Du in eine andere Zeitzone oder arbeitet ein zweites Gerät in einer anderen Zeitzone am selben Vault, bleibt das Datumsfeld, wie es ist. Eine ältere Verknüpfung, die den Zeitpunkt des Termins noch nicht trägt, bekommt ihn beim nächsten Abgleich nachgetragen. Steht das Gerät dabei in einer anderen Zeitzone als das, das die Uhrzeit zuletzt geschrieben hat, schreibt es Datum und Uhrzeit einmal in seiner eigenen.
 * **Löschst Du die Notiz,** zeigt der Lösch-Dialog, dass sie mit einem Termin verknüpft ist. Der Termin bleibt bei Deinem Anbieter — Plainva löscht ihn nie nebenbei.
 * **Löschst Du den Termin,** verschwindet nur die Verknüpfung, sobald Dein Anbieter die Löschung bestätigt hat; das kann einige Abgleiche dauern. Kann er sie nicht bestätigen, bleibt die Verknüpfung stehen, bis Du sie selbst löst: in der Ansicht **Markdown-Quelltext** den Listenpunkt des Termins unter `plainva.events` entfernen (er beginnt mit `- uid:`; welcher Termin es ist, zeigt die Zeile `start`). Die Notiz und ihr Datum bleiben in jedem Fall unangetastet.
 

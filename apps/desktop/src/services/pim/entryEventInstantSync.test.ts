@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { ENTRY_EVENT_FILL_BUDGET_MS, ENTRY_EVENT_FILL_SLICE_MS, readEntryEvents, runEntryEventSync, type EntryEventSyncDeps } from "@plainva/ui";
-import type { PimEventRow } from "@plainva/core";
+import { DevicePimTarget, type DevicePimPort, type PimEventRow } from "@plainva/core";
 
 /**
  * The write-back judges a timed appointment with a fixed instant by the anchor's `at` (anker-wanduhr-je-geraet,
@@ -317,5 +317,105 @@ describe("the fill goes through the vault's change, not past it", () => {
     const res = await runEntryEventSync({ ...deps, zone: "Europe/Berlin" });
     expect(res.errors).toEqual([]);
     expect(after).toBe(note("e1", { at: AT }).replace("# Entry\n", "# Entry\n\nTyped, not yet saved.\n"));
+  });
+});
+
+describe("filling `at` in writes the `at` line alone (first review of anker-wanduhr-je-geraet, N3)", () => {
+  it("a date with seconds stays as written: only `at` is added (R26)", async () => {
+    expect.hasAssertions();
+    process.env.TZ = "Europe/Berlin";
+    const text = note("e1", { date: "2027-03-11T20:00:00" });
+    const v = vault({ "a.md": text }, [row("e1", TS)]);
+    const res = await runEntryEventSync(v.deps);
+    expect(res.errors).toEqual([]);
+    expect(v.files.get("a.md")).toBe(note("e1", { date: "2027-03-11T20:00:00", at: AT }));
+  });
+
+  it("in flow style `at` goes after the keys there, not before them, also where the item is written anew (R17)", async () => {
+    expect.hasAssertions();
+    const keys = "uid: e1, account: acc-1, calendar: primary, dateField: termin, start: 2027-03-11 20:00";
+    const forms = [
+      ["---", "termin: 2027-03-11T20:00", "plainva:", "  events:", `    - {${keys}}`, "---", "", "# Entry", ""].join("\n"),
+      ["---", "termin: 2027-03-11T20:00", "plainva:", `  events: [{${keys}}]`, "---", "", "# Entry", ""].join("\n"),
+    ];
+    // Berlin fills `at` in; Tokyo writes the old way (date, `start` and `at` in one write).
+    for (const zone of ["Europe/Berlin", "Asia/Tokyo"]) {
+      for (const text of forms) {
+        process.env.TZ = zone;
+        const v = vault({ "a.md": text }, [row("e1", TS)]);
+        await runEntryEventSync(v.deps);
+        const item = v.files.get("a.md")!.split("\n").find((l) => l.includes("uid: e1"))!;
+        expect(item, `${zone}: ${item}`).toMatch(/\{uid: e1, account: acc-1, calendar: primary, dateField: termin, start: [^,}]+, at: 2027-03-11T19:00:00Z\}/);
+      }
+    }
+  });
+
+  it("a fill that cannot be written is named, and the run goes on with the others (R28)", async () => {
+    expect.hasAssertions();
+    process.env.TZ = "Europe/Berlin";
+    const v = vault({ "a.md": note("e1"), "b.md": note("e1") }, [row("e1", TS)]);
+    const write = v.deps.adapter.writeTextFile.bind(v.deps.adapter);
+    (v.deps.adapter as { writeTextFile: (p: string, c: string) => Promise<void> }).writeTextFile = async (p, c) => {
+      if (p === "a.md") throw new Error("EACCES: read-only");
+      return write(p, c);
+    };
+    const res = await runEntryEventSync(v.deps);
+    expect(res.errors).toHaveLength(1);
+    expect(res.errors[0]).toContain("a.md");
+    expect(res.changedNotes).toEqual(["b.md"]);
+    expect(v.files.get("b.md")).toBe(note("e1", { at: AT }));
+  });
+
+  it("fills in the order of the paths, whatever order the index gives them in (R24)", async () => {
+    expect.hasAssertions();
+    process.env.TZ = "Europe/Berlin";
+    const v = vault({ "b.md": note("e1"), "c.md": note("e1"), "a.md": note("e1") }, [row("e1", TS)]);
+    await runEntryEventSync(v.deps);
+    expect(v.writes).toEqual(["a.md", "b.md", "c.md"]);
+  });
+});
+
+describe("the device calendar on a phone, an event without a zone of its own (first review, N8)", () => {
+  /** EventKit's reading of a floating 20:00 on 11 March in the zone the phone is in now. */
+  const floatingAt20 = () => new Date(2027, 2, 11, 20, 0).getTime();
+  async function deviceRow(floating: boolean) {
+    const port = {
+      supportsReminders: false,
+      listCollections: async () => [],
+      events: async () => [{ id: "e1", title: "x", startTs: floatingAt20(), endTs: floatingAt20() + HOUR, allDay: false, version: "v1", ...(floating ? { floating: true } : {}) }],
+    } as unknown as DevicePimPort;
+    const { events } = await new DevicePimTarget(port).pullEvents("primary", 0, Number.MAX_SAFE_INTEGER);
+    return { ...events[0]!, accountId: "acc-1" } as unknown as PimEventRow;
+  }
+  const device = { listAccounts: async () => [{ id: "acc-1", enabled: true, provider: "device" }] };
+
+  it("a change of zone without a move writes nothing, and no `at`, in either zone", async () => {
+    expect.hasAssertions();
+    const files: Record<string, string> = { "a.md": note("e1") };
+    for (const zone of ["Europe/Berlin", "Asia/Tokyo", "America/Los_Angeles", "Europe/Berlin"]) {
+      process.env.TZ = zone;
+      const v = vault(files, [await deviceRow(true)]);
+      v.deps.cache = { ...v.deps.cache, ...device };
+      const res = await runEntryEventSync(v.deps);
+      expect(res.errors).toEqual([]);
+      expect(v.writes, zone).toEqual([]);
+      files["a.md"] = v.files.get("a.md")!;
+    }
+    expect(files["a.md"]).toBe(note("e1"));
+  });
+
+  it("without the mark the same reading would be a fixed instant: `at` written, then a move at every change of zone", async () => {
+    expect.hasAssertions();
+    const files: Record<string, string> = { "a.md": note("e1") };
+    const written: string[] = [];
+    for (const zone of ["Europe/Berlin", "Asia/Tokyo"]) {
+      process.env.TZ = zone;
+      const v = vault(files, [await deviceRow(false)]);
+      v.deps.cache = { ...v.deps.cache, ...device };
+      await runEntryEventSync(v.deps);
+      written.push(...v.writes.map((p) => `${zone}:${p}`));
+      files["a.md"] = v.files.get("a.md")!;
+    }
+    expect(written).toEqual(["Europe/Berlin:a.md", "Asia/Tokyo:a.md"]);
   });
 });

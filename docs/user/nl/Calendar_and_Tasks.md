@@ -140,7 +140,7 @@ Een item met een datum kan een **echte afspraak** bij je aanbieder worden. Het m
 Daarna blijven ze gekoppeld, volgens drie vaste regels:
 
 * **Verplaats je de afspraak** in Google, Outlook of op de CalDAV-server, dan **volgt de datumkolom van de notitie.**
-  Hij volgt alleen bij een echte verplaatsing; de nieuwe tijd staat dan in de tijdzone van het apparaat dat de verplaatsing als eerste synchroniseert. Reis je naar een andere tijdzone, of werkt een tweede apparaat in een andere tijdzone aan dezelfde vault, dan blijft de datumkolom zoals hij is.
+  Hij volgt alleen bij een echte verplaatsing; de nieuwe tijd staat dan in de tijdzone van het apparaat dat de verplaatsing als eerste synchroniseert. Reis je naar een andere tijdzone, of werkt een tweede apparaat in een andere tijdzone aan dezelfde vault, dan blijft de datumkolom zoals hij is. Een oudere koppeling die het tijdstip van de afspraak nog niet draagt, krijgt het bij de volgende synchronisatie aangevuld. Staat het apparaat dan in een andere tijdzone dan het apparaat dat de tijd het laatst schreef, dan schrijft het datum en tijd één keer in zijn eigen tijdzone.
 * **Verwijder je de notitie,** dan meldt het verwijderdialoog dat ze aan een afspraak gekoppeld is. De afspraak blijft bij je aanbieder — Plainva verwijdert die nooit terloops.
 * **Verwijder je de afspraak,** dan verdwijnt alleen de koppeling, zodra je aanbieder de verwijdering heeft bevestigd; dat kan een paar synchronisaties duren. Kan hij die niet bevestigen, dan blijft de koppeling staan tot je haar zelf weghaalt: verwijder in **Markdown-bron** het lijstitem van de afspraak onder `plainva.events` (het begint met `- uid:`; de regel `start` vertelt welke afspraak het is). Hoe dan ook blijven de notitie en haar datum onaangeroerd.
 

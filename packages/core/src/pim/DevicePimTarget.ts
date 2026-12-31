@@ -4,6 +4,7 @@ import type {
   PimTaskUpdateResult, PimWriteResult, PullEventsResult, PullTasksResult,
 } from "./types.js";
 import { recurrenceToRRule } from "./recurrence.js";
+import { deviceZone } from "./deviceZone.js";
 
 /**
  * The device's own calendars and reminder lists as the fourth PIM provider
@@ -61,6 +62,12 @@ export interface DeviceEventRecord {
   startTs: number;
   endTs: number;
   allDay: boolean;
+  /**
+   * A timed event without a zone of its own (EventKit: `timeZone == nil`): the platform reads its wall clock in the
+   * device's zone, so its instants move with a change of zone. Android has no such event: every timed event there
+   * carries `EVENT_TIMEZONE`, and the port never says it.
+   */
+  floating?: boolean;
   location?: string;
   notes?: string;
   url?: string;
@@ -249,6 +256,9 @@ function toPimEvent(calendarId: string, r: DeviceEventRecord, at: DeviceAllDayAn
     start: r.allDay ? { ts: r.startTs, date: dayKey(dayNumber(r.startTs, at)) } : { ts: r.startTs },
     end: r.allDay ? { ts: r.endTs, date: dayKey(dayNumber(r.endTs, at)) } : { ts: r.endTs },
     allDay: r.allDay,
+    // A floating time is read in the device's zone, as a CalDAV one is (anker-wanduhr-je-geraet, first review, N8):
+    // the row records the zone, so the entry reconcile judges it by the wall clock and never writes `at` for it.
+    ...(r.floating && !r.allDay ? { wallZone: deviceZone() } : {}),
     location: r.location,
     description: r.notes,
     meetingUrl: r.url,
