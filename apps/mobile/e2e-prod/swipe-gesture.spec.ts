@@ -39,7 +39,8 @@ async function touchDrag(page: Page, x: number, y: number, dx: number, steps = 1
   await cdp.detach();
 }
 
-test("a touch drag opens a swipe row's actions", async ({ page }) => {
+test("a touch drag opens a swipe row's actions", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // Past the first-start screen. Without this the rows are in the DOM and even
   // count as visible, while the onboarding card covers the very coordinates the
   // drag aims at — the gesture then lands on a surface that legitimately has no
@@ -127,7 +128,8 @@ test("a touch drag opens a swipe row's actions", async ({ page }) => {
  * horizontal drag pages the period, a vertical one does not, and a drag that
  * starts on the chip row — which scrolls sideways itself — does not either.
  */
-test("a touch drag pages the calendar; a vertical drag does not", async ({ page }) => {
+test("a touch drag pages the calendar; a vertical drag does not", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   await page.addInitScript(() => {
     globalThis.localStorage.setItem(
       "CapacitorStorage.mobile-settings",
@@ -203,7 +205,8 @@ test("a touch drag pages the calendar; a vertical drag does not", async ({ page 
  * FORWARD. This drives a finger through the grid, to the right and to the
  * left, and checks each against the arrow that means the same.
  */
-test("inside the time grid a drag pages the way the finger goes — back and forth", async ({ page, context }) => {
+test("inside the time grid a drag pages the way the finger goes — back and forth", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   const sql = await installSqlBridge(context);
   await context.addInitScript(() => {
     globalThis.localStorage.setItem(

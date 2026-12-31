@@ -163,7 +163,7 @@ describe("the widget: a checkbox row's line stays in the app", () => {
     const { snapshot, refs } = buildWidgetSnapshot({
       vaultName: "Notizen",
       tasks: rows,
-      labels: { today: "Heute", overdue: "Überfällig", empty: "", locked: "", pending: "", newTask: "", newJournal: "" },
+      labels: { today: "Heute", overdue: "Überfällig", empty: "", locked: "", pending: "", newTask: "", newJournal: "", tick: "" },
       now: new Date(2026, 8, 20, 10, 0),
     });
     expect(refs).toEqual([{ path: "Haushalt.md", ordinal: 2, text: "Drucker einrichten 🆔 p1 📅 2026-09-20", taskId: "p1" }]);

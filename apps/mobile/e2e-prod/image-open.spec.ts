@@ -2,7 +2,8 @@ import { test, expect } from "./clockedTest";
 import { installSqlBridge } from "../scripts/screenshot-fixture.mjs";
 import { waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
 
-test("open a reader and live image, keep native context actions, pinch, pan and reset", async ({ page, context }) => {
+test("open a reader and live image, keep native context actions, pinch, pan and reset", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(90_000);
   const sql = await installSqlBridge(context);
   await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());

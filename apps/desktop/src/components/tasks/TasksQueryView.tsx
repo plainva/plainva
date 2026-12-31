@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Flag } from "lucide-react";
-import { resolveTaskOrdinal, setChecklistTaskDone, setChecklistTaskDue, setChecklistTaskPriority, setChecklistTaskState, type ChecklistMutationResult, type TaskBoxState } from "@plainva/core";
+import { setChecklistTaskDone, setChecklistTaskDue, setChecklistTaskPriority, setChecklistTaskState, type ChecklistMutationResult, type TaskBoxState } from "@plainva/core";
 import {
   calendarDay,
   DateJumpPopover,
@@ -25,6 +25,7 @@ import {
   useTasksPluginSettings,
   useTodayKey,
   useWeekStartDay,
+  taskLineChange,
   type DuePick,
   type InlineLinkHandlers,
   type PlannerRow,
@@ -95,19 +96,21 @@ export function TasksQueryView({ source, notePath, readOnly, onOpenPath, onEditQ
     async (row: PlannerRow, change: LineChange) => {
       const line = row.line;
       if (!line) return;
-      const apply = (text: string): string | null => {
-        const ordinal = resolveTaskOrdinal(text, line);
-        if (ordinal < 0) return null;
-        const result = change(text, ordinal);
-        return result.changed ? result.content : null;
-      };
+      // A due date that stays because a second one would become it is said as such, not as "changed".
+      const { apply, keptText } = taskLineChange(line, change);
       if (row.path === notePath && changeNote) {
-        if (!changeNote(apply)) toast.info(t("tasks.promoteStale"));
+        if (!changeNote(apply)) {
+          const said = keptText();
+          if (said) toast.warning(said);
+          else toast.info(t("tasks.promoteStale"));
+        }
         return;
       }
       if (!vaultAdapter) return;
       try {
         const update = await writeTaskNote({ vaultAdapter, indexer, triggerFileTreeUpdate }, row.path, apply);
+        const said = update.changed ? null : keptText();
+        if (said) toast.warning(said);
         // An editor that holds that note takes the new text.
         if (update.changed) window.dispatchEvent(new CustomEvent("plainva-external-update", { detail: { path: row.path } }));
       } catch (error) {

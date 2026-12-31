@@ -53,8 +53,7 @@ import {
   setPendingSearchJump,
   shiftDayKey,
   TaskCheckButton,
-  taskDueFailureText,
-  taskDueKeptText,
+  announceTaskDue,
   taskDueMovedText,
   taskJumpTerm,
   taskRowActions,
@@ -320,14 +319,10 @@ export function TodayView({ onOpenPath, onOpenInSplit, onOpenDaily, onOpenEvent,
     if (!change) return;
     void applyDue([change]).then((outcome) => {
       if (!outcome) return;
-      if (outcome.skipped > 0) toast.warning(t("tasks.dueSkipped", { count: outcome.skipped }));
-      const kept = taskDueKeptText(outcome);
-      if (kept) toast.warning(kept);
-      const failed = taskDueFailureText(outcome);
-      if (failed) toast.error(failed);
-      if (outcome.moved === 0) return;
-      const undo = outcome.undo;
-      toast.success(taskDueMovedText(pick), undo.length > 0 ? { label: t("common.undo"), run: () => void applyDue(undo) } : undefined);
+      const words = { skipped: (count: number) => t("tasks.dueSkipped", { count }), undo: t("common.undo") };
+      // Undo is the same write; what it could not put back is said as for any move.
+      const undoDue = (back: readonly TaskDueChange[]) => void applyDue(back).then((again) => { if (again) announceTaskDue(again, { ...words, skipped: (count: number) => t("tasks.dueUndoSkipped", { count }), moved: null }, () => undefined); });
+      announceTaskDue(outcome, { ...words, moved: taskDueMovedText(pick) }, undoDue);
     });
   };
 
