@@ -83,3 +83,18 @@ describe.skipIf(folderFoldsCase())("chains over marked rows that end clean", () 
     });
   }
 });
+
+// Chain 1056: with a row that a later move brought under a deleted note's
+// name marked for that deletion all the same (`markOfMovedFile` in
+// `SyncQueue.ts`, `broughtHere`; mutant NOBROUGHT of the second review),
+// another device's r3.md went from the server at Dropbox, WebDAV and S3. This branch ends it without
+// that loss on every service (the chain's other endings are main's as well).
+describe.skipIf(folderFoldsCase())("a chain over marked rows that holds the deletion's wait", () => {
+  for (const kind of KINDS) {
+    it(`${kind}: chain 1056 takes no other device's note from the server`, async () => {
+      expect.hasAssertions();
+      const { v } = await judged(kind, 1056);
+      expect(v.filter((x) => x.startsWith("foreign-lost"))).toEqual([]);
+    });
+  }
+});
