@@ -81,3 +81,50 @@ test("mobile: the arrow's hit area is a finger's 44 px without growing the headi
   expect(without).not.toBeNull();
   expect(Math.abs(withArrow!.height - without!.height)).toBeLessThanOrEqual(1);
 });
+
+/**
+ * What is typed at the visible end of a folded heading lands on the heading
+ * (review 2026-12-31, F1): a click or tap right of the line, End, and a click
+ * just behind the heading's text all put the caret there, never at the end of
+ * the hidden section — which here ends behind a code fence, so a letter there
+ * would have opened a fence that never closes.
+ */
+for (const how of ["lineEnd", "endKey", "afterText"] as const) {
+  test(`typing at the end of a folded heading lands on it (${how})`, async ({ page }, testInfo) => {
+    const touch = !!testInfo.project.use.hasTouch;
+    // On a touch screen the arrow's 44 px hit area reaches over the heading's last letters: a tap there folds or opens, by design.
+    test.skip(touch && how === "afterText", "the arrow's hit area");
+    await loadProbe(page);
+    const probe = (f: string, ...a: unknown[]) => page.evaluate(([f, a]) => ((window as HeadingFoldProbeWindow).headingFoldProbe as never as Record<string, (...x: unknown[]) => unknown>)[f as string]!(...(a as unknown[])), [f, a] as const);
+    await probe("mount", touch ? "mobile" : "desktop");
+    const before = (await probe("text")) as string;
+    const editor = page.locator(".cm-content");
+    const arrow = editor.locator(".cm-md-heading-fold").nth(1);
+    if (touch) await arrow.tap(); else await arrow.click();
+    await expect(editor.getByText("Hidden plan line")).toHaveCount(0);
+    const line = page.locator(".cm-line").nth(3);
+    const box = (await line.boundingBox())!;
+    if (how === "lineEnd") {
+      if (touch) await page.touchscreen.tap(box.x + box.width - 4, box.y + box.height / 2);
+      else await page.mouse.click(box.x + box.width - 4, box.y + box.height / 2);
+    } else if (how === "endKey") {
+      await probe("caretTo", await probe("lineFrom", 4));
+      await page.keyboard.press("End");
+    } else {
+      const at = await line.evaluate((el) => {
+        const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+        let last: Text | null = null;
+        for (let n = walker.nextNode(); n; n = walker.nextNode()) if ((n.textContent ?? "").includes("Plan")) last = n as Text;
+        const range = document.createRange();
+        range.setStart(last!, last!.length - 1);
+        range.setEnd(last!, last!.length);
+        const r = range.getBoundingClientRect();
+        return { x: r.right + 2, y: r.top + r.height / 2 };
+      });
+      if (touch) await page.touchscreen.tap(at.x, at.y); else await page.mouse.click(at.x, at.y);
+    }
+    await page.keyboard.type("X");
+    expect(await probe("text")).toBe(before.replace("## Plan\n", "## PlanX\n"));
+    expect(await probe("folds")).toHaveLength(1);
+  });
+}
