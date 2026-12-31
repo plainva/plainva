@@ -1389,6 +1389,24 @@ export class SyncWorker {
    * time the file was text, or from a version that kept the lossy decode, is
    * not the ancestor of anything any more.
    */
+  /**
+   * Whether the remote's version at `path`, with marker `remoteEtag`, is the
+   * one this device deleted there before it moved another file onto the name
+   * (`SyncQueue.movedOver`): that file then replaces it, and nothing of it
+   * is lost. Proven by the marker alone, at this listing: the deletion may
+   * have arrived without its answer, and another device written the name
+   * since. Any other version there ends the record, and the file is compared
+   * with it as with any other device's file — kept as a conflict copy where
+   * they differ (review 3, N2).
+   */
+  private async replacesOwnDeletedVersion(path: string, remoteEtag: string): Promise<boolean> {
+    const over = await this.queue.movedOver(path);
+    if (!over?.base_etag) return false;
+    if (over.base_etag === remoteEtag) return true;
+    await this.queue.forgetMovedOver(path);
+    return false;
+  }
+
   private async reconcileBinaryFile(
     path: string,
     contentBytes: Uint8Array,
@@ -1464,6 +1482,12 @@ export class SyncWorker {
             await this.keepByteCopy(path, bytes, localSha, changedPaths);
           }
         }
+      } else if (!state?.base_sha256 && await this.replacesOwnDeletedVersion(path, remoteEtag)) {
+        // As for text (`reconcileDownloadedFile`): the remote holds the
+        // version this device deleted before it moved this file onto the name.
+        await this.lookedAt(path, state);
+        await this.queue.queueWrite(path, { supersedeRefused: false });
+        return;
       } else {
         // Diverged (both changed, or no reliable base): keep local as .CONFLICT, adopt remote.
         console.warn(`[SyncWorker] CONFLICT (binary): ${path} diverged (localSha=${localSha.slice(0, 8)}, remoteSha=${remoteSha.slice(0, 8)}, base=${state?.base_sha256?.slice(0, 8) ?? "none"})`);
@@ -2279,6 +2303,15 @@ export class SyncWorker {
         } else {
           mergedContent = await this.reconcileWithoutBase(path, localContent, remoteContent, state, gate, changedPaths, null);
         }
+      } else if (await this.replacesOwnDeletedVersion(path, remoteEtag)) {
+        // The remote holds exactly the version this device deleted at the
+        // name before it moved this file there: the file stays, and its
+        // upload replaces that version on its marker. No base is recorded:
+        // the deleted version is no ancestor of the moved file.
+        console.log(`[SyncWorker] ${path}: the remote holds the version deleted here before a file was moved onto the name -> keeping the local file`);
+        await this.lookedAt(path, state);
+        await this.queue.queueWrite(path, { supersedeRefused: false });
+        return;
       } else {
         // No reliable base (e.g. first connect) and content diverges. Never
         // silently overwrite the working copy: preserve it as .CONFLICT and

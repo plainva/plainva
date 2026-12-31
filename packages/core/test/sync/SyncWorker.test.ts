@@ -117,6 +117,9 @@ describe("SyncWorker", () => {
     };
     queue = {
       queueWrite: vi.fn().mockResolvedValue(undefined),
+      // No version this device deleted at a name before moving a file there (`moved_over`).
+      movedOver: vi.fn().mockResolvedValue(null),
+      forgetMovedOver: vi.fn().mockResolvedValue(undefined),
       resetStuckOperations: vi.fn().mockResolvedValue(undefined),
       hasPendingOperation: vi.fn().mockResolvedValue(false),
       hasPendingStructuralOp: vi.fn().mockResolvedValue(false),

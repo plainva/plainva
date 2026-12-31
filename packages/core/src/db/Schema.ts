@@ -189,7 +189,11 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
     // moved another file onto that name: the deletion settled as "the name
     // is still here" (the moved file holds it), and what it expected of the
     // copy it meant stays for that move and for a later deletion at the name
-    // (`SyncQueue.markSynced`), until a push changes the remote there.
+    // (`SyncQueue.markSynced`), until a push changes the remote there. Never
+    // a base of the moved file: it counts only while the remote shows its
+    // marker (`SyncWorker.replacesOwnDeletedVersion`, the upload's
+    // expectation in `SyncEngine`); the deletion may have arrived without
+    // its answer.
     `CREATE TABLE IF NOT EXISTS moved_over (
       path TEXT PRIMARY KEY COLLATE BINARY,
       base_etag TEXT,

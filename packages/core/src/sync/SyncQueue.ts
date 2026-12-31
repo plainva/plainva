@@ -128,6 +128,90 @@ async function giveWay(sql: SqlStatements, path: string, movedOnto = false): Pro
   await sql.execute(`DELETE FROM sync_state WHERE path = ? COLLATE BINARY`, [path]);
 }
 
+/**
+ * The moves queued after the move of a file `op` that retires
+ * (`replaceRefusedRename`) whose source is its destination `to` — or the end
+ * of such a move in turn — and that went as known (`remote_known` 1, or not
+ * recorded) go as moves of what this device did not know at the remote
+ * (`remote_known` 0): their knowledge came from the rows of the move that
+ * never arrived. Only where that move went as known itself: one that knew
+ * nothing there carried no knowledge on, and the rows a later move found
+ * were another file's. A move resting on the bytes of this device's uploads
+ * (`REMOTE_KNOWN_IF_OWN_UPLOAD`) keeps its proof, which the engine checks
+ * against the remote before it moves anything (an upload of this device whose
+ * answer never came may lie at the destination: nachzug F3, seed 92). A name
+ * stops counting once a move of another file ends there: what lies there then
+ * is that file. Byte for byte, as everywhere in the queue.
+ */
+async function unknownAfterRetiredMove(sql: SqlStatements, op: SyncOperation, to: string): Promise<void> {
+  if (op.remote_known != null && op.remote_known !== 1) return;
+  const later = await sql.query<{ id: number; file_path: string; new_path: string | null; remote_known: number | null }>(
+    `SELECT id, file_path, new_path, remote_known FROM offline_queue WHERE operation = 'rename' AND id > ? ORDER BY id`, [op.id]
+  );
+  let unknown = [to];
+  const named = new Set([to]);
+  // Where the file lies here now: the end of its moves from `to`.
+  let end = to;
+  const downgrade: number[] = [];
+  const within = (path: string, name: string) => path === name || path.startsWith(name + "/");
+  for (const move of later) {
+    if (!move.new_path) continue;
+    if (move.file_path === end) end = move.new_path;
+    if (unknown.includes(move.file_path)) {
+      named.add(move.new_path);
+      if (move.remote_known != null && move.remote_known !== 1) continue;
+      downgrade.push(move.id);
+      unknown.push(move.new_path);
+    } else {
+      unknown = unknown.filter((name) => !within(name, move.new_path!));
+    }
+  }
+  // The move of a folder: its rows lie below one of its names. A folder's
+  // later moves meet what lies in it at the remote by its files' own rows;
+  // gone as unknown, they were rebuilt from this device's copies, which
+  // another device's file there then ended (chains 41003 and 508 of the
+  // second review's oracles).
+  for (const name of named) {
+    if (await sql.queryOne(`SELECT path FROM sync_state WHERE substr(path, 1, length(?)) = ? COLLATE BINARY LIMIT 1`, [name + "/", name + "/"])) return;
+  }
+  for (const id of downgrade) {
+    await sql.execute(`UPDATE offline_queue SET remote_known = 0, own_uploads = NULL WHERE id = ?`, [id]);
+  }
+  if (downgrade.length === 0 || end === op.file_path) return;
+  // The row that moved on with the file describes the copy at the retired
+  // move's source, the only one the remote has of it from here: never one at
+  // the name the file now lies at. Left there, the upload of that name
+  // expected that copy's marker, met nothing or another device's file there,
+  // and the reconcile took the file for one deleted at the remote and removed
+  // it here (chains 40883, 40045, 40413, 40582 and 40831 of the third
+  // review's oracles). The row keeps no base: the file goes up as one of its
+  // own, expecting no file, and is compared with what lies there. The copy at
+  // the source stays at the remote and comes here as any file of the remote:
+  // deleted beside the upload, it went where the upload did not arrive, and
+  // a later change here took the only copy of the note (chain 20289), and a
+  // note gone without the app may have left the row to a new file of its
+  // name, whose source copy is the gone one's only original (chains 50116
+  // and 50190).
+  const row = await sql.queryOne<{ base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null; owed_delete_id: number | null }>(
+    `SELECT base_etag, base_sha256, pending_push_sha, owed_delete_id FROM sync_state WHERE path = ? COLLATE BINARY AND (base_etag IS NOT NULL OR base_sha256 IS NOT NULL)`, [end]
+  );
+  if (!row) return;
+  // A deletion of the file queued since, marked on the row, keeps what it
+  // expects (`owed_rows`): the copy at the source, never at that name —
+  // without it, it went with no condition and took another device's note
+  // there (chain 1056 of the marked rows' oracle).
+  if (row.owed_delete_id != null) {
+    await sql.execute(
+      `INSERT OR REPLACE INTO owed_rows (delete_id, base_etag, base_sha256, pending_push_sha) VALUES (?, ?, ?, ?)`,
+      [row.owed_delete_id, row.base_etag, row.base_sha256, row.pending_push_sha]
+    );
+    await sql.execute(`UPDATE sync_state SET owed_delete_id = NULL WHERE path = ? COLLATE BINARY`, [end]);
+  }
+  await sql.execute(
+    `UPDATE sync_state SET base_etag = NULL, base_sha256 = NULL, base_text = NULL, remote_etag = NULL, remote_id = NULL WHERE path = ? COLLATE BINARY`, [end]
+  );
+}
+
 /** Drops what discarded deletions had kept (`giveWay`). */
 async function dropOrphanedOwedRows(sql: SqlStatements): Promise<void> {
   await sql.execute(`DELETE FROM owed_rows WHERE delete_id NOT IN (SELECT id FROM offline_queue WHERE operation = 'delete')`);
@@ -642,27 +726,34 @@ export class SyncQueue {
       }
       for (const { newPath } of pairs) {
         // The version this device deleted at the new name before moving the
-        // file there still lies there (`moved_over`): the upload of the new
-        // name replaces exactly that version, as the move would have, and
-        // another device's version there is compared as before.
-        const over = await tx.queryOne<{ base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null }>(
-          `SELECT base_etag, base_sha256, pending_push_sha FROM moved_over WHERE path = ? COLLATE BINARY`, [newPath]
-        );
-        if (over) {
-          await tx.execute(`DELETE FROM moved_over WHERE path = ? COLLATE BINARY`, [newPath]);
-          if (!(await tx.queryOne(`SELECT path FROM sync_state WHERE path = ? COLLATE BINARY`, [newPath]))) {
-            await tx.execute(
-              `INSERT INTO sync_state (path, base_etag, base_sha256, pending_push_sha) VALUES (?, ?, ?, ?)`,
-              [newPath, over.base_etag, over.base_sha256, over.pending_push_sha]
-            );
-          }
-        }
+        // file there (`moved_over`) stays recorded by name, and never becomes
+        // a row of the moved file: the upload of the new name expects its
+        // marker, and the reconcile lets this device's file replace it only
+        // while the remote shows exactly that marker
+        // (`SyncWorker.replacesOwnDeletedVersion`). Its hash as the moved
+        // file's base made a file with the deleted version's bytes count as
+        // unchanged here, and where the deletion had arrived without its
+        // answer and another device had written the name since, that
+        // device's version replaced it here with no conflict copy (review 3,
+        // N2, chain 50475: the note was lost on the remote and here).
         const queued = await tx.queryOne<{ id: number }>(
           `SELECT id FROM offline_queue WHERE file_path = ? AND operation = 'write' AND id > ? LIMIT 1`,
           [newPath, op.id]
         );
         if (!queued) await tx.execute(`INSERT INTO offline_queue (file_path, operation, queued_at) VALUES (?, 'write', ?)`, [newPath, at]);
       }
+      // Moves queued after this one out of its destination knew the remote
+      // there only through this move's rows (`knownAtRemote`, asked when each
+      // was queued): the remote never got the file there from this device —
+      // it holds another device's file there, or nothing. Each such move goes
+      // as one of a file the remote never had from here, and so does every
+      // move on from where it ended, until a file this device knows is moved
+      // onto that name. Left as known, a later move carried no condition and
+      // moved another device's note that lay at its source — and an upload
+      // after it replaced that note (review 3, N1, chain 40354: the note was
+      // lost on the remote and on both devices; and the chains of rank 3).
+      // Only for the move of a file (`unknownAfterRetiredMove`).
+      await unknownAfterRetiredMove(tx, op, to);
       await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [op.id]);
     });
   }

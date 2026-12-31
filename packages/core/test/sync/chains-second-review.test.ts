@@ -47,13 +47,12 @@ const TIMING = { verdict: "foreign-moved S/r1.md -> S/r3.md", why: "chain 40109 
 // Chains that end as badly as on main, by a cause this branch does not
 // touch, with its follow-up's name. Each still ends so here: when the
 // follow-up lands, the chain no longer does, this test says so, and the entry
-// goes. Chain 449 (`orx`, Drive and Dropbox): an upload queued for a name
-// goes out over another device's file that later moves of this device
-// carried there without a condition (folgestrang hochladen-behaelt-erwartung).
-const LIKE_MAIN: Record<string, { verdict: string; why: string }> = {
-  "orx:drive:449": { verdict: "foreign-lost-server S/k3.md", why: "hochladen-behaelt-erwartung" },
-  "orx:dropbox:449": { verdict: "foreign-lost-server S/k3.md", why: "hochladen-behaelt-erwartung" },
-};
+// goes. (Chain 449, `orx`, Drive and Dropbox, stood here: the later moves of
+// a refused move carried another device's file onto the name an upload then
+// went to. Since they go as moves of a file this device did not know there
+// (`unknownAfterRetiredMove`, review 3, N1), that file stays at the remote;
+// the deleted note `S7` comes back instead, rank 2.)
+const LIKE_MAIN: Record<string, { verdict: string; why: string }> = {};
 const KNOWN: Record<string, ReadonlyArray<{ verdict: string; why: string }>> = {
   "orx:drive:40109": [TIMING],
   "orx:dropbox:40109": [TIMING],

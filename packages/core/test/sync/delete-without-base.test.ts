@@ -2070,14 +2070,15 @@ describe("a deletion that waits while the note at its name moves on (abgleich-ei
         });
       }
 
-      // What `main` does as well, with no deletion in the chain (seed 1140 of
-      // the reviewer's oracle, Drive and Dropbox, reduced): the move refused
-      // onto another device's note leaves this device's row at the new name,
-      // the next move takes that device's note at the remote without asking
-      // which version lies there (folgestrang verschieben-nur-eigene-fassung),
-      // and the listing then replaces this device's note with it. On WebDAV the
-      // note stays at its first name. Expected to fail until that strand lands.
-      (kind === "webdav" ? it : it.fails)("a move refused onto another device's note, moved on: this device's note stays here (seed 1140, reduced; not yet)", async () => {
+      // Seed 1140 of the reviewer's oracle, Drive and Dropbox, reduced; main
+      // ends worse: the move refused onto another device's note left this
+      // device's row at the new name, the next move took that device's note
+      // at the remote without asking which version lies there, and the
+      // listing then replaced this device's note with it. That next move now
+      // goes as a move of a file this device did not know there
+      // (`unknownAfterRetiredMove`, review 3, N1). On WebDAV the note stays at
+      // its first name.
+      it("a move refused onto another device's note, moved on: this device's note stays here (seed 1140, reduced)", async () => {
         const srv = server(kind);
         const d = await device(srv.target());
         await d.first();

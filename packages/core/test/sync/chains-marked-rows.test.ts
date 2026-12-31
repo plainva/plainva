@@ -35,8 +35,13 @@ const KNOWN: Record<string, string> = {};
 // Family A, a named limit (`giveWay` in `SyncQueue.ts`,
 // `docs/engineering/Sync_Retry_And_Recovery.md`; the chains without the app
 // name theirs in `chains-outside-the-app.test.ts`): only these chains may
-// bring a note back that stays gone at main.
-const FAMILY_A = new Set([7]);
+// bring a note back that stays gone at main. Chain 483 (Drive, Dropbox): the
+// marked note `K1.md` goes without the app, another note is moved onto its
+// name before the app noticed, and that move is refused; the later moves at
+// that name go as moves of a file this device did not know there
+// (`unknownAfterRetiredMove`, review 3, N1), so they leave the vanished note
+// at the remote, and it comes back. Main moved it on and replaced it there.
+const FAMILY_A = new Set([7, 483]);
 const MAIN = JSON.parse(readFileSync(new URL("../fixtures/chainOracleMain.json", import.meta.url), "utf8")) as Record<string, Record<string, string[]>>;
 
 async function judged(kind: Kind, seed: number): Promise<{ v: string[]; line: string }> {

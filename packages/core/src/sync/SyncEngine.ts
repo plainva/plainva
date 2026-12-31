@@ -716,6 +716,23 @@ export class SyncEngine {
               // server and on both devices, without a conflict copy. A forced
               // re-encrypt write stays unconditional, as with 3b above.
               op.expectedRemote = op.force ? undefined : expectedRemoteOf(state);
+              // A file at the name of a version this device deleted before it
+              // moved the file there (`SyncQueue.movedOver`), with no version
+              // of its own there yet: the upload replaces exactly the deleted
+              // version, on its marker, and only while the remote still holds
+              // it. A service whose uploads carry no condition (Drive) is
+              // asked right before; another version there, or none, and the
+              // record no longer holds — the upload expects no file, as for
+              // any file this device never saw at the remote, and another
+              // device's version is compared first (review 3, N2).
+              if (op.expectedRemote?.kind === "absent" && this.stateRepo) {
+                const over = await this.queue.movedOver(op.file_path);
+                if (over?.base_etag) {
+                  const there = this.target.remoteEtag ? await this.target.remoteEtag(op.file_path).catch(() => undefined) : over.base_etag;
+                  if (there === over.base_etag) op.expectedRemote = { kind: "marker", marker: over.base_etag };
+                  else if (there !== undefined) await this.queue.forgetMovedOver(op.file_path);
+                }
+              }
 
               // Push journal (2026-07-16): persist the content hash BEFORE the
               // upload starts. If the app dies (or the response is lost) after
