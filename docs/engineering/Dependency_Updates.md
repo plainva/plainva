@@ -441,6 +441,36 @@ a major update and the maintainer's decision. When the edge is gone,
 delete the folder and the `[patch.crates-io]` entry and check that
 Cargo.lock still has no `zbus` 4.x and no `secret-service`.
 
+## SQLite in the core: Node's own, no driver to install
+
+The SDK's adapter for Node (`packages/core/src/db/SqliteDatabaseAdapter.ts`,
+the subpath `@plainva/core/sqlite`) runs on `node:sqlite` since 2026-12-31.
+Until then it took the `sqlite3` and `sqlite` packages as optional peers and
+dev dependencies. `sqlite3` 6.0.1 builds through `node-gyp` 12 and unpacks
+its binary with `tar` 7 (`tar.extract({ sync: true })`), and neither works
+with `tar` 8, so every `tar` 7 advisory stayed open with no update to take
+(TryGhost/node-sqlite3#1835). The core's tests and its performance gates had
+run on `node:sqlite` for a long time already; the adapter was the one place
+left on `sqlite3`, and no test reached it.
+
+The package needs Node 22.13 or later (`engines`): `node:sqlite` has needed no
+flag since then. Node 22 prints an `ExperimentalWarning` on stderr the first
+time the module loads; nothing in CI reads stderr for it. The adapter answers
+as `sqlite3` did, so the core's recognisers read the same words: a failure of
+SQLite is an `Error` with the primary result code's name before SQLite's
+message (`SQLITE_CORRUPT: database disk image is malformed`), `code` that name,
+`errno` that code (node:sqlite's extended `errcode` stays on it); values bind
+as `sqlite3` bound them (an integer in 32 bits as INTEGER, any other number as
+REAL, `true`/`false` as 1/0, a `Date` as its milliseconds, `undefined` as NULL);
+a statement waits a second for another connection's lock. The adapter's own
+test (`packages/core/test/sqlite-database-adapter.test.ts`) pins each of these
+and runs the recognisers (`fullTextDamage.ts`, `isLocalStoreBusy`) against the
+adapter's real failures. The package smoke indexes a note through the subpath
+and checks that the default entry points reach no `node:sqlite`.
+
+The apps are not affected: the desktop's index runs on `libsqlite3-sys`
+through sqlx, the phone's on Capacitor SQLite, and neither imports the subpath.
+
 ## Capacitor: the generated native files move with it
 
 `apps/mobile/ios/App/CapApp-SPM/Package.swift` and
@@ -565,9 +595,9 @@ required check "Checks" waits for:
 - **All dependencies, report only:** `node scripts/npm-audit.mjs --all
   --report` adds the dev dependencies (build and test tools). It never fails;
   it writes its count by severity into the job summary and a warning
-  annotation while the count is above zero. The known findings there (`tar`
-  through `@capacitor/cli` 8 and `sqlite3`, the WebdriverIO 9 and mocha 10
-  chain of the native smoke test) are a follow-up, not exceptions. Once the
+  annotation while the count is above zero. The known findings there (the WebdriverIO 9
+  and mocha 10 chain of the native smoke test, `glob` and `minimatch` under
+  the lint and build tools) are a follow-up, not exceptions. Once the
   count is zero, drop `--report` so the step holds as well.
 - `cargo audit` (job "Rust checks") holds, with each `--ignore` explained next
   to the step.

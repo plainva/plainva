@@ -57,7 +57,22 @@ try {
   const installed = path.join(consumer, 'node_modules', '@plainva', 'core');
   assert(!(await fs.lstat(installed)).isSymbolicLink(), 'Consumer must have the extracted tarball, not a workspace link');
   const isolatedRequire = createRequire(path.join(consumer, 'package.json'));
-  for (const peer of ['sqlite', 'sqlite3']) assert.throws(() => isolatedRequire.resolve(peer), { code: 'MODULE_NOT_FOUND' });
+  // The default entries never reach SQLite: no module they import, directly or through another, names `node:sqlite`.
+  // The same walk from the SQLite subpath must find it, or it proves nothing.
+  const reachesSqlite = async (entry) => {
+    const seen = new Set();
+    const walk = async (file) => {
+      if (seen.has(file)) return false;
+      seen.add(file);
+      const text = await fs.readFile(file, 'utf8');
+      if (text.includes('node:sqlite')) return true;
+      for (const [, spec] of text.matchAll(/(?:from|import)\s*\(?\s*["'](\.{1,2}\/[^"']+)["']/g)) if (await walk(path.resolve(path.dirname(file), spec))) return true;
+      return false;
+    };
+    return walk(path.join(installed, 'dist', entry));
+  };
+  for (const entry of ['public.js', 'node.js']) assert.equal(await reachesSqlite(entry), false, `dist/${entry} reaches node:sqlite`);
+  assert.equal(await reachesSqlite('sqlite.js'), true, 'dist/sqlite.js does not reach node:sqlite: the walk is blind');
   await fs.writeFile(path.join(consumer, 'smoke.mjs'), `
 import assert from 'node:assert/strict';
 import * as core from '@plainva/core';
@@ -78,7 +93,7 @@ assert.equal(await vault.readTextFile('Example.md'),text);
 assert.equal((await vault.listDir('',true)).length,1);
 assert.equal(await fs.readFile(path.join(folder,'Example.md'),'utf8'),text);
 await assert.rejects(import('@plainva/core/dist/workspace/index.js'),{code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});
-console.log('Installed Node API and filesystem adapter passed without SQLite peers.');
+console.log('Installed Node API and filesystem adapter passed without loading SQLite.');
 `);
   runNode(['smoke.mjs'], consumer);
   const example = runNode([path.join(installed, 'examples', 'vault-summary.mjs'), path.join(consumer, 'vault')], consumer, true);
@@ -112,16 +127,9 @@ console.log('Installed Node API and filesystem adapter passed without SQLite pee
   console.log('Installed browser bundle loaded the full public API and parsed Markdown.');
   await browser.close(); browser=undefined; await new Promise(resolve=>server.close(resolve)); server=undefined;
 
-  // sqlite intentionally does not export its manifest. Read the installed
-  // workspace manifests as files instead of bypassing its import contract.
-  const peers = await Promise.all(['sqlite', 'sqlite3'].map(async name => {
-    const installedManifest = JSON.parse(await fs.readFile(path.join(packageRoot, 'node_modules', name, 'package.json'), 'utf8'));
-    return `${name}@${installedManifest.version}`;
-  }));
-  npm(['install', '--no-audit', '--no-fund', ...peers], consumer);
-  await fs.writeFile(path.join(consumer, 'sqlite.mjs'), `import assert from 'node:assert/strict'; import {SqliteDatabaseAdapter} from '@plainva/core/sqlite'; import {initializeSchema,VaultIndexer,VaultQueryService} from '@plainva/core'; import {LocalVaultAdapter} from '@plainva/core/node'; import path from 'node:path'; const db=new SqliteDatabaseAdapter(':memory:'); await db.initialize(); try {await initializeSchema(db); const vault=new LocalVaultAdapter(path.resolve('vault')); await new VaultIndexer(vault,db).indexVaultFull(); const rows=await new VaultQueryService(db).queryDatabaseFiles({columns:{status:{}},views:[{type:'table',name:'Notes'}]}); assert.equal(rows.length,1); assert.equal(rows[0].status,'draft');} finally {await db.close();} console.log('Installed optional SQLite adapter indexed and queried a real note.');`);
+  await fs.writeFile(path.join(consumer, 'sqlite.mjs'), `import assert from 'node:assert/strict'; import {SqliteDatabaseAdapter} from '@plainva/core/sqlite'; import {initializeSchema,VaultIndexer,VaultQueryService} from '@plainva/core'; import {LocalVaultAdapter} from '@plainva/core/node'; import path from 'node:path'; const db=new SqliteDatabaseAdapter(':memory:'); await db.initialize(); try {await initializeSchema(db); const vault=new LocalVaultAdapter(path.resolve('vault')); await new VaultIndexer(vault,db).indexVaultFull(); const rows=await new VaultQueryService(db).queryDatabaseFiles({columns:{status:{}},views:[{type:'table',name:'Notes'}]}); assert.equal(rows.length,1); assert.equal(rows[0].status,'draft');} finally {await db.close();} console.log('Installed SQLite adapter (node:sqlite) indexed and queried a real note.');`);
   runNode(['sqlite.mjs'], consumer);
-  await fs.writeFile(path.join(artifactRoot,'smoke-result.json'),JSON.stringify({version:manifest.version,tarball:packed.filename,integrity:packed.integrity,entryCount:packed.entryCount,compressedBytes:packed.size,unpackedBytes:packed.unpackedSize,node:process.version,checks:['dry-run-files','real-tarball','isolated-install','no-implicit-sqlite','node-api','filesystem-adapter','example','strict-node-types','strict-browser-types','browser-runtime','optional-sqlite']},null,2)+'\n');
+  await fs.writeFile(path.join(artifactRoot,'smoke-result.json'),JSON.stringify({version:manifest.version,tarball:packed.filename,integrity:packed.integrity,entryCount:packed.entryCount,compressedBytes:packed.size,unpackedBytes:packed.unpackedSize,node:process.version,checks:['dry-run-files','real-tarball','isolated-install','no-implicit-sqlite','node-api','filesystem-adapter','example','strict-node-types','strict-browser-types','browser-runtime','sqlite-adapter']},null,2)+'\n');
   success=true;
   console.log(`Package smoke passed. Review artifacts: ${artifactRoot}`);
 } finally {

@@ -4,7 +4,7 @@
 
 ## Install the reviewed archive
 
-Use Node.js 22 or later and an ESM project (`"type": "module"`). The package has no CommonJS entry point.
+Use Node.js 22.13 or later and an ESM project (`"type": "module"`). The package has no CommonJS entry point.
 
 ```sh
 npm install /absolute/path/plainva-core-0.1.0-alpha.1.tgz
@@ -29,7 +29,7 @@ const edited = updateFrontmatterString(note, { status: 'ready' });
 | --- | --- | --- |
 | `@plainva/core` | Node or a browser bundler | Markdown/metadata/AST utilities, source positions, task and link helpers, conflicts, rollups, schema, adapter interfaces, index/query/graph services |
 | `@plainva/core/node` | Node | `LocalVaultAdapter` for a local directory |
-| `@plainva/core/sqlite` | Node, with optional peers installed | `SqliteDatabaseAdapter` |
+| `@plainva/core/sqlite` | Node 22.13 or later | `SqliteDatabaseAdapter` on Node's own SQLite (`node:sqlite`) |
 | `@plainva/core/package.json` | Package tooling | Version and manifest |
 
 The browser entry contains no filesystem or SQLite driver imports. Cloud provider authentication, sync workers and workspace encryption are app-internal and are not part of this SDK contract. Deep imports into `dist` or `src` are unsupported. JavaScript, declarations and source maps are included; raw TypeScript entry points are not published.
@@ -53,13 +53,9 @@ Reading a supplied existing directory needs no `initialize()`, migration or temp
 node node_modules/@plainva/core/examples/vault-summary.mjs /absolute/path/to/notes
 ```
 
-## Optional SQLite adapter
+## SQLite adapter
 
-The default import works without SQLite. Install both optional peers explicitly when using the SQLite subpath; `sqlite3` needs a compatible native binary or local build tools.
-
-```sh
-npm install sqlite@^5.1.1 sqlite3@^6.0.1
-```
+The default import works without SQLite. The SQLite subpath runs on Node's own SQLite (`node:sqlite`), so there is nothing to install and nothing to compile: it needs Node 22.13 or later. Node 22 marks `node:sqlite` as experimental and prints an `ExperimentalWarning` once, when the subpath is first imported; Node 24 prints none.
 
 ```js
 import { initializeSchema, VaultIndexer, VaultQueryService } from '@plainva/core';
@@ -83,7 +79,7 @@ try {
 
 `IVaultAdapter` and `IDatabaseAdapter` are available for custom ports. The database schema and query services expect SQLite SQL with FTS5; implementing the interface on an unrelated SQL engine is not sufficient. Persistent adapters must preserve schema migrations and transaction semantics. The in-memory example creates only a disposable index and leaves source notes unchanged.
 
-The optional peers also appear in devDependencies because the package's own tests exercise the real SQLite adapter; this does not make the drivers a runtime dependency of the default entry point.
+The adapter answers as the `sqlite3` driver it replaced did: a failure of SQLite is an `Error` whose message starts with the primary result code's name (`SQLITE_BUSY: database is locked`), with that name in `code` and the code in `errno`; parameters bind by position from an array or by name from an object; rows are plain objects.
 
 ## Build and verify
 
@@ -94,7 +90,7 @@ pnpm --filter @plainva/core build
 npm --prefix packages/core run smoke:package
 ```
 
-The smoke builds the package, checks its license and dry-run file list, creates a real tarball, installs it in a fresh directory outside the monorepo, and verifies Node imports, the read-only example, strict Node and browser declarations, a real browser bundle, and optional SQLite indexing. It first verifies that SQLite is absent, then installs the peers separately. CI runs this same check. The consumer is removed after success; a failed consumer is retained for diagnosis.
+The smoke builds the package, checks its license and dry-run file list, creates a real tarball, installs it in a fresh directory outside the monorepo, and verifies Node imports, the read-only example, strict Node and browser declarations, a real browser bundle, and SQLite indexing. It first verifies that the default entry points load no SQLite, then indexes a note through the SQLite subpath. CI runs this same check. The consumer is removed after success; a failed consumer is retained for diagnosis.
 
 Review `.cache/core-package/pack-manifest.json`, `smoke-result.json` and the tarball. The manifest includes every shipped file and archive integrity. Before publishing, confirm the version, reviewed archive, npm identity and access to the `@plainva` scope. Publication is a separate explicit operation, never an app-build or commit side effect. The configured prerelease tag is `next`; no automatic `latest` promotion is configured.
 

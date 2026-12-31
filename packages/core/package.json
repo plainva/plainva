@@ -26,7 +26,7 @@
     "README.md"
   ],
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.13.0"
   },
   "repository": {
     "type": "git",
@@ -79,22 +79,8 @@
     "@types/node": "^26.6.12",
     "mdast-util-to-hast": "13.2.2",
     "micromark": "4.0.3",
-    "sqlite": "^5.1.1",
-    "sqlite3": "^6.0.1",
     "tsx": "^4.23.16",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"
-  },
-  "peerDependencies": {
-    "sqlite": "^5.1.1",
-    "sqlite3": "^6.0.1"
-  },
-  "peerDependenciesMeta": {
-    "sqlite": {
-      "optional": true
-    },
-    "sqlite3": {
-      "optional": true
-    }
   }
 }
