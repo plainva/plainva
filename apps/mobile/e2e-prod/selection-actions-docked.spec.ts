@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./clockedTest";
 import { waitForVaultDirectory, type MobileTestGlobals } from "./exampleVault";
+import { selectAllModifier } from "./selectAll";
 
 /**
  * Over a selection nothing of Plainva floats on the phone (GitHub issue 118,
@@ -208,7 +209,7 @@ test("reading: short, long-to-the-bottom and cell selections dock, the pencil st
 
 test("reading with a keyboard: Select all (Ctrl+A, Cmd+A on iOS) in a table cell selects the whole note (F4)", async ({ page, browserName }) => {
   // The editor's "Mod" is Cmd on Apple devices: there Ctrl+A is no command of the editor.
-  const mod = browserName === "webkit" ? "Meta" : "Control";
+  const mod = selectAllModifier(browserName);
   await open(page);
   const cell = page.locator(".cm-md-table tbody td").first();
   await expect(cell).toHaveText("Brotlaib");

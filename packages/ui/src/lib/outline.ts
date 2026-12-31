@@ -34,16 +34,45 @@ export interface OutlineContext {
 const LIST_ITEM_RE = /^([ \t]*)(?:[-+*]|\d+[.)])[ \t]+(?:\[[ xX/-]\][ \t]+)?(.*)/;
 
 export function outlineContextFor(content: string, line: number): OutlineContext {
+  return outlineContextsFor(content, [line])[0]!;
+}
+
+/**
+ * The outline context of each of `wanted`, in the given order, from ONE reading
+ * of the note: the headings are parsed and the text is split once, however many
+ * places a note has (a note that links here fifty times was parsed fifty times).
+ */
+export function outlineContextsFor(content: string, wanted: readonly number[]): OutlineContext[] {
+  if (wanted.length === 0) return [];
+  const reading = readOutline(content);
+  return wanted.map((line) => outlineContextAt(reading, line));
+}
+
+/** A note read once for the context of its lines: its lines as an editor holds them and its headings. */
+export interface OutlineReading {
+  lines: readonly string[];
+  headings: readonly Heading[];
+}
+
+export function readOutline(content: string): OutlineReading {
   // The lines as an editor holds them. `content` is a file's text, and a byte
   // order mark stands in front of its first line without being part of it: a
   // list item there was not read as one and kept its marker in the context
   // (finding 2026-10-09). The line numbers are the same in both texts.
-  const lines = editorTextOf(content).split("\n");
+  return { lines: editorTextOf(content).split("\n"), headings: parseHeadings(content) };
+}
+
+/** The context of `line` in a note read with `readOutline`. */
+export function outlineContextAt(reading: OutlineReading, line: number): OutlineContext {
+  return contextAt(reading.lines, reading.headings, line);
+}
+
+function contextAt(lines: readonly string[], headings: readonly Heading[], line: number): OutlineContext {
   const idx = Math.min(Math.max(line, 1), lines.length) - 1;
 
   // Heading chain: walk the headings above the line, keeping a stack by level.
   const stack: Heading[] = [];
-  for (const h of parseHeadings(content)) {
+  for (const h of headings) {
     if (h.line > line) break;
     if (h.line === line) break; // a link ON a heading line has that heading as its line text
     while (stack.length > 0 && stack[stack.length - 1].level >= h.level) stack.pop();

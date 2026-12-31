@@ -131,7 +131,8 @@ test("the first button of the note bar follows the device setting", async ({ pag
   await expect(page.getByRole("button", { name: "Bookmark" }).first()).toBeVisible();
 });
 
-test("scrolling a list down takes the bottom bar away; scrolling up brings it back", async ({ page }) => {
+test("scrolling a list down takes the bottom bar away; scrolling up brings it back", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "mouse.wheel is not supported in mobile WebKit");
   await boot(page);
   // Home with forty notes is a list long enough to scroll.
   const bar = page.locator(".m-tabbar");
