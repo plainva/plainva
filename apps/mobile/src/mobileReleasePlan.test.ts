@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { badgingMismatch, judgeCandidate, pickCandidate, resolveVersion } from "../scripts/mobile-release-plan.mjs";
+import { badgingMismatch, judgeCandidate, pickCandidate, resolveVersion, SIGNER_SHA256, signerMismatch } from "../scripts/mobile-release-plan.mjs";
 
 /**
  * The candidate (`mobile-vX.Y.Z-rc.N`) is the build Play's open test carries
@@ -149,6 +149,28 @@ describe("the candidate's APK", () => {
   });
 });
 
+describe("the candidate's signer", () => {
+  const OTHER = "0".repeat(64);
+  const signer = (n: number, digest: string) =>
+    `Signer #${n} certificate DN: CN=Test\nSigner #${n} certificate SHA-256 digest: ${digest}\nSigner #${n} certificate SHA-1 digest: ${"1".repeat(40)}\nSigner #${n} certificate MD5 digest: ${"2".repeat(32)}\n`;
+
+  it("pins the certificate of the released APKs", () => {
+    expect(SIGNER_SHA256).toBe("7f94cc1b901765456beb111c78b215f097177728ceab07e1abef341b627960c1");
+  });
+
+  it("passes exactly one signer with our certificate", () => {
+    expect(signerMismatch(signer(1, SIGNER_SHA256))).toBeNull();
+  });
+
+  it("refuses another certificate, two signers and an output without a digest", () => {
+    expect(signerMismatch(signer(1, OTHER))).toMatch(/signer certificate SHA-256 is 0{64}/);
+    expect(signerMismatch(signer(1, SIGNER_SHA256) + signer(2, SIGNER_SHA256))).toMatch(/exactly one signer, found 2/);
+    expect(signerMismatch(signer(1, SIGNER_SHA256) + signer(2, OTHER))).toMatch(/exactly one signer, found 2/);
+    expect(signerMismatch("")).toMatch(/no signer certificate SHA-256 digest/);
+    expect(signerMismatch("Signer #1 certificate DN: CN=Test\n")).toMatch(/no signer certificate SHA-256 digest/);
+  });
+});
+
 describe("release-mobile.yml", () => {
   it("decides in the plan job and asks for the candidate only on a release tag", () => {
     const plan = job("plan");
@@ -178,6 +200,10 @@ describe("release-mobile.yml", () => {
     const publish = release.indexOf("softprops/action-gh-release");
     expect(release).toContain("dump badging");
     expect(release).toContain("apksigner\" verify");
+    // The signer is checked from a file; the certificate's name is not printed.
+    expect(release).toContain('verify --print-certs "$RUNNER_TEMP/candidate/${APK_NAME}" > "$RUNNER_TEMP/signer.txt"');
+    expect(release.indexOf("mobile-release-plan.mjs verify-signer")).toBeGreaterThan(release.indexOf("apksigner"));
+    expect(release.indexOf("mobile-release-plan.mjs verify-signer")).toBeLessThan(release.indexOf("mobile-release-plan.mjs verify-apk"));
     expect(release).toContain("VERSION_CODE: ${{ needs.plan.outputs.version_code }}");
     expect(check).toBeGreaterThan(0);
     expect(publish).toBeGreaterThan(check);

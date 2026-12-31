@@ -165,8 +165,11 @@ jobs:
         run: |
           set -euo pipefail
           tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
-          # Signed, and the signature holds (an unsigned build-check APK never ships).
-          "${tools}apksigner" verify --print-certs "$RUNNER_TEMP/candidate/${APK_NAME}"
+          # Signed, the signature holds, and by exactly one signer with our
+          # certificate (an unsigned build-check APK never ships). The output
+          # goes to a file: only the digest is printed, not the certificate's name.
+          "${tools}apksigner" verify --print-certs "$RUNNER_TEMP/candidate/${APK_NAME}" > "$RUNNER_TEMP/signer.txt"
+          node apps/mobile/scripts/mobile-release-plan.mjs verify-signer "$RUNNER_TEMP/signer.txt"
           "${tools}aapt2" dump badging "$RUNNER_TEMP/candidate/${APK_NAME}" > "$RUNNER_TEMP/badging.txt"
           node apps/mobile/scripts/mobile-release-plan.mjs verify-apk "$RUNNER_TEMP/badging.txt" "$VERSION" "$VERSION_CODE"
 
