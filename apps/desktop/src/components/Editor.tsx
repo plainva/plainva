@@ -27,7 +27,7 @@ import { NoteDatabaseBar } from "./NoteDatabaseBar";
 import { isVirtualPath } from "./graph/virtualPaths";
 import { loadNoteDatabaseContextCached } from "../services/noteDatabaseContextCache";
 import { applyTextShape, conflictCopyLabel, editorTextOf, inShapeOf, keepTextBeside, newestConflictCopy, openEditorText, resolveOpenAction, writeEditorSave, isVanishedFileFailure, KeepBesideFailedError, type KeptText, type LinkKind } from "@plainva/ui";
-import { ANCHOR_JUMP_EVENT, consumePendingAnchorJump, jumpToLineTop, revealEffects, selectAndCenter, resolveAnchor, copyLineLink, type LineLinkMode } from "@plainva/ui";
+import { ANCHOR_JUMP_EVENT, consumePendingAnchorJump, jumpToLineTop, selectAndCenter, showAndCenter, resolveAnchor, copyLineLink, type LineLinkMode } from "@plainva/ui";
 import { copyDesktopNoteLink, desktopVaultLinkName } from "../services/noteLinkReceiver";
 import { registerLineLinkEditor } from "../services/editorLineLinks";
 import { openLink } from "../services/openLink";
@@ -3187,7 +3187,7 @@ export const Editor: React.FC<{
     if (!view || !resolution || resolution.status === "orphan") return;
     const at = Math.min(resolution.from, view.state.doc.length);
     // A passage in a folded section opens before it is scrolled to (#242); the phone selects it (`selectAndCenter`), which opens it too.
-    view.dispatch({ effects: [...revealEffects(view.state, at, Math.min(resolution.to, view.state.doc.length)), EditorView.scrollIntoView(at, { y: "center" })] });
+    showAndCenter(view, at, Math.min(resolution.to, view.state.doc.length));
   }, [anchorResolutions, isReadMode]);
   // The same list feeds the editor's tints and frames AND the read view's
   // (Sammelplan C28): one resolution, two renderers, no drift between them.

@@ -3604,7 +3604,7 @@
     "codeCopy": "Code kopiëren",
     "foldSection": "Sectie inklappen",
     "unfoldSection": "Sectie uitklappen",
-    "foldNotReady": "De notitie wordt nog gelezen. Probeer het zo meteen opnieuw.",
+    "foldNotReady": "De notitie wordt nog gelezen. De sectie klapt in zodra het einde bekend is.",
     "codeCopied": "Code gekopieerd",
     "codeCopyFailed": "De code kon niet worden gekopieerd.",
     "selectionActions": "Acties voor de selectie",

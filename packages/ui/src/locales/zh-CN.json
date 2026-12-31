@@ -3507,7 +3507,7 @@
     "codeCopy": "复制代码",
     "foldSection": "折叠此部分",
     "unfoldSection": "展开此部分",
-    "foldNotReady": "仍在读取这篇笔记，请稍后再试。",
+    "foldNotReady": "仍在读取这篇笔记。一旦确定此部分的结尾，就会将其折叠。",
     "codeCopied": "代码已复制",
     "codeCopyFailed": "无法复制代码。",
     "selectionActions": "选中内容操作",

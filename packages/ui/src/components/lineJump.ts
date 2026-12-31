@@ -52,3 +52,12 @@ export function selectAndCenter(view: EditorView, anchor: number, head: number =
     effects: [...revealEffects(view.state, anchor, head), EditorView.scrollIntoView(Math.min(anchor, head), { y: "center" })],
   });
 }
+
+/**
+ * Bring a place into the MIDDLE of the view without selecting it: a comment's
+ * passage picked in the side column (the desktop; the phone selects it with
+ * `selectAndCenter`). A folded section around it opens first (#242).
+ */
+export function showAndCenter(view: EditorView, from: number, to: number = from): void {
+  view.dispatch({ effects: [...revealEffects(view.state, from, to), EditorView.scrollIntoView(Math.min(from, to), { y: "center" })] });
+}

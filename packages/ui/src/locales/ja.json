@@ -3507,7 +3507,7 @@
     "codeCopy": "コードをコピー",
     "foldSection": "セクションを折りたたむ",
     "unfoldSection": "セクションを展開",
-    "foldNotReady": "ノートを読み込んでいます。少し待ってからもう一度お試しください。",
+    "foldNotReady": "ノートをまだ読み込んでいます。セクションの終わりがわかりしだい折りたたみます。",
     "codeCopied": "コードをコピーしました",
     "codeCopyFailed": "コードをコピーできませんでした。",
     "selectionActions": "選択範囲の操作",

@@ -3798,7 +3798,7 @@
     "codeCopy": "Kopiuj kod",
     "foldSection": "Zwiń sekcję",
     "unfoldSection": "Rozwiń sekcję",
-    "foldNotReady": "Notatka jest jeszcze wczytywana. Spróbuj ponownie za chwilę.",
+    "foldNotReady": "Notatka jest jeszcze wczytywana. Sekcja zwinie się, gdy tylko będzie znany jej koniec.",
     "codeCopied": "Skopiowano kod",
     "codeCopyFailed": "Nie udało się skopiować kodu.",
     "selectionActions": "Działania na zaznaczeniu",

@@ -1,6 +1,6 @@
-import { ensureSyntaxTree, foldable, foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language";
-import { EditorState, type Extension, type Range, type StateEffect } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { ensureSyntaxTree, foldable, foldCode, foldEffect, foldedRanges, syntaxTree, unfoldEffect } from "@codemirror/language";
+import { EditorState, Prec, type Extension, type Range, type StateEffect } from "@codemirror/state";
+import { Decoration, EditorView, keymap, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import i18n from "../i18n";
 import { toast } from "../services/toastStore";
 import { onCompletedTap } from "./completedTap";
@@ -75,6 +75,25 @@ function sectionEnd(state: EditorState, tree: Tree, heading: SyntaxNode, level: 
 }
 
 /**
+ * The section of the heading on the line at `lineFrom`, read from `tree` as
+ * it stands — no parse is asked for. "unproven" where the tree ends before
+ * the line or before the section's end.
+ */
+function sectionIn(state: EditorState, tree: Tree, lineFrom: number): HeadingSection | "unproven" | null {
+  const line = state.doc.lineAt(lineFrom);
+  const heading = topLevelHeadingOn(state, tree, line.from);
+  if (!heading) return tree.length < line.to ? "unproven" : null;
+  const level = headingLevelOf(heading.type)!;
+  const end = sectionEnd(state, tree, heading, level);
+  if (!end.proven) return "unproven";
+  if (end.last.to <= heading.to) return null;
+  return { heading: { from: heading.from, to: heading.to, level }, range: { from: heading.to, to: end.last.to } };
+}
+
+/** The line of the last reading per state that came out "unproven" — what the fold key asks after `foldCode` folded nothing. */
+const unprovenLine = new WeakMap<EditorState, number>();
+
+/**
  * The section of the heading that begins on the line at `lineFrom`; null where
  * there is no top-level heading or nothing under it; "unproven" where the
  * parser has not read far enough, within the waits above, to say where the
@@ -84,23 +103,13 @@ function sectionEnd(state: EditorState, tree: Tree, heading: SyntaxNode, level: 
 export function readHeadingSection(state: EditorState, lineFrom: number): HeadingSection | "unproven" | null {
   const line = state.doc.lineAt(lineFrom);
   const near = ensureSyntaxTree(state, Math.min(state.doc.length, line.to + 1), HEADING_PARSE_MS);
-  if (!near) return "unproven";
-  const heading = topLevelHeadingOn(state, near, line.from);
-  if (!heading) return null;
-  const level = headingLevelOf(heading.type)!;
-  let end = sectionEnd(state, near, heading, level);
-  let top = heading;
-  if (!end.proven) {
+  let section: HeadingSection | "unproven" | null = near ? sectionIn(state, near, line.from) : "unproven";
+  if (near && section === "unproven") {
     const whole = ensureSyntaxTree(state, state.doc.length, SECTION_PARSE_MS);
-    if (!whole) return "unproven";
-    const again = topLevelHeadingOn(state, whole, line.from);
-    if (!again) return null;
-    top = again;
-    end = sectionEnd(state, whole, again, level);
-    if (!end.proven) return "unproven";
+    section = whole ? sectionIn(state, whole, line.from) : "unproven";
   }
-  if (end.last.to <= top.to) return null;
-  return { heading: { from: top.from, to: top.to, level }, range: { from: top.to, to: end.last.to } };
+  if (section === "unproven") unprovenLine.set(state, line.from);
+  return section;
 }
 
 /** The section of the heading on the line at `lineFrom`, or null (none, empty, or not proven). */
@@ -158,15 +167,113 @@ export function revealEffects(state: EditorState, from: number, to: number, opti
     if (lo === hi ? a < lo && b > lo : a < hi && b > lo) add(a, b);
   });
   if (options.ownLine) {
-    // The fold that starts on the target's line, or behind a setext heading's underline.
+    // The fold that starts on the target's line, or behind a setext heading's
+    // underline. The heading is read only where a fold begins on the next line:
+    // a jump into a large note that is folded nowhere near asks the parser for
+    // nothing (review 2026-12-31, F2: 244 ms on the first jump without it).
     const line = state.doc.lineAt(lo);
-    const ownEnd = Math.max(line.to, headingSectionAt(state, line.from)?.heading.to ?? line.to);
-    foldedRanges(state).between(line.from, ownEnd, (a, b) => {
-      if (a >= line.from && a <= ownEnd) add(a, b);
+    const next = line.number < state.doc.lines ? state.doc.line(line.number + 1) : null;
+    foldedRanges(state).between(line.from, next ? next.to : line.to, (a, b) => {
+      if (a >= line.from && a <= line.to) add(a, b);
+      else if (next && a >= next.from && a <= next.to && a === setextHeadingEnd(state, line.from)) add(a, b);
     });
   }
   return effects;
 }
+
+/** Where the setext heading whose text stands on the line at `lineFrom` ends (its underline), or null. */
+function setextHeadingEnd(state: EditorState, lineFrom: number): number | null {
+  const line = state.doc.lineAt(lineFrom);
+  const tree = ensureSyntaxTree(state, Math.min(state.doc.length, line.to + 1), HEADING_PARSE_MS);
+  const heading = tree ? topLevelHeadingOn(state, tree, line.from) : null;
+  return heading && heading.name.startsWith("Setext") ? heading.to : null;
+}
+
+/** One slice of the reading a waiting fold asks for (ms): the editor answers keys and taps between two slices. */
+const WAIT_SLICE_MS = 20;
+/** The pause between two slices (ms). */
+const WAIT_GAP_MS = 10;
+/** How far past the heading the first slice reads; each proven-short reading doubles it. */
+const WAIT_FIRST_SPAN = 64 * 1024;
+
+/**
+ * A fold asked for where the parser had not yet read to the section's end
+ * (review 2026-12-31, F3: a key far down a freshly opened large note folded
+ * nothing, silently). It keeps reading in short slices and folds the section
+ * once its end is proven — never a range that is not. The heading's line
+ * follows edits; a fold asked for elsewhere replaces it; where the line turns
+ * out to be no heading with a section, nothing happens.
+ */
+class FoldWaiter {
+  private line = -1;
+  private span = WAIT_FIRST_SPAN;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  constructor(readonly view: EditorView) {}
+  update(update: ViewUpdate) {
+    if (this.line >= 0 && update.docChanged) this.line = update.changes.mapPos(this.line, -1);
+  }
+  wait(lineFrom: number) {
+    this.line = lineFrom;
+    this.span = WAIT_FIRST_SPAN;
+    if (this.timer === null) this.timer = setTimeout(this.step, WAIT_GAP_MS);
+  }
+  private step = () => {
+    this.timer = null;
+    if (this.line < 0) return;
+    const { state } = this.view;
+    const line = state.doc.lineAt(Math.min(this.line, state.doc.length));
+    const upto = Math.min(state.doc.length, line.to + this.span);
+    const tree = ensureSyntaxTree(state, upto, WAIT_SLICE_MS);
+    const section = tree ? sectionIn(state, tree, line.from) : "unproven";
+    if (section === "unproven") {
+      if (tree) this.span *= 2;
+      this.timer = setTimeout(this.step, WAIT_GAP_MS);
+      return;
+    }
+    this.line = -1;
+    if (!section || foldOf(state, section.heading)) return;
+    const range = foldable(state, line.from, line.to);
+    if (range) this.view.dispatch({ effects: foldEffect.of(range) });
+  };
+  destroy() {
+    if (this.timer !== null) clearTimeout(this.timer);
+    this.line = -1;
+  }
+}
+
+const foldWaiter = ViewPlugin.fromClass(FoldWaiter);
+
+/** Could the line be a heading's text — a `#` start, or a setext underline under it? Only whether to say anything; what a heading is, the tree decides. */
+function mayBeHeadingLine(state: EditorState, lineFrom: number): boolean {
+  const line = state.doc.lineAt(lineFrom);
+  if (/^ {0,3}#{1,6}(?:[ \t]|$)/.test(line.text)) return true;
+  return line.number < state.doc.lines && /^ {0,3}(?:=+|-+)[ \t]*$/.test(state.doc.line(line.number + 1).text);
+}
+
+/** Fold the section on the line at `lineFrom` once it is read, and say so. */
+function foldOnceRead(view: EditorView, lineFrom: number, announce: boolean): void {
+  view.plugin(foldWaiter)?.wait(lineFrom);
+  if (announce) toast.info(i18n.t("editor.foldNotReady"));
+}
+
+/**
+ * The fold key (Ctrl-Shift-[, on macOS Cmd-Alt-[): CodeMirror's `foldCode`
+ * first; where it folded nothing because a heading's section is not read yet,
+ * the fold waits for the reading instead of failing silently.
+ */
+export function foldWithWait(view: EditorView): boolean {
+  if (foldCode(view)) return true;
+  const line = view.state.doc.lineAt(view.state.selection.main.head);
+  if (unprovenLine.get(view.state) !== line.from) return false;
+  foldOnceRead(view, line.from, mayBeHeadingLine(view.state, line.from));
+  return true;
+}
+
+/** What the fold key needs beside the fold services: the binding ahead of CodeMirror's, and the waiter. */
+export const waitingFold: Extension = [
+  Prec.high(keymap.of([{ key: "Ctrl-Shift-[", mac: "Cmd-Alt-[", run: foldWithWait }])),
+  foldWaiter,
+];
 
 /**
  * A search that selects a hit inside a fold opens the fold (both shells use
@@ -208,8 +315,9 @@ class HeadingFoldWidget extends WidgetType {
     svg.appendChild(path);
     span.appendChild(svg);
     arrowTapCleanup.set(span, onCompletedTap(span, () => {
-      // Where the parser has not reached the section's end yet, it says so: the reading goes on, a second tap may find it.
-      if (toggleHeadingFold(view, view.posAtDOM(span)) === "unproven") toast.info(i18n.t("editor.foldNotReady"));
+      // Where the parser has not reached the section's end yet, it says so, keeps reading and folds once the end is proven.
+      const at = view.posAtDOM(span);
+      if (toggleHeadingFold(view, at) === "unproven") foldOnceRead(view, view.state.doc.lineAt(at).from, true);
     }));
     return span;
   }

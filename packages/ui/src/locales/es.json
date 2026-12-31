@@ -3701,7 +3701,7 @@
     "codeCopy": "Copiar código",
     "foldSection": "Contraer sección",
     "unfoldSection": "Expandir sección",
-    "foldNotReady": "La nota todavía se está leyendo. Vuelve a intentarlo en un momento.",
+    "foldNotReady": "La nota todavía se está leyendo. La sección se contraerá en cuanto se sepa dónde termina.",
     "codeCopied": "Código copiado",
     "codeCopyFailed": "No se pudo copiar el código.",
     "selectionActions": "Acciones de la selección",

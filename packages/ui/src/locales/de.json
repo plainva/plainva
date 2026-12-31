@@ -3604,7 +3604,7 @@
     "codeCopy": "Code kopieren",
     "foldSection": "Abschnitt einklappen",
     "unfoldSection": "Abschnitt ausklappen",
-    "foldNotReady": "Die Notiz wird noch gelesen. Versuch es gleich noch einmal.",
+    "foldNotReady": "Die Notiz wird noch gelesen. Der Abschnitt klappt ein, sobald sein Ende feststeht.",
     "codeCopied": "Code kopiert",
     "codeCopyFailed": "Der Code konnte nicht kopiert werden.",
     "selectionActions": "Aktionen zur Auswahl",

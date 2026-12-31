@@ -3701,7 +3701,7 @@
     "codeCopy": "Copier le code",
     "foldSection": "Replier la section",
     "unfoldSection": "Déplier la section",
-    "foldNotReady": "La note est encore en cours de lecture. Réessaie dans un instant.",
+    "foldNotReady": "La note est encore en cours de lecture. La section se repliera dès que sa fin sera connue.",
     "codeCopied": "Code copié",
     "codeCopyFailed": "Le code n’a pas pu être copié.",
     "selectionActions": "Actions sur la sélection",

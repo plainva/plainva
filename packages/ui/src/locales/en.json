@@ -3604,7 +3604,7 @@
     "codeCopy": "Copy code",
     "foldSection": "Fold section",
     "unfoldSection": "Unfold section",
-    "foldNotReady": "This note is still being read. Try again in a moment.",
+    "foldNotReady": "This note is still being read. The section folds as soon as its end is known.",
     "codeCopied": "Code copied",
     "codeCopyFailed": "The code could not be copied.",
     "selectionActions": "Selection actions",
