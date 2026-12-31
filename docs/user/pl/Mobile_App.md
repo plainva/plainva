@@ -1,6 +1,6 @@
 # Aplikacja mobilna
 
-Stan na: 2026-12-30
+Stan na: 2026-12-31
 
 Plainva jest też dostępna jako aplikacja na Androida i iOS. Działa na tych samych plikach Markdown, tym samym formacie **OKF** i tym samym mechanizmie synchronizacji co aplikacja desktopowa — Twój sejf pozostaje identyczny w obu światach.
 
@@ -336,7 +336,7 @@ Widget niczego sam nie wylicza. Przy zamkniętej aplikacji nic z Plainvy nie dzi
 
 Odhaczenie zadania w widgecie to prośba, nie zmiana. Ptaszek pojawia się od razu, a wiersz **zostanie zastosowane po otwarciu Plainvy** mówi, czego brakuje; sama notatka zmienia się przy następnym otwarciu aplikacji, razem z powtarzaniem i synchronizacją. Zadanie ukończone w międzyczasie gdzie indziej zostaje nietknięte. Na iPhonie wymaga to iOS 17; poniżej dotknięcie wiersza otwiera zadanie.
 
-Również następne zadanie na ekranie blokady iPhone'a ma od iOS 17 pole wyboru, ale tylko wtedy, gdy **Pokaż tytuły w widgecie** jest włączone — zadania, którego nazwy ekran blokady nie pokazuje, nie odhaczysz tam. Odhaczone zadanie zostaje, z dopiskiem **zostanie zastosowane po otwarciu Plainvy**, dopóki aplikacja nie zapisze go przy następnym otwarciu; dopiero wtedy pojawia się kolejne.
+Również następne zadanie na ekranie blokady iPhone'a ma od iOS 17 pole wyboru, ale tylko wtedy, gdy **Pokaż tytuły w widgecie** jest włączone — zadania, którego nazwy ekran blokady nie pokazuje, nie odhaczysz tam. Odhaczone zadanie zostaje, z dopiskiem **zostanie zastosowane po otwarciu Plainvy**, dopóki aplikacja nie zapisze go przy następnym otwarciu; dopiero wtedy pojawia się kolejne. Na zablokowanym iPhonie dotknięcie pola najpierw wymaga Face ID, Touch ID lub kodu; zadanie zostaje zapisane dopiero po odblokowaniu.
 
 W **Ustawienia → Uruchamianie i zachowanie → Widgety** dwa przełączniki decydują, co może opuścić aplikację: **Pokaż tytuły w widgecie** i **Pokaż wydarzenia w widgecie**. Działają tylko na tym urządzeniu. Zablokowana zaszyfrowana przestrzeń i tak nie pokazuje niczego — Plainva opróżnia widget przy blokowaniu.
 

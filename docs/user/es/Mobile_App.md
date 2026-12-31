@@ -1,6 +1,6 @@
 # La aplicación móvil
 
-Última actualización: 2026-12-30
+Última actualización: 2026-12-31
 
 Plainva también está disponible como aplicación para Android e iOS. Funciona sobre los mismos archivos Markdown, el mismo formato **OKF** y el mismo motor de sincronización que la aplicación de escritorio — tu bóveda se mantiene idéntica en ambos mundos.
 
@@ -336,7 +336,7 @@ Un widget no calcula nada por sí mismo. Con la app cerrada no se ejecuta nada d
 
 Marcar una tarea en el widget es un encargo, no un cambio. La marca aparece enseguida y la línea **se aplicará al abrir Plainva** dice lo que falta; la nota cambia la próxima vez que abras la app, con su repetición y su sincronización. Una tarea que ya hayas terminado en otro sitio se deja en paz. En el iPhone esto requiere iOS 17; por debajo, un toque en la fila abre la tarea.
 
-La siguiente tarea en la pantalla de bloqueo del iPhone también lleva una casilla, desde iOS 17, pero solo mientras **Mostrar títulos en el widget** está activado: una tarea cuyo nombre no muestra la pantalla de bloqueo no se marca allí. Una tarea marcada se queda, con **se aplicará al abrir Plainva**, hasta que la app la escribe al abrirse la próxima vez; solo entonces sube la siguiente.
+La siguiente tarea en la pantalla de bloqueo del iPhone también lleva una casilla, desde iOS 17, pero solo mientras **Mostrar títulos en el widget** está activado: una tarea cuyo nombre no muestra la pantalla de bloqueo no se marca allí. Una tarea marcada se queda, con **se aplicará al abrir Plainva**, hasta que la app la escribe al abrirse la próxima vez; solo entonces sube la siguiente. Con el iPhone bloqueado, tocar la casilla pide primero Face ID, Touch ID o el código; la tarea solo queda anotada después de desbloquearlo.
 
 En **Ajustes → Inicio y comportamiento → Widgets** dos interruptores deciden qué puede salir de la app: **Mostrar títulos en el widget** y **Mostrar citas en el widget**. Solo valen para este dispositivo. Un espacio cifrado bloqueado no muestra nada en ningún caso: Plainva vacía el widget al bloquearse.
 

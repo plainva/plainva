@@ -1,6 +1,6 @@
 # L'application mobile
 
-Dernière mise à jour : 2026-12-30
+Dernière mise à jour : 2026-12-31
 
 Plainva est aussi disponible sous forme d'application pour Android et iOS. Elle fonctionne sur les mêmes fichiers Markdown, le même format **OKF** et le même moteur de synchronisation que l'application de bureau — votre vault reste identique dans les deux mondes.
 
@@ -334,9 +334,9 @@ Android propose deux widgets, **Aujourd’hui** et **Saisie rapide** ; sur l’i
 
 Un widget ne calcule rien lui-même. Rien de Plainva ne tourne quand l’application est fermée : le widget montre ce que l’application a écrit lors de son dernier passage — d’où la semaine d’avance, et le changement de jour à minuit sans que vous ouvriez quoi que ce soit. Dès que l’affichage date d’un jour antérieur, l’en-tête indique quand il a été écrit.
 
-Cocher une tâche dans le widget est une demande, pas une modification. La coche apparaît aussitôt et la ligne **appliqué à l’ouverture de Plainva** dit ce qui manque encore ; la note change à la prochaine ouverture, avec sa récurrence et sa synchronisation. Une tâche terminée entre-temps ailleurs est laissée telle quelle. Sur iPhone, cela demande iOS 17 ; en dessous, un appui sur la ligne ouvre la tâche.
+Cocher une tâche dans le widget est une demande, pas une modification. La coche apparaît aussitôt et la ligne **appliqué à l'ouverture de Plainva** dit ce qui manque encore ; la note change à la prochaine ouverture, avec sa récurrence et sa synchronisation. Une tâche terminée entre-temps ailleurs est laissée telle quelle. Sur iPhone, cela demande iOS 17 ; en dessous, un appui sur la ligne ouvre la tâche.
 
-La tâche suivante sur l'écran verrouillé de l'iPhone porte elle aussi une case, à partir d'iOS 17, mais seulement tant que **Afficher les titres dans le widget** est activé : une tâche dont l'écran verrouillé ne montre pas le nom ne se coche pas là. Une tâche cochée reste affichée, avec **appliqué à l’ouverture de Plainva**, jusqu'à ce que l'app l'écrive à sa prochaine ouverture ; c'est seulement alors que la suivante prend sa place.
+La tâche suivante sur l'écran verrouillé de l'iPhone porte elle aussi une case, à partir d'iOS 17, mais seulement tant que **Afficher les titres dans le widget** est activé : une tâche dont l'écran verrouillé ne montre pas le nom ne se coche pas là. Une tâche cochée reste affichée, avec **appliqué à l'ouverture de Plainva**, jusqu'à ce que l'app l'écrive à sa prochaine ouverture ; c'est seulement alors que la suivante prend sa place. Sur un iPhone verrouillé, un appui sur la case demande d'abord Face ID, Touch ID ou le code ; la tâche n'est enregistrée qu'après le déverrouillage.
 
 Dans **Paramètres → Démarrage et comportement → Widgets**, deux interrupteurs décident de ce qui peut quitter l’application : **Afficher les titres dans le widget** et **Afficher les rendez-vous dans le widget**. Ils ne valent que pour cet appareil. Un espace chiffré verrouillé n’affiche rien de toute façon : Plainva vide le widget au verrouillage.
 

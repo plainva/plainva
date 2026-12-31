@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseWidgetSnapshot, type WidgetSnapshot } from "@plainva/ui";
 
 /**
@@ -185,6 +188,54 @@ describe("what reaches the home screen", () => {
     vi.mocked(security.getMobileWorkspaceStatus).mockRejectedValueOnce(new Error("no"));
     await refreshWidgets();
     expect(last().locked).toBe(true);
+  });
+});
+
+describe("the words the widget shows", () => {
+  /** What `widgetService.ts` hands over, by name: the i18n mock answers each key with itself. */
+  const LABELS = {
+    today: "widget.today",
+    overdue: "widget.overdue",
+    empty: "widget.empty",
+    locked: "widget.locked",
+    pending: "widget.pending",
+    newTask: "widget.newTask",
+    newJournal: "widget.newJournal",
+    tick: "widget.tick",
+  };
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+  it("hands every label over from its own key", async () => {
+    // A swapped or missing key would put the wrong word on a home screen, or
+    // read "pending" to a screen reader as the name of the box (review
+    // widget-abhaken-1, F3).
+    await refreshWidgets();
+    expect(last().labels).toEqual(LABELS);
+    phase = "locked";
+    await refreshWidgets();
+    expect(last().labels).toEqual(LABELS);
+  });
+
+  it("has a word for every label in all ten languages", () => {
+    const folder = join(root, "packages", "ui", "src", "locales");
+    const locales = readdirSync(folder).filter((name) => name.endsWith(".json"));
+    expect(locales).toHaveLength(10);
+    for (const file of locales) {
+      const widget = (JSON.parse(readFileSync(join(folder, file), "utf8")) as { widget: Record<string, unknown> }).widget;
+      for (const key of Object.values(LABELS)) {
+        const word = widget[key.slice("widget.".length)];
+        expect(typeof word === "string" && word.trim() !== "", `${file}: ${key}`).toBe(true);
+      }
+    }
+  });
+
+  it("is read under the same names by both native widgets", () => {
+    const swift = readFileSync(join(root, "apps", "mobile", "ios", "App", "PlainvaWidgets", "WidgetModel.swift"), "utf8");
+    const java = readFileSync(join(root, "apps", "mobile", "android", "app", "src", "main", "java", "com", "plainva", "app", "WidgetSnapshot.java"), "utf8");
+    for (const name of Object.keys(LABELS)) {
+      expect(swift, `Swift: ${name}`).toContain(`pick("${name}", `);
+      expect(java, `Java: ${name}`).toContain(`o.optString("${name}", `);
+    }
   });
 });
 

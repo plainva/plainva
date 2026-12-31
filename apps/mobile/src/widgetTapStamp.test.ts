@@ -39,6 +39,15 @@ describe("iOS: a tap names the snapshot it was drawn from", () => {
     for (const args of ticks) expect(args).toMatch(/snapshotAt:\s*\w+(\.\w+)*\.writtenAtMs$/);
   });
 
+  it("covers both boxes: the home screen's rows and the lock screen's next task", () => {
+    // The lock screen's box (#248) is the second place that makes a tick; a
+    // new box elsewhere falls under the test above as soon as it exists.
+    for (const name of ["TodayWidget.swift", "LockScreenWidgets.swift"]) {
+      const source = code(read(ios, "PlainvaWidgets", name));
+      expect(source, name).toMatch(/Button\(intent: TickTaskIntent\(index: [\w.]+, snapshotAt: snapshot\.writtenAtMs\)\)/);
+    }
+  });
+
   it("builds every open link from the drawn snapshot", () => {
     const opens = [...widgets.matchAll(/widgetOpenURL\(([^)]*)\)/g)].map((match) => match[1]!.trim());
     expect(opens.length).toBeGreaterThan(0);

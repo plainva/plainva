@@ -1,6 +1,6 @@
 # The mobile app
 
-Last updated: 2026-12-30
+Last updated: 2026-12-31
 
 Plainva is also available as an app for Android and iOS. It works on the same Markdown files, the same **OKF** format and the same sync engine as the desktop app — your vault stays identical in both worlds.
 
@@ -336,7 +336,7 @@ A widget works nothing out for itself. Nothing of Plainva runs while the app is 
 
 Ticking a task off in the widget is a request, not a change. The tick appears at once and the line **applied when you open Plainva** says what is still missing; the note itself changes the next time you open the app, with the recurrence and the sync that belong to it. A task you have finished elsewhere in the meantime is quietly left alone. On an iPhone this needs iOS 17; below that a tap on the row opens the task.
 
-The next task on the iPhone's lock screen carries a box too, from iOS 17, but only while **Show titles in the widget** is on — a task whose name the lock screen does not show is not ticked off there. A ticked task stays, with **applied when you open Plainva**, until the app has written it on its next opening; only then does the next one move up.
+The next task on the iPhone's lock screen carries a box too, from iOS 17, but only while **Show titles in the widget** is on — a task whose name the lock screen does not show is not ticked off there. A ticked task stays, with **applied when you open Plainva**, until the app has written it on its next opening; only then does the next one move up. On a locked iPhone, tapping the box first asks for Face ID, Touch ID or the passcode; the task is only recorded once the iPhone is unlocked.
 
 Under **Settings → Startup & behavior → Widgets** two switches decide what may leave the app: **Show titles in the widget** and **Show appointments in the widget**. They apply to this device only. A locked encrypted workspace shows nothing either way — Plainva empties the widget when it locks.
 
