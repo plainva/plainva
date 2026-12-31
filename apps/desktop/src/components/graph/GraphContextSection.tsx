@@ -10,7 +10,6 @@ import { getGraphState, suggestionKey } from "../../services/graphState";
 import { createGraphScene, type GraphEngineDeps, type GraphScene } from "@plainva/ui";
 import { buildContextScene, sceneHasContent, scenePathOf, type ContextData } from "@plainva/ui";
 import { PinModeToggle } from "./PinModeToggle";
-import { motionReduced } from "@plainva/ui";
 
 /**
  * Context graph (sidebar section, TheBrain pattern): the active note in the
@@ -161,7 +160,6 @@ export function GraphContextSection({ activePath, onOpenPath, onOpenPathInSplit 
   // pattern) — written in a layout effect, never during render (hooks lint).
   useLayoutEffect(() => {
     depsRef.current = {
-      reducedMotion: motionReduced,
       onNodeClick: (id, ev) => {
         const target = scenePathOf(id);
         if (!target) return;

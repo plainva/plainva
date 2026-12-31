@@ -9,7 +9,6 @@ import { getGraphState } from "../../services/graphState";
 import { buildBaseGraphScene } from "@plainva/ui";
 import { columnLabel } from "./baseViewerShared";
 import { PinModeToggle } from "../graph/PinModeToggle";
-import { motionReduced } from "@plainva/ui";
 
 /**
  * `.base` view type "graph" (P8, decision E7 — the USP: Obsidian's Bases has
@@ -116,7 +115,6 @@ export function BaseGraphView({ dbData, dbConfig, activeView, relationKeys, sele
 
   useLayoutEffect(() => {
     depsRef.current = {
-      reducedMotion: motionReduced,
       onNodeClick: (id, ev) => {
         if (ev.ctrl && onDropToSplit) onDropToSplit(id);
         else onOpenNote(id);

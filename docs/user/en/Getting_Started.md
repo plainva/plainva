@@ -1,6 +1,6 @@
 # Getting Started
 
-Last updated: 2026-12-28
+Last updated: 2026-12-31
 
 This page takes you from installation to your first real work: opening or creating a vault, learning the interface, and understanding the three editor modes.
 
@@ -183,7 +183,7 @@ The arrangement belongs to the vault and travels to your other devices through [
 - **Fonts**: under **Settings → App → Appearance**, the **Fonts** card sets the **Interface**, **Content** and **Code** fonts (theme default, serif, sans-serif, monospace or the name of any installed font) and the **Content font size** (12–24 px) — the size scales the editor and reading view only; the interface stays as it is.
 - **Font list**: under **Custom…** a list shows your system's fonts, each row set in its own face; a font that is not installed says so and cannot be picked. The name field below takes any other installed family.
 - **Interface zoom**: scales the WHOLE interface between 80 % and 150 % — under **Settings → App → Appearance** or via `Ctrl+Plus`/`Ctrl+Minus` (`Ctrl+0` resets).
-- **Animations**: **System** follows the operating system (“reduce motion”), **On** shows transitions and animations anyway, **Off** takes them out — under **Settings → App → Appearance**, on the phone under **Settings → Appearance**. The choice applies to this device.
+- **Animations**: **System** follows the operating system (“reduce motion”), **On** shows transitions and animations anyway, **Off** takes them out — under **Settings → App → Appearance**, on the phone under **Settings → Appearance**. The choice applies to this device. Loading indicators and progress bars keep moving under **Off** too: they show that something is under way.
 - **Native-free dialogs**: confirmations appear as Plainva dialogs styled by your theme (destructive actions get a red button), short notices as subtle toasts in the bottom right — no more system popups.
 
 ## The graph

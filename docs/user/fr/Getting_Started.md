@@ -1,6 +1,6 @@
 # Prise en main
 
-Dernière mise à jour : 2026-12-28
+Dernière mise à jour : 2026-12-31
 
 Cette page vous accompagne de l'installation à votre premier vrai travail : ouvrir ou créer un vault, découvrir l'interface et comprendre les trois modes de l'éditeur.
 
@@ -183,7 +183,7 @@ Cet arrangement appartient au vault et se propage à vos autres appareils via [C
 - **Polices** : sous **Paramètres → App → Apparence**, la carte **Polices** définit les polices d'**Interface**, de **Contenu** et de **Code** (défaut du thème, serif, sans-serif, monospace ou le nom d'une police installée) ainsi que la **Taille de police du contenu** (12–24 px) — la taille ne redimensionne que l'éditeur et la vue de lecture ; l'interface reste inchangée.
 - **Liste de polices** : sous **Personnalisée…**, une liste présente les polices de votre système, chaque ligne dans sa propre police ; une police non installée le dit et ne peut pas être choisie. Le champ de nom en dessous accepte toute autre famille installée.
 - **Zoom de l'interface** : redimensionne TOUTE l'interface entre 80 % et 150 % — sous **Paramètres → App → Apparence** ou via `Ctrl+Plus`/`Ctrl+Minus` (`Ctrl+0` réinitialise).
-- **Animations** : **Système** suit le système d'exploitation (« réduire les animations »), **Activées** affiche quand même transitions et animations, **Désactivées** les retire — sous **Paramètres → App → Apparence**, sur le téléphone sous **Paramètres → Apparence**. Le choix vaut pour cet appareil.
+- **Animations** : **Système** suit le système d'exploitation (« réduire les animations »), **Activées** affiche quand même transitions et animations, **Désactivées** les retire — sous **Paramètres → App → Apparence**, sur le téléphone sous **Paramètres → Apparence**. Le choix vaut pour cet appareil. Les indicateurs de chargement et les barres de progression continuent de bouger même avec **Désactivées** : ils montrent qu'une opération est en cours.
 - **Boîtes de dialogue et notifications natives-free** : les confirmations apparaissent comme des boîtes de dialogue Plainva stylées selon votre thème (les actions destructrices ont un bouton rouge), les brefs avis comme des toasts discrets en bas à droite — plus de fenêtres système.
 
 ## Le graphe

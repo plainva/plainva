@@ -1,6 +1,6 @@
 # Primeros pasos
 
-Última actualización: 2026-12-28
+Última actualización: 2026-12-31
 
 Esta página te lleva desde la instalación hasta tu primer trabajo real: abrir o crear un vault, conocer la interfaz y entender los tres modos del editor.
 
@@ -183,7 +183,7 @@ Esta disposición pertenece al vault y viaja a tus otros dispositivos mediante [
 - **Fuentes**: en **Configuración → App → Apariencia**, la tarjeta **Fuentes** define las fuentes de **Interfaz**, **Contenido** y **Código** (predeterminada del tema, serif, sans-serif, monoespaciada o el nombre de cualquier fuente instalada) y el **Tamaño de fuente del contenido** (12–24 px) — el tamaño solo escala el editor y la vista de lectura; la interfaz permanece igual.
 - **Lista de fuentes**: bajo **Personalizada…** aparece una lista con las fuentes de tu sistema, cada fila en su propia fuente; la que no está instalada lo indica y no se puede elegir. El campo de nombre de abajo acepta cualquier otra fuente instalada.
 - **Zoom de la interfaz**: escala TODA la interfaz entre el 80 % y el 150 % — en **Configuración → App → Apariencia** o con `Ctrl+Plus`/`Ctrl+Minus` (`Ctrl+0` restablece el zoom).
-- **Animaciones**: **Sistema** sigue al sistema operativo («reducir movimiento»), **Activadas** muestra transiciones y animaciones igualmente, **Desactivadas** las quita — en **Configuración → App → Apariencia**, en el teléfono en **Configuración → Apariencia**. La elección vale para este dispositivo.
+- **Animaciones**: **Sistema** sigue al sistema operativo («reducir movimiento»), **Activadas** muestra transiciones y animaciones igualmente, **Desactivadas** las quita — en **Configuración → App → Apariencia**, en el teléfono en **Configuración → Apariencia**. La elección vale para este dispositivo. Los indicadores de carga y las barras de progreso siguen moviéndose también con **Desactivadas**: muestran que algo está en marcha.
 - **Diálogos y avisos sin ventanas nativas**: las confirmaciones aparecen como diálogos de Plainva con el estilo de tu tema (las acciones destructivas tienen un botón rojo), los avisos breves como notificaciones discretas abajo a la derecha — se acabaron las ventanas emergentes del sistema.
 
 ## El grafo

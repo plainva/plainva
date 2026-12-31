@@ -17,7 +17,8 @@
  *   `:root[data-motion="off"]` and scopes the media one to
  *   `:root:not([data-motion="on"])` (designGuards.test.ts, "reduced motion
  *   follows the motion setting");
- * - code asks `motionReduced()` below, never `matchMedia` itself.
+ * - code asks `motionReduced()` below, never `matchMedia` itself, and a scroll
+ *   that would glide takes its behavior from `scrollMotion()`.
  *
  * Device-local on purpose, like the phone has always kept it: how much a
  * screen moves is about the person in front of that device and its hardware,
@@ -66,4 +67,13 @@ export function motionReduced(): boolean {
   return typeof window !== "undefined"
     && typeof window.matchMedia === "function"
     && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
+/**
+ * The behavior of a scroll that would glide (`scrollIntoView`, `scrollTo`):
+ * "smooth" while motion is on, "auto" (a jump) when it is left out. No call
+ * writes `behavior: "smooth"` itself (motion.test.ts in the desktop shell).
+ */
+export function scrollMotion(): ScrollBehavior {
+  return motionReduced() ? "auto" : "smooth";
 }

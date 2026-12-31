@@ -1,6 +1,6 @@
 # Pierwsze kroki
 
-Stan na: 2026-12-28
+Stan na: 2026-12-31
 
 Ta strona prowadzi od instalacji do pierwszej realnej pracy: otwarcie lub utworzenie vaultu, poznanie interfejsu i zrozumienie trzech trybów edytora.
 
@@ -183,7 +183,7 @@ Układ należy do vaultu i przenosi się na inne urządzenia (patrz [Konfiguracj
 - **Czcionki**: w **Ustawienia → Aplikacja → Wygląd** karta **Czcionki** ustawia czcionki dla **Interfejsu**, **Treści** i **Kodu** (domyślna motywu, szeryfowa, bezszeryfowa, o stałej szerokości lub nazwa dowolnej zainstalowanej czcionki) oraz **Rozmiar czcionki treści** (12–24 px) — rozmiar skaluje tylko edytor i widok czytania; interfejs pozostaje bez zmian.
 - **Lista czcionek**: pod **Niestandardowa…** znajduje się lista czcionek Twojego systemu, każdy wiersz w swojej czcionce; niezainstalowana czcionka informuje o tym i nie da się jej wybrać. Pole nazwy poniżej przyjmuje każdą inną zainstalowaną czcionkę.
 - **Powiększenie interfejsu**: skaluje CAŁY interfejs między 80 % a 150 % — w **Ustawienia → Aplikacja → Wygląd** lub przez `Ctrl+Plus`/`Ctrl+Minus` (`Ctrl+0` przywraca wartość domyślną).
-- **Animacje**: **System** działa jak system operacyjny („ogranicz ruch”), **Włączone** pokazuje przejścia i animacje mimo to, **Wyłączone** je usuwa — w **Ustawienia → Aplikacja → Wygląd**, na telefonie w **Ustawienia → Wygląd**. Wybór dotyczy tego urządzenia.
+- **Animacje**: **System** działa jak system operacyjny („ogranicz ruch”), **Włączone** pokazuje przejścia i animacje mimo to, **Wyłączone** je usuwa — w **Ustawienia → Aplikacja → Wygląd**, na telefonie w **Ustawienia → Wygląd**. Wybór dotyczy tego urządzenia. Wskaźniki ładowania i paski postępu poruszają się także przy **Wyłączone**: pokazują, że coś jest w toku.
 - **Okna dialogowe i powiadomienia bez natywnych okienek**: potwierdzenia pojawiają się jako okna dialogowe Plainva w stylu Twojego motywu (destrukcyjne akcje mają czerwony przycisk), krótkie komunikaty jako dyskretne powiadomienia w prawym dolnym rogu — koniec z systemowymi wyskakującymi okienkami.
 
 ## Graf

@@ -34,7 +34,6 @@ import {
   type VaultMapScene,
 } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
-import { motionReduced } from "@plainva/ui";
 
 /**
  * Vault map (P4/P5): semantic zoom over the real folder structure. Folders
@@ -272,7 +271,6 @@ export function VaultGraphView({ onOpenPath, onOpenInSplit, onToggleBookmark }: 
 
   useLayoutEffect(() => {
     depsRef.current = {
-      reducedMotion: motionReduced,
       onNodeDoubleClick: (id) => {
         if (id.startsWith("folder:")) {
           // Toggle: a collapsed bubble unfolds into a container circle; a

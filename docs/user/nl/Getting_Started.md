@@ -1,6 +1,6 @@
 # Aan de slag
 
-Laatst bijgewerkt: 2026-12-28
+Laatst bijgewerkt: 2026-12-31
 
 Deze pagina brengt je van de installatie naar je eerste echte werk: een vault openen of aanmaken, de interface leren kennen en de drie editormodi begrijpen.
 
@@ -183,7 +183,7 @@ Deze indeling hoort bij de vault en reist mee naar je andere apparaten via [Sync
 - **Lettertypen**: onder **Instellingen → App → Uiterlijk** stelt de kaart **Lettertypen** de lettertypen van **Interface**, **Inhoud** en **Code** in (themastandaard, serif, sans-serif, monospace of de naam van een geïnstalleerd lettertype) en de **Lettergrootte van inhoud** (12–24 px) — de grootte schaalt alleen editor en leesweergave; de interface blijft ongewijzigd.
 - **Lettertypelijst**: onder **Aangepast…** staat een lijst met de lettertypen van je systeem, elke regel in zijn eigen lettertype; wat niet is geïnstalleerd zegt dat en is niet te kiezen. Het naamveld eronder accepteert elk ander geïnstalleerd lettertype.
 - **Interfacezoom**: schaalt de HELE interface tussen 80 % en 150 % — onder **Instellingen → App → Uiterlijk** of via `Ctrl+Plus`/`Ctrl+Minus` (`Ctrl+0` herstelt).
-- **Animaties**: **Systeem** volgt het besturingssysteem („beweging verminderen”), **Aan** toont overgangen en animaties toch, **Uit** haalt ze weg — onder **Instellingen → App → Uiterlijk**, op de telefoon onder **Instellingen → Uiterlijk**. De keuze geldt voor dit apparaat.
+- **Animaties**: **Systeem** volgt het besturingssysteem („beweging verminderen”), **Aan** toont overgangen en animaties toch, **Uit** haalt ze weg — onder **Instellingen → App → Uiterlijk**, op de telefoon onder **Instellingen → Uiterlijk**. De keuze geldt voor dit apparaat. Laadindicatoren en voortgangsbalken blijven ook bij **Uit** bewegen: ze laten zien dat er iets bezig is.
 - **Native-vrije dialoogvensters**: bevestigingen verschijnen als Plainva-dialoogvensters in de stijl van je thema (destructieve acties krijgen een rode knop), korte meldingen als subtiele toasts rechtsonder — geen systeempopups meer.
 
 ## De graaf

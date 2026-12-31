@@ -1,6 +1,6 @@
 # Erste Schritte
 
-Stand: 2026-12-28
+Stand: 2026-12-31
 
 Diese Seite bringt Dich von der Installation zum ersten Arbeiten: Vault öffnen oder anlegen, die Oberfläche kennenlernen, die drei Editor-Modi verstehen.
 
@@ -183,7 +183,7 @@ Die Anordnung gehört zum Vault und reist über die [Einstellungs-Synchronisatio
 - **Schrift**: Unter **Einstellungen → App → Erscheinungsbild** stellst Du in der Karte **Schrift** die Schriften für **Oberfläche**, **Inhalt** und **Code** ein (Theme-Standard, Serif, Sans-Serif, Monospace oder der Name einer installierten Schriftart) sowie die **Inhalts-Schriftgröße** (12–24 px) — die Größe skaliert nur Editor und Leseansicht; die Oberfläche bleibt, wie sie ist.
 - **Schriftliste**: Unter **Benutzerdefiniert…** steht eine Liste der Schriften Deines Systems, jede Zeile in ihrer eigenen Schrift; was nicht installiert ist, sagt es und lässt sich nicht wählen. Das Namensfeld darunter nimmt jede andere installierte Schrift.
 - **Oberflächen-Zoom**: skaliert die GESAMTE Oberfläche zwischen 80 % und 150 % — unter **Einstellungen → App → Erscheinungsbild** oder per `Strg+Plus`/`Strg+Minus` (`Strg+0` setzt zurück).
-- **Animationen**: **System** folgt dem Betriebssystem („Bewegung reduzieren“), **An** zeigt Übergänge und Animationen trotzdem, **Aus** nimmt sie heraus — unter **Einstellungen → App → Erscheinungsbild**, am Telefon unter **Einstellungen → Erscheinungsbild**. Die Wahl gilt für dieses Gerät.
+- **Animationen**: **System** folgt dem Betriebssystem („Bewegung reduzieren“), **An** zeigt Übergänge und Animationen trotzdem, **Aus** nimmt sie heraus — unter **Einstellungen → App → Erscheinungsbild**, am Telefon unter **Einstellungen → Erscheinungsbild**. Die Wahl gilt für dieses Gerät. Ladeanzeigen und Fortschrittsbalken bewegen sich auch unter **Aus** weiter: sie zeigen, dass gerade etwas läuft.
 - **Eigene Dialoge & Hinweise**: Bestätigungen erscheinen als Plainva-Dialoge im Stil Deines Themes (destruktive Aktionen mit rotem Knopf), kurze Meldungen als dezente Hinweise unten rechts — keine System-Popups mehr.
 
 ## Der Graph

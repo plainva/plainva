@@ -1,6 +1,6 @@
 # Primeiros Passos
 
-Última revisão: 2026-12-28
+Última revisão: 2026-12-31
 
 Esta página leva você da instalação ao primeiro trabalho de verdade: abrir ou criar um vault, conhecer a interface e entender os três modos do editor.
 
@@ -183,7 +183,7 @@ A organização pertence ao vault e viaja para seus outros dispositivos (veja [C
 - **Fontes**: em **Configurações → App → Aparência**, o cartão **Fontes** define as fontes de **Interface**, **Conteúdo** e **Código** (padrão do tema, serifada, sem serifa, monoespaçada ou o nome de qualquer fonte instalada) e o **Tamanho da fonte do conteúdo** (12–24 px) — o tamanho escala apenas o editor e o modo de leitura; a interface não muda.
 - **Lista de fontes**: em **Personalizada…** aparece uma lista com as fontes do seu sistema, cada linha na própria fonte; a que não está instalada avisa e não pode ser escolhida. O campo de nome abaixo aceita qualquer outra fonte instalada.
 - **Zoom da interface**: redimensiona TODA a interface entre 80 % e 150 % — em **Configurações → App → Aparência** ou por `Ctrl+Plus`/`Ctrl+Minus` (`Ctrl+0` redefine).
-- **Animações**: **Sistema** segue o sistema operacional (“reduzir movimento”), **Ativadas** mostra transições e animações mesmo assim, **Desativadas** as remove — em **Configurações → App → Aparência**, no telefone em **Configurações → Aparência**. A escolha vale para este aparelho.
+- **Animações**: **Sistema** segue o sistema operacional (“reduzir movimento”), **Ativadas** mostra transições e animações mesmo assim, **Desativadas** as remove — em **Configurações → App → Aparência**, no telefone em **Configurações → Aparência**. A escolha vale para este aparelho. Indicadores de carregamento e barras de progresso continuam se movendo também com **Desativadas**: eles mostram que algo está em andamento.
 - **Diálogos e avisos sem janelas nativas**: as confirmações aparecem como diálogos do Plainva no estilo do seu tema (ações destrutivas ganham um botão vermelho), avisos curtos como notificações discretas no canto inferior direito — chega de pop-ups do sistema.
 
 ## O grafo

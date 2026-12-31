@@ -1,6 +1,6 @@
 # Per iniziare
 
-Ultimo aggiornamento: 2026-12-28
+Ultimo aggiornamento: 2026-12-31
 
 Questa pagina ti accompagna dall'installazione al tuo primo lavoro vero e proprio: aprire o creare un vault, conoscere l'interfaccia e capire le tre modalità dell'editor.
 
@@ -183,7 +183,7 @@ Questa disposizione appartiene al vault e viaggia sui tuoi altri dispositivi tra
 - **Caratteri**: in **Impostazioni → App → Aspetto**, la scheda **Caratteri** imposta i caratteri di **Interfaccia**, **Contenuto** e **Codice** (predefinito del tema, serif, sans-serif, monospazio oppure il nome di un carattere installato) e la **Dimensione carattere del contenuto** (12–24 px) — la dimensione scala solo l'editor e la vista di lettura; l'interfaccia resta invariata.
 - **Elenco caratteri**: sotto **Personalizzato…** un elenco mostra i caratteri del tuo sistema, ogni riga nel proprio carattere; quello non installato lo dice e non si può scegliere. Il campo del nome sotto accetta qualsiasi altro carattere installato.
 - **Zoom dell'interfaccia**: scala l'INTERA interfaccia tra l'80 % e il 150 % — in **Impostazioni → App → Aspetto** oppure con `Ctrl+Plus`/`Ctrl+Minus` (`Ctrl+0` ripristina).
-- **Animazioni**: **Sistema** segue il sistema operativo («riduci movimento»), **Attive** mostra comunque transizioni e animazioni, **Disattivate** le toglie — in **Impostazioni → App → Aspetto**, sul telefono in **Impostazioni → Aspetto**. La scelta vale per questo dispositivo.
+- **Animazioni**: **Sistema** segue il sistema operativo («riduci movimento»), **Attive** mostra comunque transizioni e animazioni, **Disattivate** le toglie — in **Impostazioni → App → Aspetto**, sul telefono in **Impostazioni → Aspetto**. La scelta vale per questo dispositivo. Gli indicatori di caricamento e le barre di avanzamento continuano a muoversi anche con **Disattivate**: mostrano che qualcosa è in corso.
 - **Finestre di dialogo e notifiche native-free**: le conferme appaiono come finestre di dialogo Plainva nello stile del tuo tema (le azioni distruttive hanno un pulsante rosso), gli avvisi brevi come notifiche discrete in basso a destra — niente più popup di sistema.
 
 ## Il grafo
