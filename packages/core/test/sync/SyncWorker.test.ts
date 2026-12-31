@@ -774,17 +774,18 @@ describe("SyncWorker", () => {
     expect([...totals]).toEqual([1]);
   });
 
-  it("says every cycle that ended, a failed one too, with the time it began (anker-wanduhr-je-geraet)", async () => {
+  it("says every cycle that began and ended, a failed one too, the end with what its start gave (anker-wanduhr-je-geraet)", async () => {
     // The calendar's write-back waits for a file cycle to END since the vault opened or the app came back; a device
     // whose sync never gets through must not wait for ever, so a failed cycle is said like one that went through.
-    const ended: number[] = [];
-    worker.onCycleEnd = ({ startedAt }) => ended.push(startedAt);
+    const ended: Array<number | undefined> = [];
+    let begun = 0;
+    worker.onCycleStart = () => ++begun;
+    worker.onCycleEnd = ({ started }) => ended.push(started);
     target.pull.mockRejectedValueOnce(new Error("offline"));
     await worker["executeCycle"]().catch(() => undefined);
-    expect(ended).toHaveLength(1);
+    expect(ended).toEqual([1]);
     await worker["executeCycle"]().catch(() => undefined);
-    expect(ended).toHaveLength(2);
-    expect(ended.every((t) => typeof t === "number")).toBe(true);
+    expect(ended).toEqual([1, 2]);
     worker.stop();
   });
 

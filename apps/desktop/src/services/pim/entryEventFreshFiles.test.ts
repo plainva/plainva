@@ -45,6 +45,9 @@ describe("createFilesFreshness", () => {
     let t = 1_000;
     return { now: () => t, advance: (ms: number) => (t += ms) };
   };
+  const YEAR = 365 * 86_400_000;
+  /** One file cycle, begun and ended as the worker says it; failed or not is not said. */
+  const cycle = (mark: FilesFreshness) => mark.cycleEnded(mark.cycleStarted());
 
   it("holds writes while the vault opens, and lets them through where no file sync runs", () => {
     expect.hasAssertions();
@@ -73,26 +76,46 @@ describe("createFilesFreshness", () => {
     mark.heldBack();
     c.advance(500);
     // The worker says nothing about how the cycle went: offline, a refused sign-in, a provider's error all end it.
-    mark.cycleEnded(c.now() - 100);
+    cycle(mark);
     expect(mark.mayWrite()).toBe(true);
     expect(ready).toBe(1);
   });
 
-  it("falls back to waiting when the app comes back, and a cycle begun before does not count", () => {
+  it("falls back to waiting when the app comes back, and a cycle running at the return does not count", () => {
     expect.hasAssertions();
     const c = clock();
     const mark = createFilesFreshness({ now: c.now });
     mark.expectFiles();
-    mark.cycleEnded(c.now());
+    cycle(mark);
     expect(mark.state()).toBe("fresh");
-    const before = c.now();
+    const running = mark.cycleStarted();
     c.advance(60_000);
     mark.lapse();
     expect(mark.mayWrite()).toBe(false);
-    mark.cycleEnded(before);
+    mark.cycleEnded(running);
     expect(mark.mayWrite()).toBe(false);
-    mark.cycleEnded(c.now());
+    cycle(mark);
     expect(mark.mayWrite()).toBe(true);
+  });
+
+  it("a return while it still waits: the cycle running then does not count either", () => {
+    expect.hasAssertions();
+    const mark = createFilesFreshness();
+    mark.expectFiles();
+    const running = mark.cycleStarted();
+    mark.lapse();
+    mark.cycleEnded(running);
+    expect(mark.state()).toBe("waiting");
+    cycle(mark);
+    expect(mark.state()).toBe("fresh");
+  });
+
+  it("a cycle whose start was not said does not count", () => {
+    expect.hasAssertions();
+    const mark = createFilesFreshness();
+    mark.expectFiles();
+    mark.cycleEnded(undefined);
+    expect(mark.state()).toBe("waiting");
   });
 
   it("calls onReady once per held-back run, not for every cycle", () => {
@@ -101,12 +124,12 @@ describe("createFilesFreshness", () => {
     let ready = 0;
     const mark = createFilesFreshness({ now: c.now, onReady: () => ready++ });
     mark.expectFiles();
-    mark.cycleEnded(c.now());
-    mark.cycleEnded(c.now());
+    cycle(mark);
+    cycle(mark);
     expect(ready).toBe(0);
     mark.lapse();
     mark.heldBack();
-    mark.cycleEnded(c.now());
+    cycle(mark);
     expect(ready).toBe(1);
   });
 
@@ -119,6 +142,75 @@ describe("createFilesFreshness", () => {
     expect(mark.mayWrite()).toBe(false);
     c.advance(1);
     expect(mark.mayWrite()).toBe(true);
+  });
+
+  describe("compares no wall-clock times: a clock put right never holds longer", () => {
+    it("the clock goes back a year right after the open: the next cycle that ends makes it fresh, and the cap holds no longer than ten minutes", () => {
+      expect.hasAssertions();
+      const c = clock();
+      const mark = createFilesFreshness({ now: c.now });
+      mark.expectFiles();
+      c.advance(-YEAR);
+      // A wait that comes out negative counts as ended: as without the mark, never "writes nothing".
+      expect(mark.mayWrite()).toBe(true);
+      cycle(mark);
+      expect(mark.state()).toBe("fresh");
+
+      const other = createFilesFreshness({ now: c.now });
+      other.expectFiles();
+      c.advance(-YEAR);
+      cycle(other);
+      expect(other.state()).toBe("fresh");
+    });
+
+    it("the clock goes back a year after a return: the cap does not hold either", () => {
+      expect.hasAssertions();
+      const c = clock();
+      const mark = createFilesFreshness({ now: c.now });
+      mark.expectFiles();
+      cycle(mark);
+      mark.lapse();
+      expect(mark.mayWrite()).toBe(false);
+      c.advance(-YEAR);
+      expect(mark.mayWrite()).toBe(true);
+    });
+
+    it("the clock goes ahead: the cap ends at once, as without the mark", () => {
+      expect.hasAssertions();
+      const c = clock();
+      const mark = createFilesFreshness({ now: c.now });
+      mark.expectFiles();
+      c.advance(YEAR);
+      expect(mark.mayWrite()).toBe(true);
+    });
+
+    it("the clock jumps while a cycle runs: that cycle still counts at its end", () => {
+      expect.hasAssertions();
+      for (const jump of [-YEAR, YEAR]) {
+        const c = clock();
+        const mark = createFilesFreshness({ now: c.now });
+        mark.expectFiles();
+        const running = mark.cycleStarted();
+        c.advance(jump);
+        mark.cycleEnded(running);
+        expect(mark.state()).toBe("fresh");
+      }
+    });
+
+    it("a return while a cycle runs, the clock gone back meanwhile: that cycle does not count, the next one does", () => {
+      expect.hasAssertions();
+      const c = clock();
+      const mark = createFilesFreshness({ now: c.now });
+      mark.expectFiles();
+      cycle(mark);
+      const running = mark.cycleStarted();
+      c.advance(-YEAR);
+      mark.lapse();
+      mark.cycleEnded(running);
+      expect(mark.state()).toBe("waiting");
+      cycle(mark);
+      expect(mark.state()).toBe("fresh");
+    });
   });
 });
 
@@ -137,7 +229,7 @@ class Device {
   constructor(
     readonly zone: string,
     start: string,
-    private readonly now: () => number,
+    now: () => number,
   ) {
     this.text = start;
     this.base = start;
@@ -175,7 +267,7 @@ class Device {
     if (res.deferred > 0) this.mark.heldBack();
   }
   fileCycle(server: { text: string }, reachable = true): void {
-    const startedAt = this.now();
+    const started = this.mark.cycleStarted();
     if (reachable) {
       if (server.text !== this.base) {
         if (this.text === this.base) this.text = server.text;
@@ -191,7 +283,7 @@ class Device {
         this.base = this.text;
       }
     }
-    this.mark.cycleEnded(startedAt);
+    this.mark.cycleEnded(started);
   }
 }
 

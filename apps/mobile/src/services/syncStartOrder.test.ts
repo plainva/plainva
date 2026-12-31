@@ -1337,7 +1337,12 @@ describe("the plain sync's first cycle (stability plan R22)", () => {
 });
 
 describe("the mark the calendar's write-back waits for (anker-wanduhr-je-geraet, part 1)", () => {
-  type CycleHook = { onCycleEnd?: (info: { startedAt: number }) => void };
+  type CycleHook = { onCycleStart?: () => number; onCycleEnd?: (info: { started: number | undefined }) => void };
+  /** One cycle of the vault's worker, begun and ended, as the worker says it. */
+  const oneCycle = () => {
+    const hook = lastHook()!;
+    hook.onCycleEnd!({ started: hook.onCycleStart!() });
+  };
   const lastHook = () => state.workerHooks[state.workerHooks.length - 1] as CycleHook | undefined;
 
   it("waits from the boot until a file cycle of the vault's worker has ended, failed or not", async () => {
@@ -1346,7 +1351,7 @@ describe("the mark the calendar's write-back waits for (anker-wanduhr-je-geraet,
     expect(fresh.state()).toBe("waiting");
     expect(fresh.mayWrite()).toBe(false);
     // The worker says every cycle that ended; a failed one (offline, a refused sign-in) says it the same way.
-    lastHook()!.onCycleEnd!({ startedAt: Date.now() });
+    oneCycle();
     expect(fresh.mayWrite()).toBe(true);
   });
 
@@ -1357,7 +1362,7 @@ describe("the mark the calendar's write-back waits for (anker-wanduhr-je-geraet,
     await startSyncAfterBoot(workspaceVault);
     const fresh = filesFreshnessOf("v")!;
     expect(fresh.state()).toBe("waiting");
-    lastHook()!.onCycleEnd!({ startedAt: Date.now() });
+    oneCycle();
     expect(fresh.state()).toBe("fresh");
   });
 
@@ -1373,9 +1378,15 @@ describe("the mark the calendar's write-back waits for (anker-wanduhr-je-geraet,
     await vi.waitFor(() => expect(filesFreshnessOf("v")!.state()).toBe("none"));
   });
 
+  it("a cycle that ends without its start said does not count", async () => {
+    await startSyncAfterBoot(vault);
+    lastHook()!.onCycleEnd!({ started: undefined });
+    expect(filesFreshnessOf("v")!.mayWrite()).toBe(false);
+  });
+
   it("is made anew by each boot: a reopened vault waits again", async () => {
     await startSyncAfterBoot(vault);
-    lastHook()!.onCycleEnd!({ startedAt: Date.now() });
+    oneCycle();
     expect(filesFreshnessOf("v")!.state()).toBe("fresh");
     await detachSync().drain();
     await startSyncAfterBoot(vault);

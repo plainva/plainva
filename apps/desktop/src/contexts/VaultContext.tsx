@@ -1772,7 +1772,8 @@ export const VaultProvider: React.FC<{
                 worker.onChangesRefused = (paths, restorePending) => { const text = refusedChangesText(paths, restorePending); if (text) toast.info(text); };
                 // The first cycle has looked: what the index found and an ended
                 // app never queued goes into the workspace's queue (R22).
-                worker.onCycleEnd = ({ startedAt }) => filesFresh.cycleEnded(startedAt);
+                worker.onCycleStart = () => filesFresh.cycleStarted();
+                worker.onCycleEnd = ({ started }) => filesFresh.cycleEnded(started);
                 worker.onFirstCycleComplete = () => {
                   syncStatusStore.set(path, { firstPullDone: true });
                   sweepOwedToRemote("workspace");
@@ -1850,7 +1851,8 @@ export const VaultProvider: React.FC<{
             // the queueing/conflict-aware one): it does its own merge and manages
             // sync_state, so routing through the queue would re-enqueue every pull.
             const fileWorker = new sync.SyncWorker(engine, target, syncRepo, backupVaultAdapter, syncQueue, intervalMs, { settingsSync, deletionJournal, ownDeletions, workspaceListed });
-            fileWorker.onCycleEnd = ({ startedAt }) => filesFresh.cycleEnded(startedAt);
+            fileWorker.onCycleStart = () => filesFresh.cycleStarted();
+            fileWorker.onCycleEnd = ({ started }) => filesFresh.cycleEnded(started);
             // Bound to this folder now (no file confirmed with it yet): where the
             // folder already holds notes, the starter content nobody changed stays
             // here - the one rule the phone's copy follows too (third review 2026-10-27).

@@ -23,6 +23,15 @@
  * `FILES_FRESHNESS_CAP_MS` after `since` the mark lets writes through all the same: a file sync built but never
  * started (a step holding the sync, a held folder whose verdict never comes) must not keep a moved appointment's
  * entry on its old date.
+ *
+ * The rule: no comparison of wall-clock times decides whether a cycle counts (review of the coordination on
+ * `66e12d473`, the class of H-Uhr at the deletion verdict). A clock put right after the open would otherwise make no
+ * later cycle "begun after", and the write-back would wait for as long as the clock was wrong. Which cycle began
+ * after the open or the return is told by a count instead: `expectFiles` and `lapse` start a new round, a cycle takes
+ * the round it began in (`cycleStarted`), and only the end of a cycle of the current round makes the mark fresh; a
+ * cycle that was already running at a return belongs to the round before. The cap alone reads the clock, and only
+ * ever to let writes through sooner: a wait that comes out negative (the clock went back) or past the cap (the clock
+ * went ahead) counts as ended, which is the behaviour without the mark, never "writes nothing".
  */
 
 export type FilesFreshnessState = "opening" | "waiting" | "fresh" | "none";
@@ -39,8 +48,10 @@ export interface FilesFreshness {
   settle(): void;
   /** The app came back (from the background, from sleep): a cycle that began before does not count. */
   lapse(): void;
-  /** A file cycle ended — ok or failed — that began at `startedAt` (on the same clock as `now`). */
-  cycleEnded(startedAt: number): void;
+  /** A file cycle begins: the round it belongs to, to be given back at its end (`cycleEnded`). */
+  cycleStarted(): number;
+  /** A file cycle ended — ok or failed — that began in round `round` (`cycleStarted`); unknown where none was said. */
+  cycleEnded(round: number | undefined): void;
   /** A run was held back: `onReady` is called once the mark lets writes through again. */
   heldBack(): void;
   state(): FilesFreshnessState;
@@ -51,6 +62,7 @@ export function createFilesFreshness(opts: { now?: () => number; capMs?: number;
   const cap = opts.capMs ?? FILES_FRESHNESS_CAP_MS;
   let state: FilesFreshnessState = "opening";
   let since = now();
+  let round = 0;
   let held = false;
   const ready = () => {
     if (!held) return;
@@ -58,10 +70,15 @@ export function createFilesFreshness(opts: { now?: () => number; capMs?: number;
     opts.onReady?.();
   };
   return {
-    mayWrite: () => state === "fresh" || state === "none" || now() - since >= cap,
+    mayWrite() {
+      if (state === "fresh" || state === "none") return true;
+      const waited = now() - since;
+      return waited < 0 || waited >= cap;
+    },
     expectFiles() {
       if (state === "waiting") return;
       if (state !== "opening") since = now();
+      round++;
       state = "waiting";
     },
     settle() {
@@ -70,12 +87,16 @@ export function createFilesFreshness(opts: { now?: () => number; capMs?: number;
       ready();
     },
     lapse() {
-      if (state !== "fresh") return;
+      if (state !== "fresh" && state !== "waiting") return;
+      // A cycle running now began before the return: it belongs to the round that ends here.
+      round++;
+      if (state === "waiting") return;
       state = "waiting";
       since = now();
     },
-    cycleEnded(startedAt) {
-      if (state !== "waiting" || startedAt < since) return;
+    cycleStarted: () => round,
+    cycleEnded(began) {
+      if (state !== "waiting" || began !== round) return;
       state = "fresh";
       ready();
     },

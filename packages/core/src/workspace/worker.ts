@@ -266,8 +266,9 @@ export class EncryptedWorkspaceWorker {
    * the app reached the workspace queue only at the next start.
    */
   public onFirstCycleComplete?: () => void;
-  /** Every cycle that ended, ok or failed, with the wall clock it began at (`SyncWorker.onCycleEnd`). */
-  public onCycleEnd?: (info: { startedAt: number }) => void;
+  /** Every cycle that begins, and every one that ended, ok or failed (`SyncWorker.onCycleStart`, `onCycleEnd`). */
+  public onCycleStart?: () => number;
+  public onCycleEnd?: (info: { started: number | undefined }) => void;
   private firstCycleSaid = false;
   /**
    * Notes whose remarks changed in this cycle (K6): a queued remark published,
@@ -723,7 +724,12 @@ export class EncryptedWorkspaceWorker {
   private async runScheduled(): Promise<void> {
     this.abort = new AbortController();
     const signal = this.abort.signal;
-    const startedAt = Date.now();
+    let started: number | undefined;
+    try {
+      started = this.onCycleStart?.();
+    } catch (error) {
+      console.warn("[EncryptedWorkspaceWorker] onCycleStart failed", error);
+    }
     this.onStatusChange?.("syncing");
     this.syncing = this.runCycle(signal).then(
       () => {
@@ -744,7 +750,7 @@ export class EncryptedWorkspaceWorker {
     ).finally(() => {
       this.onProgress?.(null);
       try {
-        this.onCycleEnd?.({ startedAt });
+        this.onCycleEnd?.({ started });
       } catch (error) {
         console.warn("[EncryptedWorkspaceWorker] onCycleEnd failed", error);
       }

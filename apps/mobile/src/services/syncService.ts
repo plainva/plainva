@@ -1864,7 +1864,9 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
       await settleCancelledStart(v);
       return;
     }
-    filesFreshnessOf(v.vaultId)?.expectFiles();
+    // The mark of this boot, held by the worker's hooks: a cycle of a worker a later boot replaced ends on its own.
+    const encryptedFresh = filesFreshnessOf(v.vaultId);
+    encryptedFresh?.expectFiles();
     const encrypted = new workspace.EncryptedWorkspaceWorker(objectStore, v.workspaceState, v.belowChain, v.workspaceRuntime, {
       intervalMs: syncIntervalMs(),
       ownDeletions: v.ownDeletions,
@@ -1902,7 +1904,8 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
     encrypted.onFilesChanged = (paths) => { void v.reindexPaths(paths); notifyPulledFiles(paths); };
     // The first cycle has looked: a file the index finds as new from now on
     // goes into the workspace queue at once, as with the plain worker (3.119).
-    encrypted.onCycleEnd = ({ startedAt }) => filesFreshnessOf(v.vaultId)?.cycleEnded(startedAt);
+    encrypted.onCycleStart = () => encryptedFresh?.cycleStarted() ?? 0;
+    encrypted.onCycleEnd = ({ started }) => encryptedFresh?.cycleEnded(started);
     encrypted.onFirstCycleComplete = () => {
       setFirstPullDone(true);
       v.markFirstSyncComplete();
@@ -1953,7 +1956,9 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   const journal = new sync.DeletionJournal(v.belowChain, await mobileSyncDeviceId());
   if (generation !== startGeneration) return; // stopped meanwhile (finding 4)
   deletionJournal = journal;
-  filesFreshnessOf(v.vaultId)?.expectFiles();
+  // The mark of this boot, held by the worker's hooks: a cycle of a worker a later boot replaced ends on its own.
+  const filesFresh = filesFreshnessOf(v.vaultId);
+  filesFresh?.expectFiles();
   const w = new sync.SyncWorker(engine, target, v.syncRepo!, v.belowChain, v.syncQueue!, syncIntervalMs(), {
     // The phone's download window comes from the core (lever A1), next to the desktop's default.
     ...sync.PHONE_DOWNLOAD_WINDOW,
@@ -2005,7 +2010,8 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   w.onProgress = (p) => {
     setProgress(p ? { current: p.current, total: p.total } : null);
   };
-  w.onCycleEnd = ({ startedAt }) => filesFreshnessOf(v.vaultId)?.cycleEnded(startedAt);
+  w.onCycleStart = () => filesFresh?.cycleStarted() ?? 0;
+  w.onCycleEnd = ({ started }) => filesFresh?.cycleEnded(started);
   w.onFirstCycleComplete = (outcome) => {
     setFirstPullDone(true);
     // From now on a missing cloud folder is an error, never a new one (fifth review, 2).

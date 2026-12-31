@@ -603,11 +603,13 @@ export class SyncWorker {
    */
   public onFirstCycleComplete?: (outcome: { skipped: string[]; conflictCopies: string[] }) => void;
   /**
-   * Every cycle that ended, whether it got through or failed or was abandoned, with the wall clock it began at: what
-   * a shell's `FilesFreshness` waits for before the calendar's write-back writes (anker-wanduhr-je-geraet). Never
-   * thrown out of: a hook that throws is logged.
+   * Every cycle that begins, and every one that ended, whether it got through or failed or was abandoned: what a
+   * shell's `FilesFreshness` waits for before the calendar's write-back writes (anker-wanduhr-je-geraet). What
+   * `onCycleStart` gives back comes back to `onCycleEnd` for the same cycle (a cycle the watchdog abandoned may end
+   * after the next one began). Never thrown out of: a hook that throws is logged.
    */
-  public onCycleEnd?: (info: { startedAt: number }) => void;
+  public onCycleStart?: () => number;
+  public onCycleEnd?: (info: { started: number | undefined }) => void;
   private firstCycleComplete = false;
   /** The conflict copies the sync kept before its first complete cycle. */
   private firstCycleCopies: string[] = [];
@@ -1131,14 +1133,19 @@ export class SyncWorker {
     this.isSyncing = true;
     const gen = ++this.activeCycleGen;
     this.armWatchdog(gen);
-    const startedAt = Date.now();
+    let started: number | undefined;
+    try {
+      started = this.onCycleStart?.();
+    } catch (e) {
+      console.error("[SyncWorker] onCycleStart failed:", e);
+    }
     const cycle = (async () => {
       try {
         await this.runCycle(gen);
       } finally {
-        // Said for a cycle the watchdog abandoned too, once it settles: it ended, and it began when it did.
+        // Said for a cycle the watchdog abandoned too, once it settles, with what its own start was given.
         try {
-          this.onCycleEnd?.({ startedAt });
+          this.onCycleEnd?.({ started });
         } catch (e) {
           console.error("[SyncWorker] onCycleEnd failed:", e);
         }
