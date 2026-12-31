@@ -911,6 +911,25 @@ export class SyncEngine {
             consecutiveFailures = 0;
             continue;
           }
+          // A move whose source this device knew (the move carries no
+          // expectation then) finds the source gone: the row at the new name,
+          // moved there with it, describes the copy at the old name, never one
+          // at the new name. The move goes as a refused one does
+          // (`replaceRefusedRename`): the old name is deleted on the version
+          // this device saw there, the new name goes up as a file of its own,
+          // expecting no file, and the reconcile compares it with what lies
+          // there. Uploaded on the moved row instead, it replaced another
+          // device's note created under the new name meanwhile — without a
+          // condition, or, on the old name's version, refused and then taken
+          // for unchanged by the reconcile, which replaced the moved note with
+          // that one (seed 1896 of the oracle over chains without the app).
+          if (this.stateRepo && op.expectedRemote?.kind !== "absent" && (await this.stateRepo.getSyncState(op.new_path))?.base_sha256) {
+            console.warn(`[SyncEngine] rename source missing remotely; ${op.new_path} goes up as a file of its own and is compared with what lies there`);
+            await this.queue.replaceRefusedRename(op, proven, (path) => this.vault.exists(path));
+            this.reconcileAgain.add(op.new_path);
+            consecutiveFailures = 0;
+            continue;
+          }
           let content: Uint8Array;
           const contentAt = Date.now();
           try {
@@ -937,11 +956,9 @@ export class SyncEngine {
           //   and the missing source says so. Uploading without a condition
           //   then replaced another device's note created under the name
           //   meanwhile (review 2 of loeschen-ohne-basis, H1).
-          // A row with a base keeps the move's expectation, as before.
+          // A move of a known source onto a row with a base went above.
           const rowAtNew = this.stateRepo ? await this.stateRepo.getSyncState(op.new_path) : null;
-          const uploadExpects = this.stateRepo && (op.expectedRemote?.kind === "absent" || !rowAtNew?.base_sha256)
-            ? expectedRemoteOf(rowAtNew)
-            : op.expectedRemote;
+          const uploadExpects = this.stateRepo ? expectedRemoteOf(rowAtNew) : op.expectedRemote;
           // A version this device deleted at the new name before moving the
           // file there (`SyncQueue.movedOver`): the remote still holds it where
           // the deletion settled only as "the name is still here". The upload
@@ -1037,7 +1054,20 @@ export class SyncEngine {
            // Persist the remote id/etag for providers that return one (Drive always; many
            // WebDAV servers omit the ETag header on PUT). Only touch remote_etag when we
            // actually got one.
-           if (etag && op.operation === "rename" && knownBeforeMove && etag !== knownBeforeMove) {
+           if (op.operation === "rename" && (await this.queue.unknownFileMovedOntoLater(op, syncedPath))) {
+             // A file the remote never had is moved onto the new name after
+             // this move was queued: the version this move put there is not
+             // its version. Recorded at the name, that file's upload took it
+             // for one it had seen and replaced it unconditionally
+             // (`expectedRemoteOf`) — another device's note this move had
+             // carried there was lost (chain 41063 of the second review's
+             // oracle `ore`). Nothing is recorded, and that upload meets what
+             // lies there as any other device's file. A synced file moved
+             // there later keeps the marker as before: without it, the next
+             // pull took the version at the name for one of a new file and
+             // wrote it over the moved note here (chains 326 and 496 of the
+             // oracle over chains without the app).
+           } else if (etag && op.operation === "rename" && knownBeforeMove && etag !== knownBeforeMove) {
              // A move takes the remote's version along, which may be newer
              // than the one this device knows — another device changed the
              // file in between (F44). That marker is not this device's: the

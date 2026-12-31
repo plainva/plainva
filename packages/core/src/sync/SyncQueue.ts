@@ -915,6 +915,19 @@ export class SyncQueue {
   }
 
   /**
+   * Whether a file the remote does not know of (`remote_known` other than 1)
+   * is moved onto `path` after `op` was queued — a move still queued behind
+   * it that ends there. What lies at that name once `op` went is then no
+   * version of that file (`SyncEngine`, after a move).
+   */
+  async unknownFileMovedOntoLater(op: SyncOperation, path: string): Promise<boolean> {
+    return (await this.db.queryOne(
+      `SELECT id FROM offline_queue WHERE operation = 'rename' AND new_path = ? COLLATE BINARY AND id > ? AND COALESCE(remote_known, 0) <> 1 LIMIT 1`,
+      [path, op.id]
+    )) != null;
+  }
+
+  /**
    * An upload of `path` went that a deletion of the name queued after it
    * overtook (`deletionAfterUpload`): it put the bytes of the file that has
    * come to the name since at the remote, replacing the version that

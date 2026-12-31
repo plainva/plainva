@@ -386,6 +386,77 @@ describe("chains through a refused or failed step, at four services (second revi
         expect(Object.values(srv.files())).not.toContain("keep\n");
       });
 
+      // Seed 1896 of the oracle over chains without the app, reduced: the
+      // remote lost the old name before this device's move went out, and
+      // another device wrote the new name. The move finds its source
+      // missing; the upload of the new name meets that note and compares
+      // the two instead of replacing it (`replaceRefusedRename`).
+      it("a synced note moved here; another device deleted the old name and wrote the new one: its note stays, the moved one beside it (seed 1896)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("k1.md", "A:v0\n");
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        const e = await device(srv.target());
+        await e.first(); await e.settle();
+        await d.app.renameItem("k1.md", "r2.md");
+        await e.app.deleteItem("k1.md", false, CONFIRMED);
+        await e.app.writeTextFile("r2.md", THEIRS);
+        await e.settle();
+
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()).toEqual({ "keep.md": "keep\n", "r2.md": THEIRS });
+        const here = own(await d.files());
+        expect(Object.fromEntries(Object.entries(here).filter(([k]) => !k.includes(".CONFLICT")))).toEqual({ "keep.md": "keep\n", "r2.md": THEIRS });
+        expect(Object.entries(here).filter(([k]) => k.includes(".CONFLICT")).map(([, v]) => v)).toEqual(["A:v0\n"]);
+      });
+
+      // Chain 41063 of the second review's oracle `ore`, form "c": a synced
+      // note moved onto a name another device wrote, then on again; a new
+      // note moved onto the second name behind that move. The first move
+      // carries the other device's note along; the new note's row at the
+      // name must not take that version for its own, or its upload replaces
+      // it unconditionally (`SyncQueue.unknownFileMovedOntoLater`).
+      it("a note moved onto another device's name and on again; a new note moved onto the second name: the other device's note stays (chain 41063)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("k1.md", "A:v0\n");
+        await d.app.writeTextFile("k3.md", "C:v0\n");
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        await srv.put("r2.md", THEIRS);
+        await d.app.renameItem("k1.md", "r2.md");
+        await d.app.writeTextFile("r2.md", "A:v1\n");
+        await d.app.renameItem("r2.md", "r3.md");
+        await d.app.writeTextFile("r3.md", "A:v2\n");
+        await d.app.deleteItem("k3.md", false, CONFIRMED);
+        await d.app.writeTextFile("k3.md", "NEW\n");
+        await d.app.deleteItem("r3.md", false, CONFIRMED);
+        await d.app.renameItem("k3.md", "r3.md");
+
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(Object.values(srv.files())).toContain(THEIRS);
+        expect(Object.values(own(await d.files()))).toContain("NEW\n");
+      });
+
+      it("a note deleted here and a new one written at its name, moved before it went up; another device wrote the new name: its note stays", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("k1.md", "A:v0\n");
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        await d.app.deleteItem("k1.md", false, CONFIRMED);
+        await d.app.writeTextFile("k1.md", "NEW\n");
+        await srv.put("r2.md", THEIRS);
+        await d.app.renameItem("k1.md", "r2.md");
+
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()).toEqual({ "keep.md": "keep\n", "r2.md": THEIRS });
+        const here = own(await d.files());
+        expect(Object.fromEntries(Object.entries(here).filter(([k]) => !k.includes(".CONFLICT")))).toEqual({ "keep.md": "keep\n", "r2.md": THEIRS });
+        expect(Object.entries(here).filter(([k]) => k.includes(".CONFLICT")).map(([, v]) => v)).toEqual(["NEW\n"]);
+      });
+
       // Seed 2421 of the review oracle, reduced: after the restart, the
       // index queues a change of the moved note before its deletion; it goes
       // up with the bytes of the new note written at the name, which the
