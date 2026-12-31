@@ -4988,7 +4988,16 @@
     "rollupFn_filled": "Mit Wert",
     "rollupFn_unique": "Verschiedene Werte",
     "existingNames": "Bekannte Eigenschaften",
-    "searchWholeVault": "Im ganzen Vault suchen"
+    "searchWholeVault": "Im ganzen Vault suchen",
+    "widthTitle": "Breite in dieser Ansicht",
+    "widthAuto": "Automatisch",
+    "widthNarrow": "Schmal · {{width}}",
+    "widthMedium": "Mittel · {{width}}",
+    "widthWide": "Breit · {{width}}",
+    "widthCustom": "Eigene · {{width}} px",
+    "widthHint": "Gilt nur für diese Ansicht. Mit „Automatisch“ richtet sich die Spalte nach ihrem Inhalt.",
+    "widthCustomHint": "Eine eigene Breite, etwa am Desktop gezogen. Eine Stufe ersetzt sie, „Automatisch“ löscht sie.",
+    "columnSheet": "Spalte: {{column}}"
   },
   "docHeader": {
     "addIcon": "Icon hinzufügen",

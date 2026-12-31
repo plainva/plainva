@@ -75,9 +75,11 @@ test("a calendar account is one card, and its failure a note that says who faile
     await expect(note).toBeVisible();
     await expect(note.locator("strong")).toHaveText(de.connectRun.noConnection);
     await expect(note).toContainText(de.pim.authNetwork);
-    // The seeded words, or those of the cycle that ran since (the provider is
-    // blocked in this run): both are a missing network, said the same way.
-    await expect(note.locator("code")).toHaveText(/^(HTTP_NETWORK_ERROR|Failed to fetch)$/);
+    // The seeded words (the phone's native HTTP_NETWORK_ERROR), or those of the
+    // cycle that ran since (the provider is blocked in this run): Chromium's
+    // fetch says "Failed to fetch", WebKit's "Load failed". All a missing
+    // network, said the same way.
+    await expect(note.locator("code")).toHaveText(/^(HTTP_NETWORK_ERROR|Failed to fetch|Load failed)$/);
     const noteBox = await note.boundingBox();
     const cardBox = await card.boundingBox();
     expect(noteBox!.y).toBeGreaterThan(cardBox!.y + cardBox!.height);

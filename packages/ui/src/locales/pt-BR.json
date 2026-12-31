@@ -5103,7 +5103,16 @@
     "rollupFn_filled": "Com valor",
     "rollupFn_unique": "Valores distintos",
     "existingNames": "Propriedades conhecidas",
-    "searchWholeVault": "Pesquisar em todo o cofre"
+    "searchWholeVault": "Pesquisar em todo o cofre",
+    "widthTitle": "Largura nesta visualização",
+    "widthAuto": "Automática",
+    "widthNarrow": "Estreita · {{width}}",
+    "widthMedium": "Média · {{width}}",
+    "widthWide": "Larga · {{width}}",
+    "widthCustom": "Personalizada · {{width}} px",
+    "widthHint": "Vale só para esta visualização. Com “Automática”, a coluna se ajusta ao conteúdo.",
+    "widthCustomHint": "Uma largura personalizada, por exemplo arrastada no computador. Um nível a substitui, “Automática” a remove.",
+    "columnSheet": "Coluna: {{column}}"
   },
   "docHeader": {
     "addIcon": "Adicionar ícone",
