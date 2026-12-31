@@ -81,7 +81,8 @@ async function caretAtEnd(page: Page) {
   });
 }
 
-test("the reader's Copy, pasted while editing: the passage's Markdown, character for character", async ({ page }) => {
+test("the reader's Copy, pasted while editing: the passage's Markdown, character for character", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "the clipboard-write permission exists only in Chromium");
   await open(page);
   const sel = await selectText(page, "Steps", "deeper");
   expect(sel.to).toBeGreaterThan(sel.from);
@@ -107,7 +108,8 @@ test("the reader's Copy, pasted while editing: the passage's Markdown, character
   await expect.poll(() => readVaultFile(page, "Copy.md"), { timeout: 15_000 }).toBe(NOTE + passage);
 });
 
-test("copy and paste while editing, a selection that begins and ends inside a line", async ({ page }) => {
+test("copy and paste while editing, a selection that begins and ends inside a line", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "the clipboard-write permission exists only in Chromium");
   await open(page);
   await page.getByTestId("note-edit").click();
   await expect(page.locator('.m-editor .cm-content[contenteditable="true"]')).toBeVisible();
