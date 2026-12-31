@@ -64,3 +64,21 @@ describe("chains over rows marked to be compared again (oracle)", () => {
     }, Number(process.env.MARKED_ORACLE_TIMEOUT ?? 120_000));
   }
 });
+
+// Chains 91 and 1018, which end clean on every service: with the upload of a
+// move not naming the version this device deleted at the new name
+// (`SyncQueue.movedOver`; mutant NOUPLOADOVER of the second review), a
+// deleted note came back at Drive, Dropbox and WebDAV and a new note did not
+// go up. Not a comparison with main: these chains hold that upload's
+// condition, which no other test reaches.
+describe("chains over marked rows that end clean", () => {
+  for (const kind of KINDS) {
+    it(`${kind}: chains 91 and 1018 bring nothing back and leave nothing behind`, async () => {
+      expect.hasAssertions();
+      for (const seed of [91, 1018]) {
+        const { v } = await judged(kind, seed);
+        expect(v.filter((x) => rankOf(x) >= 2 || x.startsWith("own-not-on-server")), `seed ${seed}`).toEqual([]);
+      }
+    });
+  }
+});

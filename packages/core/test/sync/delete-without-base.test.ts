@@ -488,6 +488,38 @@ describe("chains through a refused or failed step, at four services (second revi
         expect(await d.db.query("SELECT operation, file_path FROM offline_queue")).toEqual([]);
       });
 
+      // The same, the folder's move failing for good (T20f of the second
+      // review): the deletion keeps waiting behind it, and the new note's only
+      // copy at the remote stays at its old name while the move cannot go
+      // (`SyncQueue.deletionAfterUpload`, `brought`). At S3, where a folder
+      // moves file by file, the new note goes up under the new name instead.
+      it("as before, the folder's move failing for good: the new note's copy at the remote stays (seed 2421, T20f)", async () => {
+        const srv = server(kind);
+        const target = srv.target();
+        const push = target.push.bind(target);
+        let movesFail = false;
+        target.push = async (op: SyncOperation) => {
+          if (movesFail && op.operation === "rename") throw new Error("network: the push broke off (moves)");
+          return push(op);
+        };
+        const d = await device(target);
+        await d.first();
+        await d.app.createDir("S");
+        for (const p of ["k.md", "S/k2.md", "S/a.md", "S/b.md", "keep.md", "S/keepS.md"]) await d.app.writeTextFile(p, `${p}:v0\n`);
+        await d.settle();
+        for (const p of ["n1.md", "n2.md"]) await d.app.writeTextFile(p, `${p}:v0\n`);
+        await d.app.renameItem("S/k2.md", "S/r1.md");
+        await d.restart();
+        await d.app.deleteItem("S/r1.md", false, CONFIRMED);
+        await d.app.writeTextFile("S/r1.md", "NEW:v0\n");
+        await d.cycle(); await d.cycle();
+        movesFail = true;
+        await d.app.renameItem("S", "S3");
+        for (let i = 0; i < 4; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0 WHERE COALESCE(requires_manual_intervention, 0) = 0"); await d.settle(); }
+        expect(own(await d.files())["S3/r1.md"]).toBe("NEW:v0\n");
+        if (kind !== "s3") expect(srv.files()["S/r1.md"]).toBe("NEW:v0\n");
+      });
+
       it("a synced note deleted, a new note under its name deleted too, another device's file at the name: it stays (the second deletion reads what the first settled)", async () => {
         const srv = server(kind);
         const d = await device(srv.target());
