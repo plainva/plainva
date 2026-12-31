@@ -191,6 +191,7 @@ async function played(opts: { calendars: string[]; answer: (calId: string, uid: 
 }
 const ev = (uid: string, calId: string, startIso: string): PimEvent => ({ uid, calendarId: calId, title: uid, start: { ts: Date.parse(startIso) }, end: { ts: Date.parse(startIso) + 3_600_000 }, allDay: false });
 const throttled = (retryAfterMs: number | null) => Object.assign(new Error("429"), { status: 429, retryAfterMs });
+const BOUNDS = { day: LOOKUP_DAY_PAUSE_MS, week: LOOKUP_WEEK_PAUSE_MS, keep: 30 * DAY };
 const verdictOf = async (h: { db: IDatabaseAdapter }, calId: string, uid: string) =>
   (await h.db.queryOne<{ verdict: string | null; attempts: number; next_at: number | null }>(`SELECT verdict, attempts, next_at FROM pim_event_lookups WHERE cal_id = ? AND uid = ?`, [calId, uid])) ?? null;
 
@@ -254,8 +255,8 @@ describe("a provider's pause holds for the whole account", () => {
     await h.cache.missingEventVerdict("a1", "cal1", "q1", h.now());
     await h.worker.triggerImmediate();
     expect((await verdictOf(h, "cal1", "q1"))?.next_at).toBe(NOW + 3_600_000);
-    expect((await h.cache.wantedLookups("a1", 10, NOW + 3_600_000 - 1)).length).toBe(0);
-    expect((await h.cache.wantedLookups("a1", 10, NOW + 3_600_000)).length).toBe(1);
+    expect((await h.cache.wantedLookups("a1", 10, NOW + 3_600_000 - 1, BOUNDS)).length).toBe(0);
+    expect((await h.cache.wantedLookups("a1", 10, NOW + 3_600_000, BOUNDS)).length).toBe(1);
   });
 
   it("a calendar whose pull waits out its own pause is not asked about; the others are", async () => {
@@ -404,5 +405,91 @@ describe("an account's questions leave and move with the account (F6)", () => {
       { account_id: "a2", uid: "q1" },
       { account_id: "a2", uid: "q2" },
     ]);
+  });
+});
+
+describe("a clock that ran ahead (second review of anker-loeschurteil-ohne-beleg)", () => {
+  const YEAR = 365 * DAY;
+  const nextAt = async (h: { db: IDatabaseAdapter }, uid: string) =>
+    (await h.db.queryOne<{ next_at: number | null }>(`SELECT next_at FROM pim_event_lookups WHERE uid = ?`, [uid]))?.next_at ?? null;
+
+  it("a question unanswered while the clock was a year ahead is asked once the clock is right, then waits as usual", async () => {
+    expect.hasAssertions();
+    const h = await played({ calendars: ["cal1"], answer: () => ({ found: [], gone: [] }) });
+    const cycle = async () => {
+      await h.cache.missingEventVerdict("a1", "cal1", "q1", h.now());
+      await h.worker.triggerImmediate();
+    };
+    h.tick(YEAR);
+    await cycle();
+    expect(h.asked).toHaveLength(1);
+    expect(await nextAt(h, "q1")).toBe(NOW + YEAR + LOOKUP_FIRST_PAUSE_MS);
+    h.tick(-YEAR);
+    await cycle();
+    expect(h.asked).toHaveLength(2);
+    expect(await nextAt(h, "q1")).toBe(NOW + 2 * LOOKUP_FIRST_PAUSE_MS);
+    for (let i = 0; i < 9; i++) {
+      h.tick(TICK);
+      await cycle();
+    }
+    expect(h.asked).toHaveLength(2);
+    h.tick(TICK);
+    await cycle();
+    expect(h.asked).toHaveLength(3);
+  });
+
+  it("a provider's pause set while the clock was ahead does not hold the account once it is right, neither in memory nor in the cache", async () => {
+    expect.hasAssertions();
+    let throttle = true;
+    const h = await played({ calendars: ["cal1"], answer: () => (throttle ? Promise.reject(throttled(3_600_000)) : { found: [], gone: [] }) });
+    h.tick(YEAR);
+    await h.cache.missingEventVerdict("a1", "cal1", "q1", h.now());
+    await h.worker.triggerImmediate();
+    expect(await nextAt(h, "q1")).toBe(NOW + YEAR + 3_600_000);
+    throttle = false;
+    h.tick(-YEAR);
+    await h.cache.missingEventVerdict("a1", "cal1", "q1", h.now());
+    await h.worker.triggerImmediate();
+    expect(h.asked).toHaveLength(2);
+  });
+
+  it("a pause counts as set by a clock ahead only beyond the longest a question waits: a day, a week once unanswered for thirty days", async () => {
+    expect.hasAssertions();
+    const h = await harness("caldav", () => ({}) as IPimTarget);
+    await h.cache.missingEventVerdict("a1", "cal1", "young", NOW - DAY);
+    await h.cache.missingEventVerdict("a1", "cal1", "old", NOW - 31 * DAY);
+    const due = async () => (await h.cache.wantedLookups("a1", 10, NOW, BOUNDS)).map((w) => w.uid).sort();
+    for (const [young, old, expected] of [
+      [DAY, 7 * DAY, []],
+      [DAY + 1, 7 * DAY, ["young"]],
+      [2 * DAY, 7 * DAY + 1, ["old", "young"]],
+      [-1, 5 * DAY, ["young"]],
+    ] as const) {
+      await h.db.execute(`UPDATE pim_event_lookups SET next_at = ? WHERE uid = 'young'`, [NOW + young]);
+      await h.db.execute(`UPDATE pim_event_lookups SET next_at = ? WHERE uid = 'old'`, [NOW + old]);
+      expect(await due(), `${young} ${old}`).toEqual(expected);
+    }
+  });
+
+  it("an account's rest replaces a pause a clock ahead set, and keeps a longer one that is not", async () => {
+    expect.hasAssertions();
+    const h = await harness("caldav", () => ({}) as IPimTarget);
+    await h.cache.missingEventVerdict("a1", "cal1", "ahead", NOW);
+    await h.cache.missingEventVerdict("a1", "cal1", "longer", NOW);
+    await h.db.execute(`UPDATE pim_event_lookups SET next_at = ? WHERE uid = 'ahead'`, [NOW + YEAR]);
+    await h.db.execute(`UPDATE pim_event_lookups SET next_at = ? WHERE uid = 'longer'`, [NOW + 20 * 3_600_000]);
+    await h.cache.restLookups("a1", NOW + 3_600_000, NOW, BOUNDS);
+    expect(await nextAt(h, "ahead")).toBe(NOW + 3_600_000);
+    expect(await nextAt(h, "longer")).toBe(NOW + 20 * 3_600_000);
+  });
+
+  it("a question last needed when the clock was ahead, and needed by no anchor since, is forgotten", async () => {
+    expect.hasAssertions();
+    const h = await played({ calendars: ["cal1"], answer: () => ({ found: [], gone: [] }) });
+    await h.cache.missingEventVerdict("a1", "cal1", "stale", NOW + YEAR);
+    await h.cache.missingEventVerdict("a1", "cal1", "kept", NOW + 29 * DAY);
+    await h.worker.triggerImmediate();
+    expect((await h.db.query<{ uid: string }>(`SELECT uid FROM pim_event_lookups ORDER BY uid`)).map((r) => r.uid)).toEqual(["kept"]);
+    expect(h.asked).toEqual(["cal1/kept"]);
   });
 });

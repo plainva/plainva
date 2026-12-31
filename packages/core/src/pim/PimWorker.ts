@@ -227,6 +227,8 @@ export const LOOKUP_WEEK_PAUSE_MS = 7 * LOOKUP_DAY_PAUSE_MS;
  * hour, so a provider that throttles without end gets at most 24 a day, and one that asks for longer is obeyed.
  */
 export const LOOKUP_REST_MAX_MS = 60 * 60_000;
+/** The longest a question can wait (`wantedLookups`): a pause further ahead was set by a clock that ran ahead. */
+const LOOKUP_BOUNDS = { day: LOOKUP_DAY_PAUSE_MS, week: LOOKUP_WEEK_PAUSE_MS, keep: LOOKUP_KEEP_MS };
 
 /**
  * How long a question waits after its `attempts`-th unanswered try, `sinceAskedMs` after it was first put down: ten
@@ -419,11 +421,12 @@ export class PimWorker {
     pulling: (calId: string) => boolean,
     now: number
   ): Promise<void> {
-    await cache.pruneLookups(accountId, now - LOOKUP_KEEP_MS).catch(() => {});
+    await cache.pruneLookups(accountId, now - LOOKUP_KEEP_MS, now + LOOKUP_KEEP_MS).catch(() => {});
     if (!target.lookUpEvents) return;
     const rest = this.lookupRests.get(accountId);
-    if (rest && now < rest.until) return;
-    const wanted = await cache.wantedLookups(accountId, LOOKUPS_PER_CYCLE, now).catch(() => []);
+    // A rest is never longer than a day; one that ends further ahead was set by a clock that ran ahead.
+    if (rest && now < rest.until && rest.until - now <= LOOKUP_DAY_PAUSE_MS) return;
+    const wanted = await cache.wantedLookups(accountId, LOOKUPS_PER_CYCLE, now, LOOKUP_BOUNDS).catch(() => []);
     const failed = new Set<string>();
     for (const w of wanted) {
       // Taken as proof here, before the target is asked, also for the device: EventKit lists no calendar where it may
@@ -446,7 +449,7 @@ export class PimWorker {
           const own = Math.min(LOOKUP_REST_MAX_MS, LOOKUP_FIRST_PAUSE_MS * 2 ** Math.min(streak - 1, 20));
           const until = now + Math.max(own, Math.min(throttle.askedMs, LOOKUP_DAY_PAUSE_MS));
           this.lookupRests.set(accountId, { until, streak });
-          await this.store(() => cache.restLookups(accountId, until));
+          await this.store(() => cache.restLookups(accountId, until, now, LOOKUP_BOUNDS));
           return;
         }
         await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, unanswered, now));

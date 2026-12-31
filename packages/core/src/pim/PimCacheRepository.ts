@@ -943,12 +943,18 @@ export class PimCacheRepository {
   /**
    * The questions the worker may ask the provider for an account at `now`: those never asked first, then those whose
    * pause ended longest ago; each with how often it went unanswered and when it was first put down.
+   *
+   * A pause that ends further ahead than the longest a question can wait from `now` (`bounds`: a day, a week once
+   * unanswered for `keep`) was set by a clock that ran ahead: it counts as ended, so a clock put right does not keep
+   * the question waiting for as long as the clock was wrong.
    */
-  async wantedLookups(accountId: string, limit: number, now: number): Promise<Array<{ calId: string; uid: string; attempts: number; askedAt: number }>> {
+  async wantedLookups(accountId: string, limit: number, now: number, bounds: LookupBounds): Promise<Array<{ calId: string; uid: string; attempts: number; askedAt: number }>> {
+    const beyond = lookupPauseBeyond(now, bounds);
     const rows = await this.db.query<{ cal_id: string; uid: string; attempts: number | null; asked_at: number }>(
-      `SELECT cal_id, uid, attempts, asked_at FROM pim_event_lookups WHERE account_id = ? AND verdict IS NULL AND (next_at IS NULL OR next_at <= ?) ` +
-        `ORDER BY COALESCE(next_at, 0), asked_at, cal_id, uid LIMIT ?`,
-      [accountId, now, limit]
+      `SELECT cal_id, uid, attempts, asked_at FROM pim_event_lookups WHERE account_id = ? AND verdict IS NULL ` +
+        `AND (next_at IS NULL OR next_at <= ? OR ${beyond.sql}) ` +
+        `ORDER BY CASE WHEN next_at IS NULL THEN 0 WHEN ${beyond.sql} THEN ? ELSE next_at END, asked_at, cal_id, uid LIMIT ?`,
+      [accountId, now, ...beyond.params, ...beyond.params, now, limit]
     );
     return rows.map((r) => ({ calId: String(r.cal_id), uid: String(r.uid), attempts: Number(r.attempts ?? 0), askedAt: Number(r.asked_at) }));
   }
@@ -974,6 +980,11 @@ export class PimCacheRepository {
         [now, outcome.until, ...key]
       );
     } else {
+      // The rows found are written wherever they lie, outside the window too, and the question is closed. A row
+      // outside the window is not read again by any pull: if its event is later deleted, the anchor keeps its link; if
+      // it is moved, the row keeps its old time until the event lies in the window again (named bound F5 of the first review of
+      // anker-loeschurteil-ohne-beleg; `main` has the same for every row that ages out of the window). Asking such
+      // events again every day would be a load that grows with every linked entry of the past, so it is not done.
       await this.writeAtomic([
         ...this.eventInsertStatements(accountId, calId, outcome.found),
         { sql: `DELETE FROM pim_event_lookups WHERE account_id = ? AND cal_id = ? AND uid = ?`, params: key },
@@ -985,16 +996,23 @@ export class PimCacheRepository {
    * No question of the account goes out before `until` (a provider that asked for a pause): every open one waits at
    * least that long, its tries unchanged.
    */
-  async restLookups(accountId: string, until: number): Promise<void> {
-    await this.db.execute(`UPDATE pim_event_lookups SET next_at = MAX(COALESCE(next_at, 0), ?) WHERE account_id = ? AND verdict IS NULL`, [until, accountId]);
+  async restLookups(accountId: string, until: number, now: number, bounds: LookupBounds): Promise<void> {
+    // A pause a clock that ran ahead set is not kept as the longer one (`wantedLookups`).
+    const beyond = lookupPauseBeyond(now, bounds);
+    await this.db.execute(
+      `UPDATE pim_event_lookups SET next_at = CASE WHEN next_at IS NULL OR ${beyond.sql} THEN ? ELSE MAX(next_at, ?) END WHERE account_id = ? AND verdict IS NULL`,
+      [...beyond.params, until, until, accountId]
+    );
   }
 
   /**
    * Forgets questions and proofs no anchor needed since `before`. One an anchor still needs stays, however long it has
    * gone unanswered: deleting it would only have the reconcile put it down afresh, with its tries forgotten.
    */
-  async pruneLookups(accountId: string, before: number): Promise<void> {
-    await this.db.execute(`DELETE FROM pim_event_lookups WHERE account_id = ? AND COALESCE(wanted_at, asked_at) < ?`, [accountId, before]);
+  async pruneLookups(accountId: string, before: number, after: number): Promise<void> {
+    // Also one last needed after `after`: a clock that ran ahead wrote that, and the reconcile writes `wanted_at` anew
+    // for every anchor that still needs it, so only a question no anchor needs keeps such a time.
+    await this.db.execute(`DELETE FROM pim_event_lookups WHERE account_id = ? AND (COALESCE(wanted_at, asked_at) < ? OR COALESCE(wanted_at, asked_at) > ?)`, [accountId, before, after]);
   }
 
   /**
@@ -1588,4 +1606,16 @@ function rsvpFields(raw: unknown): { rsvps?: PimAttendee[]; selfResponse?: PimAt
   if (!Array.isArray(parsed) || parsed.length === 0) return {};
   const rsvps = parsed as PimAttendee[];
   return { rsvps, selfResponse: rsvps.find((a) => a.self)?.status };
+}
+
+/** The longest pauses of an event lookup (`wantedLookups`): `day` in its first `keep`, `week` after. */
+export interface LookupBounds {
+  day: number;
+  week: number;
+  keep: number;
+}
+
+/** SQL that is true for a question whose `next_at` lies further from `now` than its longest pause (a clock that ran ahead). */
+function lookupPauseBeyond(now: number, bounds: LookupBounds): { sql: string; params: number[] } {
+  return { sql: `next_at > ? + CASE WHEN asked_at <= ? THEN ? ELSE ? END`, params: [now, now - bounds.keep, bounds.week, bounds.day] };
 }
