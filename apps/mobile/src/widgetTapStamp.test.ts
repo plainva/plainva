@@ -72,6 +72,20 @@ describe("Android: a tap names the snapshot it was drawn from", () => {
     expect(receiver).toMatch(/long at = drawn;/);
   });
 
+  it("records no tick while the device is locked behind a credential, as iOS asks for authentication", () => {
+    // isDeviceLocked, not isKeyguardLocked: a swipe-only keyguard protects nothing (comment in the receiver).
+    expect(receiver).toMatch(/keyguard == null \|\| keyguard\.isDeviceLocked\(\)/);
+    expect(receiver).not.toMatch(/isKeyguardLocked\(/);
+    const tick = receiver.indexOf("if (TICK.equals(");
+    const gate = receiver.indexOf("if (lockedForTicks(context))", tick);
+    const enqueue = receiver.indexOf("WidgetStore.enqueue(", tick);
+    expect(tick).toBeGreaterThan(0);
+    expect(gate).toBeGreaterThan(tick);
+    expect(enqueue).toBeGreaterThan(gate);
+    // The open path is not gated: opening the app asks for the unlock on its own.
+    expect(receiver.slice(0, tick)).not.toMatch(/lockedForTicks\(context\)\)/);
+  });
+
   it("records a tick only while the drawn snapshot is the one on disk", () => {
     expect(store).toMatch(/public static long enqueue\(Context context, int index, long drawn, long at\)/);
     expect(store).toMatch(/if \(snapshotAt == 0L \|\| drawn != snapshotAt \|\| index < 0\) return 0L;/);

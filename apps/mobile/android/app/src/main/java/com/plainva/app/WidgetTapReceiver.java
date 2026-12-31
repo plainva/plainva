@@ -1,5 +1,6 @@
 package com.plainva.app;
 
+import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -30,6 +31,13 @@ public class WidgetTapReceiver extends BroadcastReceiver {
     static final String OPEN = "open";
     static final String TICK = "tick";
 
+    /** True while the device is locked behind a credential (see the tick above). */
+    static boolean lockedForTicks(Context context) {
+        KeyguardManager keyguard = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+        // No keyguard service means none can be asked: refuse rather than guess.
+        return keyguard == null || keyguard.isDeviceLocked();
+    }
+
     @Override
     public void onReceive(Context context, Intent intent) {
         if (intent == null || !ACTION.equals(intent.getAction())) return;
@@ -40,6 +48,20 @@ public class WidgetTapReceiver extends BroadcastReceiver {
         long drawn = intent.getLongExtra(EXTRA_SNAPSHOT_AT, 0L);
 
         if (TICK.equals(intent.getStringExtra(EXTRA_ACTION))) {
+            // Taken only from somebody the device knows, as on iOS, where
+            // TickTaskIntent asks for authentication. The widget is declared
+            // for the home screen only, but a host may still draw it where the
+            // device is locked; there a tap would record an order the app
+            // redeems on its next run without asking. isDeviceLocked, not
+            // isKeyguardLocked: it holds only while unlocking needs the PIN,
+            // pattern, password or a biometric. A swipe-only keyguard stops
+            // nobody, and iOS without a passcode runs the intent as well. On
+            // the unlocked home screen it is false, so nothing changes there.
+            if (lockedForTicks(context)) {
+                // Nothing recorded; redraw so a pressed box does not stay ticked.
+                TodayWidgetProvider.refresh(context);
+                return;
+            }
             // A tick is an ORDER, not a change: ticking a task off means the
             // database's completion model, the recurrence and the provider
             // sync, and rebuilding that in Java would be a second truth. The
