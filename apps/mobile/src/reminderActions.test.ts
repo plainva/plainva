@@ -167,6 +167,17 @@ describe("runReminderIntent: a checkbox task", () => {
     expect(update).not.toHaveBeenCalledWith(vault, "Archiv/Haushalt 2026.md", expect.any(Function));
   });
 
+  // F7: a question the vault cannot answer counts as "the note exists".
+  it("stays in its note when the vault cannot say whether it exists", async () => {
+    vault.queryService.listTasks.mockResolvedValue([box("Archiv/Haushalt 2026.md", 0, line.text)]);
+    vault.adapter.exists.mockImplementation(async () => { throw new Error("busy"); });
+    update.mockResolvedValue({ changed: false });
+    await runReminderIntent(intent({ kind: "task", uid: "checkbox:Haushalt.md#" + line.text, action: "done", line }), host);
+    expect(update).toHaveBeenCalledWith(vault, "Haushalt.md", expect.any(Function));
+    expect(update).not.toHaveBeenCalledWith(vault, "Archiv/Haushalt 2026.md", expect.any(Function));
+    vault.adapter.exists.mockImplementation(async () => true);
+  });
+
   it("says what failed when the note cannot be written", async () => {
     update.mockRejectedValue(new Error("locked"));
     await runReminderIntent(intent({ kind: "task", uid: "checkbox:Haushalt.md#" + line.text, action: "done", line }), host);

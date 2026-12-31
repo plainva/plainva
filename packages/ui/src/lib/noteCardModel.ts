@@ -18,6 +18,12 @@ import { embedKindOf } from "./imageTarget";
  * closes at). A box the scan does not know (its line lies in the block) is
  * shown but carries no ordinal: nothing can tick it, so no tick lands on a
  * twin of the same words in another line.
+ *
+ * A card drawn from a CUT of its note (the pinboard keeps 200 000 characters)
+ * takes its ordinals from the scan of the whole note (`taskOrdinals`): what a
+ * line before the cut is (in the block, in a fence, in a comment) can depend on
+ * text behind the cut, and the tick reads the whole note (second review round
+ * of `aufgaben-im-eigenschaftenblock`, H1).
  */
 
 import * as yaml from "yaml";
@@ -112,16 +118,34 @@ function splitFrontmatter(content: string): { fm: Record<string, unknown> | null
   return { fm: null, body: lines, bodyStart: 0 };
 }
 
+/**
+ * The ordinal of each task line of `whole` that lies wholly in `cut`, a prefix
+ * of it, as `scanTasks(whole)` names it. The last line of a shorter cut may be
+ * cut through, so it gets none: its text is not the line's text.
+ */
+export function taskOrdinalsBeforeCut(whole: string, cut: string): Map<number, number> {
+  const out = new Map<number, number>();
+  const lines = sourceLinesOf(cut).length;
+  const before = cut.length < whole.length ? lines - 1 : lines;
+  for (const task of scanTasks(whole)) if (task.line < before) out.set(task.line, task.ordinal);
+  return out;
+}
+
 export function parseNoteCard(
   content: string,
-  opts?: { maxBlocks?: number; dropLeadingH1?: boolean },
+  opts?: {
+    maxBlocks?: number;
+    dropLeadingH1?: boolean;
+    /** Line -> ordinal from `scanTasks` over the WHOLE note when `content` is a
+     * cut of it (`taskOrdinalsBeforeCut`); without it the card scans `content`. */
+    taskOrdinals?: ReadonlyMap<number, number>;
+  },
 ): ParsedNoteCard {
   const maxBlocks = opts?.maxBlocks ?? DEFAULT_MAX_BLOCKS;
   const { fm, body, bodyStart } = splitFrontmatter(content ?? "");
   // The ordinal of each task line, as a tick counts it (`noteTaskTick` resolves
   // through the same scan): the card never counts on its own.
-  const ordinalAt = new Map<number, number>();
-  for (const task of scanTasks(content ?? "")) ordinalAt.set(task.line, task.ordinal);
+  const ordinalAt = opts?.taskOrdinals ?? taskOrdinalsBeforeCut(content ?? "", content ?? "");
 
   const pv = fm && typeof fm.plainva === "object" && fm.plainva && !Array.isArray(fm.plainva)
     ? (fm.plainva as Record<string, unknown>)

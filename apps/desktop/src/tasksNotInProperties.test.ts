@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { frontmatterSpan, resolveTaskOrdinal, scanTasks, setChecklistTaskDone, sourceLinesOf, type TaskRecord } from "@plainva/core";
 import {
-  appendTaskLine, checkboxReminderSources, dueTaskRows, listTaskLines, noteTaskTick, parseNoteCard, promoteTask, relocateReminderLine,
+  appendTaskLine, CARD_TEXT_LIMIT, checkboxReminderSources, parsedPinboardCard, PinboardCache, dueTaskRows, listTaskLines, noteTaskTick, parseNoteCard, promoteTask, relocateReminderLine,
   replaceCheckboxWithLink, taskLineChange, type PromoteTaskOptions,
 } from "@plainva/ui";
 import { buildTaskDbFile } from "./services/taskDatabase";
@@ -282,5 +282,124 @@ describe("a reminder whose note exists stays in its note", () => {
     const records = recordsOf({ [OTHER]: other });
     expect(relocateReminderLine(records, line, false)).toEqual({ ...line, path: OTHER });
     expect(relocateReminderLine(records, line)).toEqual({ ...line, path: OTHER });
+  });
+});
+
+/**
+ * Second review round, H1: the pinboard keeps 200 000 characters of a note,
+ * the tick reads the whole note. Whether a line before the cut is a task can
+ * hang on text behind it - the properties block closes there - so the card
+ * takes its ordinals from the whole note before it cuts (`cardOf`). Driven
+ * through the real `PinboardCache` and `parsedPinboardCard`, the way both
+ * shells draw a card. Invented data only.
+ */
+describe("a card cut by the pinboard ticks the line it shows", () => {
+  const CUT = CARD_TEXT_LIMIT;
+  async function cardFor(full: string) {
+    const cache = new PinboardCache();
+    const row = { "file.path": "Long.md", "file.revision": "1" };
+    await cache.load({ getCardData: async () => ({ "Long.md": { content: full, tags: [], ctime: null } }) }, [row]);
+    const data = cache.get(row)!;
+    return { shown: data.content, card: parsedPinboardCard(data) };
+  }
+  const boxesOf = (card: ReturnType<typeof parseNoteCard>) =>
+    card.blocks.filter((b): b is Extract<typeof b, { kind: "task" }> => b.kind === "task");
+  function changedLine(before: string, after: string | null): number | null {
+    if (after === null || after === before) return null;
+    const a = sourceLinesOf(before), b = sourceLinesOf(after);
+    for (let i = 0; i < Math.max(a.length, b.length); i++) if (a[i]?.text !== b[i]?.text) return i;
+    return null;
+  }
+
+  it("a box in a block that closes behind the cut cannot be ticked, twin or not (cutInBlockTwin, cutInBlockNoTwin)", async () => {
+    expect.hasAssertions();
+    for (const behind of ["- [ ] A", "- [ ] B"]) {
+      const full = `---\ntitle: x\n- [ ] A\nlong: ${"y".repeat(CUT)}\n---\n${behind}\n`;
+      const { shown, card } = await cardFor(full);
+      expect(shown.length).toBe(CUT);
+      const boxes = boxesOf(card);
+      expect(boxes.map((b) => [b.text, b.ordinal])).toEqual([["A", null]]);
+      // Drawn from the cut alone, the box took the number of the twin behind the block.
+      const fromCut = boxesOf(parseNoteCard(shown, { dropLeadingH1: true }));
+      expect(fromCut[0].ordinal).toBe(0);
+      if (behind === "- [ ] A") expect(changedLine(full, noteTaskTick({ ordinal: 0, text: "A" }, true)(full))).toBe(5);
+    }
+  });
+
+  it("a box before a cut through the text still ticks its own line, and a box cut through has no number", async () => {
+    const pad = "y".repeat(CUT);
+    const full = `---\ntitle: x\n- [ ] A\n---\n- [ ] A\n- [ ] B\n${pad}\n- [ ] C\n`;
+    const { card } = await cardFor(full);
+    const boxes = boxesOf(card);
+    expect(boxes.map((b) => [b.text, b.ordinal])).toEqual([["A", 0], ["B", 1]]);
+    expect(changedLine(full, noteTaskTick({ ordinal: 0, text: "A" }, true)(full))).toBe(4);
+    const head = `- [ ] A\n${"z".repeat(CUT - 20)}\n`;
+    const through = `${head}- [ ] ${"w".repeat(40)}\n`;
+    const cutThrough = boxesOf((await cardFor(through)).card);
+    expect(cutThrough.map((b) => b.ordinal)).toEqual([0, null]);
+  });
+
+  /**
+   * The oracle: notes over the cut whose block, fence or comment opens before
+   * the cut and closes behind it, with twins of the boxes behind it and the cut
+   * at a line start or through a box or a filler line. Every box the
+   * card lets tick must change exactly the line it is drawn from.
+   */
+  it("oracle: no click on a cut card changes another line than the one shown", async () => {
+    let seed = 20261231;
+    const rnd = (n: number) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+    const counts = { notes: 0, clickable: 0, locked: 0, wrong: 0, wrongFromCut: 0 };
+    for (let n = 0; n < 90; n++) {
+      const eol = rnd(3) === 0 ? "\r\n" : "\n";
+      const kind = ["block", "blockDots", "blockIndented", "fence", "comment", "html", "plain"][n % 7];
+      let id = 0;
+      const box = () => `${rnd(2) ? "  " : ""}- [${rnd(4) ? " " : "x"}] T${n}-${id++}`;
+      const pre: string[] = [];
+      const twins: string[] = [];
+      let close: string;
+      let padHead: string;
+      if (kind.startsWith("block")) {
+        pre.push("---", "title: x", box());
+        if (kind === "blockDots") pre.push("...", box());
+        if (kind === "blockIndented") pre.push("  ---", box());
+        pre.push(box());
+        close = "---"; padHead = "long: ";
+      } else {
+        if (rnd(2)) pre.push("---", "title: x", "---");
+        pre.push(box(), "Text");
+        const [open, shut] = kind === "fence" ? ["```", "```"] : kind === "comment" ? ["%%", "%%"] : kind === "html" ? ["<!--", "-->"] : ["", ""];
+        if (open) pre.push(open);
+        pre.push(box(), box());
+        close = shut; padHead = "";
+      }
+      for (const line of pre) if (line.includes("[")) twins.push(line.trim());
+      // The line the cut lands in (or at whose start it lands): a box or filler,
+      // long enough that the cut never reaches the close or the twins.
+      const spanning = rnd(2) === 0 ? `${box()} ${"w".repeat(80)}` : `${padHead}${"z".repeat(100)}`;
+      const offset = rnd(5) === 0 ? 0 : rnd(60);
+      const prefix = pre.join(eol) + eol;
+      const padLen = Math.max(1, CUT - offset - prefix.length - padHead.length - eol.length);
+      const tail = [...(close ? [close] : []), ...twins, box()];
+      const full = prefix + padHead + "y".repeat(padLen) + eol + spanning + eol + tail.join(eol) + eol;
+      counts.notes++;
+      const { shown, card } = await cardFor(full);
+      const shownLines = sourceLinesOf(shown).map((l) => l.text);
+      const check = (boxes: ReturnType<typeof boxesOf>, key: "wrong" | "wrongFromCut") => {
+        for (const b of boxes) {
+          if (b.ordinal === null) { if (key === "wrong") counts.locked++; continue; }
+          if (key === "wrong") counts.clickable++;
+          const at = shownLines.findIndex((t) => /^\s*[-*+] \[.\] /.test(t) && t.replace(/^\s*[-*+] \[.\] /, "") === b.text);
+          const wrote = changedLine(full, noteTaskTick({ ordinal: b.ordinal, text: b.text }, !b.done)(full));
+          if (wrote !== at) counts[key]++;
+        }
+      };
+      check(boxesOf(card), "wrong");
+      check(boxesOf(parseNoteCard(shown, { dropLeadingH1: true })), "wrongFromCut");
+    }
+    expect(counts.wrong).toBe(0);
+    // The oracle bites: from the cut alone the card ticks other lines.
+    expect(counts.wrongFromCut).toBeGreaterThan(0);
+    expect(counts.clickable).toBeGreaterThan(100);
+    expect(counts.locked).toBeGreaterThan(20);
   });
 });
