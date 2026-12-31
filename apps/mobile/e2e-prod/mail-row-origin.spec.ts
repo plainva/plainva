@@ -98,7 +98,8 @@ async function hold(page: Page, row: Locator) {
 
 const patches = (mail: Observed, id: string) => (mail.requests as Array<{ method: string; path: string }>).filter((r) => r.method === "PATCH" && r.path === `/me/messages/${id}`).length;
 
-test("one number in two folders: read, star and delete on your reply from Sent change it alone — the inbox message stays as it was", async ({ page, context }) => {
+test("one number in two folders: read, star and delete on your reply from Sent change it alone — the inbox message stays as it was", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(120_000);
   // Your reply in Sent carries the id of the inbox's unread "Projektübersicht".
   const { mail, sql } = await bootMail(context, page, {
@@ -146,7 +147,8 @@ test("one number in two folders: read, star and delete on your reply from Sent c
   }
 });
 
-test("a conversation in the trash: Delete on your reply from Sent moves it to the trash — it is not deleted for good", async ({ page, context }) => {
+test("a conversation in the trash: Delete on your reply from Sent moves it to the trash — it is not deleted for good", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(120_000);
   const { mail, sql } = await bootMail(context, page, {
     extra: {
@@ -180,7 +182,8 @@ test("a conversation in the trash: Delete on your reply from Sent moves it to th
   }
 });
 
-test("a trash named \"Gelöschte Elemente\" is the trash: Delete moves there", async ({ page, context }) => {
+test("a trash named \"Gelöschte Elemente\" is the trash: Delete moves there", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // German Outlook's name for it. The phone knew the trash by its name only,
   // and this one by no name it knew: Delete said there was no trash.
   test.setTimeout(120_000);
@@ -196,7 +199,8 @@ test("a trash named \"Gelöschte Elemente\" is the trash: Delete moves there", a
   }
 });
 
-test("Undo after a folder switch brings the message back to its folder, not into the list on screen", async ({ page, context }) => {
+test("Undo after a folder switch brings the message back to its folder, not into the list on screen", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(120_000);
   const { mail, sql } = await bootMail(context, page, {
     extra: { archive: [{ id: "archive-1", subject: "Alte Rechnung", conversationId: "old", bodyPreview: "Aus dem Archiv." }] },
@@ -226,7 +230,8 @@ test("Undo after a folder switch brings the message back to its folder, not into
   }
 });
 
-test("Undo in the same folder reads the folder again: the message comes back under the id it has now", async ({ page, context }) => {
+test("Undo in the same folder reads the folder again: the message comes back under the id it has now", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(120_000);
   const { mail, sql } = await bootMail(context, page);
   try {
@@ -249,7 +254,8 @@ test("Undo in the same folder reads the folder again: the message comes back und
   }
 });
 
-test("a conversation swiped open and left with one message by a delete from the sheet is closed again — the next touch acts", async ({ page, context }) => {
+test("a conversation swiped open and left with one message by a delete from the sheet is closed again — the next touch acts", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(120_000);
   // Fehlerliste 0.9.0 C5, as the review traced it: the row of a conversation
   // and the row of a single message are one place in the list, so the

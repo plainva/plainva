@@ -5,4 +5,4 @@
  * Shared with the phone since the Build-91 feedback round (P7), where each
  * occurrence also carries its line and its outline context.
  */
-export { groupBacklinks, backlinkContexts, contextChain, type BacklinkOccurrence, type GroupedBacklink, type BacklinkContext } from "@plainva/ui";
+export { groupBacklinks, backlinkContexts, backlinkPlaces, contextChain, excerptSegments, type BacklinkOccurrence, type GroupedBacklink, type BacklinkContext, type BacklinkPlace, type BacklinkTarget } from "@plainva/ui";

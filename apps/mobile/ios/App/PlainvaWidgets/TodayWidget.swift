@@ -95,7 +95,7 @@ struct TodayWidgetView: View {
                 } else {
                     VStack(alignment: .leading, spacing: 3) {
                         ForEach(rows.prefix(rowLimit)) { row in
-                            TodayRow(row: row, snapshot: snapshot, writtenAt: snapshot.writtenAt)
+                            TodayRow(row: row, snapshot: snapshot)
                         }
                     }
                 }
@@ -122,7 +122,6 @@ struct TodayWidgetView: View {
 struct TodayRow: View {
     let row: WidgetSnapshot.Row
     let snapshot: WidgetSnapshot
-    let writtenAt: Date?
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -154,7 +153,7 @@ struct TodayRow: View {
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())
-        .modifier(OpenRow(url: widgetOpenURL(row, writtenAt: writtenAt)))
+        .modifier(OpenRow(url: widgetOpenURL(row, in: snapshot)))
     }
 
     @ViewBuilder private var mark: some View {
@@ -162,7 +161,7 @@ struct TodayRow: View {
             // An appointment is not something you tick off.
             Circle().fill(WidgetPalette.accent).frame(width: 7, height: 7)
         } else if #available(iOS 17.0, *) {
-            Button(intent: TickTaskIntent(index: row.index)) {
+            Button(intent: TickTaskIntent(index: row.index, snapshotAt: snapshot.writtenAtMs)) {
                 Image(systemName: row.pending ? "checkmark.square.fill" : "square")
                     .font(.system(size: 13))
                     .foregroundStyle(row.pending ? WidgetPalette.accent : WidgetPalette.faint)

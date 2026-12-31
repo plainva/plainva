@@ -89,15 +89,17 @@ struct NextTaskView: View {
     /// The box, as on the home screen's Today widget (TodayRow.mark): iOS 17
     /// and up, a task with its title shown, and nothing else (#248, condition 1).
     @ViewBuilder private var box: some View {
-        if let task, task.tickable {
+        if let snapshot = entry.snapshot, let task, task.tickable {
             if #available(iOS 17.0, *) {
-                Button(intent: TickTaskIntent(index: task.row.index)) {
+                // The stamp of the snapshot this line was drawn from, as on the
+                // home screen: an order names a row only within that snapshot.
+                Button(intent: TickTaskIntent(index: task.row.index, snapshotAt: snapshot.writtenAtMs)) {
                     Image(systemName: task.row.pending ? "checkmark.square.fill" : "square")
                         .font(.system(size: 15))
                         .widgetAccentable()
                 }
                 .buttonStyle(.plain)
-                .modifier(TickLabel(text: entry.snapshot?.labels.tick ?? ""))
+                .modifier(TickLabel(text: snapshot.labels.tick))
             }
         }
     }
@@ -120,7 +122,7 @@ struct NextTaskView: View {
 
     private var destination: URL {
         if let snapshot = entry.snapshot, let next = task?.row,
-           let url = widgetOpenURL(next, writtenAt: snapshot.writtenAt) {
+           let url = widgetOpenURL(next, in: snapshot) {
             return url
         }
         return widgetShortcutURL("today") ?? widgetAppURL()
