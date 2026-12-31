@@ -32,6 +32,11 @@ afterEach(closeChains);
 
 const NAMED = [483, 548, 1910];
 const KNOWN: Record<string, string> = {};
+// Family A, a named limit (`giveWay` in `SyncQueue.ts`,
+// `docs/engineering/Sync_Retry_And_Recovery.md`; the chains without the app
+// name theirs in `chains-outside-the-app.test.ts`): only these chains may
+// bring a note back that stays gone at main.
+const FAMILY_A = new Set([7]);
 const MAIN = JSON.parse(readFileSync(new URL("../fixtures/chainOracleMain.json", import.meta.url), "utf8")) as Record<string, Record<string, string[]>>;
 
 async function judged(kind: Kind, seed: number): Promise<{ v: string[]; line: string }> {
@@ -58,8 +63,13 @@ describe.skipIf(folderFoldsCase())("chains over rows marked to be compared again
         const { v, line } = await judged(kind, seed);
         if (range) { process.stdout.write(`R2 ${line}\n`); continue; }
         if (process.env.MARKED_ORACLE_RECORD) process.stdout.write(`MAIN marks ${kind}:${seed} ${JSON.stringify(v.filter((x) => x.startsWith("crash") || rankOf(x) >= 2))}\n`);
+        const onMain = MAIN["marks"]?.[`${kind}:${seed}`] ?? [];
+        if (!FAMILY_A.has(seed)) {
+          const backAtMain = new Set(onMain.filter((x) => x.startsWith("resurrected")).map((x) => x.split(" ")[1]));
+          for (const x of v) if (x.startsWith("resurrected") && !backAtMain.has(x.split(" ")[1])) worse.push(`seed ${seed}: ${x} (not family A)`);
+        }
         if (KNOWN[`${kind}:${seed}`]) continue;
-        for (const x of worseThanMain(v, MAIN["marks"]?.[`${kind}:${seed}`] ?? [])) worse.push(`seed ${seed}: ${x}`);
+        for (const x of worseThanMain(v, onMain)) worse.push(`seed ${seed}: ${x}`);
       }
       expect(process.env.MARKED_ORACLE_RECORD || range ? [] : worse).toEqual([]);
     }, Number(process.env.MARKED_ORACLE_TIMEOUT ?? 120_000));

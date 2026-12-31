@@ -100,6 +100,19 @@ async function deletionWaits(sql: SqlStatements, id: number | null): Promise<boo
  * nobody confirmed never goes out (`SyncEngine`), and one confirmed in the
  * app may have meant another note written there meanwhile, never the copy
  * nobody compared (recheck-zeile-nach-ausweichen, U3).
+ *
+ * Named limit (family A): a row that no deletion marked gives way without
+ * owing one. Where a note went without the app and another took its name
+ * before the app noticed, the vanished note's copy stays at the remote; a
+ * later deletion or move at the name expects the arriving note's version, is
+ * refused, and the original comes back once (nothing is lost; the user
+ * deletes it again). Main deleted it there unconditionally, the path that
+ * deletes another device's notes elsewhere (review 2, H1). Over seeds 1–2400
+ * ×4 it comes back in 85 of 9 600 chains without the app and 55 of 9 600
+ * with marked rows; chains 7, 181, 200, 554, 1090, 1705, 1974, 2168
+ * (`FAMILY_A` in `chains-outside-the-app.test.ts` and
+ * `chains-marked-rows.test.ts`;
+ * `docs/engineering/Sync_Retry_And_Recovery.md`).
  */
 async function giveWay(sql: SqlStatements, path: string, movedOnto = false): Promise<void> {
   const row = await sql.queryOne<{ owed_delete_id: number | null; base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null; recheck: number | null }>(

@@ -36,6 +36,12 @@ const KNOWN: Record<string, string> = {
   // S3 and WebDAV (folgestrang verschieben-nur-eigene-fassung).
   "drive:2038": "verschieben-nur-eigene-fassung",
 };
+// Family A, a named limit (`giveWay` in `SyncQueue.ts`,
+// `docs/engineering/Sync_Retry_And_Recovery.md`): a note gone without the
+// app, whose name another note took before the app noticed, comes back once
+// where main deleted it unconditionally. Only these chains may bring a note
+// back that stays gone at main; any other that does fails the test.
+const FAMILY_A = new Set([7, 181, 200, 554, 1090, 1705, 1974, 2168]);
 const MAIN = JSON.parse(readFileSync(new URL("../fixtures/chainOracleMain.json", import.meta.url), "utf8")) as Record<string, Record<string, string[]>>;
 
 async function judged(kind: Kind, seed: number): Promise<{ v: string[]; line: string }> {
@@ -62,8 +68,13 @@ describe.skipIf(folderFoldsCase())("chains with notes gone or moved without the 
         const { v, line } = await judged(kind, seed);
         if (range) { process.stdout.write(`R2 ${line}\n`); continue; }
         if (process.env.OUTSIDE_ORACLE_RECORD) process.stdout.write(`MAIN outside ${kind}:${seed} ${JSON.stringify(v.filter((x) => x.startsWith("crash") || rankOf(x) >= 2))}\n`);
+        const onMain = MAIN["outside"]?.[`${kind}:${seed}`] ?? [];
+        if (!FAMILY_A.has(seed)) {
+          const backAtMain = new Set(onMain.filter((x) => x.startsWith("resurrected")).map((x) => x.split(" ")[1]));
+          for (const x of v) if (x.startsWith("resurrected") && !backAtMain.has(x.split(" ")[1])) worse.push(`seed ${seed}: ${x} (not family A)`);
+        }
         if (KNOWN[`${kind}:${seed}`]) continue;
-        for (const x of worseThanMain(v, MAIN["outside"]?.[`${kind}:${seed}`] ?? [])) worse.push(`seed ${seed}: ${x}`);
+        for (const x of worseThanMain(v, onMain)) worse.push(`seed ${seed}: ${x}`);
       }
       expect(process.env.OUTSIDE_ORACLE_RECORD || range ? [] : worse).toEqual([]);
     }, Number(process.env.OUTSIDE_ORACLE_TIMEOUT ?? 120_000));
