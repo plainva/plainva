@@ -115,7 +115,6 @@ export function BaseGraphView({ dbData, dbConfig, activeView, relationKeys, sele
 
   useLayoutEffect(() => {
     depsRef.current = {
-      reducedMotion: () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
       onNodeClick: (id, ev) => {
         if (ev.ctrl && onDropToSplit) onDropToSplit(id);
         else onOpenNote(id);

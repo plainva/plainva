@@ -18,12 +18,13 @@ struct WidgetStoreTests {
         if !condition() { throw NSError(domain: message, code: 1) }
     }
 
-    static func snapshot(writtenAt: Int64, locked: Bool = false, overdue: Int = 0, rows: [String] = []) -> String {
-        """
-        {"version":1,"writtenAt":\(writtenAt),"vaultName":"Notizen","locked":\(locked),"overdue":\(overdue),\
+    static func snapshot(writtenAt: Int64, locked: Bool = false, titles: Bool? = true, overdue: Int = 0, rows: [String] = []) -> String {
+        let titlesField = titles.map { "\"titles\":\($0)," } ?? ""
+        return """
+        {"version":1,"writtenAt":\(writtenAt),"vaultName":"Notizen","locked":\(locked),\(titlesField)"overdue":\(overdue),\
         "rows":[\(rows.joined(separator: ","))],\
         "labels":{"today":"Heute","overdue":"Überfällig","empty":"Nichts fällig","locked":"Gesperrt",\
-        "pending":"wird übernommen","newTask":"Aufgabe","newJournal":"Journal"}}
+        "pending":"wird übernommen","newTask":"Aufgabe","newJournal":"Journal","tick":"Abhaken"}}
         """
     }
 
@@ -55,6 +56,24 @@ struct WidgetStoreTests {
         try require(s.overdue(on: "2026-09-21") == 2, "overdue as written")
         try require(s.overdue(on: "2026-09-23") == 3, "overdue grows with the day, and only for tasks")
         try require(s.nextTask(from: "2026-09-22")?.title == "Mittwoch", "the next task the lock screen shows")
+        try require(s.writtenAtMs == at, "the stamp a tap names is the app's, to the millisecond")
+
+        // The lock screen's task (#248): the box only while titles are on, and a
+        // ticked task stays with its pending line instead of giving way.
+        let lock = s.lockScreenTask(from: "2026-09-22", pending: [])
+        try require(lock?.row.title == "Mittwoch" && lock?.tickable == true && lock?.row.pending == false, "the next task, with a box")
+        let ticked = s.lockScreenTask(from: "2026-09-22", pending: [2])
+        try require(ticked?.row.index == 2 && ticked?.row.pending == true, "a ticked task stays, marked pending")
+        try require(s.labels.tick == "Abhaken", "the word for the box travels with the labels")
+        let blind = WidgetSnapshot.parse(snapshot(writtenAt: at, titles: false, rows: [row(0, "task", "", "2026-09-23")]))
+        try require(blind?.lockScreenTask(from: "2026-09-22", pending: [])?.tickable == false, "titles off: no box")
+        let older = WidgetSnapshot.parse(snapshot(writtenAt: at, titles: nil, rows: [row(0, "task", "Alt", "2026-09-23")]))
+        try require(older?.titles == false && older?.lockScreenTask(from: "2026-09-22", pending: [])?.tickable == false,
+                    "a snapshot that does not say whether titles are on offers no box")
+        let untitled = WidgetSnapshot.parse(snapshot(writtenAt: at, rows: [row(0, "task", "", "2026-09-23")]))
+        try require(untitled?.lockScreenTask(from: "2026-09-22", pending: [])?.tickable == false, "a task without a title: no box")
+        let sealed = WidgetSnapshot.parse(snapshot(writtenAt: at, locked: true, rows: []))
+        try require(sealed?.lockScreenTask(from: "2026-09-22", pending: []) == nil, "a sealed vault has no task to tick")
 
         // Anything this reader cannot vouch for answers the same way.
         try require(WidgetSnapshot.parse(nil) == nil, "no file")
@@ -67,16 +86,16 @@ struct WidgetStoreTests {
         // --- the store -----------------------------------------------------
 
         try require(store.readSnapshot() == nil, "nothing on disk yet")
-        try require(store.enqueue(index: 0, at: at) == 0, "an order needs a snapshot to name")
+        try require(store.enqueue(index: 0, snapshotAt: at, at: at) == 0, "an order needs a snapshot to name")
 
         try store.writeSnapshot(snapshot(writtenAt: at, rows: [row(0, "task", "Eine", "2026-09-23"), row(1, "task", "Zwei", "2026-09-23")]))
         try require(store.snapshotWrittenAt() == at, "the snapshot's own stamp")
 
-        let first = store.enqueue(index: 0, at: at + 10)
+        let first = store.enqueue(index: 0, snapshotAt: at, at: at + 10)
         try require(first > 0, "a tick is recorded")
         // The same row tapped twice is one tick, not two.
-        try require(store.enqueue(index: 0, at: at + 20) == first, "a second tap on the same row is the same order")
-        _ = store.enqueue(index: 1, at: at + 30)
+        try require(store.enqueue(index: 0, snapshotAt: at, at: at + 20) == first, "a second tap on the same row is the same order")
+        _ = store.enqueue(index: 1, snapshotAt: at, at: at + 30)
         try require(store.pendingIndexes() == [0, 1], "both rows show their tick at once")
 
         // A store opened afresh reads the same file - the widget is its own
@@ -91,6 +110,16 @@ struct WidgetStoreTests {
         // what drops them, but the widget must not go on marking rows.
         try reopened.writeSnapshot(snapshot(writtenAt: at + 1000, rows: [row(0, "task", "Neu", "2026-09-23")]))
         try require(reopened.pendingIndexes().isEmpty, "orders of an older snapshot mark nothing")
+
+        // The widget still draws the old snapshot until WidgetKit redraws it; a
+        // tap there names the old rows. Stamped with the file on disk, index 0
+        // would tick "Neu" off - a task nobody tapped. So it records nothing.
+        let before = reopened.pendingActions().count
+        try require(reopened.enqueue(index: 0, snapshotAt: at, at: at + 1100) == 0, "a tap on a row of the replaced snapshot records nothing")
+        try require(reopened.enqueue(index: 0, snapshotAt: 0, at: at + 1100) == 0, "a tap that names no snapshot records nothing")
+        try require(reopened.pendingActions().count == before, "...and leaves the queue as it was")
+        try require(reopened.pendingIndexes().isEmpty, "...and marks no row of the new snapshot")
+        try require(reopened.enqueue(index: 0, snapshotAt: at + 1000, at: at + 1200) > 0, "a tap on the snapshot drawn now is recorded")
 
         reopened.clearSnapshot()
         try require(reopened.readSnapshot() == nil, "locking empties the file")

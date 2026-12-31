@@ -43,6 +43,20 @@ export const MAX_COLUMN_WIDTH = 4000;
  */
 export const RESIZE_DEAD_ZONE = 3;
 
+/**
+ * A body cell in a column with a width, the same in both tables: capped at
+ * the width, a long value wraps anywhere onto more lines, and nothing runs
+ * past the cell's edge. The phone draws its rows one line high otherwise; in
+ * a column someone gave a width it wraps as the desktop does, so a link behind
+ * text stays visible and can be tapped (review 2026-12-29, F7). No limit on
+ * the lines, as on the desktop. A cell that holds something to press (the
+ * desktop's edited cell, a rating, a proposal) takes no cap; the shells decide
+ * that and leave this out.
+ */
+export function cappedCellStyle(width: number): { maxWidth: number; overflow: "hidden"; overflowWrap: "anywhere"; whiteSpace: "normal" } {
+  return { maxWidth: width, overflow: "hidden", overflowWrap: "anywhere", whiteSpace: "normal" };
+}
+
 /** The width a resize pulls a column to: its width at the press plus the pointer's travel, never below MIN_COLUMN_WIDTH. */
 export function pulledColumnWidth(startWidth: number, travel: number): number {
   return Math.max(MIN_COLUMN_WIDTH, Math.round(startWidth + travel));
@@ -93,4 +107,58 @@ export function tableColumnLayout(columns: readonly string[], stored: unknown): 
     }
   }
   return { widths, exactWidth: unset === 0 && columns.length > 0 ? sum : undefined };
+}
+
+/**
+ * The steps the phone offers for a column's width, in the sheet of the
+ * property ("Breite in dieser Ansicht"; maintainer 2026-12-29, after the
+ * mockup Spaltenbreite_Telefon_setzen_2026-12-29). The desktop sets any width
+ * by pulling; the phone picks one of these, or "automatic", which removes the
+ * width. A width pulled on the desktop that is none of them is shown as it is
+ * ("custom") until a step replaces it.
+ */
+export const COLUMN_WIDTH_STEPS = [
+  { step: "narrow", width: 80 },
+  { step: "medium", width: 140 },
+  { step: "wide", width: 220 },
+] as const;
+
+export type ColumnWidthStep = (typeof COLUMN_WIDTH_STEPS)[number]["step"];
+
+/** What a column's stored width is, in the words of the steps. */
+export type ColumnWidthChoice =
+  | { kind: "auto" }
+  | { kind: "step"; step: ColumnWidthStep; width: number }
+  | { kind: "custom"; width: number };
+
+const ownWidth = (stored: unknown, column: string): { has: boolean; drawn: number | undefined } => {
+  const source = stored && typeof stored === "object" && !Array.isArray(stored) ? (stored as Record<string, unknown>) : {};
+  const has = Object.prototype.hasOwnProperty.call(source, column);
+  return { has, drawn: has ? drawnColumnWidth(source[column]) : undefined };
+};
+
+/**
+ * A column's width as the steps name it, read like the table draws it
+ * ({@link drawnColumnWidth}): no usable width is "auto", a drawn width equal
+ * to a step is that step, any other is "custom". A custom chip names the
+ * drawn width, not the stored one (55 shows as 60, 9999 as 4000): the chip
+ * says how wide the column stands on this screen, and a step replaces the
+ * stored value whatever it was (review 2026-12-30, F5).
+ */
+export function columnWidthChoice(stored: unknown, column: string): ColumnWidthChoice {
+  const { drawn } = ownWidth(stored, column);
+  if (drawn === undefined) return { kind: "auto" };
+  const step = COLUMN_WIDTH_STEPS.find((s) => s.width === drawn);
+  return step ? { kind: "step", step: step.step, width: step.width } : { kind: "custom", width: drawn };
+}
+
+/**
+ * Whether picking `width` (a step's width, or `null` for "automatic") changes
+ * the file: a step the column is already drawn with writes nothing, and
+ * neither does "automatic" where the view keeps no entry for the column. An
+ * entry the table cannot draw (a hand-edited text) is removed by "automatic".
+ */
+export function columnWidthPickChanges(stored: unknown, column: string, width: number | null): boolean {
+  const { has, drawn } = ownWidth(stored, column);
+  return width === null ? has : drawn !== width;
 }

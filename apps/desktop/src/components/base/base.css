@@ -60,6 +60,14 @@ button.base-cell-comments:focus-visible { outline: 2px solid var(--accent-color)
 .base-cell--controls .base-cell { display: flex; flex-wrap: wrap; align-items: center; }
 .base-cell--controls .base-cell-text { flex: 1 1 8em; min-width: 0; contain: inline-size; overflow-wrap: anywhere; }
 .base-cell--controls .base-cell-text:empty { display: none; }
+/* While a resize measures the width it starts from and stores (BaseTableView,
+   lastingWidth): only what the pulled column always carries counts. A
+   proposal, a comments button and an open editor in its cells are taken out
+   for that one synchronous read and never painted so (review 2026-12-29, F1);
+   those of other columns stay (F-A). */
+.base-cell--lasting .base-cell-proposed,
+.base-cell--lasting .base-cell-comments,
+.base-cell--lasting[data-editing="true"] > * { display: none; }
 /* A proposal chip keeps its words on one line, so in a cell without a cap it
    would make the column as wide as the whole value. It is bounded by the
    column's stored width less the widest cell padding (2 x 14px) and its own

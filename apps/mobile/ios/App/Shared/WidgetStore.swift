@@ -149,14 +149,20 @@ public final class WidgetStore {
     // --------------------------------------------------------------- orders
 
     /**
-     * Records a tick against the snapshot currently on disk; answers the
-     * order's id, or 0 when there was nothing to record.
+     * Records a tick on a row of the snapshot stamped `snapshotAt` — the one
+     * the widget DREW — and only while that is still the snapshot on disk;
+     * answers the order's id, or 0 when there was nothing to record.
+     *
+     * The stamp comes from the caller and not from the file: between the app
+     * writing a new snapshot and WidgetKit redrawing, the widget still shows
+     * the old rows, and the same index names a different task in the new one.
+     * Stamped from the file, that tap would tick the other task off.
      */
     @discardableResult
-    public func enqueue(index: Int, at: Int64) -> Int64 {
+    public func enqueue(index: Int, snapshotAt drawn: Int64, at: Int64) -> Int64 {
         (try? locked { () -> Int64 in
             let snapshotAt = _writtenAt()
-            guard snapshotAt != 0, index >= 0 else { return 0 }
+            guard snapshotAt != 0, drawn == snapshotAt, index >= 0 else { return 0 }
             var kept: [[String: Any]] = []
             for action in _actions() {
                 // The same row tapped twice is one tick, not two.

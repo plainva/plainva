@@ -947,14 +947,31 @@ export class PimCacheRepository {
    * A pause that ends further ahead than the longest a question can wait from `now` (`bounds`: a day, a week once
    * unanswered for `keep`) was set by a clock that ran ahead: it counts as ended, so a clock put right does not keep
    * the question waiting for as long as the clock was wrong.
+   *
+   * Named limit (second review of anker-loeschurteil-ohne-beleg, H-N1): a clock that swings from cycle to cycle
+   * between two times more than a day apart makes every open question count as ended in every cycle; with ten open
+   * questions that is 7 200 requests a day at a two-minute timer, 720 under a throttle despite `Retry-After`. The
+   * worker's limit of ten questions per account and cycle caps it; it is no ordinary use. A clock of its own that
+   * cannot run back is the follow-up strand `anker-loeschurteil-nachzug` (it stands still on the phone while the app
+   * rests, and needs its own design).
+   *
+   * `skip`: calendars none of whose questions may be asked in this cycle. Their questions take no place in the
+   * `limit`, so they do not crowd out the questions of other calendars cycle after cycle (H-Verhungern).
    */
-  async wantedLookups(accountId: string, limit: number, now: number, bounds: LookupBounds): Promise<Array<{ calId: string; uid: string; attempts: number; askedAt: number }>> {
+  async wantedLookups(
+    accountId: string,
+    limit: number,
+    now: number,
+    bounds: LookupBounds,
+    skip: readonly string[] = []
+  ): Promise<Array<{ calId: string; uid: string; attempts: number; askedAt: number }>> {
     const beyond = lookupPauseBeyond(now, bounds);
+    const skipped = skip.length > 0 ? `AND cal_id NOT IN (${skip.map(() => "?").join(", ")}) ` : "";
     const rows = await this.db.query<{ cal_id: string; uid: string; attempts: number | null; asked_at: number }>(
       `SELECT cal_id, uid, attempts, asked_at FROM pim_event_lookups WHERE account_id = ? AND verdict IS NULL ` +
-        `AND (next_at IS NULL OR next_at <= ? OR ${beyond.sql}) ` +
+        `AND (next_at IS NULL OR next_at <= ? OR ${beyond.sql}) ${skipped}` +
         `ORDER BY CASE WHEN next_at IS NULL THEN 0 WHEN ${beyond.sql} THEN ? ELSE next_at END, asked_at, cal_id, uid LIMIT ?`,
-      [accountId, now, ...beyond.params, ...beyond.params, now, limit]
+      [accountId, now, ...beyond.params, ...skip, ...beyond.params, now, limit]
     );
     return rows.map((r) => ({ calId: String(r.cal_id), uid: String(r.uid), attempts: Number(r.attempts ?? 0), askedAt: Number(r.asked_at) }));
   }

@@ -7,14 +7,14 @@
  * counts those lines (`file.tasks`, "done/total"); the card shows that count
  * as a progress bar and, unfolded, the lines themselves with a checkbox that
  * flips exactly its own line through `toggleTaskAtIndex`. Ordinals therefore
- * count the way that toggle counts: list items, nested, inside quotes — never
- * inside fenced code, by the one fence rule (`createFenceTracker`).
+ * are the task scan's (`scanTasks`): list items, nested, inside quotes — never
+ * inside fenced code and never in the properties block.
  *
  * Adding a sub-task appends a line after the last checkbox of the note, in
  * the same list style, or at the end when the note has none. Editing the
  * wording is what the note is for.
  */
-import { createFenceTracker, editInShape, sourceLinesOf, taskBoxState, type TaskBoxState } from "@plainva/core";
+import { editInShape, scanTasks, type TaskBoxState } from "@plainva/core";
 import { TASK_LINE_RE } from "./taskToggle";
 
 export interface TaskProgress {
@@ -46,21 +46,10 @@ export interface TaskLine {
 }
 
 export function listTaskLines(content: string): TaskLine[] {
-  // The task scan's lines (`sourceLines.ts`): a carriage return of its own ends
-  // one too, or the ordinals here would not be the ones a tick is written by.
-  const lines = sourceLinesOf(content).map((line) => line.text);
-  const out: TaskLine[] = [];
-  const fence = createFenceTracker();
-  let ordinal = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (fence.step(lines[i]) !== null) continue;
-    const m = lines[i].match(TASK_LINE_RE);
-    if (!m) continue;
-    const marker = m[1].length + 1 + m[3].length;
-    out.push({ ordinal, line: i, done: m[2].toLowerCase() === "x", state: taskBoxState(m[2]), text: lines[i].slice(marker).trim() });
-    ordinal++;
-  }
-  return out;
+  // The task scan's own tasks, so that an ordinal here is the one a tick is
+  // written by: a count of its own also counted the box lines of the
+  // properties block, which are no tasks (`aufgaben-im-eigenschaftenblock`).
+  return scanTasks(content).map((task) => ({ ordinal: task.ordinal, line: task.line, done: task.done, state: task.state, text: task.text }));
 }
 
 /**
@@ -76,15 +65,14 @@ export function appendTaskLine(content: string, text: string): string {
   if (!clean) return content;
   return editInShape(content, (body) => {
     const lines = body.split("\n");
-    const fence = createFenceTracker();
-    let last: { index: number; prefix: string } | null = null;
-    for (let i = 0; i < lines.length; i++) {
-      if (fence.step(lines[i]) !== null) continue;
-      const m = lines[i].match(TASK_LINE_RE);
-      if (m) last = { index: i, prefix: m[1].slice(0, -1) };
-    }
-    if (last) {
-      lines.splice(last.index + 1, 0, `${last.prefix}[ ] ${clean}`);
+    // The last task as the task scan reads them: never a box line of the
+    // properties block, which is YAML (`aufgaben-im-eigenschaftenblock`).
+    // The editor's text ends a line at `\n` alone, so its lines are the scan's.
+    const tasks = scanTasks(body);
+    const last = tasks.length > 0 ? tasks[tasks.length - 1].line : -1;
+    if (last >= 0) {
+      const prefix = lines[last].match(TASK_LINE_RE)![1].slice(0, -1);
+      lines.splice(last + 1, 0, `${prefix}[ ] ${clean}`);
       return lines.join("\n");
     }
     const trailing = body.endsWith("\n") ? body : body.length > 0 ? `${body}\n` : "";

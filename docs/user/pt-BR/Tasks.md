@@ -1,8 +1,10 @@
 # Tarefas
 
-Última revisão: 2026-12-28
+Última revisão: 2026-12-30
 
 A visualização de Tarefas reúne todas as caixas de seleção do seu vault em um só lugar: todos os itens de lista `- [ ]` e `- [x]` de todas as suas notas, agrupados pela nota a que pertencem. É a visualização "o que ainda preciso fazer?" sobre Markdown puro — sem plugin, sem arquivo especial.
+
+Uma linha com caixa de seleção dentro do Frontmatter, no topo de uma nota, faz parte das suas **Propriedades** e não é uma tarefa: ela não aparece na lista.
 
 ## Por que uma visualização separada (e não um `.base`)
 
@@ -226,7 +228,7 @@ As tarefas de uma lista de tarefas do seu provedor viram notas no seu **Banco de
 <!-- tasks-jex-2026-09-14 -->
 ## Metadados Tasks e repetição
 
-Desktop, celular e visualização ao vivo reconhecem ➕ criação, ✅ conclusão, 📅 vencimento (também 📆 ou 🗓), ⏳ agendamento (também ⌛), 🛫 início, 🆔 ID e 🔁 repetição. Datas: YYYY-MM-DD. Os IDs existentes permanecem ao mover linhas; dados desconhecidos ficam no Markdown.
+Desktop, celular e visualização ao vivo reconhecem ➕ criação, ✅ conclusão, 📅 vencimento (também 📆 ou 🗓), ⏳ agendamento (também ⌛), 🛫 início, 🆔 ID e 🔁 repetição. Datas: YYYY-MM-DD. Os IDs existentes permanecem ao mover linhas; dados desconhecidos ficam no Markdown. Como o plugin Tasks, o Plainva só considera 📆, 🗓 e ⌛ entre os campos no fim da linha; no meio do texto, eles continuam sendo texto. Se, ao remover um vencimento, uma segunda data de vencimento passasse a ocupar o lugar dele, o Plainva deixa a linha como está e avisa você.
 
 Somente as regras em inglês `every [N] day/week/month/year[s] [when done]` (N: 1–999) são automáticas. Concluir avança um período, mesmo ainda atrasado; `when done` conta da conclusão. Distâncias entre datas são mantidas, limitadas ao fim do mês. Sem data, a próxima continua sem data. Regras complexas, dependências, IDs de bloco ou duplicados, datas inválidas, conteúdo recuado, repetição nativa e tarefas de provedores desativam esse gerador.
 

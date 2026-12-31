@@ -55,7 +55,7 @@ public final class WidgetStore {
     /** One lock for both files: the provider and the bridge are in the same process. */
     private static final Object LOCK = new Object();
 
-    private static File directory(Context context) {
+    static File directory(Context context) {
         File dir = new File(context.getFilesDir(), DIR);
         if (!dir.exists()) dir.mkdirs();
         return dir;
@@ -135,7 +135,14 @@ public final class WidgetStore {
      * within ONE snapshot, so this is what an order has to name.
      */
     public static long snapshotWrittenAt(Context context) {
-        String raw = readSnapshot(context);
+        return snapshotWrittenAt(directory(context));
+    }
+
+    static long snapshotWrittenAt(File dir) {
+        String raw;
+        synchronized (LOCK) {
+            raw = readFile(new File(dir, SNAPSHOT));
+        }
         if (raw == null) return 0L;
         try {
             return new JSONObject(raw).optLong("writtenAt", 0L);
@@ -146,8 +153,8 @@ public final class WidgetStore {
 
     // --------------------------------------------------------------- orders
 
-    private static JSONArray readActions(Context context) {
-        String raw = readFile(new File(directory(context), ACTIONS));
+    private static JSONArray readActions(File dir) {
+        String raw = readFile(new File(dir, ACTIONS));
         if (raw == null) return new JSONArray();
         try {
             JSONObject root = new JSONObject(raw);
@@ -159,20 +166,20 @@ public final class WidgetStore {
         }
     }
 
-    private static void saveActions(Context context, JSONArray actions, long nextId) {
+    private static void saveActions(File dir, JSONArray actions, long nextId) {
         try {
             JSONObject root = new JSONObject();
             root.put("version", 1);
             root.put("nextId", nextId);
             root.put("actions", actions);
-            writeAtomically(new File(directory(context), ACTIONS), root.toString());
+            writeAtomically(new File(dir, ACTIONS), root.toString());
         } catch (Exception e) {
             /* an order that cannot be written is one the app never sees — better than a crash on a home screen */
         }
     }
 
-    private static long nextId(Context context) {
-        String raw = readFile(new File(directory(context), ACTIONS));
+    private static long nextId(File dir) {
+        String raw = readFile(new File(dir, ACTIONS));
         if (raw == null) return 1L;
         try {
             return Math.max(1L, new JSONObject(raw).optLong("nextId", 1L));
@@ -182,14 +189,25 @@ public final class WidgetStore {
     }
 
     /**
-     * Records a tick made on the home screen against the snapshot currently on
-     * disk. Returns the order's id, or 0 when there was nothing to record.
+     * Records a tick made on the home screen on a row of the snapshot stamped
+     * {@code drawn} - the one the widget DREW - and only while that is still
+     * the snapshot on disk. Returns the order's id, or 0 when there was
+     * nothing to record.
+     *
+     * The stamp comes from the row and not from the file: between the app
+     * writing a new snapshot and the launcher redrawing, the widget still shows
+     * the old rows, and the same index names a different task in the new one.
+     * Stamped from the file, that tap would tick the other task off.
+     *
+     * There is no Context variant on purpose: the one caller is
+     * WidgetTapReceiver.tick, on {@link #directory(Context)}, so the unit tests
+     * (WidgetStoreTest, WidgetTapReceiverTest) drive the very code a tap runs.
      */
-    public static long enqueue(Context context, int index, long at) {
+    static long enqueue(File dir, int index, long drawn, long at) {
         synchronized (LOCK) {
-            long snapshotAt = snapshotWrittenAt(context);
-            if (snapshotAt == 0L || index < 0) return 0L;
-            JSONArray existing = readActions(context);
+            long snapshotAt = snapshotWrittenAt(dir);
+            if (snapshotAt == 0L || drawn != snapshotAt || index < 0) return 0L;
+            JSONArray existing = readActions(dir);
             JSONArray kept = new JSONArray();
             for (int i = 0; i < existing.length(); i++) {
                 JSONObject action = existing.optJSONObject(i);
@@ -201,7 +219,7 @@ public final class WidgetStore {
                 kept.put(action);
             }
             if (kept.length() >= MAX_ACTIONS) return 0L;
-            long id = nextId(context);
+            long id = nextId(dir);
             try {
                 JSONObject action = new JSONObject();
                 action.put("id", id);
@@ -212,22 +230,27 @@ public final class WidgetStore {
             } catch (Exception e) {
                 return 0L;
             }
-            saveActions(context, kept, id + 1);
+            saveActions(dir, kept, id + 1);
             return id;
         }
     }
 
     /** Every order still waiting, as the bridge hands it to JavaScript. */
     public static JSONArray pendingActions(Context context) {
+        return pendingActions(directory(context));
+    }
+
+    static JSONArray pendingActions(File dir) {
         synchronized (LOCK) {
-            return readActions(context);
+            return readActions(dir);
         }
     }
 
     /** Drops the orders the app has redeemed. Clearing by id, never "all". */
     public static void clearActions(Context context, Set<Long> ids) {
         synchronized (LOCK) {
-            JSONArray existing = readActions(context);
+            File dir = directory(context);
+            JSONArray existing = readActions(dir);
             JSONArray kept = new JSONArray();
             for (int i = 0; i < existing.length(); i++) {
                 JSONObject action = existing.optJSONObject(i);
@@ -235,7 +258,7 @@ public final class WidgetStore {
                 // clearing it must survive, so only the named ids go.
                 if (action != null && !ids.contains(action.optLong("id"))) kept.put(action);
             }
-            saveActions(context, kept, nextId(context));
+            saveActions(dir, kept, nextId(dir));
         }
     }
 
@@ -246,9 +269,10 @@ public final class WidgetStore {
     public static Set<Integer> pendingIndexes(Context context) {
         Set<Integer> out = new HashSet<Integer>();
         synchronized (LOCK) {
-            long snapshotAt = snapshotWrittenAt(context);
+            File dir = directory(context);
+            long snapshotAt = snapshotWrittenAt(dir);
             if (snapshotAt == 0L) return out;
-            JSONArray actions = readActions(context);
+            JSONArray actions = readActions(dir);
             for (int i = 0; i < actions.length(); i++) {
                 JSONObject action = actions.optJSONObject(i);
                 if (action == null || action.optLong("snapshotAt") != snapshotAt) continue;

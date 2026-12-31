@@ -94,13 +94,15 @@ describe("parseNoteCard", () => {
     const shown = ["---", "title: Einkauf", "---", "- [ ] Milch", "- [x] Brot **frisch**", ""].join("\n");
     const tasks = parseNoteCard(shown).blocks.filter((b) => b.kind === "task") as Extract<ReturnType<typeof parseNoteCard>["blocks"][number], { kind: "task" }>[];
     expect(tasks.map((t) => [t.ordinal, t.text])).toEqual([[0, "Milch"], [1, "Brot **frisch**"]]);
+    // A drawn box the scan knows carries its number (none here is null).
+    const lines = tasks.map((t) => ({ ordinal: t.ordinal ?? -1, text: t.text }));
     // The text is the one the tick finds the line by in the note as it is.
-    expect(tasks.every((t) => resolveTaskOrdinal(shown, t) === t.ordinal)).toBe(true);
+    expect(lines.every((t) => resolveTaskOrdinal(shown, t) === t.ordinal)).toBe(true);
 
     const now = ["---", "title: Einkauf", "---", "- [ ] Eier", "- [ ] Milch", "- [x] Brot **frisch**", ""].join("\n");
     // The stale place names "Eier" now: nothing is ticked, not the wrong line.
-    expect(noteTaskTick(tasks[0]!, true)(now)).toBeNull();
+    expect(noteTaskTick(lines[0]!, true)(now)).toBeNull();
     // Unchanged where it stood: ticked as before.
-    expect(noteTaskTick(tasks[0]!, true)(shown)).toContain("- [x] Milch");
+    expect(noteTaskTick(lines[0]!, true)(shown)).toContain("- [x] Milch");
   });
 });

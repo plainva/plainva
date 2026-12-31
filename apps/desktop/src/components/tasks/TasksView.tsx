@@ -42,7 +42,7 @@ import { buildPlanner, doneTasksOnDay, isOpenState, plannerRowsForTree, plannerR
 import { openExternalUrl as openUrl } from "../../services/openExternal";
 import { openLink } from "../../services/openLink";
 import { useWikiResolver } from "../../hooks/useWikiResolver";
-import { applyTaskDueChanges, DateJumpPopover, DuePicker, dueTimeOf, offerDueTimeColumn, overdueToDayChanges, TaskCheckButton, taskDueFailureText, taskDueKeptText, taskDueMovedText, useWeekStartDay, type DuePick, type TaskDueChange, type TaskDueOutcome } from "@plainva/ui";
+import { announceTaskDue, applyTaskDueChanges, DateJumpPopover, DuePicker, dueTimeOf, offerDueTimeColumn, overdueToDayChanges, TaskCheckButton, taskDueMovedText, useWeekStartDay, type DuePick, type TaskDueChange, type TaskDueOutcome } from "@plainva/ui";
 import { TimeBlockModal } from "../pimcal/TimeBlockModal";
 
 /** Task line without the `#tags` and `📅 date` — those already render as chips
@@ -1009,16 +1009,11 @@ export function TasksView({ onOpenPath, onRenamed }: Props) {
   const moveDue = async (changes: readonly TaskDueChange[], announce: (outcome: TaskDueOutcome) => string) => {
     const outcome = await applyDue(changes);
     if (!outcome) return;
-    if (outcome.skipped > 0) toast.warning(t("tasks.dueSkipped", { count: outcome.skipped }));
-    const kept = taskDueKeptText(outcome);
-    if (kept) toast.warning(kept);
-    // A note that could not be written is not one that "changed in the
-    // meantime" (finding 2026-10-12): one task says why, a section counts.
-    const failed = taskDueFailureText(outcome);
-    if (failed) toast.error(failed);
-    if (outcome.moved === 0) return;
-    const undo = outcome.undo;
-    toast.success(announce(outcome), undo.length > 0 ? { label: t("common.undo"), run: () => void applyDue(undo) } : undefined);
+    // The same words, warnings and Undo as on the phone (`announceTaskDue`).
+    const words = { skipped: (count: number) => t("tasks.dueSkipped", { count }), undo: t("common.undo") };
+    // Undo is the same write; what it could not put back is said as for any move.
+    const undoDue = (back: readonly TaskDueChange[]) => void applyDue(back).then((again) => { if (again) announceTaskDue(again, { ...words, skipped: (count: number) => t("tasks.dueUndoSkipped", { count }), moved: null }, () => undefined); });
+    announceTaskDue(outcome, { ...words, moved: announce(outcome) }, undoDue);
   };
   const pickDue = (pick: DuePick) => {
     const target = dueTarget;

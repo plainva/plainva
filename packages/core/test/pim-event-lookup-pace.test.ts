@@ -493,3 +493,108 @@ describe("a clock that ran ahead (second review of anker-loeschurteil-ohne-beleg
     expect(h.asked).toEqual(["cal1/kept"]);
   });
 });
+
+describe("a question that may not be asked in this cycle takes no place (second review, H-Verhungern)", () => {
+  for (const open of [10, 30, 1000]) {
+    it(`cal1's pull fails for good with ${open} open questions: cal2's question goes out in the first cycle it is due, and none of cal1's`, async () => {
+      expect.hasAssertions();
+      const h = await played({ calendars: ["cal1", "cal2"], answer: (_calId, uid) => ({ found: [], gone: [uid] }), pullFails: (calId) => calId === "cal1" });
+      for (let i = 0; i < open; i++) await h.cache.missingEventVerdict("a1", "cal1", `p${i}`, h.now());
+      for (let c = 0; c < 5; c++) {
+        await h.worker.triggerImmediate();
+        h.tick(TICK);
+      }
+      expect(h.asked).toEqual([]);
+      await h.cache.missingEventVerdict("a1", "cal2", "q", h.now());
+      await h.worker.triggerImmediate();
+      expect(h.asked).toEqual(["cal2/q"]);
+      expect((await verdictOf(h, "cal2", "q"))?.verdict).toBe("gone");
+    });
+  }
+
+  it("cal1's questions fail one by one: each cycle asks one of them, as before, and fills the other places from cal2, ten at most", async () => {
+    expect.hasAssertions();
+    const h = await played({
+      calendars: ["cal1", "cal2"],
+      answer: (calId, uid) => {
+        if (calId === "cal1") throw Object.assign(new Error("500"), { status: 500 });
+        return { found: [], gone: [uid] };
+      },
+    });
+    for (let i = 0; i < 30; i++) await h.cache.missingEventVerdict("a1", "cal1", `p${String(i).padStart(2, "0")}`, NOW + i);
+    for (let i = 0; i < 30; i++) await h.cache.missingEventVerdict("a1", "cal2", `q${String(i).padStart(2, "0")}`, NOW + 100 + i);
+    await h.worker.triggerImmediate();
+    expect(h.asked).toEqual(["cal1/p00", ...Array.from({ length: 9 }, (_, i) => `cal2/q0${i}`)]);
+    h.tick(TICK);
+    await h.worker.triggerImmediate();
+    expect(h.asked.slice(10)).toEqual(["cal1/p01", "cal2/q09", ...Array.from({ length: 8 }, (_, i) => `cal2/q1${i}`)]);
+  });
+
+  it("Google: a calendar whose pull fails for good with 1 000 open questions holds no other calendar's question back", async () => {
+    expect.hasAssertions();
+    const asked: string[] = [];
+    const fetchFn: FetchFn = async (input) => {
+      const url = String(input);
+      const m = /calendars\/([^/]+)\/events\/([^/?]+)/.exec(url);
+      if (m) asked.push(`${decodeURIComponent(m[1]!)}/${decodeURIComponent(m[2]!)}`);
+      return json({ error: { code: 404 } }, 404);
+    };
+    const target = onlyLookups(new GooglePimTarget(auth(), fetchFn), ["c1", "c2"]);
+    target.pullEvents = async (calId: string) => {
+      if (calId === "c1") throw Object.assign(new Error("google 500"), { status: 500 });
+      return { events: [] };
+    };
+    const h = await harness("google", () => target);
+    for (let i = 0; i < 1000; i++) await h.cache.missingEventVerdict("a1", "c1", `p${i}`, h.now());
+    await h.worker.triggerImmediate();
+    h.tick(TICK);
+    await h.cache.missingEventVerdict("a1", "c2", "q", h.now());
+    await h.worker.triggerImmediate();
+    expect(asked).toEqual(["c2/q"]);
+  });
+
+  it("a question of a calendar the account no longer lists is settled without a request and ends nothing: the others are asked in the same cycle", async () => {
+    expect.hasAssertions();
+    const h = await played({ calendars: ["cal2"], answer: (_calId, uid) => ({ found: [], gone: [uid] }) });
+    for (let i = 0; i < 3; i++) await h.cache.missingEventVerdict("a1", "old-cal", `z${i}`, NOW + i);
+    await h.cache.missingEventVerdict("a1", "cal2", "q", NOW + 100);
+    await h.worker.triggerImmediate();
+    expect(h.asked).toEqual(["cal2/q"]);
+    expect((await verdictOf(h, "old-cal", "z0"))?.verdict).toBe("gone");
+  });
+
+  it("a page that takes no place ends the questions of the cycle, whatever the query brings (the page guard)", async () => {
+    expect.hasAssertions();
+    const h = await played({ calendars: ["cal1", "cal2"], answer: (_calId, uid) => ({ found: [], gone: [uid] }), pullFails: (calId) => calId === "cal1" });
+    // A query that leaves `skip` out: it brings only questions of cal1, whose pull fails, and so are never asked here.
+    let calls = 0;
+    const spy = vi.spyOn(PimCacheRepository.prototype, "wantedLookups").mockImplementation(async () => {
+      calls++;
+      if (calls > 50) return [];
+      return Array.from({ length: 10 }, (_, k) => ({ calId: "cal1", uid: `s${k}`, attempts: 0, askedAt: NOW }));
+    });
+    try {
+      await h.worker.triggerImmediate();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(h.asked).toEqual([]);
+    expect(calls).toBeLessThanOrEqual(2);
+  });
+
+  it("the places stay ten: a page of questions of a failing calendar is filled from the others up to ten asked, not beyond", async () => {
+    expect.hasAssertions();
+    const h = await played({
+      calendars: ["cal1", "cal2", "cal3"],
+      answer: (calId, uid) => {
+        if (calId !== "cal3") throw Object.assign(new Error("500"), { status: 500 });
+        return { found: [], gone: [uid] };
+      },
+    });
+    for (const calId of ["cal1", "cal2"]) for (let i = 0; i < 20; i++) await h.cache.missingEventVerdict("a1", calId, `${calId}-${i}`, NOW + i);
+    for (let i = 0; i < 40; i++) await h.cache.missingEventVerdict("a1", "cal3", `z${String(i).padStart(2, "0")}`, NOW + 1000 + i);
+    await h.worker.triggerImmediate();
+    expect(h.asked).toHaveLength(10);
+    expect(h.asked.filter((a) => a.startsWith("cal1/") || a.startsWith("cal2/"))).toEqual(["cal1/cal1-0", "cal2/cal2-0"]);
+  });
+});

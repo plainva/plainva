@@ -3,6 +3,7 @@ import { getGraphThemeTokens, subscribeGraphThemeTokens, toRgba, type GraphTheme
 import type { NodePointerEvent, SceneEdge, SceneNode, SceneTransform } from "./graphTypes";
 import { drawLucideIcon, isLucideIconRef, lucideIconPaths, lucideIconSvg } from "../components/lucideIconDraw";
 import { isRenderableDocIcon, parseDocIcon } from "../components/DocIcon";
+import { motionReduced } from "../lib/motion";
 
 /**
  * Canvas-2D graph scene — one instance per view, living OUTSIDE React (the
@@ -12,7 +13,8 @@ import { isRenderableDocIcon, parseDocIcon } from "../components/DocIcon";
  * Painting rules: every color comes from the theme tokens; emphasis and
  * de-emphasis use ctx.globalAlpha only (designLint forbids color literals in
  * components/). Nothing animates at rest — transitions lerp once per data or
- * focus change and honor prefers-reduced-motion.
+ * focus change and honor the motion setting (`motionReduced`, lib/motion.ts),
+ * which follows the system's "reduce motion" under "System".
  */
 
 export interface GraphEngineDeps {
@@ -36,6 +38,11 @@ export interface GraphEngineDeps {
   onNodeActivate?(id: string): void;
   onFocusChange?(id: string | null): void;
   onZoomChange?(k: number): void;
+  /**
+   * Whether to leave motion out. Defaults to the device's motion setting
+   * (`motionReduced`), so every graph view of both shells follows it without
+   * wiring; a view or a test passes its own only to override it.
+   */
   reducedMotion?(): boolean;
 }
 
@@ -289,9 +296,13 @@ export function createGraphScene(
 
   // ---- animation -----------------------------------------------------------
 
+  function motionIsReduced(): boolean {
+    return (depsRef.current.reducedMotion ?? motionReduced)() === true;
+  }
+
   function animatePositions(): void {
     cancelAnimationFrame(animFrame);
-    const reduced = depsRef.current.reducedMotion?.() === true;
+    const reduced = motionIsReduced();
     if (reduced) {
       for (const n of nodes) {
         n.cx = n.x;
@@ -786,7 +797,7 @@ export function createGraphScene(
     if (
       pulseNode &&
       tokens.glowIntensity > 0 &&
-      depsRef.current.reducedMotion?.() !== true
+      !motionIsReduced()
     ) {
       const pn = nodeById.get(pulseNode);
       const elapsed = performance.now() - pulseStart;

@@ -24,11 +24,13 @@ import {
   toast,
   TRUST_LEVEL_I18N,
   trustLevelOf,
-  backlinkContexts,
+  backlinkPlaces,
   contextChain,
+  excerptSegments,
   groupBacklinks,
   setPendingSearchJump,
-  type BacklinkContext,
+  type BacklinkPlace,
+  type BacklinkTarget,
   BACKLINK_SORT_KEYS,
   Button,
   backlinkTitle,
@@ -165,7 +167,7 @@ export function NoteContextSheet({
   // panel asks the same question and says the same sentence (ADR 0009,
   // addendum 2026-10-22); the sheet showed no row at all and no word why.
   const [unreadable, setUnreadable] = useState(false);
-  const [backlinks, setBacklinks] = useState<Array<GroupedBacklink & { places: BacklinkContext[] }>>([]);
+  const [backlinks, setBacklinks] = useState<Array<GroupedBacklink & { places: BacklinkPlace[] }>>([]);
   // The reader's order (finding 2026-09-19): the list had none — the query
   // carried no ORDER BY. Title A–Z unless chosen otherwise; the same
   // device-local memory the desktop panel reads.
@@ -233,12 +235,20 @@ export function NoteContextSheet({
         const links = await q.getBacklinks(path, { visibleOnly: true });
         // One row per source with its places (P7): the same grouping and the
         // same outline context the desktop panel shows.
+        // …and since issue 239 each place with the line before and after it, the
+        // link marked where the index says it stands — the desktop's excerpt.
+        const targetsAt = new Map<string, BacklinkTarget[]>();
+        for (const link of links) {
+          if (!link.line_number) continue;
+          const key = `${link.source_path}:${link.line_number}`;
+          targetsAt.set(key, [...(targetsAt.get(key) ?? []), { target: link.target_path, type: link.link_type }]);
+        }
         const bl = [];
         for (const g of groupBacklinks(links)) {
-          let places: BacklinkContext[] = [];
+          let places: BacklinkPlace[] = [];
           if (g.lines.length > 0) {
             const source = await vaultOps.read(vault, g.source_path).catch(() => null);
-            if (source !== null) places = backlinkContexts(source, g.lines);
+            if (source !== null) places = backlinkPlaces(source, g.lines, (line) => targetsAt.get(`${g.source_path}:${line}`) ?? []);
           }
           bl.push({ ...g, places });
         }
@@ -625,7 +635,15 @@ export function NoteContextSheet({
                       >
                         <span className="m-backlink-place">
                           {chain && <span className="m-backlink-chain">{chain}</span>}
-                          <span className="m-backlink-line">{ctx.lineText}</span>
+                          {ctx.excerpt.map((excerptLine, i) => (
+                            <span key={i} data-testid="backlink-excerpt-line" data-own={excerptLine.own ? "true" : undefined} className={excerptLine.own ? "m-backlink-line m-backlink-line--own" : "m-backlink-line m-backlink-line--around"}>
+                              {excerptLine.cutStart && "…"}
+                              {excerptSegments(excerptLine).map((seg, j) => seg.mark
+                                ? <span key={j} className="m-backlink-mark" data-testid="backlink-mark">{seg.text}</span>
+                                : <span key={j}>{seg.text}</span>)}
+                              {excerptLine.cutEnd && "…"}
+                            </span>
+                          ))}
                         </span>
                       </button>
                     );

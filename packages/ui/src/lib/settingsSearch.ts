@@ -1,6 +1,7 @@
 import { SETTINGS_AREAS, type SettingsWorld } from "./settingsCatalog";
 import { SECURITY_AREAS } from "./securityCatalog";
 import { SETTINGS_SEARCH_INDEX } from "./settingsSearchIndex";
+import { scrollMotion } from "./motion";
 
 /**
  * The search over all settings (settings plan 2026-10-29, § 4.3, decision E2).
@@ -275,8 +276,7 @@ export function revealSetting(getRoot: () => ParentNode | null, target: Settings
       if (found) {
         const details = found.closest("details");
         if (details && !details.open) details.open = true;
-        const reduce = typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-        found.scrollIntoView?.({ block: "center", behavior: reduce ? "auto" : "smooth" });
+        found.scrollIntoView?.({ block: "center", behavior: scrollMotion() });
         found.classList.remove("pv-setfound");
         // Restart the animation when the same row is found twice in a row.
         void found.offsetWidth;

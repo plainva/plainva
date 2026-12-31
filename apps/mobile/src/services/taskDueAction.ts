@@ -1,4 +1,4 @@
-import { applyTaskDueChanges, convertDueColumnToDateTime, offerDueTimeColumn, taskDueFailureText, taskDueKeptText, toast, type TaskDueChange, type TaskDueOutcome } from "@plainva/ui";
+import { announceTaskDue, applyTaskDueChanges, convertDueColumnToDateTime, offerDueTimeColumn, type TaskDueChange, type TaskDueOutcome } from "@plainva/ui";
 import { getMobileSettings } from "./mobileSettings";
 import { pimSyncNow } from "./pim/pimService";
 import { syncSoon } from "./syncService";
@@ -43,25 +43,5 @@ export async function moveTaskDueOnPhone(vault: MobileVault, dueKey: string | nu
   return outcome;
 }
 
-/**
- * Says what a move did: what could not be moved as a warning, what moved as a
- * notice that carries Undo — the same write, pointed back at the days that
- * were there (`outcome.undo`).
- */
-export function announceTaskDue(
-  outcome: TaskDueOutcome,
-  words: { moved: string; skipped: (count: number) => string; undo: string },
-  undo: (changes: readonly TaskDueChange[]) => void,
-): void {
-  if (outcome.skipped > 0) toast.warning(words.skipped(outcome.skipped));
-  // A due date kept because a second one stands on the line: said as such, as the desktop says it.
-  const kept = taskDueKeptText(outcome);
-  if (kept) toast.warning(kept);
-  // A note that could not be written is not one that "changed in the
-  // meantime" (finding 2026-10-12): one task says why, a section counts.
-  const failed = taskDueFailureText(outcome);
-  if (failed) toast.error(failed);
-  if (outcome.moved === 0) return;
-  const back = outcome.undo;
-  toast.success(words.moved, back.length > 0 ? { label: words.undo, run: () => undo(back) } : undefined);
-}
+/** What a move says: the shared `announceTaskDue`, the same the desktop's views use. */
+export { announceTaskDue };

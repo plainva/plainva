@@ -257,6 +257,7 @@ export * from "./lib/noteCardTint";
 export * from "./lib/notePropertyEdit";
 export * from "./lib/tagColor";
 export * from "./lib/linkStyle";
+export * from "./lib/motion";
 export * from "./components/LinkStylePreview";
 export * from "./lib/commentJump";
 export * from "./lib/commentOverviewFocus";
