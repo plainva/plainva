@@ -3,6 +3,7 @@ import type { i18n as I18nInstance } from "i18next";
 import { Annotation, Compartment, EditorState, Extension, Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, type KeyBinding } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
+import { editorDefaultKeymap } from "./editorKeymap";
 import { basicSetup } from "@uiw/codemirror-extensions-basic-setup";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages as codeLanguages } from "@codemirror/language-data";
@@ -526,9 +527,11 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
 
   const extensions: Extension = plainFile ? [
     EditorView.contentAttributes.of({ "aria-label": "Text Editor" }),
-    // The search keys come from searchSetup() alone (see there: Mod+Shift+G).
-    basicSetup({ foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, searchKeymap: false }),
-    keymap.of([indentWithTab]),
+    // The search keys come from searchSetup() alone (see there: Mod+Shift+G);
+    // the default command keys from editorDefaultKeymap (see there: no block
+    // comment on Shift+Ctrl+A on a Mac).
+    basicSetup({ foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, searchKeymap: false, defaultKeymap: false }),
+    keymap.of([...editorDefaultKeymap, indentWithTab]),
     EditorView.theme({ "&": { height: "100%" }, "& .cm-scroller": { height: "100% !important" } }),
     // What a shell lays over the top edge stays out of every scroll's way.
     coveredTopMargins,
@@ -563,16 +566,19 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // Same base setup (and package) the @uiw host used; the three gutter
     // switches moved into the mode compartment below. The touch profile drops
     // drawSelection so the platform draws (and can extend) the selection. The
-    // search keys come from searchSetup() alone (see there: Mod+Shift+G).
+    // search keys come from searchSetup() alone (see there: Mod+Shift+G), the
+    // default command keys from editorDefaultKeymap (see there: no block
+    // comment on Shift+Ctrl+A on a Mac).
     basicSetup({
       lineNumbers: false,
       foldGutter: false,
       highlightActiveLine: false,
       highlightActiveLineGutter: false,
       searchKeymap: false,
+      defaultKeymap: false,
       ...(cfg.touchInput ? { drawSelection: false } : {}),
     }),
-    keymap.of([indentWithTab]),
+    keymap.of([...editorDefaultKeymap, indentWithTab]),
     // The old host's container theme: the scroller fills the pane height.
     EditorView.theme({ "&": { height: "100%" }, "& .cm-scroller": { height: "100% !important" } }),
     // What a shell lays over the top edge stays out of every scroll's way.
