@@ -1,6 +1,6 @@
 # FAQ & probleemoplossing
 
-Laatst bijgewerkt: 2026-12-29
+Laatst bijgewerkt: 2026-12-30
 
 Antwoorden op de meest gestelde vragen — van Obsidian-compatibiliteit tot conflictbestanden en back-ups.
 
@@ -128,7 +128,7 @@ Systeembestanden slaat Plainva over: `.DS_Store`, `Thumbs.db`, `desktop.ini`, `I
 
 ### Waarom zie ik geen animaties?
 
-Plainva respecteert de systeeminstelling "beweging verminderen". Als overgangen en effecten ontbreken (knoppen, menu's en markeringen bewegen niet), staan animaties uit in je besturingssysteem. Onder **Windows**: Instellingen → Toegankelijkheid → Visuele effecten → zet **Animatie-effecten** aan. Onder **macOS**: Systeeminstellingen → Toegankelijkheid → Beeldscherm → zet **Beweging verminderen** uit.
+Plainva respecteert de systeeminstelling "beweging verminderen". Als overgangen en effecten ontbreken (knoppen, menu's en markeringen bewegen niet), staan animaties uit in je besturingssysteem. Onder **Windows**: Instellingen → Toegankelijkheid → Visuele effecten → zet **Animatie-effecten** aan. Onder **macOS**: Systeeminstellingen → Toegankelijkheid → Beeldscherm → zet **Beweging verminderen** uit. Wil je ze in Plainva toch zien, zet dan **Animaties** op **Aan** onder **Instellingen → App → Uiterlijk** (op de telefoon **Instellingen → Uiterlijk**); **Uit** doet het omgekeerde en haalt ze alleen in Plainva weg.
 
 ### Hoe verander ik de taal?
 

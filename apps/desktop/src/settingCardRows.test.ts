@@ -45,6 +45,7 @@ const ROW_COMPONENTS: Record<string, string> = {
   WindowRestoreRow: "renders a SettingRow (Startup & behavior)",
   StartViewRow: "renders a SettingRow (Startup & behavior)",
   LinkStyleSettings: "renders SettingRows",
+  MotionSettingRow: "renders a SettingRow",
   RoleMatrix: "renders a SettingCardNote",
   TechDetails: "renders a SettingCardNote",
   MailAccountRow: "renders a .pv-acct row",
