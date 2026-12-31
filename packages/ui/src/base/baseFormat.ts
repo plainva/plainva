@@ -702,6 +702,11 @@ function serializeView(view: unknown, takenNames: Set<string>): WrittenView {
   if (typeof v?.pinboardFilterBy === "string" && v.pinboardFilterBy && v.pinboardFilterBy !== "tags") pv.pinboardFilterBy = v.pinboardFilterBy;
   else delete pv.pinboardFilterBy;
   for (const key of VIEW_PLAINVA_KEYS) if (unchanged(key)) restoreKey(pv, rawPv, key);
+  // A legacy Plainva file kept the widths at the view top level (builds before the first public release); Obsidian
+  // knows no such key (its own is `columnSize`, kept as written). Changed widths take that copy along, as the
+  // grouping does below: else a width "Automatic" removed would come back from it on the next read. Only a copy the
+  // reader takes as widths (a map) goes along; a list or a text there was never Plainva's and stays as written.
+  if (!unchanged("widths") && isPlainObject(base.widths)) delete base.widths;
 
   // Grouping: the board's column property. Obsidian's own `groupBy` (an object
   // with a property id and a direction) is read as that property; a view that
