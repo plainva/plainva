@@ -223,3 +223,133 @@ describe("a line that starts with a tag costs one reading per tag name, not per 
     } finally { asked.mockRestore(); }
   });
 });
+
+describe("a table starts where micromark starts it (tabellenende-wie-markdown-nachzug, round 1, H1 to H7, B1)", () => {
+  // Each class of the review with a form the head of round 1 drew and
+  // Markdown does not read, and a counter-form Markdown reads as a table,
+  // each free, in a quote and in a list item. The lines above are read by
+  // micromark itself (`startsBelowATableAbove`), not judged by a rule.
+  const T = TABLE.join("\n") + "\n";
+  const quoted = (s: string) => s.split("\n").map((l) => (l === "" ? "" : "> " + l)).join("\n");
+  const inItem = (s: string) => "- x\n\n" + s.split("\n").map((l) => (l === "" ? "" : "  " + l)).join("\n");
+  const FORMS: [string, string, boolean][] = [
+    // H1: a deep HTML line in an item's paragraph; it ends nothing.
+    ["H1", "- foo\n    <br>\n", false], ["H1, head in the item", "- foo\n  <br>\n  " + TABLE.join("\n  ") + "\n", true], ["H1, a blank line between", "- foo\n    <br>\n\n", true],
+    // H2: a deep block line, then `===`: lazy lines of the item's paragraph.
+    ["H2", "- foo\n    # h\n  ===\n", false], ["H2, heading in the item", "- foo\n  # h\n", true],
+    // H3: five blanks after the marker: the item's content starts one in, `==` is text.
+    ["H3", "-      foo\n  ==\n", false], ["H3, one blank", "- foo\n  ===\n", true],
+    // H4: a second container on the opening line.
+    ["H4", "- - foo\n  ===\n", false], ["H4, one container", "- foo\n  ===\n", true],
+    // H5: a Setext heading, then an ordered item at 2 that cannot interrupt: its own paragraph runs on.
+    ["H5", "Titel\n=====\n2) Punkt\n", false], ["H5, under text", "Titel\n2) Punkt\n", true],
+    // H6: a block line above the paragraph the ordered item stands under.
+    ["H6", "- x\n  # h\n  foo\n2) bar\n", false], ["H6, a blank line between", "- x\n  # h\n\nfoo\n2) bar\n", true],
+    // H7: an ordered item at 2 that opens nothing under the item's paragraph.
+    ["H7", "-   foo\n2.     bar\n    ===\n", false], ["H7, the item's own text", "-   foo\n    bar\n    ===\n", true],
+    // B1: an item opened above a blank line goes on below it; the head is a lazy line.
+    ["B1, a blank line", "- foo\n\n  bar\n", false], ["B1, a blank line and a tab", "- foo\n\n\tbar\n", false], ["B1, heading and ===", "- foo\n  # h\n  ===\n", false], ["B1, an empty item at 2", "- foo\n  2.\n", false],
+    ["B1, no item above the blank line", "foo\n\n  bar\n", true],
+  ];
+  // In a quote the blank line ends the quote: B1 in a quote is a table below a paragraph.
+  const QUOTED_OTHERWISE: Record<string, boolean> = { "B1, a blank line": true, "B1, a blank line and a tab": true };
+  for (const [name, above, md] of FORMS) {
+    for (const [where, wrap] of [["free", (s: string) => s], ["in a quote", quoted], ["in a list item", inItem]] as const) {
+      const expected = where === "in a quote" && name in QUOTED_OTHERWISE ? QUOTED_OTHERWISE[name] : md;
+      it(`${name}, ${where}: ${expected ? "drawn, as Markdown reads it" : "nothing drawn, no table to Markdown"}`, () => {
+        const doc = wrap(above + (above.endsWith(TABLE.join("\n  ") + "\n") ? "" : T));
+        const head = doc.split("\n").findIndex((l) => l.trim().replace(/^>\s*/, "").trim() === TABLE[0]);
+        expect(startsAt(doc, head)).toEqual({ drawn: expected, markdown: expected });
+      });
+    }
+  }
+  it("an indented line under a blank line is read with what stands above the blank line", () => {
+    // `linesAbove` reads past the blank line only there: a line at the margin closes every item above it.
+    const doc = "- foo\n\n  bar\n\n  baz\n" + T;
+    expect(startsAt(doc, 5)).toEqual({ drawn: false, markdown: false });
+    expect(startsAt("- foo\n\nbar\n" + T, 3)).toEqual({ drawn: true, markdown: true });
+  });
+});
+
+describe("a table starts and ends where micromark does (tabellenende-wie-markdown-nachzug, round 2)", () => {
+  // The rows the editor draws of the table whose head is on line `line`
+  // (0-based), and Markdown's; null: no table.
+  function rowsAt(doc: string, line: number): { drawn: number | null; markdown: number | null } {
+    const state = forceFullParse(EditorState.create({ doc, extensions: [lang] }));
+    const from = state.doc.line(line + 1).from;
+    const range = tableStartingAt(state, from);
+    const model = range && range.from === from ? tableInRange(state, range.from, range.to).model : null;
+    const md = tablesOf(parseMarkdownTree(doc) as unknown as MdNode).find((t) => state.doc.lineAt(t.position!.start.offset).number === line + 1);
+    return { drawn: model ? model.rows.length : null, markdown: md ? (md.children?.length ?? 1) - 1 : null };
+  }
+  const T = TABLE.join("\n") + "\n";
+  const quoted = (s: string) => s.split("\n").map((l) => (l === "" ? "" : "> " + l)).join("\n");
+  it("below a `---` on the note's first line that no fence closes, Markdown reads no quote: no table in one", () => {
+    expect(rowsAt("---\n" + quoted("foo\n" + T), 2)).toEqual({ drawn: null, markdown: null });
+    // Also below a blank line, which ends the lines read above the head.
+    expect(rowsAt("---\n\n" + quoted("foo\n" + T), 3)).toEqual({ drawn: null, markdown: null });
+    expect(rowsAt("---\nfoo\n\nbar\n" + quoted("baz\n" + T), 5)).toEqual({ drawn: null, markdown: null });
+    // A free table there is read as Markdown reads it.
+    expect(rowsAt("---\nfoo\n" + T, 2)).toEqual({ drawn: 1, markdown: 1 });
+    expect(rowsAt("---\nfoo\n\nbar\n" + T, 4)).toEqual({ drawn: 1, markdown: 1 });
+    // Closed, it is the note's properties; further down, a rule: the table in the quote is read.
+    expect(rowsAt("---\n---\n\n" + quoted("foo\n" + T), 4)).toEqual({ drawn: 1, markdown: 1 });
+    expect(rowsAt("x\n\n---\n" + quoted("foo\n" + T), 4)).toEqual({ drawn: 1, markdown: 1 });
+  });
+  // lezer reads the rows in another list item than Markdown (one opened by
+  // `2.` that cannot interrupt the paragraph above, or closed by a line at
+  // the margin): the line below the last row goes on in the editor's item
+  // and ends Markdown's. Not drawn; without that line, drawn as Markdown reads it.
+  const OTHER_ITEM: [string, string, number][] = [
+    ["an item at 2 under a lazy paragraph", "- x\n2) foo\nfoo\n  2. bar\n     | x | y |\n     | - | - |\n     | 3 | 4 |\n", 4],
+    ["a footnote at the margin", "- x\n  \tfoo\n[^1]: foo\n  --\n    | x | y |\n    | - | - |\n    | 3 | 4 |\n", 4],
+    ["an item in a quote under a lazy line", "> - x\n| - | - |\n2. foo\n>   2. bar\n>      | x | y |\n>      | - | - |\n>      | 3 | 4 |\n", 4],
+  ];
+  it("a list item with text at the margin closes everything above it: a long list without a blank line is read from there", () => {
+    // Read from the note's start, the last table would stand under more than `ABOVE_LIMIT` lines.
+    const items = Array.from({ length: ABOVE_LIMIT }, (_, i) => [`- p ${i}`, "  | a | b |", "  | - | - |", `  | ${i} | x |`]).flat();
+    expect(rowsAt(items.join("\n") + "\n", items.length - 3)).toEqual({ drawn: 1, markdown: 1 });
+    // An item at 2 does not interrupt a paragraph: it closes nothing, the lines above it are read.
+    expect(rowsAt("- x\n  # h\n  foo\n2) bar\n" + T, 4)).toEqual({ drawn: null, markdown: null });
+    // An empty item closes nothing either; the lines above it are read with it.
+    expect(rowsAt("> foo\n-\n> " + TABLE.join("\n> ") + "\n", 2)).toEqual({ drawn: 1, markdown: 1 });
+    expect(rowsAt("- x\n  foo\n-\n  " + TABLE.join("\n  ") + "\n", 3)).toEqual({ drawn: 1, markdown: 1 });
+  });
+  it("a heading at the margin closes everything above it: a quote opened below it is read from there", () => {
+    // Read from the note's start, the table would stand under more than `ABOVE_LIMIT` lines.
+    const text = "a\n".repeat(ABOVE_LIMIT + 100);
+    expect(rowsAt(text + "# h\n> a\n> " + TABLE.join("\n> ") + "\n> next\n", ABOVE_LIMIT + 102)).toEqual({ drawn: 2, markdown: 2 });
+  });
+  it("an empty item under a paragraph is its underline: the lines above it are read with it", () => {
+    // `-` below `foo` makes a heading of it, and the table indented two is free
+    // to Markdown; read alone, `-` would open a list item holding the table.
+    expect(rowsAt("foo\n-\n  " + TABLE.join("\n  ") + "\n  next\n", 2)).toEqual({ drawn: 2, markdown: 2 });
+    expect(rowsAt("foo\n=\n  " + TABLE.join("\n  ") + "\n  next\n", 2)).toEqual({ drawn: 2, markdown: 2 });
+  });
+  // The line below the last row is read with the rows: here it goes on in
+  // Markdown's table and ends the editor's, or the other way round.
+  const BELOW: [string, string, string, number][] = [
+    ["an item in a quote under a lazy item", "> - foo\n>  \tfoo\n0. bar\n>     2. bar\n> \t| x | y |\n> \t| - | - |\n", "> next\n", 4],
+    ["a lazy line below an item at 2", "- x\n\tfoo\n 01. bar\n  2.     bar\n  baz\n  x | y\n  --|--\n  3 | 4\n", "lazy\n", 5],
+  ];
+  for (const [name, doc, next, head] of BELOW) {
+    it(`${name}: with the line below, nothing drawn`, () => {
+      expect(rowsAt(doc + next, head).drawn).toBeNull();
+      expect(rowsAt(doc + next, head).markdown).not.toBeNull();
+    });
+    it(`${name}, the note ending below it: drawn, as Markdown reads it`, () => {
+      const got = rowsAt(doc, head);
+      expect(got.drawn).toBe(got.markdown);
+      expect(got.drawn).not.toBeNull();
+    });
+  }
+  for (const [name, doc, head] of OTHER_ITEM) {
+    it(`${name}: the line below ends Markdown's table, nothing drawn`, () => {
+      const next = doc.split("\n")[head].startsWith(">") ? ">   next\n" : "  next\n";
+      expect(rowsAt(doc + next, head)).toEqual({ drawn: null, markdown: 1 });
+    });
+    it(`${name}, the note ending below it: drawn, as Markdown reads it`, () => {
+      expect(rowsAt(doc, head)).toEqual({ drawn: 1, markdown: 1 });
+    });
+  }
+});
