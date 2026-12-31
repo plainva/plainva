@@ -5213,7 +5213,16 @@
     "rollupFn_filled": "Z wartością",
     "rollupFn_unique": "Różne wartości",
     "existingNames": "Znane właściwości",
-    "searchWholeVault": "Szukaj w całym sejfie"
+    "searchWholeVault": "Szukaj w całym sejfie",
+    "widthTitle": "Szerokość w tym widoku",
+    "widthAuto": "Automatycznie",
+    "widthNarrow": "Wąska · {{width}}",
+    "widthMedium": "Średnia · {{width}}",
+    "widthWide": "Szeroka · {{width}}",
+    "widthCustom": "Własna · {{width}} px",
+    "widthHint": "Dotyczy tylko tego widoku. Przy „Automatycznie” kolumna dopasowuje się do zawartości.",
+    "widthCustomHint": "Własna szerokość, na przykład przeciągnięta na komputerze. Stopień ją zastępuje, „Automatycznie” ją usuwa.",
+    "columnSheet": "Kolumna: {{column}}"
   },
   "docHeader": {
     "addIcon": "Dodaj ikonę",
