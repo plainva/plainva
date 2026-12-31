@@ -36,7 +36,8 @@ async function touchPullHold(page: import("@playwright/test").Page, x: number, y
   };
 }
 
-test("a pull draws the indicator under the bar, never over it", async ({ page }) => {
+test("a pull draws the indicator under the bar, never over it", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   await page.addInitScript(() => {
     globalThis.localStorage.setItem(
       "CapacitorStorage.mobile-settings",

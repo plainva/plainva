@@ -1,6 +1,7 @@
 import { test, expect, type BrowserContext, type Page } from "./clockedTest";
 import { installSqlBridge } from "../scripts/screenshot-fixture.mjs";
 import { seedExampleNote, waitForVaultDirectory } from "./exampleVault";
+import { runOver } from "./aiRun";
 
 /**
  * The phone's empty AI screen as one surface (F71 of release 0.9.0, mockup KI-Oberflächen M12), in the production
@@ -81,6 +82,7 @@ async function openAiScreen(page: Page, context: BrowserContext, proposal: boole
     await conversation.getByTestId("ai-input").fill("Check the sentence.");
     await conversation.getByTestId("ai-send").click();
     await expect(conversation.getByText("I propose a change.")).toBeVisible({ timeout: 30_000 });
+    await runOver(conversation);
     // A new, empty conversation: something to decide, a last conversation.
     await page.getByTestId("ai-new").click();
     await expect(page.getByTestId("ai-start-waiting").first()).toBeVisible({ timeout: 15_000 });

@@ -75,13 +75,14 @@ test("every word the assistant can read of a mail's head and plain text stands s
     for (const [n, mail] of FIELD_CASES.entries()) {
       const judge = async (field: string, selector: string, nth: number, raw: string, lines: boolean, reader: boolean) => {
         const out = await page.evaluate(
-          ({ selector, nth, raw, lines, list }) => {
+          ({ selector, nth, raw, lines, list, reader }) => {
             const element = document.querySelectorAll(selector)[nth];
             if (!element) throw new Error(`no ${selector} #${nth} on screen`);
             const w = window as unknown as { __fieldWordsRead: typeof fieldWordsRead; __fieldModelRead: typeof fieldModelRead };
-            return { text: element.textContent ?? "", screen: w.__fieldWordsRead(element, list), model: w.__fieldModelRead(element, raw, lines, list) };
+            // A list row may cut its line (`fieldWordsRead`, `mayShorten`); the reader shows a field whole.
+            return { text: element.textContent ?? "", screen: w.__fieldWordsRead(element, list, !reader), model: w.__fieldModelRead(element, raw, lines, list) };
           },
-          { selector, nth, raw, lines, list: words(raw) },
+          { selector, nth, raw, lines, list: words(raw), reader },
         );
         out.screen.forEach((screen, k) => judged.push({ mail: mail.id, field, word: screen.word, screen, model: out.model[k]!, reader }));
         return out.text;
