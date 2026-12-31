@@ -1,6 +1,6 @@
 # Kalender & externe Aufgaben
 
-Stand: 2026-12-27
+Stand: 2026-12-31
 
 Plainva kann Deine bestehenden Kalender- und Aufgaben-Konten verbinden — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Kalender + Tasks) und **Microsoft** (Outlook-Kalender + To Do) — und in beide Richtungen damit arbeiten. Deine Notizen bleiben das Zentrum: Termine werden zu Meeting-Notizen, und externe Aufgabenlisten spiegeln sich als normale Notizen in Deine [Standard-Aufgabendatenbank](Tasks.md).
 
@@ -140,6 +140,7 @@ Ein Eintrag mit Datum kann ein **echter Termin** bei Deinem Anbieter werden. Im 
 Danach bleiben beide verknüpft, und zwar nach drei festen Regeln:
 
 * **Verschiebst Du den Termin** bei Google, Outlook oder auf dem CalDAV-Server, **zieht das Datumsfeld der Notiz nach.**
+  Nachgezogen wird nur bei einer echten Verschiebung; die neue Uhrzeit steht dann in der Zeitzone des Geräts, das die Verschiebung zuerst abgleicht. Reist Du in eine andere Zeitzone oder arbeitet ein zweites Gerät in einer anderen Zeitzone am selben Vault, bleibt das Datumsfeld, wie es ist.
 * **Löschst Du die Notiz,** zeigt der Lösch-Dialog, dass sie mit einem Termin verknüpft ist. Der Termin bleibt bei Deinem Anbieter — Plainva löscht ihn nie nebenbei.
 * **Löschst Du den Termin,** verschwindet nur die Verknüpfung. Die Notiz und ihr Datum bleiben unangetastet.
 

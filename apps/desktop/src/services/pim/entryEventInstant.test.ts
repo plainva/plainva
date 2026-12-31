@@ -1,4 +1,7 @@
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, it, expect } from "vitest";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { anchorInstant, createEntryEvent, instantText, judgeAnchorInstant, readEntryEvents, rowHasFixedInstant, type InstantRow } from "@plainva/ui";
 
 /**
@@ -196,5 +199,37 @@ describe("createEntryEvent writes `at`", () => {
     });
     const anchors = readEntryEvents(a.files.get("Entry.md")!);
     expect(anchors.map((x) => [x.uid, x.at])).toEqual([["old", at19], ["evt-3", undefined]]);
+  });
+});
+
+describe("the example of the file format reference", () => {
+  const HOME = process.env.TZ;
+  afterEach(() => {
+    process.env.TZ = HOME;
+  });
+  const DOCS_USER = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..", "..", "docs", "user");
+
+  it("is what createEntryEvent writes, byte for byte, in every language", async () => {
+    expect.hasAssertions();
+    process.env.TZ = "Europe/Berlin";
+    const files = new Map<string, string>([["Entry.md", "---\ndue: 2027-03-11T20:00\n---\n"]]);
+    await createEntryEvent({
+      adapter: { readTextFile: async (p: string) => files.get(p)!, writeTextFile: async (p: string, c: string) => void files.set(p, c) } as never,
+      createEvent: async () => ({ uid: "7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37" }),
+      calendarKey: "3f9c21ab personal",
+      notePath: "Entry.md",
+      title: "Entry",
+      day: "2027-03-11",
+      minutes: 20 * 60,
+      dateField: "due",
+    });
+    const written = files.get("Entry.md")!;
+    const block = written.slice(written.indexOf("plainva:"), written.lastIndexOf("---"));
+    const langs = readdirSync(DOCS_USER).filter((d) => statSync(join(DOCS_USER, d)).isDirectory());
+    expect(langs).toHaveLength(10);
+    for (const lang of langs) {
+      const page = readFileSync(join(DOCS_USER, lang, "File_Format_Reference.md"), "utf8");
+      expect(page, lang).toContain("```yaml\n" + block + "```");
+    }
   });
 });

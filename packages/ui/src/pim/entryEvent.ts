@@ -11,7 +11,7 @@ import {
 } from "@plainva/core";
 import { markdownToHtml } from "../lib/markdownToHtml";
 import { splitCalendarKey } from "./taskTimeBlock";
-import { instantText } from "./entryEventInstant";
+import { instantText, judgeAnchorInstant } from "./entryEventInstant";
 
 /**
  * Putting a database entry in the calendar for real (S19, plan P9b).
@@ -187,6 +187,11 @@ export async function createEntryEvent(opts: CreateEntryEventOptions): Promise<C
 export interface EntryEventReconcile {
   /** The appointment moved: write this day into the entry's date column. */
   moves: { dateField: string; day: string; minutes?: number }[];
+  /**
+   * For each anchor of `keep`, what becomes of it: `move` (its date, `start` and `at` are written), `at` (only `at`
+   * is filled in, the date stays; anker-wanduhr-je-geraet, variant B), or `keep` (nothing).
+   */
+  changes: ("keep" | "move" | "at")[];
   /** Anchors whose appointment the provider proved deleted — drop them. The NOTE
    * stays: a deleted appointment is not a deleted entry, and silently removing
    * someone's note because a calendar changed would be indefensible. */
@@ -232,6 +237,7 @@ export function reconcileEntryEvents(
   const moves: EntryEventReconcile["moves"] = [];
   const dropped: EntryEventAnchor[] = [];
   const keep: EntryEventAnchor[] = [];
+  const changes: EntryEventReconcile["changes"] = [];
 
   for (const a of anchors) {
     const row = byUid.get(`${a.account} ${a.uid}`);
@@ -243,11 +249,15 @@ export function reconcileEntryEvents(
       // quietly lose its link on the next cycle.
       const outside = window ? a.start.slice(0, 10) < window.startDay || a.start.slice(0, 10) > window.endDay : false;
       if (known.has(a.account) && !outside && gone.has(`${a.account} ${a.uid}`)) dropped.push(a);
-      else keep.push(a);
+      else {
+        keep.push(a);
+        changes.push("keep");
+      }
       continue;
     }
     if (zone !== undefined && !readHere(row, zone)) {
       keep.push(a);
+      changes.push("keep");
       continue;
     }
     const day = dayKeyOf(row);
@@ -255,14 +265,41 @@ export function reconcileEntryEvents(
     const start = minutes === undefined
       ? day
       : `${day} ${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-    if (start !== a.start) {
-      moves.push({ dateField: a.dateField, day, ...(minutes !== undefined ? { minutes } : {}) });
-      keep.push({ ...a, start });
+    const move = () => moves.push({ dateField: a.dateField, day, ...(minutes !== undefined ? { minutes } : {}) });
+    // A row with a fixed instant is judged by it (`judgeAnchorInstant`): a row read here whose zone is not a name
+    // holds in every zone (`wallZone` undefined; a provider with fixed times had its `null` made undefined by the
+    // caller). A floating or all-day row is judged by its wall clock, as before.
+    const verdict = judgeAnchorInstant(a, row, start, row.wallZone !== null);
+    if (verdict.kind === "same") {
+      keep.push(a);
+      changes.push("keep");
+    } else if (verdict.kind === "fill") {
+      keep.push(withInstant(a, a.start, verdict.at));
+      changes.push("at");
+    } else if (verdict.kind === "moved" || verdict.kind === "legacy") {
+      move();
+      keep.push(withInstant(a, start, verdict.at));
+      changes.push("move");
+    } else if (start !== a.start) {
+      // The wall clock decides; a write drops an `at` left from when the row was a fixed instant.
+      move();
+      keep.push(withInstant(a, start, undefined));
+      changes.push("move");
     } else {
       keep.push(a);
+      changes.push("keep");
     }
   }
-  return { moves, dropped, keep };
+  return { moves, dropped, keep, changes };
+}
+
+/**
+ * An anchor on `start` with `at` (none where undefined), its other keys in their order and `at` behind them, the
+ * order `createEntryEvent` writes. Pure.
+ */
+export function withInstant(anchor: EntryEventAnchor, start: string, at: string | undefined): EntryEventAnchor {
+  const { at: _was, ...rest } = anchor;
+  return at === undefined ? { ...rest, start } : { ...rest, start, at };
 }
 
 /** Whether a row's start reads as its wall clock in `zone`: an all-day day always, a timed row when its instants hold

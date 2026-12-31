@@ -1,6 +1,6 @@
 # Calendrier & tâches externes
 
-Dernière mise à jour : 2026-12-27
+Dernière mise à jour : 2026-12-31
 
 Plainva peut connecter vos comptes de calendrier et de tâches existants — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Calendrier + Tasks) et **Microsoft** (calendrier Outlook + To Do) — et travailler avec eux dans les deux sens. Vos notes restent le centre : les événements peuvent devenir des notes de réunion, et les listes de tâches externes se reflètent comme des notes ordinaires dans votre [base de tâches par défaut](Tasks.md).
 
@@ -140,6 +140,7 @@ Une entrée qui porte une date peut devenir un **vrai rendez-vous** chez votre f
 Ensuite les deux restent liés, selon trois règles fixes :
 
 * **Déplacez le rendez-vous** dans Google, Outlook ou sur le serveur CalDAV et **la colonne de date de la note suit.**
+  Elle ne suit qu'un vrai déplacement ; la nouvelle heure est alors écrite dans le fuseau horaire de l'appareil qui synchronise le déplacement en premier. Si vous voyagez dans un autre fuseau horaire, ou si un second appareil dans un autre fuseau horaire travaille sur le même vault, la colonne de date reste telle quelle.
 * **Supprimez la note** et la boîte de dialogue de suppression indique qu'elle est liée à un rendez-vous. Le rendez-vous reste chez votre fournisseur — Plainva ne le supprime jamais au passage.
 * **Supprimez le rendez-vous** et seul le lien disparaît. La note et sa date restent intactes.
 

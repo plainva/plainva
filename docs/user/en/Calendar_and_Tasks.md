@@ -1,6 +1,6 @@
 # Calendar & external tasks
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-31
 
 Plainva can connect your existing calendar and task accounts — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Calendar + Tasks) and **Microsoft** (Outlook calendar + To Do) — and work with them in both directions. Your notes stay the center: events can become meeting notes, and external task lists mirror into your [standard task database](Tasks.md) as ordinary notes.
 
@@ -140,6 +140,7 @@ An entry with a date can become a **real appointment** at your provider. The ent
 From then on the two stay linked, by three fixed rules:
 
 * **Move the appointment** in Google, Outlook or on the CalDAV server and **the note's date column follows.**
+  It follows only a real move; the new time is then written in the time zone of the device that syncs the move first. If you travel to another time zone, or a second device in another time zone works on the same vault, the date column stays as it is.
 * **Delete the note** and the deletion dialog says that it is linked to an appointment. The appointment stays at your provider — Plainva never deletes it as a side effect.
 * **Delete the appointment** and only the link disappears. The note and its date are left untouched.
 

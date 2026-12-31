@@ -1,6 +1,6 @@
 # Calendário & tarefas externas
 
-Última revisão: 2026-12-27
+Última revisão: 2026-12-31
 
 O Plainva pode conectar suas contas de calendário e tarefas já existentes — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Agenda + Tarefas) e **Microsoft** (calendário do Outlook + To Do) — e trabalhar com elas em ambas as direções. Suas notas continuam sendo o centro: eventos podem virar notas de reunião, e listas de tarefas externas se espelham no seu [banco de tarefas padrão](Tasks.md) como notas comuns.
 
@@ -140,6 +140,7 @@ Um item com data pode virar um **compromisso real** no seu provedor. O menu da l
 A partir daí os dois ficam vinculados, por três regras fixas:
 
 * **Se você mover o compromisso** no Google, no Outlook ou no servidor CalDAV, **a coluna de data da nota acompanha.**
+  Ela só acompanha uma mudança real; a nova hora é então escrita no fuso horário do dispositivo que sincroniza a mudança primeiro. Se você viajar para outro fuso horário, ou um segundo dispositivo em outro fuso horário trabalhar no mesmo vault, a coluna de data fica como está.
 * **Se você excluir a nota,** a caixa de diálogo de exclusão informa que ela está vinculada a um compromisso. O compromisso permanece no seu provedor — o Plainva nunca o exclui de passagem.
 * **Se você excluir o compromisso,** apenas o vínculo desaparece. A nota e sua data ficam intactas.
 

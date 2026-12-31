@@ -1,6 +1,6 @@
 # Bestandsformaat-referentie
 
-Laatst bijgewerkt: 2026-11-19
+Laatst bijgewerkt: 2026-12-31
 
 Deze pagina is het exacte, op-de-schijf-contract voor **elk bestand in een Plainva-vault**. Ze is zo geschreven dat een tool — een ander programma, script of KI-assistent — vault-bestanden rechtstreeks kan lezen en veilig bewerken, zonder de omweg via Plainva's gebruikersinterface. Gebruik je alleen de app, dan heb je deze pagina nooit nodig; de [overige handleidingpagina's](README.md) behandelen normaal gebruik.
 
@@ -146,6 +146,7 @@ Plainva-specifieke extra's voor notities zijn gebundeld onder één enkele `plai
 | `tasks` | `false` | Sluit de selectievakjes van deze notitie uit van de [Taken-weergave](Tasks.md) |
 | `templateFor` | lijst van wiki-links naar `.base`-bestanden | Wijst een **sjabloon** toe aan de genoemde databases (alleen relevant voor notities in de sjablonenmap) |
 | `pim` | mapping (zie hieronder) | Anker die de notitie koppelt aan een externe afspraak, taak of e-mail |
+| `events` | lijst van mappings (zie hieronder) | Koppelt een database-item aan de afspraak waarmee het in de agenda is gezet |
 | `ai` | mapping `{cloud, web}`, elk `allow` of `deny` | AI-privacyregel van deze notitie (zie hieronder) |
 
 Ze zijn allemaal optioneel. Schrijf je er geen enkele, laat dan de `plainva:`-sleutel helemaal weg. Ongeldige waarden worden bij het lezen genegeerd, nooit als fout behandeld.
@@ -166,6 +167,23 @@ plainva:
 **Wat de herkomst beschrijft.** Voor een taak tellen `uid` en `list` — een `uid` is uniek bij ÉÉN provider, niet over twee heen. `provider` (`google`, `microsoft`, `caldav`) en `identity` (de geverifieerde account-identiteit, waar de provider die aanbiedt) bakenen het verder af, en beide overleven een herverbinding. `account` is de LOKALE account-id: Plainva schrijft hem nog steeds zodat oudere versies het anker kunnen lezen, maar vergelijkt hem niet meer — hij wordt bij elke verbinding opnieuw geslagen, en dat is precies waarom een opnieuw verbonden account zijn taken vroeger een tweede keer importeerde. Schrijf je zelf ankers, zet dan `uid` en `list`; `provider`/`identity` worden aanbevolen, `account` is niet nodig. `recurring: true` voegt Plainva aan een taakanker toe zodra het heeft gezien dat de aanbieder de taak laat terugkomen (afgerond, daarna onder dezelfde `uid` weer open met een latere datum — of, waar de aanbieder zelf zegt dat de taak zich herhaalt, zoals een herinnering op de iPhone, gewoon open onder dezelfde `uid` met een latere datum). De sleutel is puur informatief, wordt nooit vergeleken en mag worden verwijderd.
 
 **De bestandsnaam hoort niet bij de identiteit.** Een gespiegelde taak heet zoals haar titel (`<titel>.md`, bij dezelfde titel `<titel> 2.md` enzovoort); gekoppeld wordt uitsluitend via het anker. Tools mogen het bestand hernoemen en verplaatsen zolang het anker blijft. Namen van de vorm `<titel> — <16 of 64 hextekens>.md` stammen uit de Plainva-versies van 12 tot 24 september 2026: de tekens zijn het begin van een SHA-256 over aanbieder, identiteit, lijst en `uid`. De takenweergave biedt eenmalig aan ze naar hun titel te hernoemen — alleen als de tekens bij het anker in hetzelfde bestand passen.
+
+`events` wordt geschreven door **Aan agenda toevoegen** (zie [Agenda & externe taken](Calendar_and_Tasks.md)): één mapping per afspraak waarmee het item in de agenda is gezet. Voorbeeld:
+
+```yaml
+plainva:
+  events:
+    - uid: 7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37
+      account: 3f9c21ab
+      calendar: personal
+      dateField: due
+      start: 2027-03-11 20:00
+      at: 2027-03-11T19:00:00Z
+```
+
+`uid` is de id van de afspraak bij de aanbieder, `account` de lokale account-id en `calendar` de agenda waarin hij is aangemaakt. `dateField` noemt de eigenschap met de datum van het item: wordt de afspraak verplaatst, dan schrijft Plainva daar de nieuwe datum. `start` is de datum (`YYYY-MM-DD`) of datum en tijd (`YYYY-MM-DD HH:MM`) die daar het laatst is geschreven, in de kloktijd van het apparaat dat hem schreef. `at` is het begin van de afspraak als tijdstip in UTC, op de minuut, precies in de vorm `YYYY-MM-DDTHH:MM:00Z`. Plainva schrijft het alleen voor een afspraak met tijd waarvan het begin een vast tijdstip is, en nooit voor een afspraak van een hele dag of een zonder eigen tijdzone. Een verplaatsing wordt aan `at` afgemeten, dus dezelfde afspraak, gelezen in een andere tijdzone, is geen verplaatsing. Plainva neemt `at` alleen van de afspraak zelf, nooit uit `start`.
+
+Tools moeten `at` ongewijzigd laten. Een item zonder `at` is geschreven voordat `at` bestond: Plainva vergelijkt `start` met de kloktijd van de afspraak en vult `at`, waar die overeenkomen, aan uit de afspraak. Een waarde die niet precies deze vorm heeft, geldt als afwezig. Een waarde in deze vorm die naar een ander tijdstip is veranderd, is niet van een echte te onderscheiden: de volgende synchronisatie houdt hem voor een verplaatsing en schrijft de werkelijke datum van de afspraak, `start` en `at`. De veranderde waarde wordt nooit de datum. Wie de datum-eigenschap of `start` met de hand verandert, schrijft niets naar de afspraak, en de volgende synchronisatie laat ze staan tot de afspraak zelf verschuift. Een item zonder geldige `uid` of `dateField` wordt genegeerd. Een item uit `events` verwijderen maakt de notitie alleen los van haar afspraak; bij de aanbieder wordt niets verwijderd.
 
 `templateFor` is het veldcontract van de sjabloontoewijzing (zie [Databases (.base)](Databases_Base.md)): op een notitie in de sjablonenmap vermeldt het de databases waarvan het **Item**-menu het sjabloon standaard toont. Waarden zijn volledige wiki-links inclusief de `.base`-extensie — bare (`"[[Tasks.base]]"` komt overeen met het bestand met die naam in elke map, waardoor het een zuivere mapverplaatsing overleeft) of padgekwalificeerd (`"[[Projekte/Tasks.base]]"` komt overeen met precies dat pad). Plainva schrijft bare links en kwalificeert alleen wanneer er twee gelijknamige `.base`-bestanden bestaan. Een scalar in plaats van een lijst wordt getolereerd. Wanneer een item vanuit het sjabloon wordt aangemaakt, wordt `templateFor` — in tegenstelling tot de andere `plainva:`-sleutels — **niet** naar de nieuwe notitie gekopieerd.
 

@@ -1,6 +1,6 @@
 # Referencia del formato de archivo
 
-Última actualización: 2026-11-19
+Última actualización: 2026-12-31
 
 Esta página es el contrato exacto, tal como queda en el disco, para **cada archivo de un vault de Plainva**. Está escrita para que una herramienta — u otro programa, un script o un asistente de IA — pueda leer y editar con seguridad los archivos del vault directamente, sin pasar por la interfaz de Plainva. Si solo usas la aplicación, nunca necesitas esta página; las [demás páginas de la guía](README.md) cubren el uso normal.
 
@@ -146,6 +146,7 @@ Los extras específicos de Plainva para notas se agrupan bajo una única clave `
 | `tasks` | `false` | Excluye las casillas de esta nota de la [vista Tareas](Tasks.md) |
 | `templateFor` | lista de wiki-links a archivos `.base` | Asigna una **plantilla** a las bases de datos indicadas (solo tiene sentido en notas dentro de la carpeta de plantillas) |
 | `pim` | mapa (ver más abajo) | Ancla que vincula la nota con un evento de calendario, una tarea o un correo externos |
+| `events` | lista de mapas (ver más abajo) | Vincula una entrada de base de datos con la cita como la que se añadió al calendario |
 | `ai` | mapa `{cloud, web}`, cada uno `allow` o `deny` | Regla de privacidad de IA de esta nota (ver abajo) |
 
 Todos son opcionales. Si no escribes ninguno, omite la clave `plainva:` por completo. Los valores inválidos se ignoran al leer, nunca se tratan como error.
@@ -166,6 +167,23 @@ plainva:
 **Lo que describe el origen.** Para una tarea, lo que cuenta son `uid` y `list` — un `uid` es único en UN proveedor, no entre dos. `provider` (`google`, `microsoft`, `caldav`) e `identity` (la identidad de cuenta verificada, cuando el proveedor ofrece una) lo acotan más, y ambos sobreviven a una reconexión. `account` es el id de cuenta LOCAL: Plainva sigue escribiéndolo para que las versiones antiguas puedan leer el ancla, pero ya no lo compara — se genera de nuevo en cada conexión, que es precisamente por qué una cuenta reconectada solía importar sus tareas por segunda vez. Si escribes anclas tú mismo, define `uid` y `list`; `provider`/`identity` son recomendables, `account` no es necesario. Plainva añade `recurring: true` a un ancla de tarea en cuanto ha visto que el proveedor hace volver la tarea (completada y después abierta de nuevo con el mismo `uid` y una fecha posterior — o, si el propio proveedor indica que la tarea se repite, como hace un recordatorio en el iPhone, simplemente abierta con el mismo `uid` y una fecha posterior). La clave es puramente informativa, nunca se compara y se puede quitar.
 
 **El nombre de archivo no forma parte de la identidad.** Una tarea reflejada se llama como su título (`<título>.md`, con el mismo título `<título> 2.md`, etc.); la asignación se hace solo por el ancla. Las herramientas pueden renombrar y mover el archivo mientras el ancla se conserve. Los nombres con la forma `<título> — <16 o 64 dígitos hexadecimales>.md` proceden de las versiones de Plainva del 12 al 24 de septiembre de 2026: los dígitos son el comienzo de un SHA-256 sobre proveedor, identidad, lista y `uid`. La vista de tareas ofrece una vez renombrarlos según su título, solo si los dígitos coinciden con el ancla del mismo archivo.
+
+`events` lo escribe **Añadir al calendario** (ver [Calendario y tareas externas](Calendar_and_Tasks.md)): un mapa por cada cita como la que la entrada se añadió al calendario. Ejemplo:
+
+```yaml
+plainva:
+  events:
+    - uid: 7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37
+      account: 3f9c21ab
+      calendar: personal
+      dateField: due
+      start: 2027-03-11 20:00
+      at: 2027-03-11T19:00:00Z
+```
+
+`uid` es el identificador de la cita en el proveedor, `account` el identificador local de la cuenta y `calendar` el calendario en el que se creó. `dateField` nombra la propiedad que guarda la fecha de la entrada: cuando la cita se mueve, Plainva escribe allí la nueva fecha. `start` es la fecha (`YYYY-MM-DD`) o la fecha y hora (`YYYY-MM-DD HH:MM`) escrita allí por última vez, en la hora local del dispositivo que la escribió. `at` es el inicio de la cita como instante en UTC, al minuto, exactamente con la forma `YYYY-MM-DDTHH:MM:00Z`. Plainva solo lo escribe para una cita con hora cuyo inicio es un instante fijo, y nunca para una cita de todo el día ni para una sin zona horaria propia. Un cambio de hora se juzga por `at`, así que la misma cita leída en otra zona horaria no es un cambio. Plainva toma `at` solo de la propia cita, nunca de `start`.
+
+Las herramientas deberían dejar `at` sin cambios. Una entrada sin `at` se escribió antes de que existiera `at`: Plainva compara `start` con la hora de la cita y, donde coinciden, completa `at` a partir de la cita. Un valor que no tenga exactamente esa forma cuenta como ausente. Un valor con esa forma pero cambiado a otro instante no se distingue de uno real: la siguiente sincronización lo toma por un cambio y escribe la fecha real de la cita, `start` y `at`. El valor cambiado nunca se convierte en la fecha. Cambiar a mano la propiedad de fecha o `start` no escribe nada en la cita, y la siguiente sincronización los deja hasta que la propia cita se mueva. Una entrada sin `uid` o `dateField` válidos se ignora. Quitar una entrada de `events` solo desvincula la nota de su cita; en el proveedor no se borra nada.
 
 `templateFor` es el contrato de campo de la asignación de plantilla (ver [Bases de datos (.base)](Databases_Base.md)): en una nota dentro de la carpeta de plantillas, enumera las bases de datos cuyo menú **Entrada** muestra la plantilla por defecto. Los valores son wiki-links completos, incluida la extensión `.base` — sin cualificar (`"[[Tasks.base]]"` coincide con el archivo de ese nombre en cualquier carpeta, por lo que sobrevive a simples traslados de carpeta) o cualificados con ruta (`"[[Projekte/Tasks.base]]"` coincide exactamente con esa ruta). Plainva escribe enlaces sin cualificar y solo cualifica cuando existen dos archivos `.base` con el mismo nombre. Se tolera un escalar en lugar de una lista. Cuando se crea una entrada a partir de la plantilla, `templateFor` — a diferencia de las demás claves `plainva:` — **no** se copia en la nota nueva.
 

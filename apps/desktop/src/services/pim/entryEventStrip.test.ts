@@ -8,7 +8,7 @@ import {
   type FetchFn,
   type IDatabaseAdapter,
 } from "@plainva/core";
-import { entryEventWindow, readEntryEvents, runEntryEventSync } from "@plainva/ui";
+import { entryEventWindow, instantText, readEntryEvents, runEntryEventSync } from "@plainva/ui";
 
 /**
  * The entry-event reconcile over rows of the strip before the window (review 2026-12-30, F1). Since the expansion
@@ -105,6 +105,8 @@ interface Scenario {
   v2: string;
   /** Read in the first zone, before the first cycle. */
   anchorStart: () => string;
+  /** The instant the anchor keeps (`at`), for an appointment with a fixed instant (anker-wanduhr-je-geraet). */
+  anchorAt?: number;
   /** The server's time of version 2 as the note would carry it, read in the second zone. */
   serverStart: () => string;
   listed2: (s: number, e: number) => boolean;
@@ -122,6 +124,7 @@ const scenarios: Scenario[] = [
     v1: ics(...timed(W0 + 5 * DAY, W0 + 5 * DAY + H), "SUMMARY:a"),
     v2: ics(...timed(W1 - 12 * H, W1 - 10 * H), "SUMMARY:b"),
     anchorStart: () => localStart(W0 + 5 * DAY),
+    anchorAt: W0 + 5 * DAY,
     serverStart: () => localStart(W1 - 12 * H),
     listed2: () => false,
     W: W1,
@@ -142,6 +145,7 @@ const scenarios: Scenario[] = [
     v1: ics(...timed(W1 - 12 * H, W1 - 11 * H), "SUMMARY:a"),
     v2: ics(...timed(W1 - 9 * H, W1 - 8 * H), "SUMMARY:b"),
     anchorStart: () => localStart(W1 - 12 * H),
+    anchorAt: W1 - 12 * H,
     serverStart: () => localStart(W1 - 9 * H),
     listed2: () => false,
     W: W1,
@@ -152,6 +156,7 @@ const scenarios: Scenario[] = [
     v1: ics(...timed(W0 + 5 * DAY, W0 + 5 * DAY + H), "SUMMARY:a"),
     v2: ics(...timed(W1 - 40 * H, W1 - 39 * H), "SUMMARY:b"),
     anchorStart: () => localStart(W0 + 5 * DAY),
+    anchorAt: W0 + 5 * DAY,
     serverStart: () => localStart(W1 - 40 * H),
     listed2: () => false,
     W: W1,
@@ -196,7 +201,7 @@ async function run(sc: Scenario, second: Second) {
   };
 
   const anchorStart = sc.anchorStart();
-  const note = `---\ndue: ${anchorStart.replace(" ", "T")}\nplainva:\n  events:\n    - uid: u\n      account: acc-1\n      calendar: c1\n      dateField: due\n      start: ${anchorStart}\n---\n\n# Entry\n`;
+  const note = `---\ndue: ${anchorStart.replace(" ", "T")}\nplainva:\n  events:\n    - uid: u\n      account: acc-1\n      calendar: c1\n      dateField: due\n      start: ${anchorStart}\n${sc.anchorAt === undefined ? "" : `      at: ${instantText(sc.anchorAt)}\n`}---\n\n# Entry\n`;
   const files = new Map<string, string>([["Entry.md", note]]);
   const vault = {
     readTextFile: async (p: string) => {

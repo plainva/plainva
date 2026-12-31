@@ -34,7 +34,7 @@ export function anchorInstant(anchor: { at?: unknown }): number | undefined {
 /** What a row needs to say for the comparison: whether it has a time, its start, and the zone it was read in. */
 export interface InstantRow {
   allDay: boolean;
-  start: { ts?: number };
+  start?: { ts?: number };
   /** "" = zone-independent; a zone name = a floating time read there; null = stored before the cache knew. */
   wallZone?: string | null;
 }
@@ -45,7 +45,8 @@ export interface InstantRow {
  * (`providerFixed`), also one stored before the cache knew (`null`) or one no zone was ever recorded for.
  */
 export function rowHasFixedInstant(row: InstantRow, providerFixed: boolean): boolean {
-  if (row.allDay || row.start.ts === undefined || !Number.isFinite(row.start.ts)) return false;
+  const ts = row.start?.ts;
+  if (row.allDay || ts === undefined || !Number.isFinite(ts)) return false;
   if (row.wallZone === "") return true;
   return providerFixed && (row.wallZone === null || row.wallZone === undefined);
 }
@@ -69,7 +70,7 @@ export type AnchorInstantVerdict =
 
 export function judgeAnchorInstant(anchor: { start: string; at?: unknown }, row: InstantRow, wallStart: string, providerFixed: boolean): AnchorInstantVerdict {
   if (!rowHasFixedInstant(row, providerFixed)) return { kind: "wall" };
-  const ts = row.start.ts!;
+  const ts = row.start!.ts!;
   const at = instantText(ts);
   const known = anchorInstant(anchor);
   if (known !== undefined) return Math.floor(known / MINUTE_MS) === Math.floor(ts / MINUTE_MS) ? { kind: "same" } : { kind: "moved", at };

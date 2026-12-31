@@ -1,6 +1,6 @@
 # Calendario e attività esterne
 
-Ultimo aggiornamento: 2026-12-27
+Ultimo aggiornamento: 2026-12-31
 
 Plainva può collegare i tuoi account calendario e attività esistenti — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Calendario + Tasks) e **Microsoft** (Calendario Outlook + To Do) — e lavorare con essi in entrambe le direzioni. Le tue note restano il centro: gli eventi possono diventare note delle riunioni, e le liste di attività esterne si specchiano nel tuo [database attività predefinito](Tasks.md) come note ordinarie.
 
@@ -140,6 +140,7 @@ Una voce con una data può diventare un **appuntamento vero** presso il tuo prov
 Da quel momento i due restano collegati, secondo tre regole fisse:
 
 * **Se sposti l'appuntamento** in Google, Outlook o sul server CalDAV, **la colonna della data della nota lo segue.**
+  La segue solo quando l'appuntamento si sposta davvero; il nuovo orario viene scritto allora nel fuso orario del dispositivo che sincronizza per primo lo spostamento. Se viaggi in un altro fuso orario, o un secondo dispositivo in un altro fuso orario lavora sullo stesso vault, la colonna della data resta com'è.
 * **Se elimini la nota,** la finestra di eliminazione dice che è collegata a un appuntamento. L'appuntamento resta presso il tuo provider: Plainva non lo elimina mai di passaggio.
 * **Se elimini l'appuntamento,** sparisce solo il collegamento. La nota e la sua data restano intatte.
 

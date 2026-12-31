@@ -10,7 +10,7 @@ import {
   type PimEventRow,
 } from "@plainva/core";
 import { withNoteProperty } from "../base/writeProperty";
-import { entryDateValue, readEntryEvents, reconcileEntryEvents, type EntryEventAnchor } from "./entryEvent";
+import { entryDateValue, readEntryEvents, reconcileEntryEvents, withInstant, type EntryEventAnchor } from "./entryEvent";
 import { eventDayKeys } from "./eventDays";
 
 /**
@@ -52,13 +52,39 @@ export interface EntryEventSyncDeps {
   zone?: string;
   /** The clock a question about a missing event is put down with; `Date.now` when absent. */
   now?: () => number;
+  /**
+   * How long one run may spend filling `at` into anchors that only lack it (`ENTRY_EVENT_FILL_BUDGET_MS` when
+   * absent), measured on `workClock` from the first fill on, the turns given away included. Moves and dropped
+   * anchors are written first and do not count; what is left is filled in by the next run.
+   */
+  fillBudgetMs?: number;
+  /** The clock the fill budget is measured on; `performance.now` when absent. */
+  workClock?: () => number;
+  /** Gives the turn away, every `ENTRY_EVENT_FILL_SLICE_MS` of filling; a macrotask when absent. */
+  yieldTurn?: () => Promise<void>;
 }
+
+/**
+ * The work one run of the write-back may spend filling `at` into anchors written before it existed (variant B of
+ * anker-wanduhr-je-geraet; a note gets one write that adds the line `at:` and changes nothing else). A vault of old
+ * anchors is filled over a few runs instead of in one long one; the coordination's start value, measured at the real
+ * chain before landing.
+ */
+export const ENTRY_EVENT_FILL_BUDGET_MS = 2000;
+
+/**
+ * How long the fill works before it gives the turn away. Not after every note: a macrotask costs a millisecond in
+ * Node and up to four in a WebView, which is more than one note's write (measured 2026-12-31).
+ */
+export const ENTRY_EVENT_FILL_SLICE_MS = 10;
 
 export interface EntryEventSyncResult {
   /** Notes whose anchors this run went through, and the working copy of an
    * open conflict that took the change too — for the index queue. */
   changedNotes: string[];
   errors: string[];
+  /** Notes that only lack `at` and were left for the next run, the fill budget spent. */
+  fillsLeft: number;
 }
 
 /** Path -> anchors, straight from the index. Malformed namespace JSON is
@@ -143,7 +169,7 @@ function inWindow(start: string, window: { startDay: string; endDay: string }): 
 }
 
 export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<EntryEventSyncResult> {
-  const result: EntryEventSyncResult = { changedNotes: [], errors: [] };
+  const result: EntryEventSyncResult = { changedNotes: [], errors: [], fillsLeft: 0 };
   const anchored = await loadAnchoredNotes(deps.db);
   if (anchored.size === 0) return result;
 
@@ -156,7 +182,10 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
   // another provider stored before the cache knew (`wallZone === null`) holds in every zone, and is judged as one.
   const fixedTimes = new Set(accounts.filter((a) => hasFixedTimes(a.provider)).map((a) => a.id));
 
-  for (const [path, anchors] of anchored) {
+  // In the order of their paths, so a run that stops at its fill budget goes on where it stopped.
+  const notes = [...anchored].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  const fills: Array<() => Promise<void>> = [];
+  for (const [path, anchors] of notes) {
     try {
       // Look each anchor's appointment up by uid — NOT through the visible
       // event list: an unselected calendar is hidden, not deleted.
@@ -185,7 +214,7 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
         zone,
         proven
       );
-      if (out.moves.length === 0 && out.dropped.length === 0) continue;
+      if (out.moves.length === 0 && out.dropped.length === 0 && !out.changes.includes("at")) continue;
 
       // A move is the date in the entry's own column AND the anchor's new
       // start, and both go into a text in ONE change: a date that could not be
@@ -208,45 +237,84 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
       // n-th of them belongs to the n-th anchor that was not dropped. Where
       // that does not hold, nothing is paired by guessing — a wrong pair would
       // write one appointment's day into another entry's date.
+      // An anchor whose only change is its `at` (`fill`) is found by its start AND its `at`: one that got another
+      // `at` meanwhile is another device's or the user's, and stays.
+      const filling = (a: EntryEventAnchor) => JSON.stringify([a.account, a.uid, a.dateField, a.start, typeof a.at === "string" ? a.at : null]);
       const dropped = new Set<EntryEventAnchor>(out.dropped);
-      const moved = new Map<string, string>();
+      const moved = new Map<string, EntryEventAnchor>();
+      const filled = new Map<string, string>();
       let n = 0;
       for (const anchor of anchors) {
         if (dropped.has(anchor)) continue;
+        const change = out.changes[n];
         const kept = out.keep[n++];
         if (!kept || key(kept) !== key(anchor)) throw new Error("entry_event_anchors_out_of_order");
-        if (kept.start !== anchor.start) moved.set(standing(anchor), kept.start);
+        if (change === "move") moved.set(standing(anchor), kept);
+        else if (change === "at" && typeof kept.at === "string") filled.set(filling(anchor), kept.at);
       }
-      const update = await updateVaultText(deps.adapter, path, (content) => {
-        const own = readEntryEvents(content);
-        let text = content;
-        let touched = false;
-        const next: EntryEventAnchor[] = [];
-        for (const anchor of own) {
-          if (gone.has(key(anchor))) {
-            touched = true;
-            continue;
-          }
-          const start = moved.get(standing(anchor));
-          if (start !== undefined) {
-            text = withNoteProperty(text, anchor.dateField, dateOfStart(start));
-            next.push({ ...anchor, start });
-            touched = true;
-          } else {
-            next.push(anchor);
-          }
+      // Collects its own failure: a fill runs after this loop, outside its `try`.
+      const write = async () => {
+        try {
+          const update = await updateVaultText(deps.adapter, path, (content) => {
+            const own = readEntryEvents(content);
+            let text = content;
+            let touched = false;
+            const next: EntryEventAnchor[] = [];
+            for (const anchor of own) {
+              if (gone.has(key(anchor))) {
+                touched = true;
+                continue;
+              }
+              const to = moved.get(standing(anchor));
+              const at = filled.get(filling(anchor));
+              if (to !== undefined) {
+                text = withNoteProperty(text, anchor.dateField, dateOfStart(to.start));
+                next.push(withInstant(anchor, to.start, to.at));
+                touched = true;
+              } else if (at !== undefined) {
+                next.push(withInstant(anchor, anchor.start, at));
+                touched = true;
+              } else {
+                next.push(anchor);
+              }
+            }
+            if (!touched) return null;
+            // The last anchor gone takes its key with it (3.87 no. 18): setting the
+            // path to nothing wrote `events: null` into the note.
+            return next.length > 0
+              ? setFrontmatterPath(text, ["plainva", "events"], next)
+              : deleteFrontmatterPath(text, ["plainva", "events"]);
+          });
+          result.changedNotes.push(path);
+          if (update.conflict?.changed) result.changedNotes.push(update.conflict.workingCopyPath);
+        } catch (e) {
+          result.errors.push(`${path}: ${e instanceof Error ? e.message : String(e)}`);
         }
-        if (!touched) return null;
-        // The last anchor gone takes its key with it (3.87 no. 18): setting the
-        // path to nothing wrote `events: null` into the note.
-        return next.length > 0
-          ? setFrontmatterPath(text, ["plainva", "events"], next)
-          : deleteFrontmatterPath(text, ["plainva", "events"]);
-      });
-      result.changedNotes.push(path);
-      if (update.conflict?.changed) result.changedNotes.push(update.conflict.workingCopyPath);
+      };
+      // A note with a move or a dropped anchor is written now, its fills with it; one that only lacks `at` waits for
+      // the fill budget below.
+      if (moved.size > 0 || out.dropped.length > 0) await write();
+      else fills.push(write);
     } catch (e) {
       result.errors.push(`${path}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  // The fills, in the order of their paths, as long as the budget lasts; the turn is given away every slice.
+  const clock = deps.workClock ?? (() => performance.now());
+  const budget = deps.fillBudgetMs ?? ENTRY_EVENT_FILL_BUDGET_MS;
+  const yieldTurn = deps.yieldTurn ?? (() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  const started = clock();
+  let turn = started;
+  for (const [i, fill] of fills.entries()) {
+    if (clock() - started >= budget) {
+      result.fillsLeft = fills.length - i;
+      break;
+    }
+    await fill();
+    if (clock() - turn >= ENTRY_EVENT_FILL_SLICE_MS) {
+      await yieldTurn();
+      turn = clock();
     }
   }
   return result;

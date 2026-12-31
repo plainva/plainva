@@ -1,6 +1,6 @@
 # File Format Reference
 
-Ultimo aggiornamento: 2026-11-19
+Ultimo aggiornamento: 2026-12-31
 
 Questa pagina è il contratto esatto, così come sta su disco, per **ogni file in un vault Plainva**. È scritta in modo che uno strumento — un altro programma, uno script o un assistente IA — possa leggere e modificare in sicurezza i file del vault direttamente, senza passare dall'interfaccia di Plainva. Se usi solo l'app, non ti serve mai questa pagina; le [altre pagine della guida](README.md) coprono l'uso normale.
 
@@ -146,6 +146,7 @@ Gli extra specifici di Plainva sono raggruppati sotto un'unica chiave `plainva:`
 | `tasks` | `false` | Esclude le caselle di controllo di questa nota dalla [vista Attività](Tasks.md) |
 | `templateFor` | elenco di wiki-link a file `.base` | Assegna un **modello** ai database elencati (rilevante solo per le note all'interno della cartella dei modelli) |
 | `pim` | mappatura (vedi sotto) | Àncora che collega la nota a un evento di calendario, un'attività o un'e-mail esterni |
+| `events` | elenco di mappature (vedi sotto) | Collega una voce di database all'appuntamento come cui è stata inserita nel calendario |
 | `ai` | mappa `{cloud, web}`, ciascuno `allow` o `deny` | Regola di privacy IA di questa nota (vedi sotto) |
 
 Tutte queste sono opzionali. Se non ne scrivi nessuna, ometti del tutto la chiave `plainva:`. I valori non validi vengono ignorati in lettura, mai trattati come errore.
@@ -166,6 +167,23 @@ plainva:
 **Cosa descrive l'origine.** Per un'attività, contano `uid` e `list` — un `uid` è univoco presso UN provider, non tra due. `provider` (`google`, `microsoft`, `caldav`) e `identity` (l'identità verificata dell'account, dove il provider ne offre una) la restringono ulteriormente, ed entrambi sopravvivono a una riconnessione. `account` è l'id LOCALE dell'account: Plainva lo scrive ancora così che le versioni più vecchie possano leggere l'àncora, ma non lo confronta più — viene coniato di nuovo a ogni connessione, ed è proprio per questo che un account riconnesso importava le sue attività una seconda volta. Se scrivi tu stesso le àncore, imposta `uid` e `list`; `provider`/`identity` sono consigliati, `account` non serve. Plainva aggiunge `recurring: true` a un'àncora di attività non appena ha visto il provider ripresentare l'attività (completata, poi riaperta con lo stesso `uid` e una data successiva — oppure, quando è il provider stesso a dire che l'attività si ripete, come fa un promemoria sull'iPhone, semplicemente aperta con lo stesso `uid` e una data successiva). La chiave è puramente informativa, non viene mai confrontata e si può rimuovere.
 
 **Il nome del file non fa parte dell'identità.** Un'attività rispecchiata si chiama come il suo titolo (`<titolo>.md`, a parità di titolo `<titolo> 2.md` e così via); l'associazione avviene solo tramite l'ancora. Gli strumenti possono rinominare e spostare il file finché l'ancora resta. I nomi nella forma `<titolo> — <16 o 64 cifre esadecimali>.md` provengono dalle versioni di Plainva dal 12 al 24 settembre 2026: le cifre sono l'inizio di uno SHA-256 su provider, identità, lista e `uid`. La vista delle attività propone una volta di rinominarli in base al titolo, solo se le cifre corrispondono all'ancora dello stesso file.
+
+`events` viene scritto da **Aggiungi al calendario** (vedi [Calendario e attività esterne](Calendar_and_Tasks.md)): una mappatura per ogni appuntamento come cui la voce è stata inserita nel calendario. Esempio:
+
+```yaml
+plainva:
+  events:
+    - uid: 7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37
+      account: 3f9c21ab
+      calendar: personal
+      dateField: due
+      start: 2027-03-11 20:00
+      at: 2027-03-11T19:00:00Z
+```
+
+`uid` è l'identificativo dell'appuntamento presso il provider, `account` l'identificativo locale dell'account e `calendar` il calendario in cui è stato creato. `dateField` indica la proprietà che contiene la data della voce: quando l'appuntamento viene spostato, Plainva vi scrive la nuova data. `start` è la data (`YYYY-MM-DD`) o la data e l'ora (`YYYY-MM-DD HH:MM`) scritte lì per ultime, nell'ora locale del dispositivo che le ha scritte. `at` è l'inizio dell'appuntamento come istante in UTC, al minuto, esattamente nella forma `YYYY-MM-DDTHH:MM:00Z`. Plainva lo scrive solo per un appuntamento con orario il cui inizio è un istante fisso, e mai per un appuntamento di tutto il giorno o senza un fuso orario proprio. Uno spostamento si giudica da `at`, quindi lo stesso appuntamento letto in un altro fuso orario non è uno spostamento. Plainva prende `at` solo dall'appuntamento stesso, mai da `start`.
+
+Gli strumenti dovrebbero lasciare `at` invariato. Una voce senza `at` è stata scritta prima che `at` esistesse: Plainva confronta `start` con l'orario dell'appuntamento e, dove coincidono, completa `at` dall'appuntamento. Un valore che non ha esattamente questa forma conta come assente. Un valore in questa forma ma cambiato in un altro istante non si distingue da uno vero: la sincronizzazione successiva lo prende per uno spostamento e scrive la data effettiva dell'appuntamento, `start` e `at`. Il valore cambiato non diventa mai la data. Cambiare a mano la proprietà della data o `start` non scrive nulla nell'appuntamento, e la sincronizzazione successiva li lascia finché l'appuntamento stesso non si sposta. Una voce senza `uid` o `dateField` validi viene ignorata. Togliere una voce da `events` scollega solo la nota dal suo appuntamento; presso il provider non viene eliminato nulla.
 
 `templateFor` è il contratto di campo dell'assegnazione dei modelli (vedi [Database (.base)](Databases_Base.md)): su una nota all'interno della cartella dei modelli elenca i database il cui menu **Voce** mostra il modello per impostazione predefinita. I valori sono wiki-link completi, estensione `.base` inclusa — bare (`"[[Tasks.base]]"` corrisponde al file con quel nome in qualsiasi cartella, quindi sopravvive ai semplici spostamenti di cartella) oppure qualificati con il percorso (`"[[Projekte/Tasks.base]]"` corrisponde esattamente a quel percorso). Plainva scrive link bare e li qualifica solo quando esistono due file `.base` con lo stesso nome. Uno scalare al posto di un elenco è tollerato. Quando una voce viene creata dal modello, `templateFor` — a differenza delle altre chiavi `plainva:` — **non** viene copiato nella nuova nota.
 

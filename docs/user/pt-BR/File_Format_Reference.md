@@ -1,6 +1,6 @@
 # Referência do Formato de Arquivo
 
-Última revisão: 2026-11-19
+Última revisão: 2026-12-31
 
 Esta página é o contrato exato, tal como gravado em disco, para **todo arquivo em um vault do Plainva**. Ela é escrita para que uma ferramenta — outro programa, script ou assistente de IA — possa ler e editar arquivos do vault diretamente, com segurança, sem passar pela interface do Plainva. Se você só usa o app, nunca precisa desta página; as [demais páginas do guia](README.md) cobrem o uso normal.
 
@@ -146,6 +146,7 @@ Extras específicos do Plainva para notas são agrupados sob uma única chave `p
 | `tasks` | `false` | Exclui as caixas de seleção desta nota da [visualização de Tarefas](Tasks.md) |
 | `templateFor` | lista de links wiki para arquivos `.base` | Atribui um **modelo** aos bancos de dados listados (só faz sentido para notas dentro da pasta de modelos) |
 | `pim` | mapeamento (veja abaixo) | Âncora que vincula a nota a um evento de calendário, tarefa ou e-mail externo |
+| `events` | lista de mapeamentos (veja abaixo) | Vincula um item de banco de dados ao compromisso como o qual ele foi colocado no calendário |
 | `ai` | mapa `{cloud, web}`, cada um `allow` ou `deny` | Regra de privacidade de IA desta nota (veja abaixo) |
 
 Todos são opcionais. Se você não escrever nenhum deles, omita a chave `plainva:` inteiramente. Valores inválidos são ignorados na leitura, nunca tratados como erro.
@@ -166,6 +167,23 @@ plainva:
 **O que descreve a origem.** Para uma tarefa, o que conta é `uid` e `list` — um `uid` é único em UM provedor, não entre dois. `provider` (`google`, `microsoft`, `caldav`) e `identity` (a identidade verificada da conta, quando o provedor oferece uma) restringem ainda mais, e ambos sobrevivem a uma reconexão. `account` é o id LOCAL da conta: o Plainva ainda o grava para que versões mais antigas consigam ler a âncora, mas não o compara mais — ele é gerado novamente a cada conexão, e é exatamente por isso que uma conta reconectada costumava importar suas tarefas uma segunda vez. Se você mesmo escrever âncoras, defina `uid` e `list`; `provider`/`identity` são recomendados, `account` não é necessário. O Plainva acrescenta `recurring: true` a uma âncora de tarefa assim que vê o provedor trazer a tarefa de volta (concluída e depois reaberta com o mesmo `uid` e uma data posterior — ou, quando o próprio provedor indica que a tarefa se repete, como faz um lembrete no iPhone, simplesmente aberta com o mesmo `uid` e uma data posterior). A chave é puramente informativa, nunca é comparada e pode ser removida.
 
 **O nome do arquivo não faz parte da identidade.** Uma tarefa espelhada tem o nome do seu título (`<título>.md`, com o mesmo título `<título> 2.md` e assim por diante); a associação é feita apenas pela âncora. Ferramentas podem renomear e mover o arquivo desde que a âncora permaneça. Nomes no formato `<título> — <16 ou 64 dígitos hexadecimais>.md` vêm das versões do Plainva de 12 a 24 de setembro de 2026: os dígitos são o início de um SHA-256 sobre provedor, identidade, lista e `uid`. A visualização de tarefas oferece uma vez renomeá-los pelo título — só quando os dígitos correspondem à âncora no mesmo arquivo.
+
+`events` é escrito por **Adicionar ao calendário** (veja [Calendário & tarefas externas](Calendar_and_Tasks.md)): um mapeamento por compromisso como o qual o item foi colocado no calendário. Exemplo:
+
+```yaml
+plainva:
+  events:
+    - uid: 7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37
+      account: 3f9c21ab
+      calendar: personal
+      dateField: due
+      start: 2027-03-11 20:00
+      at: 2027-03-11T19:00:00Z
+```
+
+`uid` é o id do compromisso no provedor, `account` o id local da conta e `calendar` o calendário em que ele foi criado. `dateField` nomeia a propriedade que guarda a data do item: quando o compromisso é movido, o Plainva escreve a nova data ali. `start` é a data (`YYYY-MM-DD`) ou a data e hora (`YYYY-MM-DD HH:MM`) escritas ali por último, no horário local do dispositivo que as escreveu. `at` é o início do compromisso como instante em UTC, ao minuto, exatamente no formato `YYYY-MM-DDTHH:MM:00Z`. O Plainva só o escreve para um compromisso com horário cujo início é um instante fixo, e nunca para um compromisso de dia inteiro ou sem fuso horário próprio. Uma mudança é julgada por `at`, então o mesmo compromisso lido em outro fuso horário não é uma mudança. O Plainva tira `at` apenas do próprio compromisso, nunca de `start`.
+
+Ferramentas devem deixar `at` inalterado. Um item sem `at` foi escrito antes de `at` existir: o Plainva compara `start` com o horário do compromisso e, onde coincidem, preenche `at` a partir do compromisso. Um valor que não esteja exatamente nesse formato conta como ausente. Um valor nesse formato, mas alterado para outro instante, não se distingue de um real: a próxima sincronização o toma por uma mudança e escreve a data real do compromisso, `start` e `at`. O valor alterado nunca vira a data. Alterar à mão a propriedade de data ou `start` não escreve nada no compromisso, e a próxima sincronização os deixa até que o próprio compromisso se mova. Um item sem `uid` ou `dateField` válidos é ignorado. Remover um item de `events` apenas desvincula a nota do seu compromisso; nada é excluído no provedor.
 
 `templateFor` é o contrato de campo da atribuição de modelo (veja [Bancos de Dados (.base)](Databases_Base.md)): em uma nota dentro da pasta de modelos, ele lista os bancos de dados cujo menu **Entrada** mostra o modelo por padrão. Os valores são links wiki completos, incluindo a extensão `.base` — sem qualificação (`"[[Tasks.base]]"` corresponde ao arquivo desse nome em qualquer pasta, portanto continua funcionando mesmo que o arquivo apenas mude de pasta) ou qualificados por caminho (`"[[Projekte/Tasks.base]]"` corresponde exatamente a esse caminho). O Plainva grava links sem qualificação e só os qualifica por caminho quando existem dois arquivos `.base` com o mesmo nome. Um escalar em vez de uma lista é tolerado. Ao criar um item a partir do modelo, `templateFor` — diferente das demais chaves `plainva:` — **não** é copiado para a nova nota.
 
