@@ -55,7 +55,7 @@ test("a mail's subject, names, file names and plain text stand as the mail has t
   await expect(rows).toHaveCount(FIELD_CASES.length, { timeout: 20000 });
   await page.evaluate(() => import('/e2e/fixtures/mailFieldsProbe.ts'));
   const words = (raw: string) => page.evaluate((r) => (window as unknown as MailFieldsProbeWindow).mailFieldsProbe.words(r), raw);
-  const judgeIn = (selector: string, nth: number, list: string[]) => page.evaluate(({ selector, nth, list }) => (window as unknown as MailFieldsProbeWindow).mailFieldsProbe.judge(selector, nth, list), { selector, nth, list });
+  const judgeIn = (selector: string, nth: number, list: string[], mayShorten: boolean) => page.evaluate(({ selector, nth, list, mayShorten }) => (window as unknown as MailFieldsProbeWindow).mailFieldsProbe.judge(selector, nth, list, mayShorten), { selector, nth, list, mayShorten });
   const assistantOf = (uid: number) => page.evaluate((u) => (window as unknown as MailFieldsProbeWindow).mailFieldsProbe.assistant(u), uid);
 
   const judged: Judged[] = [];
@@ -85,7 +85,7 @@ test("a mail's subject, names, file names and plain text stand as the mail has t
   const outOfReach: string[] = [];
   for (const [n, mail] of FIELD_CASES.entries()) {
     const judge = async (field: string, selector: string, nth: number, raw: string, reader: boolean) => {
-      const out = await judgeIn(selector, nth, await words(raw));
+      const out = await judgeIn(selector, nth, await words(raw), !reader);
       for (const word of out) judged.push({ ...word, mail: mail.id, field, reader });
     };
     // (a) The list row and the reader are given each field as the mail has it.

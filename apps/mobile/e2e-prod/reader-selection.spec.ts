@@ -6,7 +6,8 @@ const tail = Array.from({ length: 60 }, (_, i) => `Absatz ${i + 1}: Der vollstä
 const source = "---\ntype: Note\ntitle: Auswahl\n---\n# Auswahl\n\nEinleitung 😀 mit **Zielwort** und einem Ende.\n\nZielwort in einem anderen Absatz bleibt erhalten.\n\n" + tail + "\n";
 const visibleText = "Auswahl\n\nEinleitung 😀 mit Zielwort und einem Ende.\n\nZielwort in einem anderen Absatz bleibt erhalten.\n\n" + tail;
 
-for (const language of ["en", "de"]) test(`reader clipboard actions copy a long note and preserve source offsets at 320px (${language})`, async ({ page, context }) => {
+for (const language of ["en", "de"]) test(`reader clipboard actions copy a long note and preserve source offsets at 320px (${language})`, async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "the clipboard-write permission exists only in Chromium");
   await page.addLocatorHandler(page.getByTestId("whats-new-sheet"), async () => page.getByTestId("whats-new-close").click());
   await page.setViewportSize({ width: 320, height: 740 });
   const sql = await installSqlBridge(context);

@@ -11,6 +11,7 @@ import {
   type JournalDay, type JournalFeedSettings, type JournalRowCaps, type JournalWriteFailure,
   formatDate,
   DAILY_NOTE_ICON,
+  scrollMotion,
 } from "@plainva/ui";
 import { useVault } from "../../contexts/VaultContext";
 import { openLink } from "../../services/openLink";
@@ -133,7 +134,7 @@ export function JournalView({ onOpenPath, onHandoverTask }: {
   useEffect(() => {
     if (!pendingJump || busy) return;
     const target = days.find((day) => day.key <= pendingJump);
-    if (target) scrollRef.current?.querySelector(`[data-day="${target.key}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (target) scrollRef.current?.querySelector(`[data-day="${target.key}"]`)?.scrollIntoView({ block: "start", behavior: scrollMotion() });
     setPendingJump(null);
   }, [pendingJump, busy, days]);
 

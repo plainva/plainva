@@ -1,6 +1,7 @@
 import { Compartment, EditorState, Prec, type Extension } from "@codemirror/state";
 import { EditorView, keymap, placeholder as cmPlaceholder, type KeyBinding } from "@codemirror/view";
-import { defaultKeymap, history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { history, historyKeymap, indentWithTab } from "@codemirror/commands";
+import { editorDefaultKeymap } from "../components/editorKeymap";
 import { markdown } from "@codemirror/lang-markdown";
 import { markdownDecorationPlugin } from "../components/LivePreviewPlugin";
 import { markdownTheme } from "../components/MarkdownTheme";
@@ -86,7 +87,7 @@ export function createComposeSession(opts: ComposeSessionOptions): ComposeSessio
     // A paste with HTML and no text (issue 214): its text, as a text paste goes here (no link around a selection).
     EditorView.domEventHandlers({ paste: (event, view) => pasteWithoutText(event, view, undefined, { plan: false }) }),
     history(),
-    keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
+    keymap.of([...editorDefaultKeymap, ...historyKeymap, indentWithTab]),
     cmPlaceholder(opts.placeholder ?? ""),
     ...(opts.touch
       ? [EditorView.contentAttributes.of({ autocapitalize: "sentences", autocorrect: "on", writingsuggestions: "true" })]

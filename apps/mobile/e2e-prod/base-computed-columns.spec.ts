@@ -187,7 +187,11 @@ async function cdpTouch(page: Page) {
   };
 }
 
-test("board grouped by a rollup: a card carried to another column goes back, and the note is not written", async ({ page, context }) => {
+test("board grouped by a rollup: a card carried to another column goes back, and the note is not written", async ({ page, context, browserName }) => {
+  // The card is carried by a touch drag through the DevTools protocol
+  // (newCDPSession), which only Chromium has; WebKit fails before the drag
+  // starts, at the head and on main alike (review round 1 of the follow-up, F-G).
+  test.skip(browserName !== "chromium", "touch drag needs the Chromium DevTools protocol");
   test.setTimeout(60_000);
   const sql = await installSqlBridge(context);
   await context.addInitScript(settings);

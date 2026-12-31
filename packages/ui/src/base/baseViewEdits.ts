@@ -149,11 +149,21 @@ export function setViewOrder(config: BaseConfig, index: number, order: string[],
   return patchView(config, index, { order }, options);
 }
 
-/** One column's width, beside the widths the view keeps. */
-export function setViewWidth(config: BaseConfig, index: number, column: string, width: number, options: ViewEditOptions = {}): ViewEdit {
+/**
+ * One column's width, beside the widths the view keeps; `null` removes it
+ * (the phone's "automatic"), and the last one removed takes `widths` along,
+ * as a summary does.
+ */
+export function setViewWidth(config: BaseConfig, index: number, column: string, width: number | null, options: ViewEditOptions = {}): ViewEdit {
   return updateView(config, index, (v) => {
-    const widths = v.widths && typeof v.widths === "object" ? v.widths : {};
-    return { ...v, widths: { ...widths, [column]: width } };
+    const widths: Record<string, number> = { ...(v.widths && typeof v.widths === "object" ? v.widths : {}) };
+    // Defined, not assigned: a column named `__proto__` gets its own entry instead of the map's prototype.
+    if (width === null) delete widths[column];
+    else Object.defineProperty(widths, column, { value: width, enumerable: true, writable: true, configurable: true });
+    const view: BaseView = { ...v };
+    if (Object.keys(widths).length > 0) view.widths = widths;
+    else delete view.widths;
+    return view;
   }, options);
 }
 

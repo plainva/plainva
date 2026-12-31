@@ -12,7 +12,7 @@ const { cache, meetingNote, setTaskDone, toasts, vault, update, syncSoon, jump }
   meetingNote: vi.fn(),
   setTaskDone: vi.fn(),
   toasts: { info: vi.fn(), error: vi.fn() },
-  vault: { vaultId: "v1", queryService: { listTasks: vi.fn() } },
+  vault: { vaultId: "v1", queryService: { listTasks: vi.fn() }, adapter: { exists: vi.fn(async (_path: string) => true) } },
   update: vi.fn(),
   syncSoon: vi.fn(),
   jump: vi.fn(),
@@ -145,11 +145,37 @@ describe("runReminderIntent: a checkbox task", () => {
 
   it("follows the note it was renamed to since the reminder was planned", async () => {
     vault.queryService.listTasks.mockResolvedValue([box("Archiv/Haushalt 2026.md", 0, line.text)]);
+    // The planned note is gone: only then is the line looked for in another one.
+    vault.adapter.exists.mockImplementation(async (path: string) => path !== "Haushalt.md");
     update.mockResolvedValue({ changed: true });
     await runReminderIntent(intent({ kind: "task", uid: "checkbox:Haushalt.md#" + line.text, action: "open", line }), host);
     expect(host.openNote).toHaveBeenCalledWith("Archiv/Haushalt 2026.md");
     await runReminderIntent(intent({ kind: "task", uid: "checkbox:Haushalt.md#" + line.text, action: "done", line }), host);
     expect(update).toHaveBeenCalledWith(vault, "Archiv/Haushalt 2026.md", expect.any(Function));
+    vault.adapter.exists.mockImplementation(async () => true);
+  });
+
+  // First review round of `aufgaben-im-eigenschaftenblock`, F1: a reminder for a
+  // box line that is no task now (it lies in the properties block) has no task
+  // row in its own note; it must not tick the task of the same words elsewhere.
+  it("stays in its note while the note exists, even where another note holds the same line", async () => {
+    vault.queryService.listTasks.mockResolvedValue([box("Archiv/Haushalt 2026.md", 0, line.text)]);
+    vault.adapter.exists.mockImplementation(async () => true);
+    update.mockResolvedValue({ changed: false });
+    await runReminderIntent(intent({ kind: "task", uid: "checkbox:Haushalt.md#" + line.text, action: "done", line }), host);
+    expect(update).toHaveBeenCalledWith(vault, "Haushalt.md", expect.any(Function));
+    expect(update).not.toHaveBeenCalledWith(vault, "Archiv/Haushalt 2026.md", expect.any(Function));
+  });
+
+  // F7: a question the vault cannot answer counts as "the note exists".
+  it("stays in its note when the vault cannot say whether it exists", async () => {
+    vault.queryService.listTasks.mockResolvedValue([box("Archiv/Haushalt 2026.md", 0, line.text)]);
+    vault.adapter.exists.mockImplementation(async () => { throw new Error("busy"); });
+    update.mockResolvedValue({ changed: false });
+    await runReminderIntent(intent({ kind: "task", uid: "checkbox:Haushalt.md#" + line.text, action: "done", line }), host);
+    expect(update).toHaveBeenCalledWith(vault, "Haushalt.md", expect.any(Function));
+    expect(update).not.toHaveBeenCalledWith(vault, "Archiv/Haushalt 2026.md", expect.any(Function));
+    vault.adapter.exists.mockImplementation(async () => true);
   });
 
   it("says what failed when the note cannot be written", async () => {

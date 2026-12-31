@@ -93,7 +93,7 @@ import { frontmatterSpan, isNotTextFileError, readIndexedIdentity, vaultFolderIs
 import { EditorSaveLifetime } from "../services/editorSaveLifetime";
 import { propertyCommentStore } from "../services/propertyComments";
 import { editorCommandTarget } from "../services/editorCommandTarget";
-import { recallScrollTop, rememberScrollTop } from "@plainva/ui";
+import { recallScrollTop, rememberScrollTop, scrollMotion } from "@plainva/ui";
 import { createSaveRetryTimer, type SaveRetryState } from "../services/saveRetryTimer";
 import { adoptLeftNoteSave } from "../services/leftNoteSaves";
 import { leftNoteSaveDue } from "../services/leftNoteSaveDue";
@@ -1519,7 +1519,7 @@ export const Editor: React.FC<{
       const selector = escaped ? `[id="${escaped}"]` : `[data-source-line="${line}"]`;
       const el = Array.from(root.querySelectorAll(selector)).find((element) => element.closest(".markdown-reader") === root);
       if (!el) return false;
-      (el as HTMLElement).scrollIntoView({ behavior: "smooth", block: "start" });
+      (el as HTMLElement).scrollIntoView({ behavior: scrollMotion(), block: "start" });
       return true;
     }
     const view = sessionRef.current?.view;
@@ -3179,7 +3179,7 @@ export const Editor: React.FC<{
     setActiveCommentId(commentId);
     if (!commentId) return;
     if (isReadMode) {
-      editorRootRef.current?.querySelector<HTMLElement>(`[data-comment-id="${commentId}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      editorRootRef.current?.querySelector<HTMLElement>(`[data-comment-id="${commentId}"]`)?.scrollIntoView({ behavior: scrollMotion(), block: "center" });
       return;
     }
     const resolution = anchorResolutions.get(commentId);

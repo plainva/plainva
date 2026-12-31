@@ -45,6 +45,7 @@ export const PROBE_SPECS = [
   "mailFieldsOrder.spec.ts",
   "mailFrameEquality.spec.ts",
   "menus.spec.ts",
+  "motionSetting.spec.ts",
   "pinboardReturn.spec.ts",
   "pressBeside.spec.ts",
   "propertySuggestions.spec.ts",

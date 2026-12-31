@@ -1,6 +1,6 @@
 # Die mobile App
 
-Stand: 2026-12-29
+Stand: 2026-12-31
 
 Plainva gibt es auch als App für Android und iOS. Sie arbeitet mit denselben Markdown-Dateien, demselben **OKF**-Format und derselben Sync-Technik wie die Desktop-App — Dein Vault bleibt in beiden Welten identisch.
 
@@ -335,6 +335,8 @@ Android bietet zwei Widgets, **Heute** und **Schnellerfassung**; auf dem iPhone 
 Ein Widget rechnet nichts selbst. Bei geschlossener App läuft nichts von Plainva, also zeigt es, was die App bei ihrem letzten Lauf hingelegt hat — deshalb kennt es eine ganze Woche im Voraus und blättert um Mitternacht weiter, ohne dass Du etwas öffnest. Ist der Stand von einem früheren Tag, sagt der Kopf, wann er geschrieben wurde.
 
 Eine Aufgabe im Widget abzuhaken ist ein Auftrag, keine Änderung. Der Haken erscheint sofort, die Zeile **wird beim Öffnen übernommen** sagt, was noch fehlt; die Notiz selbst ändert sich beim nächsten Öffnen der App, mitsamt Wiederholung und Abgleich. Eine Aufgabe, die Du inzwischen anderswo erledigt hast, bleibt still unberührt. Am iPhone braucht das iOS 17; darunter öffnet ein Tipp auf die Zeile die Aufgabe.
+
+Auch die nächste Aufgabe auf dem Sperrbildschirm des iPhone trägt ab iOS 17 ein Kästchen, aber nur, solange **Titel im Widget zeigen** eingeschaltet ist — eine Aufgabe, deren Namen der Sperrbildschirm nicht zeigt, hakst Du dort nicht ab. Eine abgehakte Aufgabe bleibt mit **wird beim Öffnen übernommen** stehen, bis die App sie beim nächsten Öffnen geschrieben hat; erst dann rückt die nächste nach. Auf dem gesperrten iPhone fragt ein Tipp auf das Kästchen zuerst nach Face ID, Touch ID oder dem Code; vorgemerkt wird die Aufgabe erst nach dem Entsperren.
 
 Unter **Einstellungen → Start & Verhalten → Widgets** entscheiden zwei Schalter, was die App verlassen darf: **Titel im Widget zeigen** und **Termine im Widget zeigen**. Sie gelten nur für dieses Gerät. Ein gesperrter verschlüsselter Workspace zeigt ohnehin nichts — Plainva leert das Widget beim Sperren.
 
