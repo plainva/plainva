@@ -412,6 +412,12 @@ export class PimWorker {
    * goes out before its `Retry-After` (at most a day), nor before a pause of the worker's own that doubles with each
    * throttled answer in a row (ten minutes to an hour). Nor is a calendar asked about while its pull waits out its
    * own pause (`waitingOn`).
+   *
+   * A question that may not be asked in this cycle takes no place (second review, H-Verhungern): the calendars whose
+   * pull waits or whose question failed in this cycle are left out of the query, and the places they would have taken
+   * are filled from the other calendars. Otherwise ten questions of a calendar whose pull fails for good would stay the
+   * most due ones and keep every other calendar's questions from ever being asked. Every place is still one question
+   * answered or asked: at most `LOOKUPS_PER_CYCLE` per account and cycle.
    */
   private async answerLookups(
     accountId: string,
@@ -426,41 +432,68 @@ export class PimWorker {
     const rest = this.lookupRests.get(accountId);
     // A rest is never longer than a day; one that ends further ahead was set by a clock that ran ahead.
     if (rest && now < rest.until && rest.until - now <= LOOKUP_DAY_PAUSE_MS) return;
-    const wanted = await cache.wantedLookups(accountId, LOOKUPS_PER_CYCLE, now, LOOKUP_BOUNDS).catch(() => []);
-    const failed = new Set<string>();
-    for (const w of wanted) {
-      // Taken as proof here, before the target is asked, also for the device: EventKit lists no calendar where it may
-      // not read, so a revoked permission proves its questions deleted (F3 of the first review). The same as `main`:
-      // a question has only anchors without a row, which `main` drops as well, and the rows of a calendar no longer
-      // listed stay in the cache (`replaceCalendars` deletes no event), so the other anchors keep theirs.
-      if (!listed.has(w.calId)) {
-        await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, "gone", now));
-        continue;
+    const skip = new Set([...listed].filter((calId) => pulling(calId)));
+    const handled = new Set<string>();
+    let places = LOOKUPS_PER_CYCLE;
+    while (places > 0) {
+      const wanted = (await cache.wantedLookups(accountId, places, now, LOOKUP_BOUNDS, [...skip]).catch(() => [])).filter((w) => !handled.has(`${w.calId}\n${w.uid}`));
+      if (wanted.length === 0) return;
+      const before = places;
+      for (const w of wanted) {
+        // A calendar whose question failed earlier in this page: left for the next cycle, without taking a place.
+        if (skip.has(w.calId)) continue;
+        if (places === 0) return;
+        places--;
+        handled.add(`${w.calId}\n${w.uid}`);
+        if (await this.answerLookup(accountId, target, cache, listed, w, now, skip)) return;
       }
-      if (failed.has(w.calId) || pulling(w.calId)) continue;
-      const unanswered = { tried: true as const, until: now + lookupPauseMs(w.attempts + 1, now - w.askedAt) };
-      let answer: EventLookupResult;
-      try {
-        answer = await target.lookUpEvents(w.calId, [w.uid]);
-      } catch (e) {
-        const throttle = lookupThrottle(e);
-        if (throttle) {
-          const streak = (this.lookupRests.get(accountId)?.streak ?? 0) + 1;
-          const own = Math.min(LOOKUP_REST_MAX_MS, LOOKUP_FIRST_PAUSE_MS * 2 ** Math.min(streak - 1, 20));
-          const until = now + Math.max(own, Math.min(throttle.askedMs, LOOKUP_DAY_PAUSE_MS));
-          this.lookupRests.set(accountId, { until, streak });
-          await this.store(() => cache.restLookups(accountId, until, now, LOOKUP_BOUNDS));
-          return;
-        }
-        await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, unanswered, now));
-        failed.add(w.calId);
-        continue;
-      }
-      this.lookupRests.delete(accountId);
-      const events = answer.found.find((f) => f.uid === w.uid)?.events;
-      const outcome = events ? { found: inheritSeriesTitles(events) } : answer.gone.includes(w.uid) ? ("gone" as const) : unanswered;
-      await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, outcome, now));
+      // A page that took no place cannot be followed by one that does: the next would bring the same questions.
+      if (places === before) return;
     }
+  }
+
+  /** One question of `answerLookups`; true where the provider asked for a pause, which ends the account's questions. */
+  private async answerLookup(
+    accountId: string,
+    target: IPimTarget,
+    cache: PimCacheRepository,
+    listed: ReadonlySet<string>,
+    w: { calId: string; uid: string; attempts: number; askedAt: number },
+    now: number,
+    failed: Set<string>
+  ): Promise<boolean> {
+    if (!target.lookUpEvents) return true;
+    // Taken as proof here, before the target is asked, also for the device: EventKit lists no calendar where it may
+    // not read, so a revoked permission proves its questions deleted (F3 of the first review). The same as `main`:
+    // a question has only anchors without a row, which `main` drops as well, and the rows of a calendar no longer
+    // listed stay in the cache (`replaceCalendars` deletes no event), so the other anchors keep theirs.
+    if (!listed.has(w.calId)) {
+      await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, "gone", now));
+      return false;
+    }
+    const unanswered = { tried: true as const, until: now + lookupPauseMs(w.attempts + 1, now - w.askedAt) };
+    let answer: EventLookupResult;
+    try {
+      answer = await target.lookUpEvents(w.calId, [w.uid]);
+    } catch (e) {
+      const throttle = lookupThrottle(e);
+      if (throttle) {
+        const streak = (this.lookupRests.get(accountId)?.streak ?? 0) + 1;
+        const own = Math.min(LOOKUP_REST_MAX_MS, LOOKUP_FIRST_PAUSE_MS * 2 ** Math.min(streak - 1, 20));
+        const until = now + Math.max(own, Math.min(throttle.askedMs, LOOKUP_DAY_PAUSE_MS));
+        this.lookupRests.set(accountId, { until, streak });
+        await this.store(() => cache.restLookups(accountId, until, now, LOOKUP_BOUNDS));
+        return true;
+      }
+      await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, unanswered, now));
+      failed.add(w.calId);
+      return false;
+    }
+    this.lookupRests.delete(accountId);
+    const events = answer.found.find((f) => f.uid === w.uid)?.events;
+    const outcome = events ? { found: inheritSeriesTitles(events) } : answer.gone.includes(w.uid) ? ("gone" as const) : unanswered;
+    await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, outcome, now));
+    return false;
   }
 
   /**
