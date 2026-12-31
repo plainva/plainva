@@ -1,6 +1,6 @@
 # Bazy danych (.base)
 
-Stan na: 2026-12-03
+Stan na: 2026-12-29
 
 Dzięki plikom `.base` zamieniasz notatki w bazy danych: tabele, tablice, kalendarze — z filtrami, typowanymi właściwościami i relacjami między bazami danych. Koncepcja przypomina bazy danych Notion, z jedną decydującą różnicą: **dane nie znajdują się w bazie danych, lecz w Twoich notatkach.**
 
@@ -35,7 +35,7 @@ Baza danych może mieć dowolną liczbę widoków; każdy ma **typ widoku**:
 | Widok | Do czego służy |
 |---|---|
 | **Tabela** | Klasyczna siatka, sortowalna, z edycją inline i opcjonalnymi elementami podrzędnymi |
-| **Lista** | Kompaktowa lista wierszy |
+| **Lista** | Jeden blok na wpis: tytuł, a pod nim każda widoczna kolumna z etykietą i wartością, z zawijaniem, na komputerze i na telefonie. Na telefonie brakuje jeszcze właściwości pliku, takich jak rozmiar i data modyfikacji. |
 | **Galeria** | Karty z opcjonalną **okładką** |
 | **Tablica** | Kolumny kanban zgrupowane według właściwości (**Grupuj według**) — przeciąganie kart między kolumnami zmienia wartość; przeciągnięcie **nagłówka kolumny** zmienia kolejność kolumn |
 | **Kalendarz** | Wpisy według **pola daty** w widoku **Miesiąc**, **Tydzień** lub **Dzień**, przeciągalne |
@@ -79,7 +79,8 @@ Relacje łączą notatki ze sobą — jak w Notion, ale zapisywane jako zupełni
 
 - **Tworzenie**: dodaj właściwość typu pola **Relacja**. Opcjonalnie wybierz **docelową bazę danych (.base)** — wtedy wybór podpowiada tylko notatki z tej bazy danych (puste = **dowolna notatka**; **ta baza danych** włącza relacje do samej siebie). **Kardynalność** ogranicza do **dokładnie 1** lub pozwala na **brak ograniczeń**.
 - **Ustawianie wartości**: wybór przeszukuje notatki, wyklucza bieżący wpis i może utworzyć cel w locie przez **Utwórz nową notatkę**. Chip „Powiązana notatka nie istnieje” oznacza zerwany link (cel usunięty/zmieniona nazwa poza Plainva).
-- **Relacja odwrotna**: opcja **Pokaż w „X”** tworzy w docelowej bazie danych obliczaną kolumnę pokazującą linki w drugą stronę — jest bezpośrednio edytowalna (edycje zapisują się w linkujących notatkach). Usunięcie relacji usuwa też jej kolumnę odwrotną. Na telefonie dotknięcie takiej komórki otwiera wybór spośród notatek bazy danych, która tworzy powiązanie; wybór zapisuje link w tej notatce.
+- **Otwieranie powiązanej notatki**: kliknięcie chipa otwiera jego notatkę; kliknięcie obok chipów otwiera wybór. Na telefonie dotknięcie działa tak samo, w tabeli i na karcie. Wartość w kolumnie typu e-mail lub telefon również otwiera się jednym kliknięciem lub dotknięciem, podobnie adres URL; na komputerze musi on zaczynać się od `http://` lub `https://`.
+- **Relacja odwrotna**: opcja **Pokaż w „X”** tworzy w docelowej bazie danych obliczaną kolumnę pokazującą linki w drugą stronę — jest bezpośrednio edytowalna (edycje zapisują się w linkujących notatkach). Usunięcie relacji usuwa też jej kolumnę odwrotną. Na telefonie dotknięcie obok chipów takiej komórki otwiera wybór spośród notatek bazy danych, która tworzy powiązanie; wybór zapisuje link w tej notatce.
 - **Elementy podrzędne**: dla relacji do samej siebie można **Włączyć elementy podrzędne** — wpisy z relacją do rodzica pojawiają się w tabeli jako rozwijane pod wpisem nadrzędnym (cykle są obsługiwane; po wyłączeniu lista pozostaje płaska, a wartości są zachowane).
 - **Tablica według relacji**: tablice mogą grupować według relacji; przeciąganie kart między kolumnami przepisuje link.
 - **Filtrowanie na relacjach**: zawiera / nie zawiera / jest puste / nie jest puste, z wyborem notatki.
@@ -167,6 +168,7 @@ Uwaga dotycząca synchronizowanych vaultów: jeśli dwa urządzenia jednocześni
 - **Edycja inline**: pojedyncze kliknięcie w komórkę (lub na wartość karty) czyni ją edytowalną — w każdym widoku. Wartość tekstowa otwiera się w polu, które rośnie i zawija się razem z tekstem, więc długa wartość pozostaje w całości czytelna podczas zmiany. Pozostaje jedną wartością: **Enter** zapisuje, a wklejony podział wiersza staje się spacją.
 - **Otwieranie**: kliknięcie tytułu wpisu otwiera notatkę w oknie podglądu — swobodnie pływającym oknie, które można przeciągać za pasek tytułu i którego rozmiar można zmieniać, chwytając za róg. Zachowuje własną historię **Wstecz**/**Do przodu** dla notatek otwieranych w jego wnętrzu, ma przełącznik pokazujący kolumnę **Właściwości** dla wyświetlanej notatki oraz oferuje **Otwórz jako kartę** i **Otwórz w podziale**. `Ctrl`+klik otwiera bezpośrednio w podziale; alternatywnie przeciągnij kartę na strefę upuszczania **Upuść tutaj: otwórz w podziale**. Kolumnę właściwości można poszerzać lub zwężać, przeciągając jej lewą krawędź (co najmniej 232 px); poniżej 280 px etykieta trafia nad wartość, jak w prawym pasku bocznym.
 - **Przeciąganie**: podczas przeciągania kart (Tablica, Kalendarz, Oś czasu) karta-widmo podąża za kursorem. W **Tablicy** możesz też przeciągnąć **nagłówek kolumny**, aby zmienić kolejność kolumn — w tablicach **Wybór**/**Status** zmienia to kolejność opcji właściwości (dzięki czemu listy rozwijane wszędzie podążają za tą kolejnością); tablice relacji i wolnego tekstu zapamiętują kolejność dla każdego widoku.
+- **Szerokość kolumn**: w tabeli przeciągnij prawą krawędź nagłówka kolumny, aby ją poszerzyć lub zwęzić. Szerokość zapisuje się w widoku i tak samo wyświetla się na telefonie; kolumny bez szerokości nadal dopasowują się do swojej zawartości, a tabelę szerszą niż okno można przewijać w bok. Kolumna nigdy nie jest węższa niż przyciski w jej nagłówku, a gdy edytujesz jedną z jej komórek, poszerza się dla edytora. Poszerza się też dla znaczników pola **Ocena**, które klikasz bezpośrednio w komórce.
 - **Kolor kolumny**: w ustawieniach **Widoku** tablicy opcja **Kolor kolumny** pozwala kolumnie przejąć kolor swojej grupy — albo **Cała kolumna** (cała kolumna zostaje zabarwiona), albo **Tylko etykieta** (tylko etykieta w nagłówku, wartość domyślna). Dotyczy grup Wybór/Status/Wielokrotny wybór.
 - **Kolor karty**: karta na tablicy jest zabarwiana własnym kolorem notatki — ustawia go **Kolor** w menu karty; to ten sam kolor, który pokazują nagłówek notatki i jej karta na tablicy korkowej. **Kolor karty według** w ustawieniach **Widoku** barwi pozostałe karty kolorem opcji właściwości typu Wybór/Status/Wielokrotny wybór; własny kolor notatki ma pierwszeństwo.
 - **Lista zadań na karcie**: karta, której notatka zawiera linie `- [ ]`, pokazuje pasek postępu z licznikiem; kliknięcie rozwija linie, gdzie możesz je odhaczyć albo dodać podzadanie w polu poniżej (trafia ono za ostatnim polem wyboru notatki). Licznik jest jednocześnie kolumną **Lista zadań**, dostępną w każdym widoku pod **Właściwościami**.

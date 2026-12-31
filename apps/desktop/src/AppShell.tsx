@@ -1295,6 +1295,22 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
   const handleOpenDailyNote = useDailyNoteAction(openInFocusedPane);
 
   /**
+   * A click on a day of the sidebar calendar. While no account carries the
+   * calendar service — the rule that takes the calendar off the action rail —
+   * the calendar tab can only say "No calendar service active", so the day's
+   * daily note opens instead, what the right-click menu's "Daily note" does
+   * (Rückmeldung 2026-12-28 no. 10, issue #222). With the service: the
+   * calendar on that day, as before. The menu's "Open calendar" stays.
+   */
+  const pickCalendarDay = useStableHandler((date: Date, dayKey: string) => {
+    if (!cloudServices.calendar) {
+      void handleOpenDailyNote(date);
+      return;
+    }
+    openView(CALENDAR_TAB_PATH, () => requestCalendarDay(dayKey));
+  });
+
+  /**
    * "+ → Tageseintrag" and the palette: today's note, same path as the calendar.
    *
    * `journalToday()` — not `new Date()`: with a day boundary set, the note that
@@ -2118,6 +2134,7 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
           onOpenPathInSplit={(path) => openPathInSplit(path, "vertical")}
           onSelectDate={handleOpenDailyNote}
           onOpenCalendarDay={(dayKey) => openView(CALENDAR_TAB_PATH, () => requestCalendarDay(dayKey))}
+          onPickCalendarDay={pickCalendarDay}
           onOpenJournal={() => openView(JOURNAL_TAB_PATH)}
           onCaptureJournal={(date) => setJournalCapture({ text: "", date: date ?? undefined })}
           loadMarkedDates={loadMarkedDates}

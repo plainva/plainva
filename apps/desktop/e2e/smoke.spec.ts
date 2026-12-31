@@ -1891,7 +1891,7 @@ test('Calendar: the open daily note is highlighted with precedence over today', 
   await expect(page.getByTestId('calendar-month-label')).toContainText('2020');
 });
 
-test('Sidebar calendar: a day click opens the calendar tab; right-click offers a menu with a date header + daily action', async ({ page }) => {
+test('Sidebar calendar: right-click offers a menu with a date header + daily action; without a calendar service a day click opens the daily note', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByText('Welcome', { exact: true })).toBeVisible({ timeout: 10000 });
 
@@ -1904,8 +1904,9 @@ test('Sidebar calendar: a day click opens the calendar tab; right-click offers a
 
   // Right-click opens the context menu; its header shows which day we're over
   // (the day number is language-independent), plus the open-calendar action.
-  // (Right-click first: a plain click opens the calendar tab, whose view type
-  // collapses the right sidebar and hides this widget.)
+  // (Right-click first: with a calendar service a plain click opens the
+  // calendar tab, whose view type collapses the right sidebar and hides this
+  // widget; calendar.spec.ts covers both cases of the click.)
   await page.getByTestId(`sidecal-day-${todayKey}`).click({ button: 'right' });
   const menu = page.getByRole('menu');
   await expect(menu).toBeVisible();
@@ -1930,9 +1931,12 @@ test('Sidebar calendar: a day click opens the calendar tab; right-click offers a
     .toBe('700');
   expect(await marked.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe('none');
 
-  // Finally, a plain CLICK opens the calendar tab at that day.
+  // Finally, a plain CLICK: this vault has no account with the calendar
+  // service, so the calendar could only say so — the day's daily note opens
+  // (Rückmeldung 2026-12-28 no. 10, issue #222), and the widget stays.
   await page.getByTestId(`sidecal-day-${todayKey}`).click();
-  await expect(page.getByTestId('calendar-view')).toBeVisible();
+  await expect(page.getByTestId(`sidecal-day-${todayKey}`)).toHaveAttribute('aria-current', 'date');
+  await expect(page.getByTestId('calendar-view')).toHaveCount(0);
 });
 
 /* ---------------------------------------------------------------- Gesamtplan 2026-07-05: Tabellen-Widget rendert Inline-Markdown in Zellen */

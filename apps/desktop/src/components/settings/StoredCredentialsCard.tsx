@@ -35,11 +35,15 @@ export const StoredCredentialsCard: React.FC<{ keychainStatus: string }> = ({ ke
   const { t } = useTranslation();
   const [entries, setEntries] = useState<StoredCredentialEntry[] | null>(null);
   const [busy, setBusy] = useState(false);
+  // Some slot could not be read at the last listing: the list may be short of it (F8).
+  const [unreadable, setUnreadable] = useState(false);
 
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      setEntries(await listStoredCredentials());
+      let missed = false;
+      setEntries(await listStoredCredentials(() => (missed = true)));
+      setUnreadable(missed);
     } catch (e) {
       console.error("[storedCredentials] listing failed", e);
       toast.error(t("settings.storedAccessFailed"));
@@ -84,6 +88,7 @@ export const StoredCredentialsCard: React.FC<{ keychainStatus: string }> = ({ ke
           {t("settings.perfMetricsRefresh", { defaultValue: "Anzeigen/Aktualisieren" })}
         </Button>
       </SettingRow>
+      {entries !== null && unreadable && <SettingCardNote>{t("settings.storedAccessFailed")}</SettingCardNote>}
       {entries !== null && (
         <SettingCardNote>
           {entries.length === 0 ? (

@@ -12,7 +12,7 @@ import { Database, Trash2,
   Pencil, Bookmark, MoreVertical, Search, SlidersHorizontal, RefreshCw, ArrowLeft, ArrowRight, MessageSquare, Download, Palette, Check, X, FileText, Sparkles } from "lucide-react";
 import { PLAINVA_NAMESPACE_KEY, updateVaultText } from "@plainva/core";
 import { type WorkspaceCommentRecord } from "@plainva/core/workspace";
-import { AreaBoundary, deletePropertyFromConfig, EmptyState, ICON, renamePropertyInConfig, Modal, MenuSurface, MenuItem, MenuLabel, MenuSeparator, SelectionBar, useRowSelection, checkboxSelectionMode, bulkSetProperty, fillMissingProperty, notesMissingProperty, convertDateColumns, convertDateValue, dateInputSwitch, dateSwitchLosesTime, renamePropertyAcrossNotes, removePropertyAcrossNotes, renameRefusedText, notesCarryingProperty, computedFieldKind, isLargeBulkChange, BULK_SETTABLE_INPUTS } from "@plainva/ui";
+import { AreaBoundary, deletePropertyFromConfig, EmptyState, ICON, renamePropertyInConfig, Modal, MenuSurface, MenuItem, MenuLabel, MenuSeparator, SelectionBar, useRowSelection, checkboxSelectionMode, bulkSetProperty, fillMissingProperty, notesMissingProperty, convertDateColumns, convertDateValue, dateInputSwitch, dateSwitchLosesTime, renamePropertyAcrossNotes, removePropertyAcrossNotes, renameRefusedText, notesCarryingProperty, computedFieldKind, isComputedCellColumn, isLargeBulkChange, BULK_SETTABLE_INPUTS } from "@plainva/ui";
 import { activeIn, addView as addViewEdit, duplicateView as duplicateViewEdit, moveView as moveViewEdit, patchAllViews, patchView, removeView as removeViewEdit, renameView as renameViewEdit, setViewOrder, setViewSort, setViewSummary, setViewType as setViewTypeEdit, setViewWidth, updateView, withColumn, withDateColumn, type ViewPatch } from "@plainva/ui";
 import { BaseConfigChangeRefusedError, assertBaseConfigPath, composeLineage, lineageBetween, type ViewLineage, type ViewsChange, buildPropertyCommentCells, errorText, findPropertyCommentThread, parseBaseConfig, propertyAliasResolver, requestCommentJump, serializeBaseConfig, loadBaseConfigText, useStableHandler, writeBaseConfigChange } from "@plainva/ui";
 import { buildProposedCells, decideProposedCells, listProposedCells, proposalColumns, proposedBy, proposedCellComments, proposedOutcomeWords, ProposedValuesBar, readTextShape, withProposedValue, type ProposedCell } from "@plainva/ui";
@@ -951,7 +951,8 @@ export function BaseViewer({
   const bulkColumns: BulkSetColumn[] = useMemo(() => {
     const out: BulkSetColumn[] = [];
     for (const col of visibleColumns) {
-      if (col.startsWith("file.")) continue;
+      // A computed column is never set: a file fact, a formula, a rollup (F6).
+      if (isComputedCellColumn(col, cells.getColumnSchema(col))) continue;
       if (cells.isReverseColumn(col)) continue;
       const input = cells.getColumnInput(col) ?? "text";
       if (!BULK_SETTABLE_INPUTS.has(input)) continue;

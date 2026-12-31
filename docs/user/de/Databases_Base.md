@@ -1,6 +1,6 @@
 # Datenbanken (.base)
 
-Stand: 2026-12-03
+Stand: 2026-12-29
 
 Mit `.base`-Dateien verwandelst Du Notizen in Datenbanken: Tabellen, Boards, Kalender — mit Filtern, typisierten Eigenschaften und Relationen zwischen Datenbanken. Das Konzept ähnelt Notion-Datenbanken, mit einem entscheidenden Unterschied: **Die Daten liegen nicht in der Datenbank, sondern in Deinen Notizen.**
 
@@ -35,7 +35,7 @@ Eine Datenbank kann beliebig viele Ansichten haben; jede hat einen **Ansichtstyp
 | Ansicht | Wofür |
 |---|---|
 | **Tabelle** | Klassisches Raster, sortierbar, mit Inline-Editing und optionalen Unterelementen |
-| **Liste** | Kompakte Zeilenliste |
+| **Liste** | Ein Eintrag je Block: der Titel, darunter jede sichtbare Spalte mit Beschriftung und Wert, umbrechend, am Computer und am Telefon. Am Telefon fehlen dabei noch die Datei-Eigenschaften, etwa Größe und Änderungsdatum. |
 | **Galerie** | Karten mit optionalem **Titelbild** |
 | **Board** | Kanban-Spalten, gruppiert nach einer Eigenschaft (**Gruppieren nach**) — Karten per Drag verschieben ändert den Wert; eine **Spaltenüberschrift** per Drag ordnet die Spalten um |
 | **Kalender** | Einträge nach **Datumsfeld** in **Monat**, **Woche** oder **Tag**, Einträge per Drag verschiebbar |
@@ -79,7 +79,8 @@ Relationen verknüpfen Notizen miteinander — wie in Notion, aber gespeichert a
 
 - **Anlegen**: Neue Eigenschaft vom Feldtyp **Relation**. Optional wählst Du eine **Ziel-Datenbank (.base)** — dann schlägt der Picker nur Notizen aus dieser Datenbank vor (leer = **Beliebige Notiz**; **Diese Datenbank** erlaubt Selbst-Relationen). Die **Kardinalität** begrenzt auf **Genau 1** oder lässt **Keine Begrenzung**.
 - **Werte setzen**: Der Picker sucht Notizen, schließt den aktuellen Eintrag aus und kann per **Neue Notiz anlegen** direkt ein Ziel erstellen. Zeigt ein Chip „Verlinkte Notiz existiert nicht", ist der Link verwaist (Ziel gelöscht/umbenannt außerhalb von Plainva).
-- **Rückrelation**: Die Option **Auf „X" anzeigen** legt in der Ziel-Datenbank eine berechnete Spalte an, die die Verknüpfungen rückwärts zeigt — sie ist direkt editierbar (Änderungen schreiben in die verlinkenden Notizen). Löschen der Relation nimmt ihre Rückspalte mit. Am Telefon öffnet ein Tipp auf eine solche Zelle die Auswahl über die Notizen der verlinkenden Datenbank; eine Wahl schreibt den Link in die gewählte Notiz.
+- **Verlinkte Notiz öffnen**: Ein Klick auf einen Chip öffnet seine Notiz; ein Klick neben die Chips öffnet die Auswahl. Am Telefon tut ein Tipp dasselbe, in der Tabelle und auf einer Karte. Ein Wert in einer Spalte vom Typ E-Mail oder Telefon öffnet sich ebenfalls mit einem Klick oder Tipp, eine URL auch; am Computer muss sie dafür mit `http://` oder `https://` beginnen.
+- **Rückrelation**: Die Option **Auf „X" anzeigen** legt in der Ziel-Datenbank eine berechnete Spalte an, die die Verknüpfungen rückwärts zeigt — sie ist direkt editierbar (Änderungen schreiben in die verlinkenden Notizen). Löschen der Relation nimmt ihre Rückspalte mit. Am Telefon öffnet ein Tipp neben die Chips einer solchen Zelle die Auswahl über die Notizen der verlinkenden Datenbank; eine Wahl schreibt den Link in die gewählte Notiz.
 - **Unterelemente**: Bei Selbst-Relationen kannst Du **Unterelemente aktivieren** — Einträge mit Eltern-Relation erscheinen in der Tabelle aufklappbar unter ihrem Eltern-Eintrag (Zyklen werden abgefangen; ausgeschaltet bleibt die Liste flach, die Werte bleiben erhalten).
 - **Board nach Relation**: Boards können nach einer Relation gruppieren; Karten-Drag zwischen Spalten setzt den Link um.
 - **Filter auf Relationen**: enthält / enthält nicht / ist leer / ist nicht leer, mit Notiz-Auswahl.
@@ -167,6 +168,7 @@ Hinweis für synchronisierte Vaults: Ordnen zwei Geräte das Brett gleichzeitig 
 - **Inline-Editing**: Ein Einfach-Klick in eine Zelle (oder auf einen Karten-Wert) macht sie editierbar — in allen Ansichten. Ein Textwert öffnet sich in einem Feld, das mit dem Text wächst und umbricht – auch ein langer Wert bleibt beim Ändern ganz lesbar. Er bleibt ein einzelner Wert: **Eingabe** speichert, und ein eingefügter Zeilenumbruch wird zu einem Leerzeichen.
 - **Öffnen**: Ein Klick auf den Eintragstitel öffnet die Notiz im Peek-Fenster — einem frei beweglichen Fenster, das Du an der Titelleiste verschieben und an der Ecke in der Größe anpassen kannst. Es hat eine eigene **Zurück**/**Vorwärts**-Historie für die darin geöffneten Notizen, einen Umschalter, der eine **Eigenschaften**-Spalte für die gezeigte Notiz einblendet, sowie **Als Tab öffnen** und **Im Split öffnen**. `Strg`+Klick öffnet direkt im Split; alternativ ziehst Du eine Karte auf die Drop-Zone **Hier ablegen: im Split öffnen**. Die Eigenschaften-Spalte lässt sich an ihrem linken Rand breiter oder schmaler ziehen (mindestens 232 px); unter 280 px stellt sie die Beschriftung über den Wert, so wie die rechte Seitenleiste.
 - **Drag**: Beim Ziehen von Karten (Board, Kalender, Zeitleiste) folgt eine Ghost-Karte dem Mauszeiger. In einem **Board** kannst Du außerdem eine **Spaltenüberschrift** ziehen, um die Spalten umzuordnen — bei **Auswahl**/**Status**-Boards ordnet das die Optionen der Eigenschaft um (die Dropdowns überall folgen), Relations- und Freitext-Boards merken sich die Reihenfolge pro Ansicht.
+- **Spaltenbreite**: In der Tabelle ziehst Du den rechten Rand eines Spaltenkopfs, um die Spalte breiter oder schmaler zu machen. Die Breite wird in der Ansicht gespeichert und am Telefon genauso gezeigt; Spalten ohne Breite richten sich weiter nach ihrem Inhalt, und eine Tabelle, die breiter als das Fenster ist, lässt sich seitlich scrollen. Eine Spalte wird nie schmaler als die Knöpfe in ihrem Kopf, und solange Du eine ihrer Zellen bearbeitest, wird sie für den Editor breiter. Ebenso wird sie breiter für die Markierungen einer **Bewertung**, die Du direkt in der Zelle drückst.
 - **Spaltenfarbe**: In den **Ansicht**-Einstellungen eines Boards lässt **Spaltenfarbe** eine Spalte die Farbe ihrer Gruppe annehmen — entweder **Ganze Liste** (die ganze Spalte wird eingefärbt) oder **Nur Chip** (nur der Chip in der Überschrift, Standard). Gilt für Auswahl-/Status-/Mehrfachauswahl-Gruppen.
 - **Kartenfarbe**: Eine Board-Karte wird mit der eigenen Farbe der Notiz getönt — **Farbe** im Menü der Karte setzt sie; es ist dieselbe Farbe, die der Notizkopf und die Pinnwand-Karte zeigen. **Kartenfarbe nach** in den **Ansicht**-Einstellungen tönt die übrigen Karten mit der Optionsfarbe einer Auswahl-/Status-/Mehrfachauswahl-Eigenschaft; die eigene Farbe einer Notiz hat Vorrang.
 - **Checkliste auf der Karte**: Eine Karte, deren Notiz `- [ ]`-Zeilen enthält, zeigt einen Fortschrittsbalken mit der Zählung; ein Klick klappt die Zeilen auf, dort hakst Du sie ab oder fügst im Feld darunter eine Unteraufgabe hinzu (sie landet hinter der letzten Checkbox der Notiz). Die Zählung ist zugleich die Spalte **Checkliste**, in jeder Ansicht unter **Eigenschaften** wählbar.

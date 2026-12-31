@@ -522,6 +522,48 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-08-20",
   },
   {
+    id: "base-column-width-set",
+    title: "Setting the width of a database table column",
+    area: "database",
+    kind: "gap",
+    desktop: "yes",
+    mobile: null,
+    mobileReason:
+      "Both tables DRAW the widths a view stores (views[i].plainva.widths) " +
+      "through the same layout, tableColumnLayout. Only the desktop can SET " +
+      "one, by pulling the edge of a column head; the phone has no gesture or " +
+      "menu for it. How the phone sets a width is the maintainer's open " +
+      "decision (a contributor's pull request 227 brings a column menu). " +
+      "Found in review 2026-12-28; in the implementation plan as " +
+      "paritaet-nebenbefunde-1228, point 1. Drawn the same except below a " +
+      "column's needs: the desktop head carries sort and menu buttons, so a " +
+      "desktop column is never narrower than them (about 84 px) and widens " +
+      "for an open editor or a rating's marks, while the phone head has no " +
+      "buttons and draws the stored width exactly, down to 60 px (review " +
+      "2026-12-29, F6). A shared floor would mean the phone drawing room for " +
+      "buttons it does not have; the phone's own way to set a width decides " +
+      "its floor.",
+    verified: "2026-12-29",
+  },
+  {
+    id: "base-file-columns-phone",
+    title: "File properties and the default columns in a database view",
+    area: "database",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "The phone's table and list leave out every file.* column of a view " +
+      "(size, modified, created, folder, extension), and a view without an " +
+      "order shows only the title, where the desktop shows the file " +
+      "properties read-only in the view's order and, without an order, the " +
+      "properties the entries share. Inherited from main (orderedColumns " +
+      "in BaseScreen.tsx drops file.*); found in review 2026-12-29 of the " +
+      "phone list (issue 243). Built for 0.9.6 as db-telefon-datei-spalten, " +
+      "both phone views, read-only as on the desktop.",
+    verified: "2026-12-29",
+  },
+  {
     id: "base-peek-depth",
     title: "Peek preview of a database entry",
     area: "database",
@@ -534,6 +576,42 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "opens a bottom sheet with the row's fields and prev/next. Rendering a full " +
       "editor inside a sheet would nest two scroll surfaces on a small screen.",
     verified: "2026-08-19",
+  },
+  {
+    id: "base-rating-press-in-cell",
+    title: "A rating in a database cell is pressed where it stands",
+    area: "database",
+    kind: "decision",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "On the desktop the marks of a rating are pressed in the table cell " +
+      "itself, under a pointer that hits one mark. On the phone the cell " +
+      "shows the marks as text and a tap opens the cell's sheet, where the " +
+      "rating is set with marks of a touch size: five touch targets do not " +
+      "fit a table cell or a list field, and a tap while scrolling would " +
+      "write a value. The same value is written the same way (decided in " +
+      "review 2026-12-29 of the phone list).",
+    verified: "2026-12-29",
+  },
+  {
+    id: "base-url-cell-one-tap",
+    title: "A value of a URL column opens as a whole with one tap or click",
+    area: "database",
+    kind: "gap",
+    desktop: "partial",
+    mobile: "yes",
+    desktopReason:
+      "The phone opens a URL cell's whole value with one tap through " +
+      "contactPropertyHref, the shared rule of the property panel: a value " +
+      "without a scheme becomes https:// (plainva.com opens " +
+      "https://plainva.com), and only web, mail and phone addresses pass the " +
+      "guarded opener. The desktop draws the same cell as text whose " +
+      "http:// or https:// address is a live link and leaves a value " +
+      "without a scheme as text. What shall hold in both: the phone's way, " +
+      "with the same check of the column's schema. Inherited from main, " +
+      "found in review 2026-12-28; the desktop follows for 0.9.6.",
+    verified: "2026-12-28",
   },
   {
     id: "board-card-color-entry",
@@ -575,10 +653,11 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     mobileReason:
       "\"Colour tags\" reaches every surface that DRAWS a tag as a chip: the note, the " +
       "properties, the pinboard label and the tag list in both shells, and the desktop's " +
-      "table cell (2026-09-19). The phone's table has no chips to colour: it draws every " +
-      "list value as one line of text, because a row of chips per cell does not fit a " +
-      "44 px row on a 360 px screen.",
-    verified: "2026-09-19",
+      "table cell (2026-09-19). The phone's table draws chips only for the notes a " +
+      "relation, link or reverse-relation cell leads to (2026-12-28), as taps that open " +
+      "them; a tags or option list stays one line of text, because a row of coloured " +
+      "chips per cell does not fit a 44 px row on a 360 px screen.",
+    verified: "2026-12-28",
   },
   {
     id: "image-editor",
