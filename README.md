@@ -96,7 +96,7 @@ An App Store release of the iPhone and iPad app is in preparation; until then th
 
 ## Building from source
 
-Requirements: Git, Node.js ≥ 22, pnpm 10 (`npm i -g pnpm@10.0.0`), and for the native app Rust/Cargo plus the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
+Requirements: Git, Node.js ≥ 22.13, pnpm 10 (`npm i -g pnpm@10.0.0`), and for the native app Rust/Cargo plus the [Tauri prerequisites](https://tauri.app/start/prerequisites/).
 
 ```bash
 git clone https://github.com/plainva/plainva.git

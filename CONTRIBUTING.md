@@ -18,7 +18,7 @@ Install the required tools and set up the workspace as described in `README.md`.
 
 Current baseline:
 
-- Node.js `>=22.0.0`
+- Node.js `>=22.13.0`
 - npm
 - pnpm `10.0.0`
 
