@@ -4983,7 +4983,16 @@
     "rollupFn_filled": "Met waarde",
     "rollupFn_unique": "Verschillende waarden",
     "existingNames": "Bekende eigenschappen",
-    "searchWholeVault": "In de hele kluis zoeken"
+    "searchWholeVault": "In de hele kluis zoeken",
+    "widthTitle": "Breedte in deze weergave",
+    "widthAuto": "Automatisch",
+    "widthNarrow": "Smal · {{width}}",
+    "widthMedium": "Middel · {{width}}",
+    "widthWide": "Breed · {{width}}",
+    "widthCustom": "Eigen · {{width}} px",
+    "widthHint": "Geldt alleen voor deze weergave. Met ‘Automatisch’ past de kolom zich aan de inhoud aan.",
+    "widthCustomHint": "Een eigen breedte, bijvoorbeeld op de desktop gesleept. Een stap vervangt hem, ‘Automatisch’ verwijdert hem.",
+    "columnSheet": "Kolom: {{column}}"
   },
   "docHeader": {
     "addIcon": "Icoon toevoegen",
