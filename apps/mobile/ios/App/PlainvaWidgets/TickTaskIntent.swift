@@ -23,18 +23,26 @@ struct TickTaskIntent: AppIntent {
     @Parameter(title: "Row")
     var index: Int
 
+    /// `writtenAt` of the snapshot the row was DRAWN from. An index only means a row within that one
+    /// snapshot; between the app writing a new one and WidgetKit redrawing, the same index names
+    /// another task. 0 (an intent made before the stamp travelled) names no snapshot and records nothing.
+    @Parameter(title: "Snapshot")
+    var snapshotAt: Int
+
     init() {}
 
-    init(index: Int) {
+    init(index: Int, snapshotAt: Int64) {
         self.index = index
+        self.snapshotAt = Int(snapshotAt)
     }
 
     func perform() async throws -> some IntentResult {
-        // `enqueue` reads the snapshot itself and stamps the order with it, so
-        // an index tapped against a snapshot the app has already replaced is
-        // refused where it is recorded rather than where it is applied.
+        // The order names the snapshot the row was drawn from, and `enqueue`
+        // records it only while that is still the one on disk: a tap against a
+        // snapshot the app has already replaced is refused where it is made,
+        // and the redraw below shows the rows as they are now.
         if let store = try? WidgetStore() {
-            store.enqueue(index: index, at: Int64(Date().timeIntervalSince1970 * 1000))
+            store.enqueue(index: index, snapshotAt: Int64(snapshotAt), at: Int64(Date().timeIntervalSince1970 * 1000))
         }
         WidgetCenter.shared.reloadAllTimelines()
         return .result()

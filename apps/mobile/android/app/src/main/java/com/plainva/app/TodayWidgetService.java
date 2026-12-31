@@ -36,6 +36,8 @@ public class TodayWidgetService extends RemoteViewsService {
         private final Context context;
         private List<WidgetSnapshot.Row> rows = new ArrayList<WidgetSnapshot.Row>();
         private String pendingLabel = "";
+        /** `writtenAt` of the snapshot these rows come from: what a tap on one of them names. */
+        private long drawnAt = 0L;
 
         Factory(Context context) {
             this.context = context;
@@ -50,11 +52,13 @@ public class TodayWidgetService extends RemoteViewsService {
             if (snapshot == null || snapshot.locked) {
                 rows = new ArrayList<WidgetSnapshot.Row>();
                 pendingLabel = "";
+                drawnAt = 0L;
                 return;
             }
             Set<Integer> pending = WidgetStore.pendingIndexes(context);
             rows = snapshot.rowsOf(WidgetSnapshot.today(), pending);
             pendingLabel = snapshot.labels.pending;
+            drawnAt = snapshot.writtenAt;
         }
 
         @Override
@@ -94,14 +98,18 @@ public class TodayWidgetService extends RemoteViewsService {
 
             // Two targets in one row: the box records an order, the rest opens
             // the note. Both travel as the row's INDEX - never a title, never
-            // a path, because an intent is readable by the launcher.
+            // a path, because an intent is readable by the launcher - and with
+            // the stamp of the snapshot the row was drawn from, because an index
+            // only means a row within that one snapshot.
             Intent open = new Intent();
             open.putExtra(WidgetTapReceiver.EXTRA_INDEX, row.index);
+            open.putExtra(WidgetTapReceiver.EXTRA_SNAPSHOT_AT, drawnAt);
             open.putExtra(WidgetTapReceiver.EXTRA_ACTION, WidgetTapReceiver.OPEN);
             view.setOnClickFillInIntent(R.id.row_body, open);
 
             Intent tick = new Intent();
             tick.putExtra(WidgetTapReceiver.EXTRA_INDEX, row.index);
+            tick.putExtra(WidgetTapReceiver.EXTRA_SNAPSHOT_AT, drawnAt);
             tick.putExtra(WidgetTapReceiver.EXTRA_ACTION, WidgetTapReceiver.TICK);
             view.setOnClickFillInIntent(R.id.row_check, tick);
 

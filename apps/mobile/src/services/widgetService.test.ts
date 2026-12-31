@@ -446,6 +446,29 @@ describe("a tick made on the home screen", () => {
     expect(last().writtenAt).toBeGreaterThan(at);
   });
 
+  it("ticks nothing off for a tap on a row of a snapshot the app has since replaced", async () => {
+    // Review widget-abhaken-1, F1. The widget still draws snapshot A ("Miete"
+    // at index 0) while the app has written B ("Arzt" at index 0). The order
+    // carries the stamp of the snapshot that was DRAWN (iOS: TickTaskIntent's
+    // snapshotAt; Android: the row's fill-in intent); stamped from the file
+    // on disk instead, this tap would tick "Arzt" off.
+    const drawn = await place({ id: "t1", title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" }, { id: "t2", title: "Arzt", due: "2026-09-24", path: "Aufgaben/Arzt.md" });
+    vi.setSystemTime(new Date(2026, 8, 23, 10, 1));
+    const onDisk = await place({ id: "t2", title: "Arzt", due: "2026-09-24", path: "Aufgaben/Arzt.md" });
+    expect(onDisk).not.toBe(drawn);
+    queue = [{ id: 1, index: 0, snapshotAt: drawn, at: onDisk + 5 }];
+
+    expect(await redeemWidgetActions()).toBe(0);
+
+    expect(ticked).toEqual([]);
+    expect(noteWrites).toEqual([]);
+    expect(clearedIds).toEqual([1]);
+    // The same tap on the snapshot drawn now ticks the task it showed.
+    queue = [{ id: 2, index: 0, snapshotAt: onDisk, at: onDisk + 6 }];
+    expect(await redeemWidgetActions()).toBe(1);
+    expect(ticked).toEqual([{ path: "Aufgaben/Arzt.md", done: true }]);
+  });
+
   it("asks the queue nothing where there is no home screen", async () => {
     const bridge = await import("../platform/widgetBridge");
     native = false;
