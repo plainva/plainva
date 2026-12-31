@@ -6,7 +6,7 @@ import { loadPart } from "@plainva/ui/partLoad";
  * Keeping every window's look in step (multi-window P0) - and every setting a
  * window holds in memory.
  *
- * Theme, density, tag colours, the spell-checking switch, content font and UI zoom live in the settings store, and a
+ * Theme, density, tag colours, motion, the spell-checking switch, content font and UI zoom live in the settings store, and a
  * store write in the central window does not reach a second webview by itself.
  * Without this, an auxiliary window would keep the theme it was born with until
  * it is closed — the one thing a user would notice instantly.
@@ -49,6 +49,7 @@ export async function installAppearanceSync(): Promise<void> {
       loadPart(() => import("./density")).then(({ initDensity }) => initDensity()),
       loadPart(() => import("./tagColors")).then(({ initTagColors }) => initTagColors()),
       loadPart(() => import("./linkStyle")).then(({ initLinkStyle }) => initLinkStyle()),
+      loadPart(() => import("./motion")).then(({ initMotionPref }) => initMotionPref()),
       loadPart(() => import("./spellcheck")).then(({ initSpellcheck }) => initSpellcheck()),
       loadPart(() => import("./appFonts")).then(({ initAppFonts }) => initAppFonts()),
       loadPart(() => import("./uiZoom")).then(({ initUiZoom }) => initUiZoom()),
