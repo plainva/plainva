@@ -128,3 +128,41 @@ for (const how of ["lineEnd", "endKey", "afterText"] as const) {
     expect(await probe("folds")).toHaveLength(1);
   });
 }
+
+/**
+ * A selection that is not empty keeps its ends (second review, H2): from the
+ * line under a folded section, Shift-Left selects the line break only, and
+ * Backspace deletes just that; Shift-End on the folded heading selects its
+ * own text, and what is typed replaces only that.
+ */
+test("Shift-Left from the line under a folded section, then Backspace, deletes the line break only", async ({ page }, testInfo) => {
+  const touch = !!testInfo.project.use.hasTouch;
+  await loadProbe(page);
+  const probe = (f: string, ...a: unknown[]) => page.evaluate(([f, a]) => ((window as HeadingFoldProbeWindow).headingFoldProbe as never as Record<string, (...x: unknown[]) => unknown>)[f as string]!(...(a as unknown[])), [f, a] as const);
+  await probe("mount", touch ? "mobile" : "desktop");
+  const before = (await probe("text")) as string;
+  const editor = page.locator(".cm-content");
+  const arrow = editor.locator(".cm-md-heading-fold").nth(1);
+  if (touch) await arrow.tap(); else await arrow.click();
+  const [[, end]] = (await probe("folds")) as Array<[number, number]>;
+  await probe("caretTo", end + 1);
+  await page.keyboard.press("Shift+ArrowLeft");
+  await page.keyboard.press("Backspace");
+  expect(await probe("text")).toBe(before.slice(0, end) + before.slice(end + 1));
+});
+
+test("Shift-End on a folded heading selects its text only, and typing keeps the hidden section", async ({ page }, testInfo) => {
+  const touch = !!testInfo.project.use.hasTouch;
+  await loadProbe(page);
+  const probe = (f: string, ...a: unknown[]) => page.evaluate(([f, a]) => ((window as HeadingFoldProbeWindow).headingFoldProbe as never as Record<string, (...x: unknown[]) => unknown>)[f as string]!(...(a as unknown[])), [f, a] as const);
+  await probe("mount", touch ? "mobile" : "desktop");
+  const before = (await probe("text")) as string;
+  const editor = page.locator(".cm-content");
+  const arrow = editor.locator(".cm-md-heading-fold").nth(1);
+  if (touch) await arrow.tap(); else await arrow.click();
+  await probe("caretTo", await probe("lineFrom", 4));
+  await page.keyboard.press("Shift+End");
+  await page.keyboard.type("Y");
+  expect(await probe("text")).toBe(before.replace("## Plan\n", "Y\n"));
+  expect(await probe("folds")).toHaveLength(1);
+});

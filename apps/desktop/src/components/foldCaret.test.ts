@@ -4,7 +4,7 @@ import { EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { foldCode, foldedRanges, foldEffect } from "@codemirror/language";
-import { cursorLineEnd, defaultKeymap, deleteCharBackward, deleteCharForward, history, selectLineEnd, undo } from "@codemirror/commands";
+import { cursorLineEnd, defaultKeymap, deleteCharBackward, deleteCharForward, history, undo } from "@codemirror/commands";
 import { markdownFolding } from "@plainva/ui";
 
 /**
@@ -97,25 +97,38 @@ describe("typing at the visible end of a folded heading", () => {
     expect(view.state.doc.toString()).toBe(doc.replace("## A\n", "## A pasted\n"));
   });
 
-  it("drops on the fold's end at the heading's end", () => {
+  it("leaves a drop where it was dropped: a change is never moved (second review, H1; the drop itself is F1, as on main)", () => {
     const doc = docWith(LAST_BLOCKS.fence!);
     const view = viewOf(doc);
     const { fold } = foldLine(view, "## A");
     view.dispatch({ changes: { from: fold[1], insert: "dropped" }, userEvent: "input.drop" });
-    expect(view.state.doc.toString()).toBe(doc.replace("## A\n", "## Adropped\n"));
-    expect(folds(view)).toHaveLength(1);
+    expect(view.state.doc.toString()).toBe(doc.slice(0, fold[1]) + "dropped" + doc.slice(fold[1]));
   });
 
-  it("keeps a selection's end off the fold's end: Shift-End selects the heading's text only", () => {
+  it("Shift-End selects the heading's text only, and what is typed replaces it", () => {
     const doc = docWith(LAST_BLOCKS.fence!);
     const view = viewOf(doc);
     const { n, fold } = foldLine(view, "## A");
     view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(n).from) });
-    selectLineEnd(view);
+    expect(key(view, { key: "End", shiftKey: true })).toBe(true);
     expect(view.state.selection.main.from).toBe(view.state.doc.line(n).from);
+    expect(view.state.selection.main.to).toBe(fold[0]);
+    expect(key(view, { key: "End", shiftKey: true })).toBe(true);
     expect(view.state.selection.main.to).toBe(fold[0]);
     type(view, "Y");
     expect(view.state.doc.toString()).toBe(doc.replace("## A\n", "Y\n"));
+    expect(folds(view)).toHaveLength(1);
+  });
+
+  it("leaves CodeMirror's Shift-End to a selection that reaches into the fold already", () => {
+    const doc = docWith(LAST_BLOCKS.fence!);
+    const view = viewOf(doc);
+    const { fold } = foldLine(view, "## A");
+    view.dispatch({ selection: EditorSelection.range(fold[0] - 2, fold[1]) });
+    expect(view.state.selection.main.head).toBe(fold[1]);
+    key(view, { key: "End", shiftKey: true });
+    expect(view.state.selection.main.anchor).toBe(fold[0] - 2);
+    expect(view.state.selection.main.head).toBe(fold[1]);
   });
 });
 

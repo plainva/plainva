@@ -1,6 +1,6 @@
 import { completionStatus } from "@codemirror/autocomplete";
 import { foldedRanges, unfoldEffect } from "@codemirror/language";
-import { Annotation, EditorSelection, EditorState, Prec, Transaction, type Extension, type SelectionRange, type TransactionSpec } from "@codemirror/state";
+import { Annotation, EditorSelection, EditorState, Prec, Transaction, type Extension, type SelectionRange, type StateEffect, type TransactionSpec } from "@codemirror/state";
 import { keymap, type EditorView } from "@codemirror/view";
 
 /**
@@ -14,22 +14,32 @@ import { keymap, type EditorView } from "@codemirror/view";
  * fence the fence no longer closed, and the rest of the note became code,
  * with the fold still shut.
  *
- * So no caret and no end of a selection rests at a fold's end: it moves to
- * the fold's start, the end of the line's own text. Typing, pasting, an input
- * method's composition, Backspace and Delete all start from there, as on any
- * other line, and the fold stays shut. Moving on to the right goes over the
- * fold to the next visible line; Enter there starts a new line behind the
- * hidden text, as it did before. An edit that joins the line under a fold onto
- * the hidden text (Backspace at its start) opens the fold, so nothing changes
- * out of sight; a drop on the fold's end lands at the line's own end.
+ * So no empty caret rests at a fold's end: after every transaction (a click,
+ * End, Undo, a fold made under the caret) it moves to the fold's start, the
+ * end of the line's own text, and typing, pasting and an input method start
+ * from there. Nothing else is moved or rewritten (second review, H1, H2):
+ * - a change goes where its command put it — a task's due day set from a
+ *   query, a block id, a replacement, a drop, a change from outside —, and
+ *   keeps its effects and annotations: this filter only ever appends;
+ * - a selection that is not empty keeps both its ends; only Shift-End from
+ *   the line's own text stops at the line's end, as End does.
+ *
+ * Moving on to the right goes over the fold to the next visible line; Enter
+ * there starts a new line behind the hidden text, as it did before. An edit
+ * of the user's own that changes hidden text opens the fold, so nothing
+ * changes out of sight: Backspace or Delete joining the line under a fold
+ * onto the hidden text; Enter behind a fold whose last line is an empty list
+ * item or quote line starts a plain line instead of rewriting that one.
  */
 
-/** A selection change of our own that may rest on a fold's end: Enter's step behind the fold. */
+/** A caret of our own that rests on a fold's end: Enter's step behind the fold. */
 const behindFold = Annotation.define<boolean>();
 
-/** The fold whose end is `pos` and that does not hide `pos` itself, or null; folds that start at a position in `opened` are being opened. */
-function foldEndingAt(state: EditorState, pos: number, opened?: ReadonlySet<number>): { from: number; to: number } | null {
-  let found: { from: number; to: number } | null = null;
+type Fold = { from: number; to: number };
+
+/** The outermost fold whose end is `pos` and that does not hide `pos` itself, or null; folds that start at a position in `opened` are being opened. */
+function foldEndingAt(state: EditorState, pos: number, opened?: ReadonlySet<number>): Fold | null {
+  let found: Fold | null = null;
   let hidden = false;
   foldedRanges(state).between(pos, pos, (from, to) => {
     if (opened?.has(from)) return;
@@ -40,77 +50,63 @@ function foldEndingAt(state: EditorState, pos: number, opened?: ReadonlySet<numb
 }
 
 /** The fold that starts at `pos`, or null. */
-function foldStartingAt(state: EditorState, pos: number): { from: number; to: number } | null {
-  let found: { from: number; to: number } | null = null;
+function foldStartingAt(state: EditorState, pos: number): Fold | null {
+  let found: Fold | null = null;
   foldedRanges(state).between(pos, pos, (from, to) => {
     if (from === pos && to > pos) found = { from, to };
   });
   return found;
 }
 
-function offFoldEnds(state: EditorState, selection: EditorSelection, opened: ReadonlySet<number>): EditorSelection | null {
+/** The selection with every empty caret on a fold's end moved to the fold's start, or null if none is; a selection that is not empty stays as it is. */
+function caretsOffFoldEnds(state: EditorState, selection: EditorSelection, opened: ReadonlySet<number>): EditorSelection | null {
   let moved = false;
   const ranges = selection.ranges.map((range): SelectionRange => {
-    const anchor = foldEndingAt(state, range.anchor, opened)?.from ?? range.anchor;
-    const head = foldEndingAt(state, range.head, opened)?.from ?? range.head;
-    if (anchor === range.anchor && head === range.head) return range;
+    if (!range.empty) return range;
+    const fold = foldEndingAt(state, range.head, opened);
+    if (!fold) return range;
     moved = true;
-    return anchor === head ? EditorSelection.cursor(head, -1) : EditorSelection.range(anchor, head);
+    return EditorSelection.cursor(fold.from, -1);
   });
   return moved ? EditorSelection.create(ranges, selection.mainIndex) : null;
 }
 
-/** A drop (or any other insertion that is no caret's) exactly at a fold's end, not starting a new line: where it lands instead. */
-function insertionAtFoldEnd(tr: Transaction): { at: number; text: string; fold: { from: number; to: number } } | null {
-  if (!tr.isUserEvent("input") || tr.isUserEvent("input.type") || tr.isUserEvent("input.paste") || tr.isUserEvent("input.complete")) return null;
-  let only: { at: number; text: string } | null = null;
-  let count = 0;
-  tr.changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
-    count++;
-    if (fromA === toA) only = { at: fromA, text: inserted.toString() };
-  });
-  if (count !== 1 || !only) return null;
-  const { at, text } = only as { at: number; text: string };
-  if (text === "" || text.startsWith("\n")) return null;
-  const fold = foldEndingAt(tr.startState, at);
-  return fold ? { at, text, fold } : null;
-}
+/** An edit the user makes at the caret: typing, Enter, an input method, a paste, a completion, Backspace, Delete. Never a command's change at a place it computed. */
+const OWN_EDITS: ReadonlySet<string> = new Set(["input", "input.type", "input.type.compose", "input.paste", "input.complete", "delete.backward", "delete.forward", "delete.selection"]);
 
 /**
- * Folds whose hidden text a deletion joins the line under them onto: the
- * line break right behind the fold's end goes. As they stand after the
- * deletion — they end before the deleted range, so they map unchanged.
+ * Folds whose hidden text an edit of the user's own changes: one that joins
+ * the line under a fold onto its hidden text (the line break right behind the
+ * fold's end goes), and one that writes inside the fold — what is typed over
+ * a selection reaching into it, or Enter after its step behind the fold.
+ * Only a change at a selection of the user's counts. As they stand after the
+ * edit.
  */
-function foldsJoinedOnto(tr: Transaction): Array<{ from: number; to: number }> {
-  if (!tr.docChanged || !tr.isUserEvent("delete")) return [];
-  const joined: Array<{ from: number; to: number }> = [];
+function foldsChangedOutOfSight(tr: Transaction): Fold[] {
+  const event = tr.annotation(Transaction.userEvent);
+  if (!tr.docChanged || event === undefined || !OWN_EDITS.has(event)) return [];
+  const changed: Fold[] = [];
+  const ranges = tr.startState.selection.ranges;
   tr.changes.iterChangedRanges((fromA, toA) => {
-    if (toA <= fromA) return;
+    // Only where the user stands: a change elsewhere is a command's, even one that calls itself plain "input".
+    if (!ranges.some((range) => fromA <= range.to && toA >= range.from)) return;
     foldedRanges(tr.startState).between(fromA, Math.min(toA, tr.startState.doc.length), (from, to) => {
-      if (to >= fromA && to < toA && from < fromA) joined.push({ from: tr.changes.mapPos(from, 1), to: tr.changes.mapPos(to, -1) });
+      const joins = toA > fromA && to >= fromA && to < toA && from < fromA;
+      const writesInside = fromA < to && toA > from;
+      if ((joins || writesInside) && !changed.some((fold) => fold.from === from)) changed.push({ from, to });
     });
   });
-  return joined;
+  return changed.map((fold) => ({ from: tr.changes.mapPos(fold.from, 1), to: tr.changes.mapPos(fold.to, -1) }));
 }
 
 const keepOffFoldEnds = EditorState.transactionFilter.of((tr): Transaction | readonly TransactionSpec[] => {
-  const drop = insertionAtFoldEnd(tr);
-  if (drop) {
-    return [{
-      changes: { from: drop.fold.from, insert: drop.text },
-      selection: EditorSelection.cursor(drop.fold.from + drop.text.length, -1),
-      userEvent: tr.annotation(Transaction.userEvent),
-      scrollIntoView: tr.scrollIntoView,
-    }];
-  }
-  // A search hit opens the fold it lies in (`revealSearchHits`, which runs after the filters): it stays where the search put it.
-  if (tr.annotation(behindFold) || tr.isUserEvent("select.search")) return tr;
-  const joined = foldsJoinedOnto(tr);
-  if (!tr.selection && !tr.docChanged) return tr;
+  if (tr.annotation(behindFold)) return tr;
+  if (!tr.selection && !tr.docChanged && foldedRanges(tr.startState) === foldedRanges(tr.state)) return tr;
+  const opening = foldsChangedOutOfSight(tr);
   const specs: TransactionSpec[] = [];
-  if (joined.length > 0) specs.push({ effects: joined.map((fold) => unfoldEffect.of(fold)), sequential: true });
+  if (opening.length > 0) specs.push({ effects: opening.map((fold): StateEffect<unknown> => unfoldEffect.of(fold)), sequential: true });
   // The folds after the transaction decide, without those it opens here.
-  const selection = offFoldEnds(tr.state, tr.state.selection, new Set(joined.map((fold) => fold.from)));
+  const selection = caretsOffFoldEnds(tr.state, tr.state.selection, new Set(opening.map((fold) => fold.from)));
   if (selection) specs.push({ selection, sequential: true });
   return specs.length > 0 ? [tr, ...specs] : tr;
 });
@@ -140,10 +136,31 @@ function stepOverFold(extend: boolean) {
 }
 
 /**
+ * Shift-End on a folded line selects to the end of the line's own text, as
+ * End puts the caret there: the line's end would otherwise be the fold's end,
+ * and the selection would take the hidden text with it. A selection reaching
+ * into the fold or beyond it is left to CodeMirror's key.
+ */
+function selectToFoldedLineEnd(view: EditorView): boolean {
+  const { state } = view;
+  const main = state.selection.main;
+  const fold = foldEndingAt(state, view.moveToLineBoundary(main, true).head);
+  if (!fold || main.head > fold.from) return false;
+  view.dispatch({ selection: EditorSelection.range(main.anchor, fold.from), scrollIntoView: true, userEvent: "select" });
+  return true;
+}
+
+/** A line of markup only — an empty list item, task or quote line, or only spaces: Markdown's Enter there rewrites the line itself (ends the list, trims it). */
+const MARKUP_ONLY_LINE = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?[ \t]*)?$/;
+
+/**
  * Enter at the end of a folded line's text starts a new line behind the
  * hidden text, as it did before — the new line is visible, under the fold.
  * The step to the fold's end is one of ours; Markdown's own Enter (list
- * markers, quotes) then runs from there.
+ * markers, quotes) then runs from there. Where the last hidden line is
+ * markup only, Markdown's Enter would change that hidden line (end the list,
+ * trim the quote): there the new line is a plain one, and nothing hidden
+ * changes (second review, F2).
  */
 function enterBehindFold(view: EditorView): boolean {
   const { state } = view;
@@ -151,6 +168,10 @@ function enterBehindFold(view: EditorView): boolean {
   if (!main.empty || state.selection.ranges.length > 1 || completionStatus(state) === "active") return false;
   const fold = foldStartingAt(state, main.head);
   if (!fold) return false;
+  if (MARKUP_ONLY_LINE.test(state.doc.lineAt(fold.to).text)) {
+    view.dispatch({ changes: { from: fold.to, insert: "\n" }, selection: EditorSelection.cursor(fold.to + 1), annotations: behindFold.of(true), scrollIntoView: true, userEvent: "input" });
+    return true;
+  }
   view.dispatch({ selection: EditorSelection.cursor(fold.to, 1), annotations: behindFold.of(true) });
   return false;
 }
@@ -161,6 +182,8 @@ export const foldCaret: Extension = [
   Prec.high(keymap.of([
     { key: "ArrowRight", run: stepOverFold(false), shift: stepOverFold(true) },
     { key: "Mod-ArrowRight", mac: "Alt-ArrowRight", run: stepOverFold(false), shift: stepOverFold(true) },
+    { key: "Shift-End", run: selectToFoldedLineEnd },
+    { mac: "Cmd-Shift-ArrowRight", run: selectToFoldedLineEnd },
   ])),
   // Ahead of Markdown's own Enter, which would start the new line inside the fold.
   Prec.highest(keymap.of([{ key: "Enter", run: enterBehindFold }])),
