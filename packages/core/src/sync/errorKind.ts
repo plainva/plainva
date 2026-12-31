@@ -3,6 +3,7 @@ import { connectionFailureCode } from "./connectionFailure.js";
 import { parseRetryAfterMs } from "./httpRetry.js";
 import { withoutParseExcerpt } from "../parseErrorText.js";
 import { judgeSignIn, signInVerdict } from "./signInVerdict.js";
+import { saysNoAnswer } from "./noAnswer.js";
 
 /**
  * Is a failure worth waiting out, or is it an answer? (mobile round 3.)
@@ -199,9 +200,12 @@ export function classifySyncError(error: unknown): SyncErrorKind {
   }
 
   if (name === "AbortError" || name === "TimeoutError") return "transient";
-  return /timed out|timeout|abort|network|offline|failed to fetch|load failed|connection|socket|dns|econn|enotfound|etimedout|eai_again|temporarily/.test(
-    text,
-  )
+  // A runtime's own sentence for "no answer" (`noAnswer.ts`), then this file's words.
+  // An answer that broke off in its body (`breaksOff`) is not read here on purpose:
+  // a file whose download always breaks off would be "retried next cycle" in
+  // silence for good (SyncWorker never escalates a pull failure), where it is reported now.
+  if (saysNoAnswer(text)) return "transient";
+  return /timed out|timeout|abort|network|offline|connection|socket|dns|econn|enotfound|etimedout|eai_again|temporarily/.test(text)
     ? "transient"
     : "fatal";
 }

@@ -2076,8 +2076,10 @@ textarea {
 }
 .m-basetable th,
 .m-basetable td {
+  /* One cell padding, which a column head's button takes over (below). */
+  --m-cell-pad: 10px 10px;
   text-align: left;
-  padding: 10px 10px;
+  padding: var(--m-cell-pad);
   border-bottom: 1px solid var(--border-color-light);
   white-space: nowrap;
   max-width: 40vw;
@@ -2088,11 +2090,38 @@ textarea {
   color: var(--text-muted);
   font-weight: 600;
 }
+/* A column's head is a button that opens the column's sheet, where its
+   width is set (maintainer 2026-12-29). It draws as the head did: the head's
+   text, colour and weight, cut with an ellipsis inside the head's width. The
+   head's padding lies inside the button, so the whole head cell is hit, its
+   corners too (review 2026-12-30, F1); the cell keeps its size (border-box). */
+.m-basetable th.m-th-head {
+  padding: 0;
+}
+.m-basetable th .m-th-button {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: var(--m-cell-pad);
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  white-space: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
 /* A tappable e-mail, phone or URL value - the cell's whole value - stays
-   whole inside its column: it ellipsizes in its own box instead of running
-   past the cell's edge, where the cell cut it off (review 2026-12-29, F6: an
-   address 322 px wide in a stored width of 60). Only that value: a link
-   inside a text value (InlineTextLinks) stays inline in its line, as before. */
+   inside its column in its own box. In a column with a width it wraps like
+   the rest of the row (cappedCellStyle), as on the desktop, so the whole
+   address stands there and is hit (review 2026-12-29, F7; it ellipsized
+   there before). In a column without a width the row stays one line and the
+   value ellipsizes instead of running past the cell's edge (review
+   2026-12-29, F6). Only that value: a link inside a text value
+   (InlineTextLinks) stays inline in its line. */
 .m-basetable td .m-cell-contact {
   display: inline-block;
   max-width: 100%;
