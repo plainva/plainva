@@ -77,6 +77,8 @@ export function createPimRuntime(opts: {
    * task reconciler hangs here (local edits must push even when no remote
    * data changed). */
   onCycleEnd?: () => void;
+  /** The worker saw a return (a timer tick long after the last: a wake from sleep) — `PimWorkerOptions.onResume`. */
+  onResume?: () => void;
 }): PimRuntime {
   let active = true;
   const cache = new PimCacheRepository(opts.db);
@@ -137,6 +139,7 @@ export function createPimRuntime(opts: {
     // Why each cycle ran and how long it took (finding 2026-09-20: a second
     // provider pull 14 s after the first, and nothing on record to explain it).
     onCycle: (info) => logDiagnostic("pim", formatPimCycle(info)),
+    ...(opts.onResume ? { onResume: opts.onResume } : {}),
     onDataChanged: () => {
       // The reconcile after this cycle is news for the task views (F21).
       markTaskSyncInputChanged(cache);

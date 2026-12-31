@@ -602,6 +602,12 @@ export class SyncWorker {
    * already holds notes never makes them silently (review 2026-10-27).
    */
   public onFirstCycleComplete?: (outcome: { skipped: string[]; conflictCopies: string[] }) => void;
+  /**
+   * Every cycle that ended, whether it got through or failed or was abandoned, with the wall clock it began at: what
+   * a shell's `FilesFreshness` waits for before the calendar's write-back writes (anker-wanduhr-je-geraet). Never
+   * thrown out of: a hook that throws is logged.
+   */
+  public onCycleEnd?: (info: { startedAt: number }) => void;
   private firstCycleComplete = false;
   /** The conflict copies the sync kept before its first complete cycle. */
   private firstCycleCopies: string[] = [];
@@ -1125,10 +1131,17 @@ export class SyncWorker {
     this.isSyncing = true;
     const gen = ++this.activeCycleGen;
     this.armWatchdog(gen);
+    const startedAt = Date.now();
     const cycle = (async () => {
       try {
         await this.runCycle(gen);
       } finally {
+        // Said for a cycle the watchdog abandoned too, once it settles: it ended, and it began when it did.
+        try {
+          this.onCycleEnd?.({ startedAt });
+        } catch (e) {
+          console.error("[SyncWorker] onCycleEnd failed:", e);
+        }
         // A watchdog abandon bumped the generation and already freed the
         // worker — a zombie cycle settling later must not clear the fresh
         // cycle's state or double-schedule.

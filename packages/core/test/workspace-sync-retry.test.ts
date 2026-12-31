@@ -92,6 +92,23 @@ describe("encrypted workspace scheduling", () => {
     await worker.stopAndDrain();
   });
 
+  it("says every cycle that ended, a failed one too, with the time it began (anker-wanduhr-je-geraet)", async () => {
+    // The calendar's write-back waits for a file cycle to END since the vault opened; a device whose sync never gets
+    // through must not wait for ever, so a failed cycle is said like one that went through.
+    vi.useFakeTimers();
+    const { worker } = fixture();
+    const ended: number[] = [];
+    worker.onCycleEnd = ({ startedAt }) => ended.push(startedAt);
+    vi.spyOn(worker, "runCycle").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    worker.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).toHaveLength(1);
+    await worker.runNow();
+    expect(ended).toHaveLength(2);
+    expect(ended.every((t) => typeof t === "number")).toBe(true);
+    await worker.stopAndDrain();
+  });
+
   it("queues one manual retry behind a failing active cycle without overlap", async () => {
     vi.useFakeTimers();
     const { worker, statuses } = fixture();

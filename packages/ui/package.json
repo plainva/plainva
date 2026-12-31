@@ -9,6 +9,7 @@
     ".": "./src/index.ts",
     "./i18n": "./src/i18n.ts",
     "./partLoad": "./src/lib/partLoad.ts",
+    "./filesFreshness": "./src/pim/filesFreshness.ts",
     "./caldavExpander": "./src/pim/caldavExpander.ts",
     "./copyHtml": "./src/lib/copyHtml.ts",
     "./readerRemarkSteps": "./src/lib/readerRemarkSteps.ts",

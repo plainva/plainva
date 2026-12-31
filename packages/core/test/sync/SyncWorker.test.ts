@@ -774,6 +774,20 @@ describe("SyncWorker", () => {
     expect([...totals]).toEqual([1]);
   });
 
+  it("says every cycle that ended, a failed one too, with the time it began (anker-wanduhr-je-geraet)", async () => {
+    // The calendar's write-back waits for a file cycle to END since the vault opened or the app came back; a device
+    // whose sync never gets through must not wait for ever, so a failed cycle is said like one that went through.
+    const ended: number[] = [];
+    worker.onCycleEnd = ({ startedAt }) => ended.push(startedAt);
+    target.pull.mockRejectedValueOnce(new Error("offline"));
+    await worker["executeCycle"]().catch(() => undefined);
+    expect(ended).toHaveLength(1);
+    await worker["executeCycle"]().catch(() => undefined);
+    expect(ended).toHaveLength(2);
+    expect(ended.every((t) => typeof t === "number")).toBe(true);
+    worker.stop();
+  });
+
   it("fires onFirstCycleComplete once after the first successful cycle (3c)", async () => {
     const spy = vi.fn();
     worker.onFirstCycleComplete = spy;

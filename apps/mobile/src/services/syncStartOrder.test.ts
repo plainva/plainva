@@ -207,6 +207,7 @@ const vault = {
 } as unknown as MobileVault;
 
 import { retireWorkspaceRuntime } from "./syncService";
+import { filesFreshnessOf } from "./filesFreshness";
 import { leaveWorkspaceStep } from "./workspaceLeaving";
 import { holdVaultSync } from "./syncHolds";
 import { armLeaveGuard, disarmLeaveGuard, foreignInputArmed } from "./leaveGuard";
@@ -1332,5 +1333,53 @@ describe("the plain sync's first cycle (stability plan R22)", () => {
     plain!.onFirstCycleComplete!({ skipped: [], conflictCopies: [] });
     expect(sweepOwedToRemote).toHaveBeenCalledTimes(1);
     expect(sweepOwedToRemote).toHaveBeenCalledWith("plain");
+  });
+});
+
+describe("the mark the calendar's write-back waits for (anker-wanduhr-je-geraet, part 1)", () => {
+  type CycleHook = { onCycleEnd?: (info: { startedAt: number }) => void };
+  const lastHook = () => state.workerHooks[state.workerHooks.length - 1] as CycleHook | undefined;
+
+  it("waits from the boot until a file cycle of the vault's worker has ended, failed or not", async () => {
+    await startSyncAfterBoot(vault);
+    const fresh = filesFreshnessOf("v")!;
+    expect(fresh.state()).toBe("waiting");
+    expect(fresh.mayWrite()).toBe(false);
+    // The worker says every cycle that ended; a failed one (offline, a refused sign-in) says it the same way.
+    lastHook()!.onCycleEnd!({ startedAt: Date.now() });
+    expect(fresh.mayWrite()).toBe(true);
+  });
+
+  it("an encrypted workspace's worker moves it the same way", async () => {
+    const workspaceVault = { ...vault, workspaceRuntime: {}, workspaceState: {} } as unknown as MobileVault;
+    state.screen = workspaceVault;
+    state.wsStatus = { phase: "active" };
+    await startSyncAfterBoot(workspaceVault);
+    const fresh = filesFreshnessOf("v")!;
+    expect(fresh.state()).toBe("waiting");
+    lastHook()!.onCycleEnd!({ startedAt: Date.now() });
+    expect(fresh.state()).toBe("fresh");
+  });
+
+  it("has nothing to wait for where the start builds no file worker: files off, paused", async () => {
+    state.filesOff = true;
+    await startSyncAfterBoot(vault);
+    await vi.waitFor(() => expect(filesFreshnessOf("v")!.state()).toBe("none"));
+    expect(filesFreshnessOf("v")!.mayWrite()).toBe(true);
+    await detachSync().drain();
+    state.filesOff = false;
+    state.pausedHere = true;
+    await startSyncAfterBoot(vault);
+    await vi.waitFor(() => expect(filesFreshnessOf("v")!.state()).toBe("none"));
+  });
+
+  it("is made anew by each boot: a reopened vault waits again", async () => {
+    await startSyncAfterBoot(vault);
+    lastHook()!.onCycleEnd!({ startedAt: Date.now() });
+    expect(filesFreshnessOf("v")!.state()).toBe("fresh");
+    await detachSync().drain();
+    await startSyncAfterBoot(vault);
+    expect(filesFreshnessOf("v")!.state()).toBe("waiting");
+    expect(filesFreshnessOf("other")).toBeNull();
   });
 });

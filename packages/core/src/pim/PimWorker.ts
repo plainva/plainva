@@ -73,6 +73,11 @@ export interface PimWorkerOptions {
    * for the second one). Never carries data — only why it ran and how long.
    */
   onCycle?: (info: PimCycleInfo) => void;
+  /**
+   * A return: the phone came to the front (`recheck`) or a timer tick came long after the last (a desktop waking
+   * from sleep). Called before the cycle that follows it runs; the shells' `FilesFreshness` falls back to waiting.
+   */
+  onResume?: () => void;
   intervalMs?: number;
   /** Rolling event window around "now". */
   windowPastDays?: number;
@@ -629,6 +634,11 @@ export class PimWorker {
    * began (review F9).
    */
   private async resume(): Promise<void> {
+    try {
+      this.opts.onResume?.();
+    } catch (e) {
+      console.warn("[PimWorker] onResume failed", e);
+    }
     this.holdBack();
     this.askWaiting = true;
     if (this.running) {

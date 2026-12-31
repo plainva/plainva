@@ -62,6 +62,13 @@ export interface EntryEventSyncDeps {
   workClock?: () => number;
   /** Gives the turn away, every `ENTRY_EVENT_FILL_SLICE_MS` of filling; a macrotask when absent. */
   yieldTurn?: () => Promise<void>;
+  /**
+   * Whether the run may write (`FilesFreshness.mayWrite`; true when absent). False: every note is judged as always,
+   * a question about a missing appointment is put down as always, and nothing is written; `deferred` counts the
+   * notes left, which the next run judges anew. Until the file sync has ended a cycle since the vault opened or the
+   * app came back, a note here may be older than what another device already wrote into it.
+   */
+  mayWrite?: boolean;
 }
 
 /**
@@ -85,6 +92,8 @@ export interface EntryEventSyncResult {
   errors: string[];
   /** Notes that only lack `at` and were left for the next run, the fill budget spent. */
   fillsLeft: number;
+  /** Notes this run would have written and did not, the run not allowed to write (`mayWrite`). */
+  deferred: number;
 }
 
 /** Path -> anchors, straight from the index. Malformed namespace JSON is
@@ -169,7 +178,7 @@ function inWindow(start: string, window: { startDay: string; endDay: string }): 
 }
 
 export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<EntryEventSyncResult> {
-  const result: EntryEventSyncResult = { changedNotes: [], errors: [], fillsLeft: 0 };
+  const result: EntryEventSyncResult = { changedNotes: [], errors: [], fillsLeft: 0, deferred: 0 };
   const anchored = await loadAnchoredNotes(deps.db);
   if (anchored.size === 0) return result;
 
@@ -215,6 +224,18 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
         proven
       );
       if (out.moves.length === 0 && out.dropped.length === 0 && !out.changes.includes("at")) continue;
+      // Not yet: the note may be older here than at the provider of the files (`mayWrite`). Judged, not written;
+      // the fill budget is not touched. Named bounds (anker-wanduhr-je-geraet, part 1 of the coordination's variant):
+      //  - two devices in two zones that judge an anchor without `at` for the first time within the same window of
+      //    about 30 s (one's write uploaded, the other's pull not yet run): one conflict copy per note, nothing lost
+      //    silently;
+      //  - a device still on a version without `at`, in another zone, until it is updated;
+      //  - a folder service outside Plainva: Plainva does not know when another device's writes arrive (no file sync
+      //    target, so `mayWrite` holds at once).
+      if (deps.mayWrite === false) {
+        result.deferred++;
+        continue;
+      }
 
       // A move is the date in the entry's own column AND the anchor's new
       // start, and both go into a text in ONE change: a date that could not be

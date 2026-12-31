@@ -1,4 +1,5 @@
 import { sameStoredValue, SignInLookupError } from "@plainva/core";
+import { filesFreshnessOf, openFilesFreshness } from "./filesFreshness";
 import { clearMobileCommentWorker, setMobileCommentWorker } from "./commentWorker";
 import type { DeletionJournal, DriveSyncTarget, SettingsOnlySync, SyncWorker } from "./syncModules";
 // The sync's engine, the providers' targets and the encrypted workspace load with the first vault that syncs, not
@@ -420,7 +421,12 @@ export function startSyncIfConfigured(v: MobileVault): Promise<void> {
  * and the step's last release starts it.
  */
 export function startSyncAfterBoot(v: MobileVault): Promise<void> {
-  return inStartChain(() => startSyncDecided(v));
+  // Opened before the chain, so a calendar cycle that ends while the start waits in it already waits too.
+  const fresh = openFilesFreshness(v.vaultId);
+  const started = inStartChain(() => startSyncDecided(v));
+  // Decided: a start that built no file worker (no provider, files off, paused, held) has none to wait for.
+  void started.then(() => fresh.settle(), () => fresh.settle());
+  return started;
 }
 
 let startChain: Promise<void> = Promise.resolve();
@@ -1858,6 +1864,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
       await settleCancelledStart(v);
       return;
     }
+    filesFreshnessOf(v.vaultId)?.expectFiles();
     const encrypted = new workspace.EncryptedWorkspaceWorker(objectStore, v.workspaceState, v.belowChain, v.workspaceRuntime, {
       intervalMs: syncIntervalMs(),
       ownDeletions: v.ownDeletions,
@@ -1895,6 +1902,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
     encrypted.onFilesChanged = (paths) => { void v.reindexPaths(paths); notifyPulledFiles(paths); };
     // The first cycle has looked: a file the index finds as new from now on
     // goes into the workspace queue at once, as with the plain worker (3.119).
+    encrypted.onCycleEnd = ({ startedAt }) => filesFreshnessOf(v.vaultId)?.cycleEnded(startedAt);
     encrypted.onFirstCycleComplete = () => {
       setFirstPullDone(true);
       v.markFirstSyncComplete();
@@ -1945,6 +1953,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   const journal = new sync.DeletionJournal(v.belowChain, await mobileSyncDeviceId());
   if (generation !== startGeneration) return; // stopped meanwhile (finding 4)
   deletionJournal = journal;
+  filesFreshnessOf(v.vaultId)?.expectFiles();
   const w = new sync.SyncWorker(engine, target, v.syncRepo!, v.belowChain, v.syncQueue!, syncIntervalMs(), {
     // The phone's download window comes from the core (lever A1), next to the desktop's default.
     ...sync.PHONE_DOWNLOAD_WINDOW,
@@ -1996,6 +2005,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   w.onProgress = (p) => {
     setProgress(p ? { current: p.current, total: p.total } : null);
   };
+  w.onCycleEnd = ({ startedAt }) => filesFreshnessOf(v.vaultId)?.cycleEnded(startedAt);
   w.onFirstCycleComplete = (outcome) => {
     setFirstPullDone(true);
     // From now on a missing cloud folder is an error, never a new one (fifth review, 2).

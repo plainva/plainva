@@ -1,4 +1,5 @@
 import { App as CapApp } from "@capacitor/app";
+import { filesFreshnessOf, onFilesFresh } from "../filesFreshness";
 import {
   runTaskSync,
   reportTaskListsBlocked,
@@ -73,8 +74,22 @@ async function announce(cache: PimCacheRepository, res: Parameters<typeof taskSy
 let running = false;
 let queued = false;
 
+let stopFilesFresh: (() => void) | null = null;
+
+/**
+ * The PIM worker saw a return (`onResume`): the vault's mark falls back to waiting for a file cycle
+ * (`filesFreshness.ts`). Here rather than in the PIM runtime, which imports only the core, the device trigger and
+ * this module (`pimWiring.test.ts`).
+ */
+export function filesLapsed(vaultId: string): void {
+  filesFreshnessOf(vaultId)?.lapse();
+}
+
 export function startTaskSyncRuntime(w: Wiring): void {
   wiring = w;
+  // A write-back held back for a file cycle runs the moment it may (`filesFreshness.ts`).
+  stopFilesFresh?.();
+  stopFilesFresh = onFilesFresh(() => void runMobileEntryEventSync());
   // "Undo" has to hand the note back AND get it re-indexed; the reconciler is
   // poked so the provider deletion happens the moment the window closes rather
   // than waiting for the next poll.
@@ -95,6 +110,8 @@ export function startTaskSyncRuntime(w: Wiring): void {
 
 export function stopTaskSyncRuntime(): void {
   wiring = null;
+  stopFilesFresh?.();
+  stopFilesFresh = null;
   queued = false;
   // A kept deletion of this vault counts no more while it is closed (review B2 of `aufgaben-loeschung-nachzug-2`).
   endTaskDeletionSession();
@@ -229,13 +246,18 @@ export async function runMobileEntryEventSync(): Promise<void> {
   try {
     const db = w.vault.db;
     if (!db) return;
+    const fresh = filesFreshnessOf(w.vault.vaultId);
     const res = await runEntryEventSync({
       // Through the sync chain, so the moved date reaches the other devices.
       adapter: w.vault.files,
       db,
       cache: w.cache,
       window: entryEventWindow(),
+      // Not before a file cycle has ended since the boot or the return (`filesFreshness.ts`); a vault booted
+      // without a mark writes as before.
+      mayWrite: fresh ? fresh.mayWrite() : true,
     });
+    if (res.deferred > 0) fresh?.heldBack();
     if (res.changedNotes.length > 0) {
       await w.vault.reindexPaths(res.changedNotes);
       window.dispatchEvent(new CustomEvent("m-vault-changed"));
