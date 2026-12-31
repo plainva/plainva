@@ -77,6 +77,19 @@ describe("which candidate a release tag releases", () => {
     expect(pick.action).toBe("refuse");
     expect(pick.action === "refuse" && pick.reason).toMatch(/tag mobile-v0\.9\.6-rc\.2 at this commit/);
   });
+
+  it("releases only the highest candidate, never a replaced one on this commit", () => {
+    // Wednesday rc.1 at C1, a holding finding, rc.2 at C2: the open test carries rc.2.
+    const tags = [
+      { tag: "mobile-v0.9.6-rc.1", commit: C1 },
+      { tag: "mobile-v0.9.6-rc.2", commit: C2 },
+    ];
+    const atC1 = pickCandidate("0.9.6", C1, tags);
+    expect(atC1.action).toBe("refuse");
+    expect(atC1.action === "refuse" && atC1.reason).toMatch(/carries mobile-v0\.9\.6-rc\.2 from 222222222, but this tag is on 111111111/);
+    expect(atC1.action === "refuse" && atC1.reason).toMatch(/only the replaced mobile-v0\.9\.6-rc\.1/);
+    expect(pickCandidate("0.9.6", C2, tags)).toEqual({ action: "candidate", tag: "mobile-v0.9.6-rc.2", rc: 2 });
+  });
 });
 
 describe("whether the candidate can be released", () => {
@@ -110,6 +123,12 @@ describe("whether the candidate can be released", () => {
     expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, [...draft(both), ...draft(both)]).ok).toBe(false);
     expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, draft(["app-release.aab"])).ok).toBe(false);
     expect(judgeCandidate("mobile-v0.9.6-rc.1", C1, green, draft([...both, "app-release-unsigned.apk"])).ok).toBe(false);
+  });
+
+  it("refuses an unsigned candidate", () => {
+    const unsigned = judgeCandidate("mobile-v0.9.6-rc.1", C1, green, draft(["app-release.aab", "app-release-unsigned.apk"]));
+    expect(unsigned.ok).toBe(false);
+    expect(!unsigned.ok && unsigned.reason).toMatch(/not the signed app-release\.aab and app-release\.apk/);
   });
 
   it("reads a published release only for the read-only probe", () => {
@@ -155,8 +174,10 @@ describe("release-mobile.yml", () => {
   it("checks the candidate's APK before it releases the files", () => {
     const release = job("release-candidate");
     const check = release.indexOf("mobile-release-plan.mjs verify-apk");
+    expect(release.indexOf("apksigner")).toBeLessThan(check);
     const publish = release.indexOf("softprops/action-gh-release");
     expect(release).toContain("dump badging");
+    expect(release).toContain("apksigner\" verify");
     expect(release).toContain("VERSION_CODE: ${{ needs.plan.outputs.version_code }}");
     expect(check).toBeGreaterThan(0);
     expect(publish).toBeGreaterThan(check);

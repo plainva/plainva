@@ -153,7 +153,7 @@ jobs:
           ls -l "$RUNNER_TEMP/candidate"
           sha256sum "$RUNNER_TEMP/candidate"/*
 
-      # The APK must be the candidate: package, versionName X.Y.Z and the
+      # The APK must be the candidate: signed, package, versionName X.Y.Z and the
       # versionCode of the candidate's run (= what Play holds). The AAB comes
       # from the same draft of the same green run; aapt2 cannot read its
       # proto manifest, so its checksum is printed above for the record.
@@ -164,8 +164,10 @@ jobs:
           APK_NAME: ${{ needs.plan.outputs.apk_name }}
         run: |
           set -euo pipefail
-          aapt2="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2"
-          "$aapt2" dump badging "$RUNNER_TEMP/candidate/${APK_NAME}" > "$RUNNER_TEMP/badging.txt"
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)"
+          # Signed, and the signature holds (an unsigned build-check APK never ships).
+          "${tools}apksigner" verify --print-certs "$RUNNER_TEMP/candidate/${APK_NAME}"
+          "${tools}aapt2" dump badging "$RUNNER_TEMP/candidate/${APK_NAME}" > "$RUNNER_TEMP/badging.txt"
           node apps/mobile/scripts/mobile-release-plan.mjs verify-apk "$RUNNER_TEMP/badging.txt" "$VERSION" "$VERSION_CODE"
 
       - name: Prepare GitHub release with the candidate's files

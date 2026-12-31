@@ -12,9 +12,10 @@
 // and APK (the same binaries Play has) after checking the APK's name and code.
 // It never ships something else silently:
 //   - no candidate tag for X.Y.Z at all        → build as before (hotfix path), with a warning
-//   - candidate tags exist, none on this commit → refuse
+//   - the highest candidate of X.Y.Z is on another commit → refuse (a lower one here was replaced)
 //   - candidate run missing or not green        → refuse
-//   - candidate draft missing, twice, or not exactly one AAB and one APK → refuse
+//   - candidate draft missing, twice, published, not exactly one AAB and one APK, or unsigned → refuse
+//   - APK signature does not verify (apksigner) → refuse
 //   - APK package, name or code not the candidate's → refuse
 //
 // usage (in the workflow):
@@ -79,18 +80,22 @@ export function pickCandidate(base, commit, tags) {
       warning: `no candidate tag mobile-v${base}-rc.N exists: building a new ${base} that the open test has not carried (hotfix path)`,
     };
   }
-  const here = ofBase.filter((t) => t.commit === commit).sort((a, b) => b.rc - a.rc);
-  if (here.length === 0) {
-    const list = ofBase.map((t) => `${t.tag} at ${t.commit.slice(0, 9)}`).join(", ");
+  // The open test carries the highest candidate of the version, wherever it
+  // is: only that one may be released. A lower candidate on this commit was
+  // replaced (rc.2 after a holding finding) and is never released.
+  const highest = ofBase.reduce((a, b) => (b.rc > a.rc ? b : a));
+  if (highest.commit !== commit) {
+    const here = ofBase.filter((t) => t.commit === commit).map((t) => t.tag);
     return {
       action: "refuse",
       reason:
-        `the open test carries a candidate of ${base} from another commit (${list}), not from ${commit.slice(0, 9)}. ` +
-        `Production must get the build the open test had: tag ${candidateTag(base, Math.max(...ofBase.map((t) => t.rc)) + 1)} ` +
+        `the open test carries ${highest.tag} from ${highest.commit.slice(0, 9)}, but this tag is on ${commit.slice(0, 9)}` +
+        (here.length ? ` (which carries only the replaced ${here.join(", ")})` : "") +
+        `. Put the release tag on ${highest.commit.slice(0, 9)}, or tag ${candidateTag(base, highest.rc + 1)} ` +
         `at this commit, let its run finish, then re-run this run.`,
     };
   }
-  return { action: "candidate", tag: here[0].tag, rc: here[0].rc };
+  return { action: "candidate", tag: highest.tag, rc: highest.rc };
 }
 
 /**
@@ -114,6 +119,11 @@ export function judgeCandidate(tag, commit, runs, releases, { allowPublished = f
   const apks = own[0].assets.filter((a) => a.name.endsWith(".apk"));
   if (aabs.length !== 1 || apks.length !== 1) {
     return { ok: false, reason: `the draft of ${tag} carries ${aabs.length} AAB and ${apks.length} APK, expected one of each` };
+  }
+  // Without the signing secrets the build is unsigned (app-release-unsigned.apk):
+  // a build check, never a release. The workflow also runs apksigner on it.
+  if (apks[0].name !== "app-release.apk" || aabs[0].name !== "app-release.aab") {
+    return { ok: false, reason: `the draft of ${tag} carries ${aabs[0].name} and ${apks[0].name}, not the signed app-release.aab and app-release.apk` };
   }
   return { ok: true, versionCode: run.number, aab: aabs[0], apk: apks[0] };
 }
@@ -183,7 +193,9 @@ function main(argv) {
   }
   if (mode === "candidate") {
     const { RELEASE_BASE: base, GITHUB_SHA: commit, GITHUB_REPOSITORY: repo } = process.env;
-    run("git", ["fetch", "--no-tags", "--force", "origin", `+refs/tags/mobile-v${base}-rc.*:refs/tags/mobile-v${base}-rc.*`]);
+    // --depth=1: the runner's checkout is shallow; a tag on another commit would
+    // otherwise fetch its whole history. Only the commit each tag names is read.
+    run("git", ["fetch", "--depth=1", "--no-tags", "--force", "origin", `+refs/tags/mobile-v${base}-rc.*:refs/tags/mobile-v${base}-rc.*`]);
     const tags = run("git", ["for-each-ref", "--format=%(refname:short) %(*objectname) %(objectname)", `refs/tags/mobile-v${base}-rc.*`])
       .split("\n")
       .filter(Boolean)
@@ -221,7 +233,7 @@ function main(argv) {
     const m = TAG.exec(tag ?? "");
     if (!m || m[2] !== undefined) throw new Error(`probe needs a release or candidate tag, got '${tag}'`);
     const repo = process.env.GITHUB_REPOSITORY;
-    run("git", ["fetch", "--no-tags", "--force", "origin", `+refs/tags/${tag}:refs/tags/${tag}`]);
+    run("git", ["fetch", "--depth=1", "--no-tags", "--force", "origin", `+refs/tags/${tag}:refs/tags/${tag}`]);
     const commit = run("git", ["rev-parse", `${tag}^{commit}`]).trim();
     const judged = judgeCandidate(tag, commit, ...lookUp(repo, tag), { allowPublished: true });
     if (!judged.ok) throw new Error(judged.reason);
