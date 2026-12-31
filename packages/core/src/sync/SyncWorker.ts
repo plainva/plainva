@@ -924,9 +924,16 @@ export class SyncWorker {
     }
   }
 
+  /** Started once and stopped since (paused, ended after an error it does not retry): no cycle of it will come. */
+  public get halted(): boolean {
+    return this.everStarted && !this.isRunning;
+  }
+  private everStarted = false;
+
   public start() {
     if (this.isRunning) return;
     this.isRunning = true;
+    this.everStarted = true;
     console.log(`[SyncWorker] started (poll interval ${this.intervalMs}ms)`);
     // Recover operations that got stuck (manual-intervention / backoff) in a
     // previous session before running the first cycle, then sync.

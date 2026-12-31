@@ -789,6 +789,21 @@ describe("SyncWorker", () => {
     worker.stop();
   });
 
+  it("is halted only once it started and stopped: one built and not started yet may still bring a cycle", () => {
+    // The mark of fresh files waits for no cycle of a worker that stopped (paused, ended after an error it does not
+    // retry); one a gate still holds is waited for (second review of anker-wanduhr-je-geraet, N11).
+    // The fixture marks its worker running without starting it; this one starts from built.
+    worker["isRunning"] = false;
+    expect(worker.halted).toBe(false);
+    worker.start();
+    expect(worker.halted).toBe(false);
+    worker.stop();
+    expect(worker.halted).toBe(true);
+    worker.start();
+    expect(worker.halted).toBe(false);
+    worker.stop();
+  });
+
   it("fires onFirstCycleComplete once after the first successful cycle (3c)", async () => {
     const spy = vi.fn();
     worker.onFirstCycleComplete = spy;

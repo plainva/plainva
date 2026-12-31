@@ -377,9 +377,16 @@ export class EncryptedWorkspaceWorker {
    */
   private acceptedPolicies = new Map<string, WorkspacePolicyPayload>();
 
+  /** Started once and stopped since: no cycle of it will come (`SyncWorker.halted`). */
+  get halted(): boolean {
+    return this.everStarted && !this.running;
+  }
+  private everStarted = false;
+
   start(): void {
     if (this.running) return;
     this.running = true;
+    this.everStarted = true;
     this.resetRetry();
     this.scheduleImmediate();
   }

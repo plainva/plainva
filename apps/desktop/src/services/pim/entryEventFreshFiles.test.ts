@@ -1,6 +1,6 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mergeText, type PimEventRow } from "@plainva/core";
-import { FILES_FRESHNESS_CAP_MS, createFilesFreshness, readEntryEvents, runEntryEventSync, type EntryEventSyncDeps, type FilesFreshness } from "@plainva/ui";
+import { FILES_FRESHNESS_CAP_MS, createFilesFreshness, readEntryEvents, runEntryEventSync, underFilesFreshness, type EntryEventSyncDeps, type FileCycleSource, type FilesFreshness } from "@plainva/ui";
 
 /**
  * The write-back of entries put in the calendar writes only once the notes here are as fresh as the file sync can
@@ -423,5 +423,217 @@ describe("runEntryEventSync with `mayWrite: false`", () => {
     // The move and the dropped anchor are written; the fill waits for its budget, as without the mark.
     expect(written.changedNotes.sort()).toEqual(["gone.md", "move.md"]);
     expect(written.fillsLeft).toBe(1);
+  });
+});
+
+describe("the mark after the second review (anker-wanduhr-je-geraet, N11 to N14)", () => {
+  /** A clock and a timer the test turns by hand: `advance` runs what falls due. */
+  const time = () => {
+    let t = 1_000;
+    let timers: Array<{ at: number; run: () => void; id: number }> = [];
+    let next = 0;
+    const advance = (ms: number) => {
+      const until = t + ms;
+      for (;;) {
+        const due = timers.filter((x) => x.at <= until).sort((a, b) => a.at - b.at)[0];
+        if (!due) break;
+        timers = timers.filter((x) => x !== due);
+        t = Math.max(t, due.at);
+        due.run();
+      }
+      t = until;
+    };
+    return {
+      now: () => t,
+      setTimer: (run: () => void, ms: number) => {
+        const id = ++next;
+        timers.push({ at: t + ms, run, id });
+        return id;
+      },
+      clearTimer: (id: unknown) => {
+        timers = timers.filter((x) => x.id !== id);
+      },
+      advance,
+      pending: () => timers.length,
+    };
+  };
+  const MIN = 60_000;
+
+  it("a return while it still waits starts the wait anew: ten minutes from the return, not from the open (N12)", () => {
+    expect.hasAssertions();
+    const c = time();
+    const mark = createFilesFreshness(c);
+    mark.expectFiles();
+    c.advance(3 * MIN);
+    // In the background from 3 to 15 minutes; the first cycle still runs.
+    c.advance(12 * MIN);
+    mark.lapse();
+    expect(mark.mayWrite()).toBe(false);
+    c.advance(FILES_FRESHNESS_CAP_MS - 1);
+    expect(mark.mayWrite()).toBe(false);
+    c.advance(1);
+    expect(mark.mayWrite()).toBe(true);
+  });
+
+  it("a worker announced after another: a cycle the first one began before does not count (N14)", () => {
+    expect.hasAssertions();
+    const mark = createFilesFreshness();
+    mark.expectFiles();
+    const first = mark.cycleStarted();
+    mark.expectFiles();
+    mark.cycleEnded(first);
+    expect(mark.state()).toBe("waiting");
+    mark.cycleEnded(mark.cycleStarted());
+    expect(mark.state()).toBe("fresh");
+  });
+
+  it("the cap runs on a monotonic clock: the wall clock put back or ahead does not move it (N13)", () => {
+    expect.hasAssertions();
+    let mono = 50_000;
+    const perf = vi.spyOn(performance, "now").mockImplementation(() => mono);
+    const wall = vi.spyOn(Date, "now");
+    try {
+      const mark = createFilesFreshness();
+      mark.expectFiles();
+      wall.mockReturnValue(Date.parse("2026-12-31T10:00:00Z") - 5 * MIN);
+      mono += FILES_FRESHNESS_CAP_MS - 1;
+      expect(mark.mayWrite()).toBe(false);
+      wall.mockReturnValue(Date.parse("2027-12-31T10:00:00Z"));
+      expect(mark.mayWrite()).toBe(false);
+      mono += 1;
+      expect(mark.mayWrite()).toBe(true);
+    } finally {
+      perf.mockRestore();
+      wall.mockRestore();
+    }
+  });
+
+  it("a run held back while it waits is run again at the cap, once, without another cycle (N11)", () => {
+    expect.hasAssertions();
+    const c = time();
+    let ready = 0;
+    const mark = createFilesFreshness({ ...c, onReady: () => ready++ });
+    mark.expectFiles();
+    c.advance(MIN);
+    mark.heldBack();
+    c.advance(FILES_FRESHNESS_CAP_MS - MIN - 1);
+    expect(ready).toBe(0);
+    c.advance(1);
+    expect(ready).toBe(1);
+    expect(mark.mayWrite()).toBe(true);
+    c.advance(FILES_FRESHNESS_CAP_MS);
+    expect(ready).toBe(1);
+  });
+
+  it("a return moves the cap a held-back run waits for; a cycle that ends first runs it then, and the timer goes", () => {
+    expect.hasAssertions();
+    const c = time();
+    let ready = 0;
+    const mark = createFilesFreshness({ ...c, onReady: () => ready++ });
+    mark.expectFiles();
+    mark.heldBack();
+    c.advance(8 * MIN);
+    mark.lapse();
+    c.advance(2 * MIN);
+    expect(ready).toBe(0);
+    c.advance(FILES_FRESHNESS_CAP_MS - 2 * MIN);
+    expect(ready).toBe(1);
+    mark.lapse();
+    mark.heldBack();
+    mark.cycleEnded(mark.cycleStarted());
+    expect(ready).toBe(2);
+    expect(c.pending()).toBe(0);
+  });
+
+  it("a stopped worker is no file sync to wait for: its wait ends, a return waits for nothing (N11)", () => {
+    expect.hasAssertions();
+    const worker: FileCycleSource = { halted: false };
+    const mark = createFilesFreshness();
+    mark.expectFiles();
+    mark.fileWorker(worker);
+    // Built and not started yet: it may still bring a cycle.
+    expect(mark.mayWrite()).toBe(false);
+    worker.onCycleEnd!({ started: worker.onCycleStart!() });
+    expect(mark.state()).toBe("fresh");
+    // Paused in the session, or ended after an error it does not retry.
+    (worker as { halted: boolean }).halted = true;
+    mark.lapse();
+    expect(mark.state()).toBe("fresh");
+    expect(mark.mayWrite()).toBe(true);
+    // A worker that stops while the mark waits for it ends the wait.
+    const next: FileCycleSource = { halted: false };
+    mark.expectFiles();
+    mark.fileWorker(next);
+    expect(mark.mayWrite()).toBe(false);
+    (next as { halted: boolean }).halted = true;
+    expect(mark.mayWrite()).toBe(true);
+  });
+
+  it("a new announce forgets the worker before it: a stopped one no longer lets writes through", () => {
+    expect.hasAssertions();
+    const old: FileCycleSource = { halted: true };
+    const mark = createFilesFreshness();
+    mark.expectFiles();
+    mark.fileWorker(old);
+    expect(mark.mayWrite()).toBe(true);
+    mark.expectFiles();
+    expect(mark.mayWrite()).toBe(false);
+  });
+
+  it("a folder held for good is nothing to wait for (`noFiles`), and a held-back run runs then", () => {
+    expect.hasAssertions();
+    let ready = 0;
+    const mark = createFilesFreshness({ onReady: () => ready++ });
+    mark.expectFiles();
+    mark.settle();
+    mark.heldBack();
+    expect(mark.mayWrite()).toBe(false);
+    mark.noFiles();
+    expect(mark.state()).toBe("none");
+    expect(mark.mayWrite()).toBe(true);
+    expect(ready).toBe(1);
+  });
+
+  it("the hooks it gives a worker report the worker's own cycles", () => {
+    expect.hasAssertions();
+    const worker: FileCycleSource = { halted: false };
+    const mark = createFilesFreshness();
+    mark.expectFiles();
+    mark.fileWorker(worker);
+    const begun = worker.onCycleStart!();
+    mark.lapse();
+    worker.onCycleEnd!({ started: begun });
+    expect(mark.state()).toBe("waiting");
+    worker.onCycleEnd!({ started: worker.onCycleStart!() });
+    expect(mark.state()).toBe("fresh");
+  });
+});
+
+describe("underFilesFreshness: one run of the write-back under the mark, as both shells run it", () => {
+  it("tells the run whether it may write, and has a held-back run made again once it may", async () => {
+    expect.hasAssertions();
+    const asked: boolean[] = [];
+    let ready = 0;
+    const mark = createFilesFreshness({ onReady: () => ready++ });
+    const run = async (mayWrite: boolean) => {
+      asked.push(mayWrite);
+      return { deferred: mayWrite ? 0 : 1 };
+    };
+    await underFilesFreshness(mark, run);
+    mark.settle();
+    expect(ready).toBe(1);
+    await underFilesFreshness(mark, run);
+    expect(ready).toBe(1);
+    expect(asked).toEqual([false, true]);
+  });
+
+  it("without a mark it writes as before", async () => {
+    expect.hasAssertions();
+    const asked: boolean[] = [];
+    await underFilesFreshness(null, async (mayWrite) => {
+      asked.push(mayWrite);
+      return { deferred: 0 };
+    });
+    expect(asked).toEqual([true]);
   });
 });

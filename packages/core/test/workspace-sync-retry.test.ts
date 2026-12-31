@@ -110,6 +110,17 @@ describe("encrypted workspace scheduling", () => {
     await worker.stopAndDrain();
   });
 
+  it("is halted only once it started and stopped (second review of anker-wanduhr-je-geraet, N11)", async () => {
+    vi.useFakeTimers();
+    const { worker } = fixture();
+    vi.spyOn(worker, "runCycle").mockResolvedValue(undefined);
+    expect(worker.halted).toBe(false);
+    worker.start();
+    expect(worker.halted).toBe(false);
+    await worker.stopAndDrain();
+    expect(worker.halted).toBe(true);
+  });
+
   it("queues one manual retry behind a failing active cycle without overlap", async () => {
     vi.useFakeTimers();
     const { worker, statuses } = fixture();

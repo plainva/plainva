@@ -246,19 +246,27 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
       // it lies there, and where it has an open conflict the user's own
       // version, which the index never read. So it goes by what that text
       // says: a dropped anchor goes wherever it stands; a moved one gets its
-      // date and its start where it still stands on the start this run found
-      // it on; every other anchor — one only that version has, one that stands
-      // elsewhere there for another reason — stays, and so does its date.
+      // date and its start where it still stands on the start AND the `at`
+      // this run judged it on; every other anchor — one only that version has,
+      // one that stands elsewhere there for another reason — stays, and so does
+      // its date.
+      //
+      // The verdict was made of the anchor in the index, which can lag behind the text (a file cycle has just
+      // fetched another device's version and the index has not read it yet; second review of
+      // anker-wanduhr-je-geraet, H1). The verdict depends on nothing of the note but the anchor's `start` and `at`
+      // (`judgeAnchorInstant`): where the text carries the same two, the verdict on the text is the same; where it
+      // carries others, nothing is written, and the next run judges the text the index has read by then. A date
+      // changed by hand meanwhile therefore stays where the anchor has `at` (an `at` filled in elsewhere makes it
+      // another anchor), as the user guide says. A dropped anchor needs no such care: it goes because the provider
+      // proved its appointment deleted, which no version of the note can make otherwise.
       const key = (a: EntryEventAnchor) => JSON.stringify([a.account, a.uid, a.dateField]);
-      // An anchor as it stands: its key and the start it is on (an anchor
-      // written by hand may have none, which reads `null` here).
-      const standing = (a: EntryEventAnchor) => JSON.stringify([a.account, a.uid, a.dateField, a.start]);
       const gone = new Set(out.dropped.map(key));
       // `keep` holds the anchors that survive, in the order they came in: the
       // n-th of them belongs to the n-th anchor that was not dropped. Where
       // that does not hold, nothing is paired by guessing — a wrong pair would
       // write one appointment's day into another entry's date.
-      // An anchor whose only change is its `at` (`fill`) is found by its start AND its `at`: one that got another
+      // An anchor as the run judged it: its key, the start it is on (an anchor written by hand may have none, which
+      // reads `null` here) and its `at`. A move and a fill are both found by it: one that got another start or another
       // `at` meanwhile is another device's or the user's, and stays.
       const filling = (a: EntryEventAnchor) => JSON.stringify([a.account, a.uid, a.dateField, a.start, typeof a.at === "string" ? a.at : null]);
       const dropped = new Set<EntryEventAnchor>(out.dropped);
@@ -270,7 +278,7 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
         const change = out.changes[n];
         const kept = out.keep[n++];
         if (!kept || key(kept) !== key(anchor)) throw new Error("entry_event_anchors_out_of_order");
-        if (change === "move") moved.set(standing(anchor), kept);
+        if (change === "move") moved.set(filling(anchor), kept);
         else if (change === "at" && typeof kept.at === "string") filled.set(filling(anchor), kept.at);
       }
       // Collects its own failure: a fill runs after this loop, outside its `try`.
@@ -286,7 +294,7 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
                 touched = true;
                 continue;
               }
-              const to = moved.get(standing(anchor));
+              const to = moved.get(filling(anchor));
               const at = filled.get(filling(anchor));
               if (to !== undefined) {
                 text = withNoteProperty(text, anchor.dateField, dateOfStart(to.start));

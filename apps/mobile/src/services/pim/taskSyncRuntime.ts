@@ -1,5 +1,5 @@
 import { App as CapApp } from "@capacitor/app";
-import { filesFreshnessOf, onFilesFresh } from "../filesFreshness";
+import { filesFreshnessOf, onFilesFresh, underFilesFreshness } from "../filesFreshness";
 import {
   runTaskSync,
   reportTaskListsBlocked,
@@ -246,18 +246,18 @@ export async function runMobileEntryEventSync(): Promise<void> {
   try {
     const db = w.vault.db;
     if (!db) return;
-    const fresh = filesFreshnessOf(w.vault.vaultId);
-    const res = await runEntryEventSync({
-      // Through the sync chain, so the moved date reaches the other devices.
-      adapter: w.vault.files,
-      db,
-      cache: w.cache,
-      window: entryEventWindow(),
-      // Not before a file cycle has ended since the boot or the return (`filesFreshness.ts`); a vault booted
-      // without a mark writes as before.
-      mayWrite: fresh ? fresh.mayWrite() : true,
-    });
-    if (res.deferred > 0) fresh?.heldBack();
+    // Not before a file cycle has ended since the boot or the return, and again once it may (`filesFreshness.ts`);
+    // a vault booted without a mark writes as before.
+    const res = await underFilesFreshness(filesFreshnessOf(w.vault.vaultId), (mayWrite) =>
+      runEntryEventSync({
+        // Through the sync chain, so the moved date reaches the other devices.
+        adapter: w.vault.files,
+        db,
+        cache: w.cache,
+        window: entryEventWindow(),
+        mayWrite,
+      })
+    );
     if (res.changedNotes.length > 0) {
       await w.vault.reindexPaths(res.changedNotes);
       window.dispatchEvent(new CustomEvent("m-vault-changed"));

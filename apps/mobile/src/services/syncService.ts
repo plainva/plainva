@@ -1904,8 +1904,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
     encrypted.onFilesChanged = (paths) => { void v.reindexPaths(paths); notifyPulledFiles(paths); };
     // The first cycle has looked: a file the index finds as new from now on
     // goes into the workspace queue at once, as with the plain worker (3.119).
-    encrypted.onCycleStart = () => encryptedFresh?.cycleStarted() ?? 0;
-    encrypted.onCycleEnd = ({ started }) => encryptedFresh?.cycleEnded(started);
+    encryptedFresh?.fileWorker(encrypted);
     encrypted.onFirstCycleComplete = () => {
       setFirstPullDone(true);
       v.markFirstSyncComplete();
@@ -2010,8 +2009,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   w.onProgress = (p) => {
     setProgress(p ? { current: p.current, total: p.total } : null);
   };
-  w.onCycleStart = () => filesFresh?.cycleStarted() ?? 0;
-  w.onCycleEnd = ({ started }) => filesFresh?.cycleEnded(started);
+  filesFresh?.fileWorker(w);
   w.onFirstCycleComplete = (outcome) => {
     setFirstPullDone(true);
     // From now on a missing cloud folder is an error, never a new one (fifth review, 2).

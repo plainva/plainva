@@ -1,6 +1,8 @@
 // The module alone, not the barrel: the PIM runtime that reads the mark loads no more of the shared UI than before.
 import { createFilesFreshness, type FilesFreshness } from "@plainva/ui/filesFreshness";
 
+export { underFilesFreshness } from "@plainva/ui/filesFreshness";
+
 /**
  * The phone's `FilesFreshness` (packages/ui `filesFreshness.ts`): one mark for the vault on screen, made anew each
  * time a vault boots (`startSyncAfterBoot`), so a second vault, a switch and a reopen each start from "opening".
