@@ -8327,6 +8327,7 @@
     "empty": "Nichts fällig",
     "locked": "Gesperrt — in Plainva öffnen",
     "pending": "wird beim Öffnen übernommen",
+    "tick": "Aufgabe abhaken",
     "newTask": "Aufgabe",
     "newJournal": "Journal",
     "redeemed_one": "{{count}} Aufgabe aus dem Widget abgehakt",

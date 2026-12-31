@@ -8151,6 +8151,7 @@
     "empty": "期限のタスクはなし",
     "locked": "ロック中 — Plainva で開く",
     "pending": "Plainva を開いたときに反映されます",
+    "tick": "タスクを完了にする",
     "newTask": "タスク",
     "newJournal": "ジャーナル",
     "redeemed_other": "ウィジェットから {{count}} 件を完了にしました"

@@ -8503,6 +8503,7 @@
     "empty": "Nada pendiente",
     "locked": "Bloqueado — abrir en Plainva",
     "pending": "se aplicará al abrir Plainva",
+    "tick": "Marcar tarea como hecha",
     "newTask": "Tarea",
     "newJournal": "Diario",
     "redeemed_many": "{{count}} de tareas marcadas desde el widget",

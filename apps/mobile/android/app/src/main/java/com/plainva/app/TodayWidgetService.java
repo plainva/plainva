@@ -36,6 +36,7 @@ public class TodayWidgetService extends RemoteViewsService {
         private final Context context;
         private List<WidgetSnapshot.Row> rows = new ArrayList<WidgetSnapshot.Row>();
         private String pendingLabel = "";
+        private String tickLabel = "";
         /** `writtenAt` of the snapshot these rows come from: what a tap on one of them names. */
         private long drawnAt = 0L;
 
@@ -52,12 +53,14 @@ public class TodayWidgetService extends RemoteViewsService {
             if (snapshot == null || snapshot.locked) {
                 rows = new ArrayList<WidgetSnapshot.Row>();
                 pendingLabel = "";
+                tickLabel = "";
                 drawnAt = 0L;
                 return;
             }
             Set<Integer> pending = WidgetStore.pendingIndexes(context);
             rows = snapshot.rowsOf(WidgetSnapshot.today(), pending);
             pendingLabel = snapshot.labels.pending;
+            tickLabel = snapshot.labels.tick;
             drawnAt = snapshot.writtenAt;
         }
 
@@ -83,6 +86,8 @@ public class TodayWidgetService extends RemoteViewsService {
             view.setViewVisibility(R.id.row_dot, row.task ? View.GONE : View.VISIBLE);
             if (row.task) {
                 view.setImageViewResource(R.id.row_check, row.pending ? R.drawable.widget_check_done : R.drawable.widget_check_open);
+                // The same word for a screen reader as on the iPhone (TickLabel).
+                if (!tickLabel.isEmpty()) view.setContentDescription(R.id.row_check, tickLabel);
             }
 
             view.setTextViewText(R.id.row_title, row.title);

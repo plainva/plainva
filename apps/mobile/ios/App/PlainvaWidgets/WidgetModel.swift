@@ -37,6 +37,8 @@ struct WidgetSnapshot {
     struct Labels {
         let today: String, overdue: String, empty: String, locked: String
         let pending: String, newTask: String, newJournal: String
+        /// What a screen reader says for the box (#248); empty in a snapshot of an older app.
+        let tick: String
 
         init(_ raw: [String: Any]) {
             func pick(_ key: String, _ fallback: String) -> String { (raw[key] as? String) ?? fallback }
@@ -47,6 +49,7 @@ struct WidgetSnapshot {
             pending = pick("pending", "")
             newTask = pick("newTask", "")
             newJournal = pick("newJournal", "")
+            tick = pick("tick", "")
         }
     }
 
@@ -56,6 +59,12 @@ struct WidgetSnapshot {
     let writtenAtMs: Int64
     let vaultName: String
     let locked: Bool
+    /**
+     * Whether the device lets titles leave the app (the widget switch, E4).
+     * Said outright rather than read from an empty title, because a task can
+     * have an empty title too; a snapshot that does not say counts as "off".
+     */
+    let titles: Bool
     /// Tasks that were already overdue when the app wrote this.
     let overdueAtWrite: Int
     let rows: [Row]
@@ -86,6 +95,7 @@ struct WidgetSnapshot {
             writtenAtMs: max(0, (root["writtenAt"] as? NSNumber)?.int64Value ?? 0),
             vaultName: (root["vaultName"] as? String) ?? "",
             locked: (root["locked"] as? Bool) ?? false,
+            titles: (root["titles"] as? Bool) ?? false,
             overdueAtWrite: max(0, (root["overdue"] as? Int) ?? 0),
             rows: rows,
             labels: Labels((root["labels"] as? [String: Any]) ?? [:])
@@ -131,5 +141,35 @@ struct WidgetSnapshot {
     /// The next task with a day, for the lock screen's one line.
     func nextTask(from day: String) -> Row? {
         rows.first { $0.isTask && $0.day >= day }
+    }
+
+    /// The lock screen's task, with what it may offer.
+    struct LockScreenTask {
+        /// Its `pending` set when it has been ticked and waits for the app.
+        let row: Row
+        /// Whether the line carries a box to tick it off with.
+        let tickable: Bool
+    }
+
+    /**
+     * The rectangular lock-screen widget's task (issue #248; maintainer,
+     * 2026-12-28), on two conditions:
+     *
+     * 1. The box is there only while titles are on. Ticking off something the
+     *    screen does not name would be ticking off blind - and the switch is
+     *    the device's answer to "may the lock screen say what I have to do?".
+     * 2. A ticked task STAYS, with the line that it is applied when Plainva
+     *    opens, instead of giving way to the next one at once: the note is
+     *    unchanged until then, and a task that vanished would look done.
+     *
+     * The box records an order like the home screen's (TickTaskIntent); the
+     * app redeems it on its next run through the same path as a tick in the
+     * app, and an order of an older snapshot names nothing. A sealed vault has
+     * no task to show.
+     */
+    func lockScreenTask(from day: String, pending: Set<Int>) -> LockScreenTask? {
+        guard !locked, var next = nextTask(from: day) else { return nil }
+        next.pending = pending.contains(next.index)
+        return LockScreenTask(row: next, tickable: titles && !next.title.isEmpty)
     }
 }

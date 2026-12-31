@@ -8327,6 +8327,7 @@
     "empty": "Nothing due",
     "locked": "Locked — open in Plainva",
     "pending": "applied when you open Plainva",
+    "tick": "Tick off task",
     "newTask": "Task",
     "newJournal": "Journal",
     "redeemed_one": "{{count}} task ticked off from the widget",
