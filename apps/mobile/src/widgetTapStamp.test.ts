@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -67,6 +67,18 @@ describe("iOS: a tap names the snapshot it was drawn from", () => {
     expect(widgets).toMatch(/\?at=\\\(snapshot\.writtenAtMs\)/);
   });
 
+  it("builds no open link by hand: the one place is widgetOpenURL", () => {
+    // A link put together elsewhere (say `widget/open/<i>` without `?at=`) would
+    // open whatever the index names on disk; the app resolves a link without a
+    // stamp without comparing (review widget-action-stamp-1, F1).
+    const folder = join(ios, "PlainvaWidgets");
+    const sites = readdirSync(folder)
+      .filter((name) => name.endsWith(".swift"))
+      .flatMap((name) => [...code(read(folder, name)).matchAll(/widget\/open/g)].map(() => name));
+    expect(sites).toEqual(["WidgetTimeline.swift"]);
+    expect(code(read(ios, "PlainvaWidgets", "WidgetTimeline.swift"))).toMatch(/:\/\/widget\/open\/\\\(row\.index\)\?at=\\\(snapshot\.writtenAtMs\)"/);
+  });
+
   it("takes the intent's stamp from its initializer and nowhere else (review widget-action-stamp-1, F3/F4)", () => {
     const intent = code(read(ios, "PlainvaWidgets", "TickTaskIntent.swift"));
     // An intent archived by an older app has no stamp: it decodes to 0, which records nothing.
@@ -111,6 +123,14 @@ describe("Android: a tap names the snapshot it was drawn from", () => {
     expect([...outside.matchAll(/\bdrawnAt\s*=(?!=)[^;]*/g)].map((m) => m[0])).toEqual(["drawnAt = 0L"]);
     expect(service).not.toMatch(/snapshotWrittenAt/);
     expect([...service.matchAll(/WidgetStore\.readSnapshot\(/g)]).toHaveLength(1);
+  });
+
+  it("builds the one open link in the receiver, always with the drawn stamp", () => {
+    const sites = readdirSync(android)
+      .filter((name) => name.endsWith(".java"))
+      .flatMap((name) => [...code(read(android, name)).matchAll(/widget\/open/g)].map(() => name));
+    expect(sites).toEqual(["WidgetTapReceiver.java"]);
+    expect(receiver).toMatch(/"\:\/\/widget\/open\/" \+ index \+ "\?at=" \+ at\)/);
   });
 
   it("never reads the stamp of a tap from the file", () => {
