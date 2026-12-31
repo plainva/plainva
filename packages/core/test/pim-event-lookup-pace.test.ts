@@ -553,6 +553,35 @@ describe("a question that may not be asked in this cycle takes no place (second 
     expect(asked).toEqual(["c2/q"]);
   });
 
+  it("a question of a calendar the account no longer lists is settled without a request and ends nothing: the others are asked in the same cycle", async () => {
+    expect.hasAssertions();
+    const h = await played({ calendars: ["cal2"], answer: (_calId, uid) => ({ found: [], gone: [uid] }) });
+    for (let i = 0; i < 3; i++) await h.cache.missingEventVerdict("a1", "old-cal", `z${i}`, NOW + i);
+    await h.cache.missingEventVerdict("a1", "cal2", "q", NOW + 100);
+    await h.worker.triggerImmediate();
+    expect(h.asked).toEqual(["cal2/q"]);
+    expect((await verdictOf(h, "old-cal", "z0"))?.verdict).toBe("gone");
+  });
+
+  it("a page that takes no place ends the questions of the cycle, whatever the query brings (the page guard)", async () => {
+    expect.hasAssertions();
+    const h = await played({ calendars: ["cal1", "cal2"], answer: (_calId, uid) => ({ found: [], gone: [uid] }), pullFails: (calId) => calId === "cal1" });
+    // A query that leaves `skip` out: it brings only questions of cal1, whose pull fails, and so are never asked here.
+    let calls = 0;
+    const spy = vi.spyOn(PimCacheRepository.prototype, "wantedLookups").mockImplementation(async () => {
+      calls++;
+      if (calls > 50) return [];
+      return Array.from({ length: 10 }, (_, k) => ({ calId: "cal1", uid: `s${k}`, attempts: 0, askedAt: NOW }));
+    });
+    try {
+      await h.worker.triggerImmediate();
+    } finally {
+      spy.mockRestore();
+    }
+    expect(h.asked).toEqual([]);
+    expect(calls).toBeLessThanOrEqual(2);
+  });
+
   it("the places stay ten: a page of questions of a failing calendar is filled from the others up to ten asked, not beyond", async () => {
     expect.hasAssertions();
     const h = await played({

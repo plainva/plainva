@@ -418,6 +418,15 @@ export class PimWorker {
    * are filled from the other calendars. Otherwise ten questions of a calendar whose pull fails for good would stay the
    * most due ones and keep every other calendar's questions from ever being asked. Every place is still one question
    * answered or asked: at most `LOOKUPS_PER_CYCLE` per account and cycle.
+   *
+   * Named limit (G-Zehn, third review): a failing calendar takes at most one place per cycle, so from ten calendars
+   * of one account that refuse every question at the same time (400, 5xx), each with a question due in every cycle,
+   * all ten places are taken. A new question of a good calendar then waits in the line of questions never asked, as
+   * behind ten good calendars with as many questions (the throughput of ten per cycle, as meant); but the retry of
+   * one that went unanswered once waits behind the failing calendars' overdue questions, as the query goes by
+   * `next_at`. It lasts only while more than about 7 200 questions a day fall due (the day's pause, 720 cycles a
+   * day). Follow-up `anker-loeschurteil-nachzug`: the places in turn per calendar, or one kept for calendars without
+   * a failure.
    */
   private async answerLookups(
     accountId: string,
