@@ -4,6 +4,7 @@ import type { PimAttendee, PimAttendeeStatus, PimCalendar, PimEvent, PimProvider
 import { isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
 import type { SignInVerdict } from "../sync/signInVerdict.js";
 import { decodeBlockRefs, encodeBlockRefs } from "./blockLinks.js";
+import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 
 /**
  * SQL layer of the PIM cache (index DB, appData — never the vault). Events are
@@ -200,7 +201,7 @@ export const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
       "account_id", "cal_id", "uid", "title", "start_ts", "end_ts", "start_date", "end_date",
       "all_day", "location", "description", "attendees", "status", "etag", "series_master",
       "recurrence", "href", "color", "rsvps", "block_of", "blocks", "reminders", "busy", "meeting_url", "categories",
-      "status_kind", "working_loc",
+      "status_kind", "working_loc", "wall_zone",
     ],
   },
   { name: "pim_tasklists", accountColumn: "account_id", columns: ["account_id", "list_id", "name", "selected"] },
@@ -219,11 +220,56 @@ export const ACCOUNT_CACHE_TABLES: ReadonlyArray<{
 
 const CHUNK = 80;
 
+/**
+ * The `wall_zone` of a row read in a zone nobody knows any more: an object stored before the cache knew, that could not
+ * be read again (`markZoneUnknown`). No zone is called that, so the entry reconcile never judges such a row.
+ */
+export const WALL_ZONE_UNKNOWN = "?";
+/**
+ * The marks before it (review 2026-12-30, F11): an object not read again is asked twice more, each time at a full
+ * refresh of its calendar (`unzonedEventObjects` with `marked`); a one-time failure does not make the mark final.
+ */
+export const WALL_ZONE_ASK_AGAIN = ["?2", "?1"] as const;
+
+/** `start_ts` of a row that is not a series master, else NULL (for the spans of `unzonedEventObjects`). */
+const OCCURRENCE_START = "CASE WHEN recurrence IS NOT NULL AND series_master IS NULL THEN NULL ELSE start_ts END";
+/**
+ * The instant of the RECURRENCE-ID a CalDAV occurrence's uid carries after its last `#` (`<uid>#<recurrence-id>`),
+ * read as UTC (a floating or zoned id lies within a day of it), else null.
+ */
+function recurrenceIdTs(uid: string): number | null {
+  const rid = uid.slice(uid.lastIndexOf("#") + 1);
+  const m = /^(\d{4}-\d{2}-\d{2})(?:T(\d{2}:\d{2}:\d{2}))?/.exec(rid);
+  if (!m) return null;
+  const ts = Date.parse(`${m[1]}T${m[2] ?? "00:00:00"}Z`);
+  return Number.isFinite(ts) ? ts : null;
+}
+
+/**
+ * The rows that lie in a window, as a server's `time-range` reads an instance (RFC 4791 9.9: it starts before the
+ * window's end and ends after its start; one without an end, or with its end at its start, counts when it starts in
+ * the window). An all-day or multi-day row that ends exactly at the window's start does not reach into it.
+ *
+ * A series master keeps the narrower rule (it starts in the window): its times are the first occurrence's, not an
+ * instance a server lists, and a master before the window goes by its own rule (no row points at it any more).
+ * A row without a start is never in a window.
+ *
+ * `STARTS_IN` and `REACHES_IN` are the two arms; `IN_WINDOW` is both, for the rows of an object read anew, whose
+ * rows the step writes again by the same reckoning (`applyEventDelta`). A full refresh clears the second arm only
+ * where that holds too (`replaceEventWindow`, review 2026-12-29, H1).
+ */
+const STARTS_IN = `(start_ts >= ? AND start_ts < ?)`;
+const startsInParams = (windowStartTs: number, windowEndTs: number) => [windowStartTs, windowEndTs];
+const REACHES_IN = `(start_ts < ? AND end_ts > ? AND NOT (recurrence IS NOT NULL AND series_master IS NULL))`;
+const reachesInParams = (windowStartTs: number) => [windowStartTs, windowStartTs];
+const IN_WINDOW = `(${STARTS_IN} OR ${REACHES_IN})`;
+const inWindowParams = (windowStartTs: number, windowEndTs: number) => [...startsInParams(windowStartTs, windowEndTs), ...reachesInParams(windowStartTs)];
+
 /** The event columns every read selects — one list, so a new field cannot reach one query and miss another. */
 const EVENT_COLUMNS =
   "e.account_id, e.cal_id, e.uid, e.title, e.start_ts, e.end_ts, e.start_date, e.end_date, e.all_day, " +
   "e.location, e.description, e.attendees, e.status, e.etag, e.series_master, e.recurrence, e.href, e.color, e.rsvps, e.block_of, e.blocks, " +
-  "e.reminders, e.busy, e.meeting_url, e.categories, e.status_kind, e.working_loc";
+  "e.reminders, e.busy, e.meeting_url, e.categories, e.status_kind, e.working_loc, e.wall_zone";
 
 function eventRowOf(r: Record<string, unknown>): PimEventRow {
   return {
@@ -253,6 +299,8 @@ function eventRowOf(r: Record<string, unknown>): PimEventRow {
     categories: r.categories ? (safeJson(String(r.categories)) as string[] | null) ?? undefined : undefined,
     statusKind: (r.status_kind as PimEvent["statusKind"]) ?? undefined,
     workingLocation: r.working_loc ? String(r.working_loc) : undefined,
+    // "" holds in every zone (undefined on the row), NULL is a row stored before the column (`null`, not known).
+    wallZone: r.wall_zone == null ? null : r.wall_zone === "" ? undefined : String(r.wall_zone),
     ...rsvpFields(r.rsvps),
   };
 }
@@ -496,6 +544,8 @@ export class PimCacheRepository {
       for (const table of [...ACCOUNT_CACHE_TABLES].reverse()) {
         await tx.execute(`DELETE FROM ${table.name} WHERE ${table.accountColumn} = ?`, [accountId]);
       }
+      // Not in a snapshot (a lost question is asked again), but gone with its account.
+      await tx.execute(`DELETE FROM pim_event_lookups WHERE account_id = ?`, [accountId]);
     });
   }
 
@@ -563,6 +613,10 @@ export class PimCacheRepository {
         await tx.execute(`UPDATE OR IGNORE ${table.name} SET account_id = ? WHERE account_id = ?`, [toId, fromId]);
         await tx.execute(`DELETE FROM ${table.name} WHERE account_id = ?`, [fromId]);
       }
+      // Not a table of the account's snapshot (a lost question is asked again), but the account's all the same: its
+      // questions and proofs move with it (first review of anker-loeschurteil-ohne-beleg, F6).
+      await tx.execute(`UPDATE OR IGNORE pim_event_lookups SET account_id = ? WHERE account_id = ?`, [toId, fromId]);
+      await tx.execute(`DELETE FROM pim_event_lookups WHERE account_id = ?`, [fromId]);
     });
   }
 
@@ -583,7 +637,7 @@ export class PimCacheRepository {
    * keeps it honest even if the caller's idea of "known accounts" is wrong.
    */
   async pruneOrphanedRows(): Promise<void> {
-    for (const table of ["pim_events", "pim_tasks", "pim_state", "pim_task_state", "pim_calendars", "pim_tasklists"]) {
+    for (const table of ["pim_events", "pim_tasks", "pim_state", "pim_task_state", "pim_calendars", "pim_tasklists", "pim_event_lookups"]) {
       await this.db.execute(`DELETE FROM ${table} WHERE account_id NOT IN (SELECT id FROM pim_accounts)`);
     }
   }
@@ -675,8 +729,8 @@ export class PimCacheRepository {
 
   // ---- events -------------------------------------------------------------
 
-  /** Replaces every cached event of (account, calendar) whose start lies in
-   * [windowStartTs, windowEndTs) with the fresh pull — one delete + chunked
+  /** Replaces every cached event of (account, calendar) that starts in the
+   * window (`STARTS_IN`) with the fresh pull — one delete + chunked
    * inserts, applied as ONE step (see the class comment): a failed insert
    * leaves the previous window in place. Rows outside the window (older
    * cache) stay, with one exception: a series master before the window that
@@ -688,19 +742,78 @@ export class PimCacheRepository {
    * stayed for good, read by nobody (`listEvents` shows no masters, and a
    * write to a series starts from one of its occurrences). A master an
    * occurrence still points at, inside the window or in the older cache,
-   * stays: it carries the series' rule and what a write needs. */
+   * stays: it carries the series' rule and what a write needs.
+   *
+   * A row that starts before the window and reaches into it (`REACHES_IN`)
+   * goes only where the pull certainly writes it again while the provider
+   * still has it (review 2026-12-29, H1). The provider decides what it lists,
+   * in ITS zone for an all-day or floating time; Plainva decides what reaches
+   * in, in its own. Cleared by that alone, an all-day event whose day the
+   * provider has already ended would go and never come back, though the
+   * provider has it unchanged. So such a row goes when
+   * - its object was read in this pull (`href` among the events'): the
+   *   object's rows are written by Plainva's own reckoning (the expansion
+   *   keeps what reaches into the window, a single event is written as it
+   *   is), so what is still there comes back; or
+   * - it reaches further in than any two readings of a wall clock lie apart
+   *   (`WALL_CLOCK_SPREAD_MS`): then every provider lists it, in whatever
+   *   zone, and so it is read.
+   * Google and Graph rows carry no `href`, so for them only the second rule
+   * decides; raising the spread from 26 to 27 hours (review 2026-12-29, F-1)
+   * only narrowed it there: a row that reaches 26 to 27 hours in now stays.
+   * Anything else that reaches in stays as it did before: what moved or went
+   * is not told from what a provider merely did not list. Limit, named: an
+   * event deleted or moved on the server, or an object no longer listed,
+   * keeps a row that reaches less than that far into the window, until the
+   * window has passed it (as before this rule).
+   *
+   * `keepHrefs`: objects the pull listed but could not read this time
+   * (`PullEventsResult.keptHrefs`). Their rows are left exactly as they are,
+   * in the window and before it. Limit, named: a kept series does not grow
+   * past the window its rows were last read in; it is read again at the next
+   * full refresh. */
   async replaceEventWindow(
     accountId: string,
     calId: string,
     windowStartTs: number,
     windowEndTs: number,
-    events: PimEvent[]
+    events: PimEvent[],
+    keepHrefs: readonly string[] = []
   ): Promise<void> {
+    // `href NOT IN (...)` per group, all of them together: a row is kept when
+    // any group names it. A row without an href is never kept.
+    const kept = chunk([...keepHrefs], CHUNK).filter((group) => group.length > 0);
+    const notKept = kept.map((group) => ` AND (href IS NULL OR href NOT IN (${group.map(() => "?").join(", ")}))`).join("");
+    const keptParams = kept.flat();
+    // The addresses this pull read: their rows are written again by Plainva's own reckoning.
+    const keptSet = new Set(keepHrefs);
+    const read = new Set(events.map((ev) => ev.href).filter((href): href is string => !!href && !keptSet.has(href)));
+    // Which of them have a row that reaches in no further than the spread: the only rows the second arm decides. Read
+    // once before the batch (one pass over the calendar; a statement per group of all read addresses would be one pass
+    // each). A row written between this read and the batch is not in the list and stays, the side of the named limit;
+    // the statements below test the row again, so none goes that does not reach in now.
+    const reaching = read.size
+      ? await this.db.query<{ href: string }>(
+          `SELECT DISTINCT href FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${REACHES_IN} AND end_ts <= ? AND href IS NOT NULL`,
+          [accountId, calId, ...reachesInParams(windowStartTs), windowStartTs + WALL_CLOCK_SPREAD_MS]
+        )
+      : [];
+    const readReaching = reaching.map((r) => r.href).filter((href) => read.has(href));
     await this.writeAtomic([
       {
-        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND start_ts >= ? AND start_ts < ?`,
-        params: [accountId, calId, windowStartTs, windowEndTs],
+        sql:
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND (${STARTS_IN} OR (${REACHES_IN} AND end_ts > ?))${notKept}`,
+        params: [
+          accountId, calId, ...startsInParams(windowStartTs, windowEndTs), ...reachesInParams(windowStartTs),
+          windowStartTs + WALL_CLOCK_SPREAD_MS, ...keptParams,
+        ],
       },
+      // Those addresses in groups, one statement each, before the inserts (they must not clear a fresh row). No
+      // `notKept` here: an address read is never one kept (`read` leaves the kept out).
+      ...chunk(readReaching, CHUNK).map((group) => ({
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${REACHES_IN} AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...reachesInParams(windowStartTs), ...group],
+      })),
       ...this.eventInsertStatements(accountId, calId, events),
       {
         // After the inserts, so the fresh occurrences count; one pass over the
@@ -708,8 +821,8 @@ export class PimCacheRepository {
         sql:
           `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND recurrence IS NOT NULL AND series_master IS NULL ` +
           `AND start_ts < ? ` +
-          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)`,
-        params: [accountId, calId, windowStartTs, accountId, calId],
+          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)${notKept}`,
+        params: [accountId, calId, windowStartTs, accountId, calId, ...keptParams],
       },
     ]);
   }
@@ -722,15 +835,60 @@ export class PimCacheRepository {
    * the provider explicitly named. An event that is merely absent from this
    * page stays — it is unchanged, not gone, and a delta feed has no way to say
    * "still there" for every row it did not send.
+   *
+   * `replaced` names resources the step read anew (CalDAV) and the window it
+   * read them for. Each is treated as `replaceEventWindow` treats an object
+   * its pull read: its rows in the window (`IN_WINDOW`, also what reaches in;
+   * the step writes them again by the same reckoning) go before the new ones are
+   * written, and afterwards its series masters before the window that no row
+   * points to any more. Its rows before the window stay, as a full refresh
+   * keeps them: the calendar reads the cache for any range, and a delta that
+   * cleared a changed series' past lost it for good (review 2026-12-28, H1).
+   * So a changed series is what a full refresh would make of it, not its old
+   * occurrences next to the new (F3).
+   *
+   * Named limit (review 2026-12-29, F1): a single event before the window
+   * that becomes a series, still before the window, leaves the delta no row to
+   * show (the master, with the old row's uid, overwrites it and then goes, as
+   * no row points at it), where a full refresh, which does not read an object
+   * without an instance in the window, keeps the stale single row. Neither has the true
+   * occurrences before the window, as the pull reads only the window; the
+   * delta's empty past is the lesser wrong and stays.
    */
   async applyEventDelta(
     accountId: string,
     calId: string,
     events: PimEvent[],
     deletedUids: string[],
-    deletedHrefs: string[] = []
+    deletedHrefs: string[] = [],
+    replaced?: { hrefs: string[]; windowStartTs: number; windowEndTs: number },
+    now: number = Date.now()
   ): Promise<void> {
-    const statements = this.eventInsertStatements(accountId, calId, events);
+    const statements: BatchStatement[] = [];
+    const replacedGroups = chunk(replaced?.hrefs ?? [], CHUNK).filter((group) => group.length > 0);
+    for (const group of replacedGroups) {
+      statements.push({
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${IN_WINDOW} AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...inWindowParams(replaced!.windowStartTs, replaced!.windowEndTs), ...group],
+      });
+    }
+    statements.push(...this.eventInsertStatements(accountId, calId, events));
+    // A resource the server reports deleted (CalDAV sync-collection, 404) proves every row that came from it deleted,
+    // before those rows go. A uid removed from a listing (`deletedUids`: Graph's `@removed`, which also says an event
+    // left the view) proves nothing; its anchor asks the provider (`missingEventVerdict`).
+    // One proof per row of a deleted object, anchored or not (F7 of the first review): the worker does not know which
+    // uids notes anchor (the reconcile asks only once the row is gone), and a proof here saves the anchor one request.
+    // The table holds at most the rows of the objects deleted in the last thirty days, until `pruneLookups` drops
+    // those no anchor wanted.
+    for (const group of chunk(deletedHrefs, CHUNK)) {
+      if (group.length === 0) continue;
+      statements.push({
+        sql:
+          `INSERT OR REPLACE INTO pim_event_lookups (account_id, cal_id, uid, verdict, asked_at, tried_at, wanted_at) ` +
+          `SELECT account_id, cal_id, uid, 'gone', ?, ?, ? FROM pim_events WHERE account_id = ? AND cal_id = ? AND href IN (${group.map(() => "?").join(", ")})`,
+        params: [now, now, now, accountId, calId, ...group],
+      });
+    }
     for (const group of chunk(deletedUids, CHUNK)) {
       if (group.length === 0) continue;
       statements.push({
@@ -747,9 +905,212 @@ export class PimCacheRepository {
         params: [accountId, calId, ...group],
       });
     }
+    // After the inserts, as in `replaceEventWindow`: a master before the window
+    // stays while any row of the calendar points to it.
+    for (const group of replacedGroups) {
+      statements.push({
+        sql:
+          `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND recurrence IS NOT NULL AND series_master IS NULL ` +
+          `AND start_ts < ? AND href IN (${group.map(() => "?").join(", ")}) ` +
+          `AND uid NOT IN (SELECT series_master FROM pim_events WHERE account_id = ? AND cal_id = ? AND series_master IS NOT NULL)`,
+        params: [accountId, calId, replaced!.windowStartTs, ...group, accountId, calId],
+      });
+    }
     // One step, like the window replace: half a delta is a state the provider
     // never had, and the cursor that would repeat it is only stored afterwards.
     await this.writeAtomic(statements);
+  }
+
+  /**
+   * What is known about an anchored event that has no row (anker-loeschurteil-ohne-beleg): "gone" only once the
+   * provider proved it deleted. Otherwise the question is put down for the worker (`wantedLookups`), once, and the
+   * answer is "asked": the anchor stays as it is. Asking again only notes that an anchor still needs the answer
+   * (`wanted_at`); a question already there keeps its tries and its pause (first review, H1).
+   */
+  async missingEventVerdict(accountId: string, calId: string, uid: string, now: number): Promise<"gone" | "asked"> {
+    await this.db.execute(
+      `INSERT INTO pim_event_lookups (account_id, cal_id, uid, verdict, asked_at, wanted_at) VALUES (?, ?, ?, NULL, ?, ?) ` +
+        `ON CONFLICT(account_id, cal_id, uid) DO UPDATE SET wanted_at = excluded.wanted_at`,
+      [accountId, calId, uid, now, now]
+    );
+    const row = await this.db.queryOne<{ verdict: string | null }>(
+      `SELECT verdict FROM pim_event_lookups WHERE account_id = ? AND cal_id = ? AND uid = ?`,
+      [accountId, calId, uid]
+    );
+    return row?.verdict === "gone" ? "gone" : "asked";
+  }
+
+  /**
+   * The questions the worker may ask the provider for an account at `now`: those never asked first, then those whose
+   * pause ended longest ago; each with how often it went unanswered and when it was first put down.
+   *
+   * A pause that ends further ahead than the longest a question can wait from `now` (`bounds`: a day, a week once
+   * unanswered for `keep`) was set by a clock that ran ahead: it counts as ended, so a clock put right does not keep
+   * the question waiting for as long as the clock was wrong.
+   */
+  async wantedLookups(accountId: string, limit: number, now: number, bounds: LookupBounds): Promise<Array<{ calId: string; uid: string; attempts: number; askedAt: number }>> {
+    const beyond = lookupPauseBeyond(now, bounds);
+    const rows = await this.db.query<{ cal_id: string; uid: string; attempts: number | null; asked_at: number }>(
+      `SELECT cal_id, uid, attempts, asked_at FROM pim_event_lookups WHERE account_id = ? AND verdict IS NULL ` +
+        `AND (next_at IS NULL OR next_at <= ? OR ${beyond.sql}) ` +
+        `ORDER BY CASE WHEN next_at IS NULL THEN 0 WHEN ${beyond.sql} THEN ? ELSE next_at END, asked_at, cal_id, uid LIMIT ?`,
+      [accountId, now, ...beyond.params, ...beyond.params, now, limit]
+    );
+    return rows.map((r) => ({ calId: String(r.cal_id), uid: String(r.uid), attempts: Number(r.attempts ?? 0), askedAt: Number(r.asked_at) }));
+  }
+
+  /**
+   * Settles a question (`wantedLookups`). Found: the event's rows go into the cache wherever they lie, and the
+   * question is answered. Gone: the proof is kept for the anchor. Tried: no answer this time; one more try counted,
+   * and asked again from `until` on.
+   */
+  async settleLookup(
+    accountId: string,
+    calId: string,
+    uid: string,
+    outcome: { found: PimEvent[] } | "gone" | { tried: true; until: number },
+    now: number
+  ): Promise<void> {
+    const key = [accountId, calId, uid];
+    if (outcome === "gone") {
+      await this.db.execute(`UPDATE pim_event_lookups SET verdict = 'gone', tried_at = ? WHERE account_id = ? AND cal_id = ? AND uid = ?`, [now, ...key]);
+    } else if ("tried" in outcome) {
+      await this.db.execute(
+        `UPDATE pim_event_lookups SET tried_at = ?, attempts = attempts + 1, next_at = ? WHERE account_id = ? AND cal_id = ? AND uid = ? AND verdict IS NULL`,
+        [now, outcome.until, ...key]
+      );
+    } else {
+      // The rows found are written wherever they lie, outside the window too, and the question is closed. A row
+      // outside the window is not read again by any pull: if its event is later deleted, the anchor keeps its link; if
+      // it is moved, the row keeps its old time until the event lies in the window again (named bound F5 of the first review of
+      // anker-loeschurteil-ohne-beleg; `main` has the same for every row that ages out of the window). Asking such
+      // events again every day would be a load that grows with every linked entry of the past, so it is not done.
+      await this.writeAtomic([
+        ...this.eventInsertStatements(accountId, calId, outcome.found),
+        { sql: `DELETE FROM pim_event_lookups WHERE account_id = ? AND cal_id = ? AND uid = ?`, params: key },
+      ]);
+    }
+  }
+
+  /**
+   * No question of the account goes out before `until` (a provider that asked for a pause): every open one waits at
+   * least that long, its tries unchanged.
+   */
+  async restLookups(accountId: string, until: number, now: number, bounds: LookupBounds): Promise<void> {
+    // A pause a clock that ran ahead set is not kept as the longer one (`wantedLookups`).
+    const beyond = lookupPauseBeyond(now, bounds);
+    await this.db.execute(
+      `UPDATE pim_event_lookups SET next_at = CASE WHEN next_at IS NULL OR ${beyond.sql} THEN ? ELSE MAX(next_at, ?) END WHERE account_id = ? AND verdict IS NULL`,
+      [...beyond.params, until, until, accountId]
+    );
+  }
+
+  /**
+   * Forgets questions and proofs no anchor needed since `before`. One an anchor still needs stays, however long it has
+   * gone unanswered: deleting it would only have the reconcile put it down afresh, with its tries forgotten.
+   */
+  async pruneLookups(accountId: string, before: number, after: number): Promise<void> {
+    // Also one last needed after `after`: a clock that ran ahead wrote that, and the reconcile writes `wanted_at` anew
+    // for every anchor that still needs it, so only a question no anchor needs keeps such a time.
+    await this.db.execute(`DELETE FROM pim_event_lookups WHERE account_id = ? AND (COALESCE(wanted_at, asked_at) < ? OR COALESCE(wanted_at, asked_at) > ?)`, [accountId, before, after]);
+  }
+
+  /**
+   * The objects of a calendar whose timed rows say nothing about the zone they were read in (`wallZone === null`:
+   * stored before the cache knew), each with the span to read it again over, at most `limit` of them, those not in
+   * `skip`. With `marked`, also objects whose rows are marked to be asked again (`WALL_ZONE_ASK_AGAIN`). Rows the
+   * server writes again lose the mark by themselves; the rest are what `replaceObjectRows` or `markZoneUnknown` settle.
+   *
+   * The span covers the rows' starts and, for an occurrence, the start it was made for (its RECURRENCE-ID, the part
+   * of the uid after `#`): an occurrence moved away from its place comes back from an expansion over its RECURRENCE-ID,
+   * not over its own start (review 2026-12-30, H3). The id is read as UTC; the caller widens by a day either way.
+   */
+  async unzonedEventObjects(
+    accountId: string,
+    calId: string,
+    limit: number,
+    opts: { marked?: boolean; skip?: readonly string[] } = {}
+  ): Promise<Array<{ href: string; firstStartTs: number; lastStartTs: number }>> {
+    const pending = opts.marked ? `(wall_zone IS NULL OR wall_zone IN (${WALL_ZONE_ASK_AGAIN.map(() => "?").join(", ")}))` : "wall_zone IS NULL";
+    const skip = opts.skip ?? [];
+    const rows = await this.db.query<{ href: string; first_start: number; last_start: number }>(
+      // A series master starts at its DTSTART, maybe years back; its span would ask for the whole series again. The
+      // span is the occurrences' (the master comes back with them), the master's own only when it is alone.
+      `SELECT href, COALESCE(MIN(${OCCURRENCE_START}), MIN(start_ts)) AS first_start, ` +
+        `COALESCE(MAX(${OCCURRENCE_START}), MAX(start_ts)) AS last_start FROM pim_events ` +
+        `WHERE account_id = ? AND cal_id = ? AND ${pending} AND all_day = 0 AND href IS NOT NULL AND href <> '' ` +
+        (skip.length > 0 ? `AND href NOT IN (${skip.map(() => "?").join(", ")}) ` : "") +
+        `GROUP BY href ORDER BY href LIMIT ?`,
+      [accountId, calId, ...(opts.marked ? WALL_ZONE_ASK_AGAIN : []), ...skip, limit]
+    );
+    const spans = new Map(rows.map((r) => [String(r.href), { first: Number(r.first_start), last: Number(r.last_start) }]));
+    for (const group of chunk([...spans.keys()], CHUNK)) {
+      const occurrences = await this.db.query<{ href: string; uid: string }>(
+        `SELECT href, uid FROM pim_events WHERE account_id = ? AND cal_id = ? AND ${pending} AND all_day = 0 AND instr(uid, '#') > 0 ` +
+          `AND href IN (${group.map(() => "?").join(", ")})`,
+        [accountId, calId, ...(opts.marked ? WALL_ZONE_ASK_AGAIN : []), ...group]
+      );
+      for (const o of occurrences) {
+        const at = recurrenceIdTs(String(o.uid));
+        const span = spans.get(String(o.href));
+        if (span && at !== null) [span.first, span.last] = [Math.min(span.first, at), Math.max(span.last, at)];
+      }
+    }
+    return [...spans].map(([href, span]) => ({ href, firstStartTs: span.first, lastStartTs: span.last }));
+  }
+
+  /**
+   * Writes an object read again (`IPimTarget.readEventObjects`) over the rows it had without a known zone, in one
+   * step. Only those rows are touched, and only the ones the reading brings back (by uid: an occurrence's uid names its
+   * RECURRENCE-ID, so a moved one is the same row): a row of the object that a full refresh or a delta wrote in its
+   * zone stays as it is, and so does one the reading did not bring (it is marked, `markZoneUnknown`), never lost
+   * (review 2026-12-30, H3). A row the reading brings that the cache did not hold without a zone is not written here;
+   * the window's own refreshes write what lies in the window.
+   */
+  async replaceObjectRows(accountId: string, calId: string, href: string, events: PimEvent[]): Promise<void> {
+    const pending = `(wall_zone IS NULL OR wall_zone IN (${WALL_ZONE_ASK_AGAIN.map(() => "?").join(", ")}))`;
+    const held = new Set(
+      (
+        await this.db.query<{ uid: string }>(`SELECT uid FROM pim_events WHERE account_id = ? AND cal_id = ? AND href = ? AND ${pending}`, [
+          accountId,
+          calId,
+          href,
+          ...WALL_ZONE_ASK_AGAIN,
+        ])
+      ).map((r) => String(r.uid))
+    );
+    const again = events.filter((e) => e.href === href && held.has(e.uid));
+    const statements: BatchStatement[] = [];
+    for (const group of chunk(again, CHUNK)) {
+      statements.push({
+        sql: `DELETE FROM pim_events WHERE account_id = ? AND cal_id = ? AND href = ? AND ${pending} AND uid IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, href, ...WALL_ZONE_ASK_AGAIN, ...group.map((e) => e.uid)],
+      });
+    }
+    statements.push(...this.eventInsertStatements(accountId, calId, again));
+    // What is still without a zone was not brought back: it stays, marked, as an object not read again.
+    statements.push(this.markStatement(accountId, calId, href));
+    await this.writeAtomic(statements);
+  }
+
+  /**
+   * Marks an object's rows without a known zone as read in a zone that cannot be known now: a row never asked about
+   * gets the first mark to be asked again, each later mark the next, the last is final (`WALL_ZONE_UNKNOWN`). Rows
+   * with a zone are left as they are.
+   */
+  async markZoneUnknown(accountId: string, calId: string, href: string): Promise<void> {
+    const m = this.markStatement(accountId, calId, href);
+    await this.db.execute(m.sql, m.params);
+  }
+
+  private markStatement(accountId: string, calId: string, href: string): BatchStatement {
+    const [first, second] = WALL_ZONE_ASK_AGAIN;
+    return {
+      sql:
+        `UPDATE pim_events SET wall_zone = CASE WHEN wall_zone IS NULL THEN ? WHEN wall_zone = ? THEN ? ELSE ? END ` +
+        `WHERE account_id = ? AND cal_id = ? AND href = ? AND (wall_zone IS NULL OR wall_zone IN (?, ?))`,
+      params: [first, first, second, WALL_ZONE_UNKNOWN, accountId, calId, href, first, second],
+    };
   }
 
   /** The insert both paths share — one column list, so a new field cannot
@@ -789,14 +1150,22 @@ export class PimCacheRepository {
           e.meetingUrl ?? null,
           e.categories && e.categories.length > 0 ? JSON.stringify(e.categories) : null,
           e.statusKind ?? null,
-          e.workingLocation ?? null
+          e.workingLocation ?? null,
+          // A row read back unchanged keeps "not known"; undefined is "holds in every zone".
+          e.wallZone === null ? null : (e.wallZone ?? "")
         );
       }
       statements.push({
         sql:
-          `INSERT OR REPLACE INTO pim_events (account_id, cal_id, uid, title, start_ts, end_ts, start_date, end_date, all_day, location, description, attendees, status, etag, series_master, recurrence, href, color, rsvps, block_of, blocks, reminders, busy, meeting_url, categories, status_kind, working_loc) VALUES ` +
-          group.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(", "),
+          `INSERT OR REPLACE INTO pim_events (account_id, cal_id, uid, title, start_ts, end_ts, start_date, end_date, all_day, location, description, attendees, status, etag, series_master, recurrence, href, color, rsvps, block_of, blocks, reminders, busy, meeting_url, categories, status_kind, working_loc, wall_zone) VALUES ` +
+          group.map(() => `(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).join(", "),
         params: values,
+      });
+      // A row written says the event is there: a question about it is answered, and a proof that it was deleted is
+      // spent (an event deleted and put back, or a deletion seen late). Its absence later asks afresh.
+      statements.push({
+        sql: `DELETE FROM pim_event_lookups WHERE account_id = ? AND cal_id = ? AND uid IN (${group.map(() => "?").join(", ")})`,
+        params: [accountId, calId, ...group.map((e) => e.uid)],
       });
     }
     return statements;
@@ -1237,4 +1606,16 @@ function rsvpFields(raw: unknown): { rsvps?: PimAttendee[]; selfResponse?: PimAt
   if (!Array.isArray(parsed) || parsed.length === 0) return {};
   const rsvps = parsed as PimAttendee[];
   return { rsvps, selfResponse: rsvps.find((a) => a.self)?.status };
+}
+
+/** The longest pauses of an event lookup (`wantedLookups`): `day` in its first `keep`, `week` after. */
+export interface LookupBounds {
+  day: number;
+  week: number;
+  keep: number;
+}
+
+/** SQL that is true for a question whose `next_at` lies further from `now` than its longest pause (a clock that ran ahead). */
+function lookupPauseBeyond(now: number, bounds: LookupBounds): { sql: string; params: number[] } {
+  return { sql: `next_at > ? + CASE WHEN asked_at <= ? THEN ? ELSE ? END`, params: [now, now - bounds.keep, bounds.week, bounds.day] };
 }

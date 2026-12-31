@@ -82,6 +82,33 @@ export interface PimBlockRef {
   mode?: "busy" | "details";
 }
 
+/**
+ * What asking for events by uid found (`IPimTarget.lookUpEvents`). `found`: the event is there, with its row (a
+ * series occurrence: with its series' master) wherever it lies, also outside the cache's window. `gone`: the provider
+ * says it does not have it (404, 410, cancelled, no object with that UID in the calendar, an occurrence the series
+ * lists as removed). A uid in neither list was not answered for and says nothing.
+ */
+export interface EventLookupResult {
+  found: Array<{ uid: string; events: PimEvent[] }>;
+  gone: string[];
+}
+
+/** One object to read again (`IPimTarget.readEventObjects`) and the range its rows are wanted for. */
+export interface EventObjectRead {
+  href: string;
+  rangeStartTs: number;
+  rangeEndTs: number;
+}
+
+/**
+ * What reading objects again found. `found`: each object read, with its rows in the asked range (possibly none).
+ * `gone`: the objects the server said it does not have (404, 410). One in neither list was not answered for.
+ */
+export interface ReadEventObjectsResult {
+  found: Array<{ href: string; events: PimEvent[] }>;
+  gone: string[];
+}
+
 export interface PimEvent {
   /** Instance key: the provider event/instance id; expanded recurrence
    * instances carry their own id (Google/Graph) or `uid#<recurrenceId>`
@@ -162,6 +189,13 @@ export interface PimEvent {
   statusKind?: "workingLocation" | "focusTime" | "outOfOffice";
   /** For a working location: the place Google names — home, office or a text. */
   workingLocation?: string;
+  /**
+   * The device zone this row's instants were read in, where they depend on it (anker-nach-zonenwechsel,
+   * 2026-12-30): a timed CalDAV time without a zone of its own (floating, or a TZID without its VTIMEZONE) is read in
+   * the device's zone (`deviceZone`). Undefined where the instants hold in every zone (UTC, a VTIMEZONE, Google and
+   * Graph, an all-day day); the cache stores that as "". `null` is a row stored before the cache knew it.
+   */
+  wallZone?: string | null;
 }
 
 export interface PimTaskList {
@@ -200,6 +234,20 @@ export interface PimAuthProvider {
 
 export interface PullEventsResult {
   events: PimEvent[];
+  /**
+   * Objects the pull listed but could not read this time (CalDAV: unreadable,
+   * or not expanded in time by the worker, `caldavExpansion.ts`). Their rows
+   * in the cache stay as they are on a full refresh (`replaceEventWindow`'s
+   * `keepHrefs`); an object the server no longer lists is not here and loses
+   * its rows as before.
+   */
+  keptHrefs?: string[];
+}
+
+/** What a pull may be handed besides its window. */
+export interface PullOptions {
+  /** Aborted when the cycle that asked is stopped or superseded: work not begun is dropped. */
+  signal?: AbortSignal;
 }
 
 /**
@@ -224,6 +272,14 @@ export interface PullEventsDeltaResult {
    * CalDAV's `sync-collection` reports a deleted href with 404 — the object is
    * gone, so its UID cannot be read any more. */
   deletedHrefs?: string[];
+  /** Resources this step read anew: their rows in the window are replaced by
+   * `events`, as a full refresh replaces the window, and their rows before it
+   * stay. Without this a moved series kept its old occurrences next to the new
+   * ones until the next full refresh (review 2026-12-28, F3). An object that
+   * could not be read is not named here and keeps its rows. Not a deletion
+   * from absence: only rows of a resource the step has the new text of are
+   * touched. */
+  replacedHrefs?: string[];
   /** Cursor for the next run. Empty string means "this collection cannot do
    * deltas" — the caller stores no cursor and keeps refreshing fully. */
   nextCursor: string;
@@ -460,7 +516,7 @@ export interface IPimTarget {
   /** All event instances of the calendar overlapping [rangeStart, rangeEnd)
    * (UTC ms). Recurring series arrive EXPANDED (server-side for Google/Graph,
    * ical.js for CalDAV) plus one master row carrying `recurrence`. */
-  pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number): Promise<PullEventsResult>;
+  pullEvents(calendarId: string, rangeStartTs: number, rangeEndTs: number, options?: PullOptions): Promise<PullEventsResult>;
   /**
    * Incremental variant (C2/S18) — optional: a provider without a change feed
    * simply omits it and keeps getting full refreshes.
@@ -478,8 +534,20 @@ export interface IPimTarget {
     calendarId: string,
     cursor: string | null,
     rangeStartTs: number,
-    rangeEndTs: number
+    rangeEndTs: number,
+    options?: PullOptions
   ): Promise<PullEventsDeltaResult>;
+  /**
+   * Reads named objects of a calendar again, each expanded over its own range: the way to bring single rows back
+   * that no window refresh writes. Only a provider whose objects have an address offers it (CalDAV, by `href`).
+   */
+  readEventObjects?(calendarId: string, wanted: readonly EventObjectRead[]): Promise<ReadEventObjectsResult>;
+  /**
+   * Asks for single events by uid, wherever they lie now: how an anchor whose row is missing learns whether its
+   * event moved or is deleted (`EventLookupResult`). `gone` is proof, nothing else is; a uid the provider gave no
+   * answer about is in neither list, and a request that fails throws.
+   */
+  lookUpEvents?(calendarId: string, uids: readonly string[]): Promise<EventLookupResult>;
   /**
    * Task lists of the account. `collections` is the result of a `listCalendars`
    * call the caller already made: for CalDAV task lists ARE collections, so

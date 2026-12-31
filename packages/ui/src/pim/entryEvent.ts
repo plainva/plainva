@@ -187,7 +187,7 @@ export async function createEntryEvent(opts: CreateEntryEventOptions): Promise<C
 export interface EntryEventReconcile {
   /** The appointment moved: write this day into the entry's date column. */
   moves: { dateField: string; day: string; minutes?: number }[];
-  /** Anchors whose appointment is gone at the provider — drop them. The NOTE
+  /** Anchors whose appointment the provider proved deleted — drop them. The NOTE
    * stays: a deleted appointment is not a deleted entry, and silently removing
    * someone's note because a calendar changed would be indefensible. */
   dropped: EntryEventAnchor[];
@@ -202,7 +202,19 @@ export interface EntryEventReconcile {
  * the day range they were loaded for. An anchor of an account that was not
  * loaded — or of a day outside the window — is left alone — "I did not look there" and
  * "it is gone" are different answers, and treating the first as the second
- * would drop anchors every time an account is briefly unreachable. Pure.
+ * would drop anchors every time an account is briefly unreachable.
+ *
+ * `gone` names the anchors (`${account} ${uid}`) whose appointment the provider proved deleted (a deletion it
+ * reported, or its answer to a question about that one event; anker-loeschurteil-ohne-beleg). Only these are
+ * dropped: an appointment that has no row may as well have moved out of the window, and its link stays until the
+ * provider has said which (the question is the caller's, `missingEventVerdict`).
+ *
+ * `zone` is the device's zone now (`deviceZone`). A timed row whose instants were
+ * read in another zone, or in one not known (`wallZone`), says nothing about the
+ * appointment's wall clock here: its anchor is left alone, as one that was not
+ * looked at (anker-nach-zonenwechsel, 2026-12-30). Read in the new zone, a
+ * floating 20:00 from Berlin would be 04:00 in Tokyo, and no pull writes a row
+ * before the window again. Pure.
  */
 export function reconcileEntryEvents(
   anchors: readonly EntryEventAnchor[],
@@ -210,7 +222,9 @@ export function reconcileEntryEvents(
   known: ReadonlySet<string>,
   dayKeyOf: (row: PimEventRow) => string,
   minutesOf: (row: PimEventRow) => number | undefined,
-  window?: { startDay: string; endDay: string }
+  window: { startDay: string; endDay: string } | undefined,
+  zone: string | undefined,
+  gone: ReadonlySet<string>
 ): EntryEventReconcile {
   const byUid = new Map<string, PimEventRow>();
   for (const e of events) byUid.set(`${e.accountId} ${e.uid}`, e);
@@ -228,8 +242,12 @@ export function reconcileEntryEvents(
       // nothing. Without this every appointment older than two months would
       // quietly lose its link on the next cycle.
       const outside = window ? a.start.slice(0, 10) < window.startDay || a.start.slice(0, 10) > window.endDay : false;
-      if (known.has(a.account) && !outside) dropped.push(a);
+      if (known.has(a.account) && !outside && gone.has(`${a.account} ${a.uid}`)) dropped.push(a);
       else keep.push(a);
+      continue;
+    }
+    if (zone !== undefined && !readHere(row, zone)) {
+      keep.push(a);
       continue;
     }
     const day = dayKeyOf(row);
@@ -245,6 +263,13 @@ export function reconcileEntryEvents(
     }
   }
   return { moves, dropped, keep };
+}
+
+/** Whether a row's start reads as its wall clock in `zone`: an all-day day always, a timed row when its instants hold
+ * in every zone or were read in this one. A row stored before the cache knew (`wallZone === null`) does not. */
+function readHere(row: PimEventRow, zone: string): boolean {
+  if (row.allDay) return true;
+  return row.wallZone === undefined || row.wallZone === zone;
 }
 
 /** The date value to write into the entry's column for a move. Keeps the time

@@ -2,6 +2,8 @@ import {
   deleteFrontmatterPath,
   setFrontmatterPath,
   PLAINVA_NAMESPACE_KEY,
+  deviceZone,
+  hasFixedTimes,
   pimWindowRange,
   updateVaultText,
   type IVaultAdapter,
@@ -39,11 +41,17 @@ export interface EntryEventSyncDeps {
    * namespace, not from disk. */
   db: { query(sql: string, params?: unknown[]): Promise<Record<string, unknown>[]> };
   cache: {
-    listAccounts(): Promise<{ id: string; enabled?: boolean }[]>;
+    listAccounts(): Promise<{ id: string; enabled?: boolean; provider?: string }[]>;
+    /** Whether the provider proved the event deleted; otherwise the question is put down (`PimCacheRepository`). */
+    missingEventVerdict(accountId: string, calId: string, uid: string, now: number): Promise<"gone" | "asked">;
     getEventByUid(accountId: string, calId: string, uid: string): Promise<PimEventRow | null>;
   };
   /** The day range the event cache was filled for. */
   window: { startDay: string; endDay: string };
+  /** The device's zone; `deviceZone()` when absent. */
+  zone?: string;
+  /** The clock a question about a missing event is put down with; `Date.now` when absent. */
+  now?: () => number;
 }
 
 export interface EntryEventSyncResult {
@@ -101,11 +109,11 @@ function dateOfStart(start: string): string {
  * Days at each edge of the worker's window on which an absent appointment never counts as gone (review 2026-12-29,
  * F-B). Near an edge the cache may lack an event the provider still has: the provider decides what it lists in
  * its own zone (an all-day or floating time), Plainva places the event's day in the device's, and the two readings
- * lie up to `WALL_CLOCK_SPREAD_MS` (26 hours) apart; the day the edge falls on is only partly read besides.
+ * lie up to `WALL_CLOCK_SPREAD_MS` (27 hours) apart; the day the edge falls on is only partly read besides.
  *
  * The reckoning: the first day judged starts at a local midnight at least `n - 1` days after the one following the
  * edge, less an hour where summer time begins between them. Its first moment lies `(n - 1) * 24 - 1` hours or more
- * inside the window, and that must exceed the spread: with 26 hours, `n = 3` (47 hours). Then every provider, in
+ * inside the window, and that must exceed the spread: with 27 hours, `n = 3` (47 hours). Then every provider, in
  * whatever zone, still lists the event, the pull writes its row, and only a real deletion leaves it absent. The
  * same holds at the far edge for the last day judged. The number is written out (a day in milliseconds is a day
  * key's business here, `scripts/guards/dayArithmetic.mjs`); the test of `entryEventWindow` checks it against
@@ -128,23 +136,40 @@ export function entryEventWindow(now: Date = new Date()): { startDay: string; en
   return { startDay: dayOf(startTs, ENTRY_EVENT_EDGE_DAYS), endDay: dayOf(endTs, -ENTRY_EVENT_EDGE_DAYS) };
 }
 
+/** Whether an anchor's day lies in the window (`reconcileEntryEvents` reads the same). */
+function inWindow(start: string, window: { startDay: string; endDay: string }): boolean {
+  const day = start.slice(0, 10);
+  return day >= window.startDay && day <= window.endDay;
+}
+
 export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<EntryEventSyncResult> {
   const result: EntryEventSyncResult = { changedNotes: [], errors: [] };
   const anchored = await loadAnchoredNotes(deps.db);
   if (anchored.size === 0) return result;
 
+  // The zone the rows' wall clocks are read in here, once for the run (`reconcileEntryEvents`).
+  const zone = deps.zone ?? deviceZone();
+  const now = deps.now?.() ?? Date.now();
   const accounts = await deps.cache.listAccounts();
   const known = new Set(accounts.filter((a) => a.enabled !== false).map((a) => a.id));
+  // Only a CalDAV time can lean on the device's zone (floating, or a TZID the object does not define). A row of
+  // another provider stored before the cache knew (`wallZone === null`) holds in every zone, and is judged as one.
+  const fixedTimes = new Set(accounts.filter((a) => hasFixedTimes(a.provider)).map((a) => a.id));
 
   for (const [path, anchors] of anchored) {
     try {
       // Look each anchor's appointment up by uid — NOT through the visible
       // event list: an unselected calendar is hidden, not deleted.
       const events: PimEventRow[] = [];
+      const proven = new Set<string>();
       for (const a of anchors) {
         if (!known.has(a.account)) continue;
         const row = await deps.cache.getEventByUid(a.account, a.calendar, a.uid);
-        if (row) events.push(row);
+        if (row) events.push(row.wallZone === null && fixedTimes.has(a.account) ? { ...row, wallZone: undefined } : row);
+        // Outside the window an absent row is "not looked at" (`reconcileEntryEvents`), and nothing is asked.
+        else if (inWindow(a.start, deps.window) && (await deps.cache.missingEventVerdict(a.account, a.calendar, a.uid, now)) === "gone") {
+          proven.add(`${a.account} ${a.uid}`);
+        }
       }
       const out = reconcileEntryEvents(
         anchors,
@@ -156,7 +181,9 @@ export async function runEntryEventSync(deps: EntryEventSyncDeps): Promise<Entry
           const d = new Date(row.start.ts);
           return d.getHours() * 60 + d.getMinutes();
         },
-        deps.window
+        deps.window,
+        zone,
+        proven
       );
       if (out.moves.length === 0 && out.dropped.length === 0) continue;
 

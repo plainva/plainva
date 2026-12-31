@@ -2,11 +2,15 @@ import { keptSignInRefused, type PimCacheRepository, type PimAccountRow, type Pi
 import { classifySyncError, isSignInFailure, type SyncErrorKind } from "../sync/errorKind.js";
 import { withoutParseExcerpt } from "../parseErrorText.js";
 import { SIGN_IN_UNREADABLE, SignInLookupStreak, judgeSignIn, signInVerdict, type SignInJudgement, type SignInVerdict } from "../sync/signInVerdict.js";
-import type { IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList } from "./types.js";
+import type { EventLookupResult, IPimTarget, PimCalendar, PimEvent, PimProviderId, PimTask, PimTaskList, ReadEventObjectsResult } from "./types.js";
 import { eventCalendarsOf } from "./types.js";
 import { CONFIRMED_ACCESS_KEY, confirmedAccessOf, sameConfirmedAccess, withOwnConfirmedAccess } from "./confirmedAccess.js";
 import { inheritSeriesTitles } from "./seriesTitle.js";
-import { decodeEventCursor, encodeEventCursor, needsFullRefresh } from "./eventCursor.js";
+import { decodeEventCursor, encodeEventCursor, FULL_REFRESH_MAX_AGE_MS, needsFullRefresh } from "./eventCursor.js";
+import { deviceZone } from "./deviceZone.js";
+import { hasFixedTimes } from "./providerTimes.js";
+// One wall clock in two zones lies at most this apart: the margin around the rows of an object read again.
+import { WALL_CLOCK_SPREAD_MS } from "./wallClockSpread.js";
 import { REFUSED_SIGN_IN_RETRY_MS, refusedSignInRetryDelayMs } from "../sync/retryPause.js";
 
 /**
@@ -202,6 +206,59 @@ export const PIM_WINDOW_FUTURE_DAYS = 400;
 export function pimWindowRange(now: number, pastDays = PIM_WINDOW_PAST_DAYS, futureDays = PIM_WINDOW_FUTURE_DAYS): { startTs: number; endTs: number } {
   return { startTs: now - pastDays * DAY_MS, endTs: now + futureDays * DAY_MS };
 }
+/**
+ * Events of anchors without a row asked about per account and cycle (`answerLookups`): one request each at Google,
+ * Graph and CalDAV (a query by UID). The rest wait for the next cycle.
+ */
+const LOOKUPS_PER_CYCLE = 10;
+/**
+ * How long a question or a proof no anchor needs any more is kept (`pruneLookups`), and how long a question goes
+ * unanswered before it is asked only about once a week (`lookupPauseMs`).
+ */
+const LOOKUP_KEEP_MS = 30 * 86_400_000;
+/** The pause after a question went unanswered once; it doubles with every further try (`lookupPauseMs`). */
+export const LOOKUP_FIRST_PAUSE_MS = 10 * 60_000;
+/** The longest pause of a question in its first thirty days: about one try a day. */
+export const LOOKUP_DAY_PAUSE_MS = 24 * 60 * 60_000;
+/** The longest pause of a question unanswered for longer: about one try a week. */
+export const LOOKUP_WEEK_PAUSE_MS = 7 * LOOKUP_DAY_PAUSE_MS;
+/**
+ * The longest pause of an account's questions the worker sets itself after throttled answers (`answerLookups`): an
+ * hour, so a provider that throttles without end gets at most 24 a day, and one that asks for longer is obeyed.
+ */
+export const LOOKUP_REST_MAX_MS = 60 * 60_000;
+/** The longest a question can wait (`wantedLookups`): a pause further ahead was set by a clock that ran ahead. */
+const LOOKUP_BOUNDS = { day: LOOKUP_DAY_PAUSE_MS, week: LOOKUP_WEEK_PAUSE_MS, keep: LOOKUP_KEEP_MS };
+
+/**
+ * How long a question waits after its `attempts`-th unanswered try, `sinceAskedMs` after it was first put down: ten
+ * minutes, doubling, at most a day, and at most a week once it has gone unanswered for thirty days (first review of
+ * anker-loeschurteil-ohne-beleg, H1). With a two-minute timer that is eight tries on the first day, then one a day,
+ * then one a week. A question is never closed for good: a provider that fails for weeks is still asked, only rarely.
+ */
+export function lookupPauseMs(attempts: number, sinceAskedMs: number): number {
+  const longest = sinceAskedMs >= LOOKUP_KEEP_MS ? LOOKUP_WEEK_PAUSE_MS : LOOKUP_DAY_PAUSE_MS;
+  return Math.min(longest, LOOKUP_FIRST_PAUSE_MS * 2 ** Math.min(Math.max(attempts - 1, 0), 20));
+}
+
+/**
+ * Whether a failed lookup is the provider asking for a pause rather than a failure of the question: 429 or 503, a
+ * `Retry-After`, or what the target named as throttling (Google's 403 `rateLimitExceeded`). With the pause the
+ * provider asked for, if any.
+ */
+function lookupThrottle(e: unknown): { askedMs: number } | null {
+  const err = (e ?? {}) as { throttled?: unknown; status?: unknown; retryAfterMs?: unknown };
+  const askedMs = typeof err.retryAfterMs === "number" && Number.isFinite(err.retryAfterMs) && err.retryAfterMs > 0 ? err.retryAfterMs : 0;
+  return err.throttled === true || err.status === 429 || err.status === 503 || askedMs > 0 ? { askedMs } : null;
+}
+/** Objects with rows of a zone not known read again per calendar and cycle (`readUnzonedAgain`): one request. */
+const UNZONED_READS_PER_CYCLE = 50;
+/** Failed requests of an object asked about alone before it is left out (`readUnzonedAgain`). */
+const UNZONED_STRIKES = 2;
+/** Failed cycles in a row before a calendar's reread pauses, the first pause, and the longest. */
+const UNZONED_FAILURES_BEFORE_PAUSE = 3;
+const UNZONED_PAUSE_MS = 5 * 60_000;
+const UNZONED_PAUSE_MAX_MS = 6 * 60 * 60_000;
 /** Accounts refreshed at once; each of them pulls its calendars in batches too. */
 const ACCOUNT_CONCURRENCY = 3;
 
@@ -227,6 +284,18 @@ function fingerprint(rows: readonly unknown[]): string {
 export class PimWorker {
   private timer: ReturnType<typeof setInterval> | null = null;
   private generation = 0;
+  /**
+   * Aborted when the running cycle is stopped or superseded: a pull hands it
+   * on (`PullOptions.signal`), so work it has not begun, such as objects
+   * waiting for the expansion worker, is dropped rather than done for nobody.
+   */
+  private cycleAbort = new AbortController();
+  /** The next generation: the cycle of the one before is over, and its pulls are told. */
+  private nextGeneration(): number {
+    this.cycleAbort.abort();
+    this.cycleAbort = new AbortController();
+    return ++this.generation;
+  }
   /** The orphan sweep is a per-run housekeeping job, not a per-cycle one. */
   private pruned = false;
   private running = false;
@@ -266,6 +335,10 @@ export class PimWorker {
    * "in a row, in this run".
    */
   private retries = new Map<string, { failures: number; notBefore: number; message: string }>();
+  /** Per account and calendar, how the reread of rows without a zone goes (`readUnzonedAgain`); for this run only. */
+  private rereads = new Map<string, { size: number; succeeded: boolean; failures: number; notBefore: number; strikes: Map<string, number>; skip: Set<string> }>();
+  /** Per account, until when its event lookups rest after a throttled answer, and how many came in a row; for this run (`answerLookups`). */
+  private lookupRests = new Map<string, { until: number; streak: number }>();
   /**
    * What each account looked like at the end of its last cycle, part by part
    * (F21): the calendars and lists with their selection, a fingerprint of
@@ -326,6 +399,122 @@ export class PimWorker {
   }
 
   /** The stored failure while its pause is still running, else null. */
+  /**
+   * Asks the provider about the events of anchors that have no row (`wantedLookups`), at most
+   * `LOOKUPS_PER_CYCLE` per account and cycle, one request each, those never asked first. What it finds goes into
+   * the cache wherever it lies, outside the window too, so the anchor follows it and the next cycle does not ask
+   * again; what it proves deleted (`EventLookupResult.gone`) is kept as the anchor's proof. A calendar the account no
+   * longer lists, in a listing that went through this cycle, proves its events deleted.
+   *
+   * A question that goes unanswered waits before it is asked again (`lookupPauseMs`). Each answer is stored as it
+   * comes (F4 of the first review): a request that fails ends the questions of its calendar for this cycle, the
+   * other calendars go on. A provider that asks for a pause (`lookupThrottle`) ends the account's questions: none
+   * goes out before its `Retry-After` (at most a day), nor before a pause of the worker's own that doubles with each
+   * throttled answer in a row (ten minutes to an hour). Nor is a calendar asked about while its pull waits out its
+   * own pause (`waitingOn`).
+   */
+  private async answerLookups(
+    accountId: string,
+    target: IPimTarget,
+    cache: PimCacheRepository,
+    listed: ReadonlySet<string>,
+    pulling: (calId: string) => boolean,
+    now: number
+  ): Promise<void> {
+    await cache.pruneLookups(accountId, now - LOOKUP_KEEP_MS, now + LOOKUP_KEEP_MS).catch(() => {});
+    if (!target.lookUpEvents) return;
+    const rest = this.lookupRests.get(accountId);
+    // A rest is never longer than a day; one that ends further ahead was set by a clock that ran ahead.
+    if (rest && now < rest.until && rest.until - now <= LOOKUP_DAY_PAUSE_MS) return;
+    const wanted = await cache.wantedLookups(accountId, LOOKUPS_PER_CYCLE, now, LOOKUP_BOUNDS).catch(() => []);
+    const failed = new Set<string>();
+    for (const w of wanted) {
+      // Taken as proof here, before the target is asked, also for the device: EventKit lists no calendar where it may
+      // not read, so a revoked permission proves its questions deleted (F3 of the first review). The same as `main`:
+      // a question has only anchors without a row, which `main` drops as well, and the rows of a calendar no longer
+      // listed stay in the cache (`replaceCalendars` deletes no event), so the other anchors keep theirs.
+      if (!listed.has(w.calId)) {
+        await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, "gone", now));
+        continue;
+      }
+      if (failed.has(w.calId) || pulling(w.calId)) continue;
+      const unanswered = { tried: true as const, until: now + lookupPauseMs(w.attempts + 1, now - w.askedAt) };
+      let answer: EventLookupResult;
+      try {
+        answer = await target.lookUpEvents(w.calId, [w.uid]);
+      } catch (e) {
+        const throttle = lookupThrottle(e);
+        if (throttle) {
+          const streak = (this.lookupRests.get(accountId)?.streak ?? 0) + 1;
+          const own = Math.min(LOOKUP_REST_MAX_MS, LOOKUP_FIRST_PAUSE_MS * 2 ** Math.min(streak - 1, 20));
+          const until = now + Math.max(own, Math.min(throttle.askedMs, LOOKUP_DAY_PAUSE_MS));
+          this.lookupRests.set(accountId, { until, streak });
+          await this.store(() => cache.restLookups(accountId, until, now, LOOKUP_BOUNDS));
+          return;
+        }
+        await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, unanswered, now));
+        failed.add(w.calId);
+        continue;
+      }
+      this.lookupRests.delete(accountId);
+      const events = answer.found.find((f) => f.uid === w.uid)?.events;
+      const outcome = events ? { found: inheritSeriesTitles(events) } : answer.gone.includes(w.uid) ? ("gone" as const) : unanswered;
+      await this.store(() => cache.settleLookup(accountId, w.calId, w.uid, outcome, now));
+    }
+  }
+
+  /**
+   * Reads again the objects whose timed rows were stored before the cache knew the zone they were read in
+   * (`unzonedEventObjects`), at most `UNZONED_READS_PER_CYCLE` of a calendar per cycle in one request, and writes their
+   * rows back in this zone. Until then those rows are not judged (`readHere` in the entry reconcile). An object the
+   * server does not give back keeps its rows, marked as read in a zone not known; it is asked twice more, each time
+   * at a full refresh of its calendar (`marked`), then the mark stays.
+   *
+   * A request that fails as a whole changes no row (review 2026-12-30, F6): the next cycle asks half as many, down
+   * to one object; an object that fails a request on its own twice, in a calendar where a request went through in
+   * this run, is left out for the run of this worker, so it does not hold the others back. From the third failed cycle in a row the calendar waits before it asks again (five
+   * minutes, doubling, at most six hours), and never sooner than a server's `Retry-After`. A request that succeeds
+   * asks as many as before again.
+   */
+  private async readUnzonedAgain(accountId: string, calId: string, target: IPimTarget, cache: PimCacheRepository, full: boolean, now: number): Promise<void> {
+    if (!target.readEventObjects) return;
+    const key = `${accountId} ${calId}`;
+    const state = this.rereads.get(key) ?? { size: UNZONED_READS_PER_CYCLE, succeeded: false, failures: 0, notBefore: 0, strikes: new Map<string, number>(), skip: new Set<string>() };
+    this.rereads.set(key, state);
+    if (now < state.notBefore) return;
+    const objects = await cache.unzonedEventObjects(accountId, calId, state.size, { marked: full, skip: [...state.skip] }).catch(() => []);
+    if (objects.length === 0) return;
+    const wanted = objects.map((o) => ({ href: o.href, rangeStartTs: o.firstStartTs - WALL_CLOCK_SPREAD_MS, rangeEndTs: o.lastStartTs + WALL_CLOCK_SPREAD_MS + 1 }));
+    let read: ReadEventObjectsResult;
+    try {
+      read = await target.readEventObjects(calId, wanted);
+    } catch (e) {
+      state.failures++;
+      // Alone and failing, while a request of this calendar went through in this run: the object, not the server.
+      if (wanted.length === 1 && state.succeeded) {
+        const href = wanted[0]!.href;
+        const strikes = (state.strikes.get(href) ?? 0) + 1;
+        state.strikes.set(href, strikes);
+        if (strikes >= UNZONED_STRIKES) state.skip.add(href);
+      }
+      state.size = Math.max(1, Math.floor(wanted.length / 2));
+      const asked = (e as { retryAfterMs?: unknown }).retryAfterMs;
+      const serverPause = typeof asked === "number" && asked > 0 ? asked : 0;
+      const ownPause = state.failures >= UNZONED_FAILURES_BEFORE_PAUSE ? Math.min(UNZONED_PAUSE_MAX_MS, UNZONED_PAUSE_MS * 2 ** (state.failures - UNZONED_FAILURES_BEFORE_PAUSE)) : 0;
+      if (serverPause > 0 || ownPause > 0) state.notBefore = now + Math.max(serverPause, ownPause);
+      return;
+    }
+    state.size = UNZONED_READS_PER_CYCLE;
+    state.succeeded = true;
+    state.failures = 0;
+    state.notBefore = 0;
+    const found = new Map(read.found.map((f) => [f.href, f.events]));
+    for (const w of wanted) {
+      const events = found.get(w.href);
+      await this.store(() => (events ? cache.replaceObjectRows(accountId, calId, w.href, inheritSeriesTitles(events)) : cache.markZoneUnknown(accountId, calId, w.href)));
+    }
+  }
+
   private waitingOn(key: string, now: number): string | null {
     const retry = this.retries.get(key);
     return retry && retry.notBefore > now ? retry.message : null;
@@ -451,7 +640,7 @@ export class PimWorker {
 
   stop(): void {
     this.stopped = true;
-    this.generation++;
+    this.nextGeneration();
     if (this.holdTimer) {
       clearTimeout(this.holdTimer);
       this.holdTimer = null;
@@ -563,7 +752,7 @@ export class PimWorker {
     this.coalesced = 0;
     this.parkedSkipped = null;
     this.flagsTaken = false;
-    const gen = ++this.generation;
+    const gen = this.nextGeneration();
     const { cache, buildTarget } = this.opts;
     let hadError: boolean;
     let firstError: string | undefined;
@@ -807,6 +996,8 @@ export class PimWorker {
   ): Promise<{ wrote: boolean; events: number; calendarErrors: string[]; taskListErrors?: string[]; superseded: boolean }> {
     const { cache } = this.opts;
     const { startTs, endTs } = this.windowRange;
+    // The signal of this cycle; a cycle already superseded hands on one that is aborted.
+    const cycleSignal = gen === this.generation ? this.cycleAbort.signal : AbortSignal.abort();
     let eventCount = 0;
     const calendarErrors: string[] = [];
     // A superseded cycle reports nothing: the cycle that replaces it does.
@@ -858,6 +1049,9 @@ export class PimWorker {
     // uses it, and two time sources in one cycle would age the cursor against
     // a different "now" than the events it guards.
     const now = this.opts.now ? this.opts.now() : Date.now();
+    // The zone this cycle reads floating times in: a calendar last read fully in another goes full now (`needsFullRefresh`).
+    // Only where times can float (CalDAV): a provider of instants reads the same in every zone (review 2026-12-30, F13).
+    const zone = hasFixedTimes(account.provider) ? undefined : deviceZone();
     type Pulled = {
       calId: string;
       /** Full refresh: replace the window. Delta: upsert + the named deletions. */
@@ -865,6 +1059,10 @@ export class PimWorker {
       events?: PimEvent[];
       deletedUids?: string[];
       deletedHrefs?: string[];
+      /** Delta: resources read anew, whose earlier rows the step replaces (`PullEventsDeltaResult.replacedHrefs`). */
+      replacedHrefs?: string[];
+      /** Full refresh: objects listed but not read this time, whose rows stay (`PullEventsResult.keptHrefs`). */
+      keptHrefs?: string[];
       /** What to store; `null` drops the cursor so the next cycle re-anchors.
        * Required, not optional: every path must say so out loud, because
        * leaving it out at the write site would mean "keep the old one". */
@@ -898,7 +1096,7 @@ export class PimWorker {
         batch.map(async (cal): Promise<Pulled> => {
           const scope = `events:${cal.id}`;
           const stored = decodeEventCursor((await cache.getScopeState(account.id, scope).catch(() => null))?.cursor);
-          const full = needsFullRefresh(stored, now, supportsDelta);
+          const full = needsFullRefresh(stored, now, supportsDelta, FULL_REFRESH_MAX_AGE_MS, zone);
           try {
             if (full) {
               // Seed the cursor BEFORE the listing, so a change landing during
@@ -912,7 +1110,7 @@ export class PimWorker {
                   .then((r) => r.nextCursor)
                   .catch(() => null);
               }
-              const { events } = await target.pullEvents(cal.id, startTs, endTs);
+              const { events, keptHrefs } = await target.pullEvents(cal.id, startTs, endTs, { signal: cycleSignal });
               // A series occurrence without its own title borrows the series'
               // (S8). Applied here rather than in each adapter: this is where
               // every provider's rows converge, so a future adapter cannot forget
@@ -921,17 +1119,19 @@ export class PimWorker {
                 calId: cal.id,
                 full: true,
                 events: inheritSeriesTitles(events),
-                cursor: token ? encodeEventCursor({ token, fullAt: now }) : null,
+                keptHrefs,
+                cursor: token ? encodeEventCursor({ token, fullAt: now, zone }) : null,
               };
             }
-            const res = await target.pullEventsDelta!(cal.id, stored!.token, startTs, endTs);
+            const res = await target.pullEventsDelta!(cal.id, stored!.token, startTs, endTs, { signal: cycleSignal });
             return {
               calId: cal.id,
               full: false,
               events: inheritSeriesTitles(res.events),
               deletedUids: res.deletedUids,
               deletedHrefs: res.deletedHrefs,
-              cursor: encodeEventCursor({ token: res.nextCursor, fullAt: stored!.fullAt }),
+              replacedHrefs: res.replacedHrefs,
+              cursor: encodeEventCursor({ token: res.nextCursor, fullAt: stored!.fullAt, zone: stored!.zone }),
             };
           } catch (e) {
             // One calendar failing (permissions, transient 5xx) must not lose the
@@ -945,6 +1145,11 @@ export class PimWorker {
       );
       pulled.push(...settled);
     }
+    if (gen !== this.generation) return stoppedHere();
+    // An account removed while its calendars were read gets nothing written:
+    // a pull may take long (objects waiting for the expansion worker), and
+    // what it brings belongs to nobody now.
+    if (!(await cache.listAccounts()).some((row) => row.id === account.id)) return stoppedHere();
     // The failures first: they are bookkeeping only, and recording them must
     // not depend on a write further down getting through.
     // The refused pull itself, not its kept (cut) text: the account is judged
@@ -973,20 +1178,34 @@ export class PimWorker {
       // not reached keeps exactly what it had; going on would only wait out
       // the same lock once per calendar.
       await this.store(async () => {
-        if (r.full) await cache.replaceEventWindow(account.id, r.calId, startTs, endTs, r.events!);
-        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? []);
+        if (r.full) await cache.replaceEventWindow(account.id, r.calId, startTs, endTs, r.events!, r.keptHrefs ?? []);
+        else await cache.applyEventDelta(account.id, r.calId, r.events!, r.deletedUids ?? [], r.deletedHrefs ?? [], { hrefs: r.replacedHrefs ?? [], windowStartTs: startTs, windowEndTs: endTs }, now);
         await cache.setScopeState(account.id, `events:${r.calId}`, { cursor: r.cursor, lastError: null });
       });
       eventCount += r.events!.length;
       this.retries.delete(calKey(r.calId));
       const key = `events:${r.calId}`;
       if (r.full) parts.set(key, fingerprint(r.events!));
-      else if (r.events!.length > 0 || (r.deletedUids?.length ?? 0) > 0 || (r.deletedHrefs?.length ?? 0) > 0) {
+      else if (r.events!.length > 0 || (r.deletedUids?.length ?? 0) > 0 || (r.deletedHrefs?.length ?? 0) > 0 || (r.replacedHrefs?.length ?? 0) > 0) {
         // A feed names only what changed: anything it names is news. What
         // the window holds then is not known here, so the next full refresh
         // is compared against nothing and reports once.
         parts.set(key, `delta:${now}:${++this.deltaSeen}`);
       } else keep(key);
+    }
+    // Rows stored before the cache knew the zone of their times are read again, a few objects per calendar and cycle
+    // (H2 of the first review of anker-nach-zonenwechsel): no pull writes a row before the window again.
+    if (target.readEventObjects) {
+      for (const r of pulled) {
+        if (gen !== this.generation) return stoppedHere();
+        if (!r.error) await this.readUnzonedAgain(account.id, r.calId, target, cache, r.full, now);
+      }
+    }
+    // Anchors whose event has no row asked whether it is deleted (anker-loeschurteil-ohne-beleg): asked of the
+    // provider here, a few per cycle, after the pulls, so a row the pull brought back has answered the question.
+    if (target.lookUpEvents) {
+      if (gen !== this.generation) return stoppedHere();
+      await this.answerLookups(account.id, target, cache, new Set(eventCalendarsOf(collections).map((c) => c.id)), (calId) => this.waitingOn(calKey(calId), now) !== null, now);
     }
     // The task side runs whatever happened to the calendars (finding B2,
     // 19.10.): it used to sit behind the sign-in check below and behind every
