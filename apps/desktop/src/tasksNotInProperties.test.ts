@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { frontmatterSpan, resolveTaskOrdinal, scanTasks, setChecklistTaskDone, type TaskRecord } from "@plainva/core";
+import { frontmatterSpan, resolveTaskOrdinal, scanTasks, setChecklistTaskDone, sourceLinesOf, type TaskRecord } from "@plainva/core";
 import {
-  appendTaskLine, checkboxReminderSources, dueTaskRows, listTaskLines, noteTaskTick, promoteTask, relocateReminderLine,
+  appendTaskLine, checkboxReminderSources, dueTaskRows, listTaskLines, noteTaskTick, parseNoteCard, promoteTask, relocateReminderLine,
   replaceCheckboxWithLink, taskLineChange, type PromoteTaskOptions,
 } from "@plainva/ui";
 import { buildTaskDbFile } from "./services/taskDatabase";
@@ -186,5 +186,101 @@ describe("reminders on the phone: a named limit (relocateReminderLine)", () => {
     const keys = checkboxReminderSources(dueTaskRows({ notes })).map((source) => source.key);
     // Before, the block's "Alpha" was the first of two and the text's "Alpha" got `~2`; now it is the only one.
     expect(keys).toEqual([`checkbox:${PATH}#Alpha 📅 2026-01-05 10:00`, `checkbox:${PATH}#id:g1`, `checkbox:${PATH}#Delta 📅 2026-01-07 10:00`]);
+  });
+});
+
+/**
+ * The card (pinboard of both shells, `NoteCardBody`) reads its head wider than
+ * the block on purpose (ADR 0009 addendum, point 6): `splitFrontmatter` closes
+ * at `...` or an indented `---`, where `frontmatterSpan` goes on to the next
+ * `---`. A box between the two is drawn, but the scan knows no task there. The
+ * card takes each box's number from the scan by its line; a box the scan does
+ * not know carries none and cannot be ticked. First review round, H1.
+ */
+describe("the card ticks the line it shows", () => {
+  /** The card's drawn boxes, in order, with the line each stands on (no quotes in these forms). */
+  function drawn(note: string): Array<{ line: number; ordinal: number | null; text: string; done: boolean }> {
+    const lines = sourceLinesOf(note).map((l) => l.text);
+    const boxes = parseNoteCard(note, { maxBlocks: 10_000 }).blocks.flatMap((b) => (b.kind === "task" ? [b] : []));
+    const taskLines = lines.map((text, i) => (/^\s*[-*+] \[.\]/.test(text) ? i : -1)).filter((i) => i >= 0);
+    // The card draws the last boxes of the note: its head hides the first ones.
+    const shown = taskLines.slice(taskLines.length - boxes.length);
+    return boxes.map((b, k) => ({ line: shown[k], ordinal: b.ordinal, text: b.text, done: b.done }));
+  }
+  /** The one line a tick changed, or null. */
+  function tickedLine(note: string, box: { ordinal: number | null; text: string; done: boolean }): number | null {
+    if (box.ordinal === null) return null;
+    const after = noteTaskTick({ ordinal: box.ordinal, text: box.text }, !box.done)(note);
+    if (after === null || after === note) return null;
+    const before = note.split(/\r?\n/), now = after.split(/\r?\n/);
+    const changed = now.map((line, i) => (line !== before[i] ? i : -1)).filter((i) => i >= 0);
+    expect(changed).toHaveLength(1);
+    return changed[0];
+  }
+
+  const FORMS: Array<{ name: string; note: string; ticks: Array<number | null> }> = [
+    // The smallest forms of the review: the first A lies in the block (not tickable), the second is the scan's task 0.
+    { name: "`...` closes the card's head", note: "---\ntitle: x\n...\n- [ ] A\n---\n- [ ] A\n", ticks: [null, 5] },
+    { name: "an indented `---` closes the card's head", note: "---\ntitle: x\n  ---\n- [ ] A\n---\n- [ ] A\n", ticks: [null, 5] },
+    { name: "two boxes in between", note: "---\ntitle: x\n...\n- [ ] A\n- [ ] B\n---\n- [ ] C\n", ticks: [null, null, 6] },
+    {
+      name: "CRLF, `----` and an indented `---` in the head, a twin below",
+      note: "---\r\nkey: '- [ ] in a string'\r\n  - [ ] Alpha\r\n----\r\n- [x] Done\r\n  ---\r\n- [-] Canc\r\n---\r\n| x | y |\r\n- [ ] Alpha\r\n  - [ ] Alpha\r\n",
+      ticks: [null, 9, 10],
+    },
+    // Without a wider head, every box is the scan's and ticks its own line.
+    { name: "a plain block", note: "---\ntitle: x\n---\n- [ ] A\n- [ ] A\n", ticks: [3, 4] },
+    { name: "no block", note: "- [ ] A\n---\n- [ ] A\n", ticks: [0, 2] },
+  ];
+
+  for (const form of FORMS) {
+    it(form.name, () => {
+      expect.hasAssertions();
+      const boxes = drawn(form.note);
+      expect(boxes.map((box) => tickedLine(form.note, box))).toEqual(form.ticks);
+      // A tickable box ticks the line it is drawn on, never another.
+      for (const box of boxes) if (box.ordinal !== null) expect(tickedLine(form.note, box)).toBe(box.line);
+      // The card's numbers are the scan's.
+      const byLine = new Map(scanTasks(form.note).map((task) => [task.line, task.ordinal]));
+      for (const box of boxes) expect(box.ordinal).toBe(byLine.get(box.line) ?? null);
+    });
+  }
+});
+
+/**
+ * A reminder delivered before the update can name a box line of the block. It
+ * is no task now; relocating it must not turn it into the task of the same
+ * words in another note (first review round, F1): only a note that is gone is
+ * looked for elsewhere.
+ */
+describe("a reminder whose note exists stays in its note", () => {
+  const OTHER = "Notes/Other.md";
+  const blockOnly = "---\nnotes: |\n  - [ ] Beta 📅 2026-01-05 10:00\n---\nText.\n";
+  const other = "- [ ] Beta 📅 2026-01-05 10:00\n";
+  const recordsOf = (notes: Record<string, string>): TaskRecord[] =>
+    Object.entries(notes).flatMap(([path, text]) => scanTasks(text).map((task) => ({ ...task, path, title: path, excluded: false })));
+  const line = { path: PATH, ordinal: 0, text: "Beta 📅 2026-01-05 10:00" };
+
+  it("a note without a task row, but existing, is not left", () => {
+    expect.hasAssertions();
+    const records = recordsOf({ [PATH]: blockOnly, [OTHER]: other });
+    expect(relocateReminderLine(records, line, true)).toBeNull();
+    // The tick then goes to its own note and finds nothing there.
+    expect(noteTaskTick(line, true)(blockOnly)).toBeNull();
+  });
+
+  it("a note with other tasks is known to exist from its rows alone", () => {
+    expect.hasAssertions();
+    const withBody = `${blockOnly}- [ ] Gamma\n`;
+    const records = recordsOf({ [PATH]: withBody, [OTHER]: other });
+    expect(relocateReminderLine(records, line)).toBeNull();
+    expect(relocateReminderLine(records, line, true)).toBeNull();
+  });
+
+  it("a note that is gone is still found again where it was moved", () => {
+    expect.hasAssertions();
+    const records = recordsOf({ [OTHER]: other });
+    expect(relocateReminderLine(records, line, false)).toEqual({ ...line, path: OTHER });
+    expect(relocateReminderLine(records, line)).toEqual({ ...line, path: OTHER });
   });
 });

@@ -197,6 +197,15 @@ describe("a box written as HTML in the properties block is no box either", () =>
     const open = "---\n<input type=\"checkbox\"> top\n";
     expect(setHtmlCheckboxChecked(open, 0, true).changed).toBe(true);
   });
+
+  it("a box in the first line behind the block is the first box", () => {
+    expect.hasAssertions();
+    const note = "---\ntitle: x\n---\n<input type=\"checkbox\"> right behind\n<input type=\"checkbox\"> next\n";
+    const result = setHtmlCheckboxChecked(note, 0, true);
+    expect(result).toEqual({ content: note.replace("<input type=\"checkbox\"> right behind", "<input type=\"checkbox\" checked> right behind"), changed: true });
+    expect(setHtmlCheckboxChecked(note, 1, true).content).toBe(note.replace("<input type=\"checkbox\"> next", "<input type=\"checkbox\" checked> next"));
+    expect(setHtmlCheckboxChecked(note, 2, true)).toEqual({ content: note, changed: false });
+  });
 });
 
 describe("read in pieces", () => {

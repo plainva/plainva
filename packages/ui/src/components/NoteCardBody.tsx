@@ -89,11 +89,14 @@ export function NoteCardBody({ blocks, onToggleTask, renderImage, renderAudio, l
                 <input
                   type="checkbox"
                   checked={b.closed}
-                  disabled={!onToggleTask}
+                  disabled={!onToggleTask || b.ordinal === null}
                   onClick={(e) => e.stopPropagation()}
                   onPointerDown={(e) => e.stopPropagation()}
-                  onChange={(e) => onToggleTask?.({ ordinal: b.ordinal, text: b.text }, e.currentTarget.checked)}
-                  style={{ marginTop: 3, flexShrink: 0, accentColor: "var(--accent-color)", cursor: onToggleTask ? "pointer" : "default" }}
+                  onChange={(e) => {
+                    const ordinal = b.ordinal;
+                    if (ordinal !== null) onToggleTask?.({ ordinal, text: b.text }, e.currentTarget.checked);
+                  }}
+                  style={{ marginTop: 3, flexShrink: 0, accentColor: "var(--accent-color)", cursor: onToggleTask && b.ordinal !== null ? "pointer" : "default" }}
                   aria-label={undefined}
                 />
                 <span style={b.closed ? { textDecoration: "line-through", color: "var(--text-muted)" } : undefined}>
