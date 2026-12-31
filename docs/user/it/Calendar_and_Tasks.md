@@ -142,7 +142,7 @@ Da quel momento i due restano collegati, secondo tre regole fisse:
 * **Se sposti l'appuntamento** in Google, Outlook o sul server CalDAV, **la colonna della data della nota lo segue.**
   La segue solo quando l'appuntamento si sposta davvero; il nuovo orario viene scritto allora nel fuso orario del dispositivo che sincronizza per primo lo spostamento. Se viaggi in un altro fuso orario, o un secondo dispositivo in un altro fuso orario lavora sullo stesso vault, la colonna della data resta com'è.
 * **Se elimini la nota,** la finestra di eliminazione dice che è collegata a un appuntamento. L'appuntamento resta presso il tuo provider: Plainva non lo elimina mai di passaggio.
-* **Se elimini l'appuntamento,** sparisce solo il collegamento. La nota e la sua data restano intatte.
+* **Se elimini l'appuntamento,** sparisce solo il collegamento, non appena il tuo provider ha confermato l'eliminazione; possono servire alcune sincronizzazioni. Se non può confermarla, il collegamento resta finché non lo togli tu: in **Sorgente Markdown**, elimina la voce di elenco dell'appuntamento sotto `plainva.events` (inizia con `- uid:`; la sua riga `start` ti dice di quale appuntamento si tratta). In ogni caso la nota e la sua data restano intatte.
 
 È una cosa diversa dal **bloccare tempo** su un'attività: lì riservi tempo per qualcosa e la data dell'attività resta dov'è. Qui dici: *questa voce È questo appuntamento.*
 

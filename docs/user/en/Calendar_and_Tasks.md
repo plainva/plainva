@@ -142,7 +142,7 @@ From then on the two stay linked, by three fixed rules:
 * **Move the appointment** in Google, Outlook or on the CalDAV server and **the note's date column follows.**
   It follows only a real move; the new time is then written in the time zone of the device that syncs the move first. If you travel to another time zone, or a second device in another time zone works on the same vault, the date column stays as it is.
 * **Delete the note** and the deletion dialog says that it is linked to an appointment. The appointment stays at your provider — Plainva never deletes it as a side effect.
-* **Delete the appointment** and only the link disappears. The note and its date are left untouched.
+* **Delete the appointment** and only the link disappears, once your provider has confirmed the deletion; that can take a few syncs. If it cannot confirm it, the link stays until you remove it yourself: in **Markdown Source**, delete the appointment's list item under `plainva.events` (it starts with `- uid:`; its `start` line tells you which appointment it is). Either way, the note and its date are left untouched.
 
 This is a different thing from **blocking time** on a task: there you reserve time for something, and the task's date stays where it is. Here you say: *this entry IS this appointment.*
 

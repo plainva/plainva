@@ -142,7 +142,7 @@ A partir daí os dois ficam vinculados, por três regras fixas:
 * **Se você mover o compromisso** no Google, no Outlook ou no servidor CalDAV, **a coluna de data da nota acompanha.**
   Ela só acompanha uma mudança real; a nova hora é então escrita no fuso horário do dispositivo que sincroniza a mudança primeiro. Se você viajar para outro fuso horário, ou um segundo dispositivo em outro fuso horário trabalhar no mesmo vault, a coluna de data fica como está.
 * **Se você excluir a nota,** a caixa de diálogo de exclusão informa que ela está vinculada a um compromisso. O compromisso permanece no seu provedor — o Plainva nunca o exclui de passagem.
-* **Se você excluir o compromisso,** apenas o vínculo desaparece. A nota e sua data ficam intactas.
+* **Se você excluir o compromisso,** apenas o vínculo desaparece, assim que seu provedor tiver confirmado a exclusão; isso pode levar algumas sincronizações. Se ele não puder confirmá-la, o vínculo fica até você mesmo removê-lo: em **Código Markdown**, apague o item de lista do compromisso em `plainva.events` (ele começa com `- uid:`; a linha `start` diz qual compromisso é). Em qualquer caso, a nota e sua data ficam intactas.
 
 Isso é diferente de **reservar tempo** numa tarefa: lá você reserva tempo para algo e a data da tarefa continua onde está. Aqui você diz: *este item É este compromisso.*
 
