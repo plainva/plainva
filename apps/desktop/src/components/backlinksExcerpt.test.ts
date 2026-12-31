@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { extractLinksAndTags, linkSpansIn, parseMarkdownAst } from "@plainva/core";
-import { backlinkContexts, backlinkPlaces, excerptSegments, EXCERPT_AROUND_CHARS, EXCERPT_OWN_CHARS, type BacklinkTarget } from "@plainva/ui";
+import { extractLinksAndTags, LINK_SPAN_TEXT_LIMIT, linkSpansIn, parseMarkdownAst } from "@plainva/core";
+import { backlinkContexts, backlinkPlaces, excerptSegments, EXCERPT_AROUND_CHARS, EXCERPT_LONG_LINE_READ, EXCERPT_OWN_CHARS, type BacklinkTarget } from "@plainva/ui";
 
 /**
  * A backlink's place with its surroundings (issue #239, both shells): the line
@@ -116,5 +116,93 @@ describe("linkSpansIn", () => {
 
   it("finds no link in code", () => {
     expect(linkSpansIn("`[[Target]]` and ``[a](b.md)``")).toEqual([]);
+  });
+});
+
+/** The first review of #239 (2026-12-31): F1 long lines, F2 a link over two lines, F3 cuts inside a character, F4 forms no test held. */
+describe("backlinkPlaces, follow-up", () => {
+  const own = (content: string, line: number, at: (line: number) => BacklinkTarget[] = () => wiki) => backlinkPlaces(content, [line], at)[0]!.excerpt.find((l) => l.own)!;
+  const marked = (l: { text: string; marks: Array<{ from: number; to: number }> }) => excerptSegments(l as never).filter((s) => s.mark).map((s) => s.text);
+  const loneSurrogate = (text: string) => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(text);
+
+  it("F1: a line longer than the parser's window shows and marks the link, with a lead before it", () => {
+    const line = `${"w ".repeat(2100)}[[Target]] after`;
+    expect(line.length).toBeGreaterThan(LINK_SPAN_TEXT_LIMIT);
+    const l = own(line, 1);
+    expect(marked(l)).toEqual(["[[Target]]"]);
+    expect(l.cutStart).toBe(true);
+    expect(l.text.length).toBeLessThanOrEqual(EXCERPT_OWN_CHARS);
+    // A lead of words before the link, not the link at the excerpt's very start (B07).
+    expect(l.marks[0]!.from).toBeGreaterThanOrEqual(60);
+    expect(l.text.startsWith("w ")).toBe(true);
+  });
+
+  it("F1: a link that a window of a long line cuts in half is read whole in the next window", () => {
+    for (let pad = LINK_SPAN_TEXT_LIMIT - 12; pad <= LINK_SPAN_TEXT_LIMIT + 2; pad++) {
+      const line = `${"x".repeat(pad)} [[Target]] ${"y ".repeat(2000)}`;
+      expect(marked(own(line, 1))).toEqual(["[[Target]]"]);
+    }
+  });
+
+  it("F1: beyond the bounded read, the line's start is shown unmarked", () => {
+    const line = `${"w ".repeat(EXCERPT_LONG_LINE_READ / 2 + 10)}[[Target]]`;
+    const l = own(line, 1);
+    expect(l.marks).toEqual([]);
+    expect(l.cutStart).toBe(false);
+  });
+
+  it("F2: a link that runs on into the next line is marked on both lines", () => {
+    const content = "[the\nTarget](Target.md) end";
+    const indexed = extractLinksAndTags(parseMarkdownAst(content), content).links;
+    expect(indexed.map((l) => [l.type, l.target, l.line])).toEqual([["markdown-link", "Target.md", 1]]);
+    const [place] = backlinkPlaces(content, [1], () => md);
+    const [first, second] = place!.excerpt;
+    expect(first!.own).toBe(true);
+    expect(marked(first!)).toEqual(["[the"]);
+    expect(second!.own).toBe(false);
+    expect(marked(second!)).toEqual(["Target](Target.md)"]);
+    // Within a list item and a quote alike.
+    expect(marked(own("- see [the\n  Target](Target.md) end", 1, () => md))).toEqual(["[the"]);
+    expect(marked(own("> see [the\n> Target](Target.md) end", 1, () => md))).toEqual(["[the"]);
+  });
+
+  it("F3: no cut falls inside a character, on the own line or the lines around it", () => {
+    const smileys = "😀".repeat(200);
+    const family = "👨‍👩‍👧".repeat(60);
+    for (const run of [smileys, family, "é".repeat(300), `a${smileys}`]) {
+      const [place] = backlinkPlaces(`${run}\n${run} [[Target]] ${run}\n${run}`, [2], () => wiki);
+      expect(place!.excerpt).toHaveLength(3);
+      for (const l of place!.excerpt) {
+        expect(loneSurrogate(l.text)).toBe(false);
+        // Each piece is whole characters of the run: what is left of its start and end is a whole cluster.
+        const unit = run === family ? "👨‍👩‍👧" : null;
+        if (unit && !l.own) expect(l.text.split(unit).join("")).toBe("");
+      }
+      expect(marked(place!.excerpt[1]!)).toEqual(["[[Target]]"]);
+    }
+  });
+
+  it("F4: the quote and callout marker stays off every line (B15)", () => {
+    const quote = backlinkPlaces("> before\n> quoted [[Target]]\n> after", [2], () => wiki)[0]!.excerpt.map((l) => l.text);
+    expect(quote).toEqual(["before", "quoted [[Target]]", "after"]);
+    const callout = backlinkPlaces("> [!note] Title\n> body [[Target]]\n> more", [2], () => wiki)[0]!.excerpt.map((l) => l.text);
+    expect(callout).toEqual(["[!note] Title", "body [[Target]]", "more"]);
+  });
+
+  it("F4: a byte order mark stays off the first line (B16)", () => {
+    expect(own("﻿- item [[Target]]\nnext", 1).text).toBe("item [[Target]]");
+  });
+
+  it("F4: a rule stops the surroundings (B04)", () => {
+    expect(backlinkPlaces("Before\n\n***\nOwn [[Target]]\n___\nAfter", [4], () => wiki)[0]!.excerpt.map((l) => l.text)).toEqual(["Own [[Target]]"]);
+  });
+
+  it("F4: the properties block is no surrounding of the line under it (B05, B18)", () => {
+    // Its closing fence is a rule as well: with either mutant alone the excerpt stays the same, together with B04 it would not.
+    for (const content of ["---\ntitle: x\n---\nBody [[Target]]", "---\ntitle: x\n---\n\nBody [[Target]]"]) {
+      const lines = content.split("\n");
+      const n = lines.indexOf("Body [[Target]]") + 1;
+      expect(backlinkPlaces(content, [n], () => wiki)[0]!.excerpt.map((l) => l.text)).toEqual(["Body [[Target]]"]);
+    }
   });
 });

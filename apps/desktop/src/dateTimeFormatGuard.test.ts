@@ -30,6 +30,7 @@ const EXCEPTIONS: Record<string, { lines: number; why: string }> = {
   "packages/ui/src/lib/commentExport.ts": { lines: 1, why: "the default date of a comment export: written into the exported file" },
   "packages/ui/src/ai/aiSituation.ts": { lines: 1, why: "the weekday the assistant is told, in English: text for the model, not for a person" },
   "packages/ui/src/mail/mailOut.ts": { lines: 2, why: "the quoted header of a reply or a forward: written into the outgoing mail" },
+  "packages/ui/src/lib/backlinks.ts": { lines: 1, why: "Intl.Segmenter cuts a backlink's excerpt between graphemes: no date or time at all" },
 };
 
 /**
@@ -405,7 +406,7 @@ describe("date/time formatter guard", () => {
     }
     expect(Object.fromEntries([...found].sort())).toEqual(Object.fromEntries(Object.entries(EXCEPTIONS).map(([file, e]) => [file, e.lines]).sort()));
     // The number the report names: every exception line carries its reason.
-    expect([...found.values()].reduce((a, b) => a + b, 0)).toBe(7);
+    expect([...found.values()].reduce((a, b) => a + b, 0)).toBe(8);
   });
 
   it("holds each waiting file to what it waits for: its findings counted, its writing places named", async () => {
