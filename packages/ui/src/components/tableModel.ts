@@ -398,7 +398,9 @@ const starts = new Map<string, boolean>();
  * table at the editor's last row: a list item
  * lezer sees deeper or shallower than Markdown asks another indentation of
  * the rows (round 2: a row more or less was written). A free table's rows
- * ask no indentation and end as Markdown ends them (`tableSourceLines`).
+ * ask no indentation and end as Markdown ends them (`tableSourceLines`);
+ * one that micromark reads in a list item is read with its rows and the
+ * line below as well, and proven the same way.
  *
  * Named limits: a fenced code block or an HTML block opened above those
  * lines and closed among them is read here as opened there (lezer, which
@@ -410,53 +412,66 @@ function startsBelowATableAbove(before: readonly string[], table: readonly strin
   // Nothing above, or a blank line with the head at the margin below it: a table starts here.
   if (before.length === 0 || (before.length === 1 && before[0] === "")) return true;
   if (before.length > ABOVE_LIMIT) return false;
-  // A free table's rows end without a container's indentation (see above):
-  // its head and delimiter row are read.
-  const rows = containers.length > 0;
-  if (rows && next === undefined) return false;
-  // A row ends the table to Markdown or goes on by what stands before its
-  // text, the containers' marks and indentation: the editor has already
-  // ended the table at a row whose text starts another block. So each row
-  // is read as those marks with one cell, and a run of rows alike as one:
-  // what is typed in a cell asks nothing again.
-  const body: string[] = [];
-  if (rows) for (const row of table.slice(2)) {
-    const mark = row.match(/^[ \t>]*/)![0];
-    const read = mark.length < row.length ? mark + "| r |" : row;
-    if (body[body.length - 1] !== read) body.push(read);
-  }
-  const lines = [...[...before].reverse(), table[0], table[1], ...body, ...(rows && next !== null ? [next!] : [])];
-  const line = before.length + 1;
-  const text = lines.join("\n");
-  const key = `${containers.map((c) => (c.kind === "quote" ? ">" : c.columns)).join(",")}\n${text}`;
-  const known = starts.get(key);
-  if (known !== undefined) return known;
-  const tree = parseMarkdownTree(text) as unknown as Node;
-  const end = budgetReadingFailed(text) ? null : found(tree);
-  const proven = end !== null && (!rows || end === line + 1 + body.length);
-  if (starts.size >= START_CACHE_SIZE) starts.delete(starts.keys().next().value!);
-  starts.set(key, proven);
-  return proven;
+  // The rows are read with the table, and the line below them (see above),
+  // where that line is known. A container's table needs them: undefined,
+  // not proven. A free table's rows ask no indentation, unless micromark
+  // reads it in a list item the editor does not see (`deeper`, below).
+  const inContainer = containers.length > 0;
+  if (inContainer && next === undefined) return false;
+  return read(next !== undefined);
 
-  // The last line of the table micromark begins at the head, in as many
-  // quotes as the editor's containers (each `>` before a row's text is a
-  // mark to both, not a cell's text) and no more containers than those. The
-  // list items and footnotes may differ: lezer may still see one that a
-  // line at the margin has closed to Markdown (`- x`, `1.`, the table
-  // indented two); what they ask of a row's indentation is proven by the
-  // end itself (round 2: counting them as well left tables undrawn that the
-  // oracle found written right).
-  function found(node: Node, path: string[] = []): number | null {
-    for (const child of node.children ?? []) {
-      const from = child.position?.start.line ?? 0, to = child.position?.end.line ?? 0;
-      if (line < from || line > to) continue;
-      if (child.type === "table") return from === line && quotes(path) === quotes(containers.map((c) => c.kind)) ? to : null;
-      if (child.type === "list") return found(child, path);
-      const kind = child.type === "blockquote" ? "quote" : child.type === "listItem" || child.type === "footnoteDefinition" ? "indent" : null;
-      if (!kind || path.length >= containers.length) return null;
-      return found(child, [...path, kind]);
+  function read(rows: boolean): boolean {
+    // A row ends the table to Markdown or goes on by what stands before its
+    // text, the containers' marks and indentation: the editor has already
+    // ended the table at a row whose text starts another block. So each row
+    // is read as those marks with one cell, and a run of rows alike as one:
+    // what is typed in a cell asks nothing again.
+    const body: string[] = [];
+    if (rows) for (const row of table.slice(2)) {
+      const mark = row.match(/^[ \t>]*/)![0];
+      const read = mark.length < row.length ? mark + "| r |" : row;
+      if (body[body.length - 1] !== read) body.push(read);
     }
-    return null;
+    const lines = [...[...before].reverse(), table[0], table[1], ...body, ...(rows && next !== null ? [next!] : [])];
+    const line = before.length + 1;
+    const text = lines.join("\n");
+    const key = `${containers.map((c) => (c.kind === "quote" ? ">" : c.columns)).join(",")}\n${text}`;
+    const known = starts.get(key);
+    if (known !== undefined) return known;
+    const tree = parseMarkdownTree(text) as unknown as Node;
+    const got = budgetReadingFailed(text) ? null : found(tree);
+    // In a container, or in more list items than the editor's containers,
+    // the table is proven only by where micromark ends it (`deeper`).
+    const proven = got !== null && (!inContainer && !got.deeper ? true : rows && got.end === line + 1 + body.length);
+    if (starts.size >= START_CACHE_SIZE) starts.delete(starts.keys().next().value!);
+    starts.set(key, proven);
+    return proven;
+
+    // The last line of the table micromark begins at the head, in as many
+    // quotes as the editor's containers (each `>` before a row's text is a
+    // mark to both, not a cell's text), and whether it stands in more
+    // containers than those (`deeper`; only list items and footnotes can be
+    // more). The list items and footnotes may differ: lezer may still see one
+    // that a line at the margin has closed to Markdown (`- x`, `1.`, the
+    // table indented two), or close one Markdown keeps open (an empty item
+    // under an ordered one, a list in a long note); what they ask of a row's
+    // indentation is proven by the end itself (round 2: counting them as well
+    // left tables undrawn that the oracle found written right, three of them
+    // in this repository's documentation).
+    function found(node: Node, path: string[] = []): { end: number; deeper: boolean } | null {
+      for (const child of node.children ?? []) {
+        const from = child.position?.start.line ?? 0, to = child.position?.end.line ?? 0;
+        if (line < from || line > to) continue;
+        if (child.type === "table") return from === line && quotes(path) === quotes(containers.map((c) => c.kind)) ? { end: to, deeper: path.length > containers.length } : null;
+        if (child.type === "list") return found(child, path);
+        const kind = child.type === "blockquote" ? "quote" : child.type === "listItem" || child.type === "footnoteDefinition" ? "indent" : null;
+        // Beyond the editor's containers only list items and footnotes: a
+        // quote there is one the editor does not read (no table).
+        if (!kind || (path.length >= containers.length && kind === "quote")) return null;
+        return found(child, [...path, kind]);
+      }
+      return null;
+    }
   }
 }
 

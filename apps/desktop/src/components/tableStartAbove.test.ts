@@ -326,6 +326,20 @@ describe("a table starts and ends where micromark does (tabellenende-wie-markdow
     expect(rowsAt("foo\n-\n  " + TABLE.join("\n  ") + "\n  next\n", 2)).toEqual({ drawn: 2, markdown: 2 });
     expect(rowsAt("foo\n=\n  " + TABLE.join("\n  ") + "\n  next\n", 2)).toEqual({ drawn: 2, markdown: 2 });
   });
+  // lezer closes a list item that Markdown keeps open (an empty item under an
+  // ordered one): the editor reads the table free, or in the quote alone,
+  // micromark in the item. Proven by where micromark ends it, read with its
+  // rows and the line below: drawn where both end it there, not where the
+  // line below ends Markdown's table and goes on in the editor's.
+  for (const [where, mark] of [["free", ""], ["in a quote", "> "]] as const) {
+    const doc = (s: string) => s.split("\n").map((l) => (l === "" ? "" : mark + l)).join("\n");
+    it(`a table in a list item the editor does not see, ${where}: proven by its end`, () => {
+      const above = "1. foo\n-\n  x | y\n  --|--\n  3 | 4\n";
+      expect(rowsAt(doc(above), 2)).toEqual({ drawn: 1, markdown: 1 });
+      expect(rowsAt(doc(above + "  next\n"), 2)).toEqual({ drawn: 2, markdown: 2 });
+      expect(rowsAt(doc(above + "next\n"), 2)).toEqual({ drawn: null, markdown: 1 });
+    });
+  }
   // The line below the last row is read with the rows: here it goes on in
   // Markdown's table and ends the editor's, or the other way round.
   const BELOW: [string, string, string, number][] = [
