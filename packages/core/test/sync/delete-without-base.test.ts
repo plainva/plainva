@@ -484,6 +484,8 @@ describe("chains through a refused or failed step, at four services (second revi
         };
         expect(srv.files()).toEqual(left);
         expect(own(await d.files())).toEqual(left);
+        // Once the move went, the deletion waits for nothing and settles.
+        expect(await d.db.query("SELECT operation, file_path FROM offline_queue")).toEqual([]);
       });
 
       it("a synced note deleted, a new note under its name deleted too, another device's file at the name: it stays (the second deletion reads what the first settled)", async () => {
@@ -588,6 +590,27 @@ describe("what a deletion expects where its row gave way (owed_rows, abgleich-ei
     const renewed = (await db.queryOne<{ id: number }>(`SELECT id FROM offline_queue WHERE operation = 'delete'`))!.id;
     expect(renewed).toBeGreaterThan(d);
     expect(await queue.owedRowOf(renewed)).toMatchObject({ path: null, base_etag: "E1" });
+  });
+
+  // Review B8: the deletion moved behind a move is the same deletion. It used
+  // to come back without the earlier deletion it waits on and without the
+  // uploads of its own it may take at the name, as one that waited on nothing.
+  it("a deletion moved to the end of the queue keeps the deletion it waits on, its own uploads and its journal mark", async () => {
+    const { db, queue } = await world();
+    await row(db, "a.md", "E1");
+    await row(db, "b.md", "E2");
+    await queue.queueDelete("b.md", CONFIRMED);
+    await queue.queueDelete("a.md", CONFIRMED);
+    const [first, d] = (await db.query<{ id: number }>(`SELECT id FROM offline_queue WHERE operation = 'delete' ORDER BY id`)).map((r) => r.id);
+    await db.execute(`UPDATE offline_queue SET owed_delete_id = ?, own_uploads = ?, delete_journaled = 1 WHERE id = ?`, [first, '["s1"]', d]);
+    await queue.requeueDeletionBehind(await opOf(db, d!));
+    const renewed = await db.queryOne<{ id: number; owed_delete_id: number | null; own_uploads: string | null; delete_journaled: number; delete_confirmed_at: number | null }>(
+      `SELECT id, owed_delete_id, own_uploads, delete_journaled, delete_confirmed_at FROM offline_queue WHERE operation = 'delete' AND file_path = 'a.md'`
+    );
+    expect(renewed!.id).toBeGreaterThan(d!);
+    expect(renewed).toMatchObject({ owed_delete_id: first, own_uploads: '["s1"]', delete_journaled: 1 });
+    expect(renewed!.delete_confirmed_at).not.toBeNull();
+    expect(await db.queryOne(`SELECT id FROM offline_queue WHERE id = ?`, [d])).toBeNull();
   });
 
   it("a move refused where its old name holds another file again: the deletion that marked the moved row keeps what it expects of it", async () => {

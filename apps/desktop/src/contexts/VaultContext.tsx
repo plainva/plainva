@@ -3097,6 +3097,10 @@ export const VaultProvider: React.FC<{
     return underActivationOverlay(vaultPath, "activate", onProgress, (report) => withSyncStopped(stepPorts(vaultPath), async (on) => {
       // Every handle from the runtime on screen now (`workspaceSteps.ts`).
       if (!on.db || !on.belowChain || !on.target) throw new Error("workspace-no-connection");
+      // The sync's modules came with the open of the vault this step runs on;
+      // none loads here (`syncModules`).
+      const sync = syncModulesLoaded;
+      if (!sync) throw new Error("workspace-no-connection");
       const workspaceState = new workspace.SqlWorkspaceStateStore(on.db);
       workspaceStateRef.current = workspaceState;
       const result = await (await workspaceLifecycle()).activatePreparedPersonalWorkspace({
@@ -3110,8 +3114,11 @@ export const VaultProvider: React.FC<{
       });
       // Keep the legacy queue intact until encrypted initialization succeeds. It
       // is ignored from now on, but clearing it earlier could lose pending work if
-      // the selected remote turns out to contain another workspace.
-      await on.db.execute("DELETE FROM offline_queue");
+      // the selected remote turns out to contain another workspace. Cleared
+      // with what the queue keeps beside it (owed_rows, moved_over, the marks
+      // on the rows): left behind, they spoke for deletions that no longer
+      // exist (review B9).
+      await new sync.SyncQueue(on.db).clearAll();
       await reopenAfterStep(vaultPath);
       return { queued: result.queued, total: result.total };
     }));

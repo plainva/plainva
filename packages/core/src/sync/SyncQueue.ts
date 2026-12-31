@@ -811,15 +811,21 @@ export class SyncQueue {
    * Moves a deletion to the end of the queue, as it is: the person's
    * confirmation stays with it (`delete_confirmed_at`), so the guard against
    * mass deletions still counts it as confirmed (F44), and so does what this
-   * device knew of the path at the remote (`remote_known`).
+   * device knew of the path at the remote (`remote_known`), which uploads of
+   * its own it may take there (`own_uploads`), whether its journal entry is
+   * written (`delete_journaled`), and the earlier deletion it waits on
+   * (`owed_delete_id`). Taken from the row as the queue holds it, not from
+   * `op`: what was read for the push may be older. Without them the
+   * deletion went on as one that waited on nothing (review B8).
    */
   async requeueDeletionBehind(op: SyncOperation): Promise<void> {
     await this.db.transaction(async (tx) => {
-      await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [op.id]);
       await tx.execute(
-        `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, 'delete', ?, ?, ?)`,
-        [op.file_path, Date.now(), op.delete_confirmed_at ?? null, op.remote_known ?? null]
+        `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known, own_uploads, owed_delete_id, delete_journaled)
+         SELECT file_path, 'delete', ?, delete_confirmed_at, remote_known, own_uploads, owed_delete_id, delete_journaled FROM offline_queue WHERE id = ? AND operation = 'delete'`,
+        [Date.now(), op.id]
       );
+      await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [op.id]);
       // The rows and moves marked with the deletion follow it to its new id.
       const renewed = await lastDeletionOf(tx, op.file_path);
       if (renewed != null) {
@@ -1218,10 +1224,14 @@ export class SyncQueue {
    * would act on that folder (third review of plan "Verbinden", finding 1).
    */
   async clearAll(): Promise<void> {
-    await this.db.execute("DELETE FROM offline_queue");
-    await this.db.execute("UPDATE sync_state SET owed_delete_id = NULL WHERE owed_delete_id IS NOT NULL");
-    await this.db.execute("DELETE FROM owed_rows");
-    await this.db.execute("DELETE FROM moved_over");
+    // In one transaction: a queue cleared without its marks left them to
+    // speak for deletions that no longer exist.
+    await this.db.transaction(async (tx) => {
+      await tx.execute("DELETE FROM offline_queue");
+      await tx.execute("UPDATE sync_state SET owed_delete_id = NULL WHERE owed_delete_id IS NOT NULL");
+      await tx.execute("DELETE FROM owed_rows");
+      await tx.execute("DELETE FROM moved_over");
+    });
   }
 
   async resetStuckOperations(): Promise<void> {
