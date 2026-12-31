@@ -642,6 +642,24 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Its surroundings (issue 239): the line before and after on one line each,
+   quieter; the link's own line wraps up to three lines, the link that leads
+   here in the link colour — the desktop panel's excerpt. */
+.m-backlink-line--around {
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+.m-backlink-line--own {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.m-backlink-mark {
+  color: var(--wiki-link-color, var(--accent-color));
+  font-weight: 500;
+}
 .m-badge-muted {
   font-size: var(--text-xs);
   color: var(--text-muted);

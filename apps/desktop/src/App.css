@@ -621,6 +621,28 @@ option {
 
 /* Sidebar search results (plan Suche P4): match highlight in snippets and
    titles. Theme-correct via the accent token; text color stays inherited. */
+/* A backlink's place with its surroundings (issue #239): the line before and
+   after it on one line each, quieter; the link's own line wraps up to three
+   lines. The link that leads here is marked in the link colour. Plain text,
+   as the place's line was before. */
+.pv-backlink-excerpt { display: flex; flex-direction: column; min-width: 0; }
+.pv-backlink-excerpt-line {
+  font-size: var(--text-xs);
+  color: var(--text-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pv-backlink-excerpt-line--own {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.pv-backlink-mark { color: var(--wiki-link-color, var(--accent-color)); font-weight: 500; }
 .pv-search-mark { background: color-mix(in srgb, var(--accent-color) 24%, transparent); color: inherit; border-radius: var(--radius-xs); padding: 0 1px; }
 .pv-search-snippet { overflow-wrap: anywhere; }
 

@@ -1,5 +1,7 @@
 /** Types of `mobile-release-plan.mjs`: what a run of release-mobile.yml does with its tag. */
 export declare const PACKAGE: string;
+export declare const SIGNER_SHA256: string;
+export declare function signerMismatch(printed: string, expected?: string): string | null;
 export type MobileVersion = { version: string; base: string; kind: "release" | "interim" | "candidate"; rc: number | null };
 export declare function resolveVersion(input: {
   refType: string | undefined;

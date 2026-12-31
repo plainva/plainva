@@ -15,19 +15,28 @@
 //   - the highest candidate of X.Y.Z is on another commit → refuse (a lower one here was replaced)
 //   - candidate run missing or not green        → refuse
 //   - candidate draft missing, twice, published, not exactly one AAB and one APK, or unsigned → refuse
-//   - APK signature does not verify (apksigner) → refuse
+//   - APK signature does not verify, or not exactly one signer with our certificate (apksigner) → refuse
 //   - APK package, name or code not the candidate's → refuse
 //
 // usage (in the workflow):
 //   node mobile-release-plan.mjs resolve            → version outputs to $GITHUB_OUTPUT
 //   node mobile-release-plan.mjs candidate          → reuse/rc outputs to $GITHUB_OUTPUT
 //   node mobile-release-plan.mjs probe <tag>         → the same outputs for a read-only rehearsal
+//   node mobile-release-plan.mjs verify-signer <apksigner-print-certs.txt>
 //   node mobile-release-plan.mjs verify-apk <badging.txt> <versionName> <versionCode>
 import { appendFileSync, readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 export const PACKAGE = "com.plainva.app";
+
+/**
+ * SHA-256 of the certificate that signs the APK we build and attach to GitHub
+ * (the upload key; read from the v2 signing block of the released 0.9.4 and
+ * 0.9.5 APKs). Public: every shipped APK carries it. Installs from Play carry
+ * Google's app signing certificate instead (Play App Signing), not this one.
+ */
+export const SIGNER_SHA256 = "7f94cc1b901765456beb111c78b215f097177728ceab07e1abef341b627960c1";
 
 const TAG = /^mobile-v(\d+\.\d+\.\d+)(?:\.(\d+)|-rc\.([1-9]\d*))?$/;
 const VERSION = /^(\d+\.\d+\.\d+)(?:\.(\d+))?$/;
@@ -126,6 +135,35 @@ export function judgeCandidate(tag, commit, runs, releases, { allowPublished = f
     return { ok: false, reason: `the draft of ${tag} carries ${aabs[0].name} and ${apks[0].name}, not the signed app-release.aab and app-release.apk` };
   }
   return { ok: true, versionCode: run.number, aab: aabs[0], apk: apks[0] };
+}
+
+/**
+ * Checks `apksigner verify --print-certs` (stdout): every line that names a
+ * "certificate SHA-256 digest" must carry ours, whatever stands before it.
+ * The prefix depends on the build-tools version: build-tools 37.0.0 printed
+ * "V2 Signer:" for our APK (probe run 52962061657); the AOSP source of
+ * ApkSignerTool.java prints "Signer #N", "Signer (minSdkVersion=…, maxSdkVersion=…)"
+ * and "Source Stamp Signer". Several schemes with our certificate (V1, V2, V3
+ * once each) are one signer. Refused: no such line; any such line with another
+ * digest or without 64 hex digits; the same prefix twice, or "Signer #2" and
+ * higher (a second signer). The line with the certificate's name is not read.
+ * @returns {string | null} the mismatch, or null when the APK is signed by us alone
+ */
+export function signerMismatch(printed, expected = SIGNER_SHA256) {
+  const named = printed.split("\n").map((l) => l.trim()).filter((l) => l.includes("certificate SHA-256 digest"));
+  if (named.length === 0) return "apksigner printed no certificate SHA-256 digest";
+  const prefixes = new Set();
+  for (const line of named) {
+    const m = /^(.*?)\s*certificate SHA-256 digest:\s*([0-9a-fA-F]{64})$/.exec(line);
+    if (!m) return `cannot read the digest in '${line}'`;
+    const [, prefix, digest] = m;
+    if (digest.toLowerCase() !== expected) return `${prefix || "a signer"} has certificate SHA-256 ${digest.toLowerCase()}, expected ${expected}`;
+    const number = /#(\d+)/.exec(prefix);
+    if (number && Number(number[1]) >= 2) return `a second signer: ${prefix}`;
+    if (prefixes.has(prefix)) return `a second signer: ${prefix} twice`;
+    prefixes.add(prefix);
+  }
+  return null;
 }
 
 /**
@@ -252,6 +290,13 @@ function main(argv) {
     });
     return;
   }
+  if (mode === "verify-signer") {
+    const [file] = rest;
+    const mismatch = signerMismatch(readFileSync(file, "utf8"));
+    if (mismatch) throw new Error(`the candidate's APK is not signed by us: ${mismatch}`);
+    console.log(`APK signed by one signer, certificate SHA-256 ${SIGNER_SHA256}`);
+    return;
+  }
   if (mode === "verify-apk") {
     const [file, versionName, versionCode] = rest;
     const mismatch = badgingMismatch(readFileSync(file, "utf8"), versionName, versionCode);
@@ -259,7 +304,7 @@ function main(argv) {
     console.log(`APK is ${PACKAGE} ${versionName} (${versionCode})`);
     return;
   }
-  throw new Error("usage: mobile-release-plan.mjs resolve | candidate | probe <tag> | verify-apk <badging> <name> <code>");
+  throw new Error("usage: mobile-release-plan.mjs resolve | candidate | probe <tag> | verify-signer <certs> | verify-apk <badging> <name> <code>");
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { badgingMismatch, judgeCandidate, pickCandidate, resolveVersion } from "../scripts/mobile-release-plan.mjs";
+import { badgingMismatch, judgeCandidate, pickCandidate, resolveVersion, SIGNER_SHA256, signerMismatch } from "../scripts/mobile-release-plan.mjs";
 
 /**
  * The candidate (`mobile-vX.Y.Z-rc.N`) is the build Play's open test carries
@@ -149,6 +149,61 @@ describe("the candidate's APK", () => {
   });
 });
 
+describe("the candidate's signer", () => {
+  const OURS = SIGNER_SHA256;
+  const OTHER = "0".repeat(64);
+  /** One block of `apksigner verify --print-certs` for one prefix. */
+  const block = (prefix: string, digest = OURS) =>
+    `${prefix} certificate DN: CN=Test\n${prefix} certificate SHA-256 digest: ${digest}\n${prefix} certificate SHA-1 digest: ${"1".repeat(40)}\n${prefix} certificate MD5 digest: ${"2".repeat(32)}\n`;
+
+  // stdout of build-tools 37.0.0 for the released 0.9.5 APK (probe run
+  // 52962061657), verbatim but for the certificate's name.
+  const REAL_37 = [
+    "V2 Signer: certificate DN: CN=Test",
+    "V2 Signer: certificate SHA-256 digest: 7f94cc1b901765456beb111c78b215f097177728ceab07e1abef341b627960c1",
+    "V2 Signer: certificate SHA-1 digest: 35cbe51e9a54e3f068afb06343f4a99c2483777f",
+    "V2 Signer: certificate MD5 digest: 0119ada8d363c66752623c9a58def111",
+    "",
+  ].join("\n");
+
+  it("pins the certificate of the released APKs", () => {
+    expect(SIGNER_SHA256).toBe("7f94cc1b901765456beb111c78b215f097177728ceab07e1abef341b627960c1");
+  });
+
+  it("passes the real output of build-tools 37 and the older format", () => {
+    expect(signerMismatch(REAL_37)).toBeNull();
+    expect(signerMismatch(block("Signer #1"))).toBeNull();
+    expect(signerMismatch(block("Signer (minSdkVersion=24, maxSdkVersion=2147483647)"))).toBeNull();
+  });
+
+  it("passes several schemes with our certificate as one signer", () => {
+    expect(signerMismatch(block("V1 Signer:") + block("V2 Signer:") + block("V3 Signer:"))).toBeNull();
+  });
+
+  it("refuses an output without a digest line", () => {
+    expect(signerMismatch("")).toMatch(/no certificate SHA-256 digest/);
+    expect(signerMismatch("V2 Signer: certificate DN: CN=Test\nVerifies\n")).toMatch(/no certificate SHA-256 digest/);
+  });
+
+  it("refuses any line with another digest", () => {
+    expect(signerMismatch(block("V2 Signer:", OTHER))).toMatch(/has certificate SHA-256 0{64}/);
+    expect(signerMismatch(REAL_37 + block("Source Stamp Signer", OTHER))).toMatch(/Source Stamp Signer has certificate SHA-256 0{64}/);
+    expect(signerMismatch(REAL_37.replace("7f94cc1b", "7f94cc1c"))).toMatch(/expected 7f94cc1b/);
+  });
+
+  it("refuses a second signer", () => {
+    expect(signerMismatch(block("V2 Signer:") + block("V2 Signer:"))).toMatch(/a second signer: V2 Signer: twice/);
+    expect(signerMismatch(block("Signer #1") + block("Signer #2"))).toMatch(/a second signer: Signer #2/);
+    expect(signerMismatch(block("V2 Signer #2:"))).toMatch(/a second signer/);
+  });
+
+  it("refuses a digest line without 64 hex digits", () => {
+    expect(signerMismatch(REAL_37.replace(OURS, OURS.slice(0, 63)))).toMatch(/cannot read the digest/);
+    expect(signerMismatch(REAL_37.replace(OURS, `${OURS}ab`))).toMatch(/cannot read the digest/);
+    expect(signerMismatch(REAL_37.replace(OURS, OURS.replace("7", "g")))).toMatch(/cannot read the digest/);
+  });
+});
+
 describe("release-mobile.yml", () => {
   it("decides in the plan job and asks for the candidate only on a release tag", () => {
     const plan = job("plan");
@@ -178,6 +233,10 @@ describe("release-mobile.yml", () => {
     const publish = release.indexOf("softprops/action-gh-release");
     expect(release).toContain("dump badging");
     expect(release).toContain("apksigner\" verify");
+    // The signer is checked from a file; the certificate's name is not printed.
+    expect(release).toContain('verify --print-certs "$RUNNER_TEMP/candidate/${APK_NAME}" > "$RUNNER_TEMP/signer.txt"');
+    expect(release.indexOf("mobile-release-plan.mjs verify-signer")).toBeGreaterThan(release.indexOf("apksigner"));
+    expect(release.indexOf("mobile-release-plan.mjs verify-signer")).toBeLessThan(release.indexOf("mobile-release-plan.mjs verify-apk"));
     expect(release).toContain("VERSION_CODE: ${{ needs.plan.outputs.version_code }}");
     expect(check).toBeGreaterThan(0);
     expect(publish).toBeGreaterThan(check);
