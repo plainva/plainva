@@ -150,24 +150,57 @@ describe("the candidate's APK", () => {
 });
 
 describe("the candidate's signer", () => {
+  const OURS = SIGNER_SHA256;
   const OTHER = "0".repeat(64);
-  const signer = (n: number, digest: string) =>
-    `Signer #${n} certificate DN: CN=Test\nSigner #${n} certificate SHA-256 digest: ${digest}\nSigner #${n} certificate SHA-1 digest: ${"1".repeat(40)}\nSigner #${n} certificate MD5 digest: ${"2".repeat(32)}\n`;
+  /** One block of `apksigner verify --print-certs` for one prefix. */
+  const block = (prefix: string, digest = OURS) =>
+    `${prefix} certificate DN: CN=Test\n${prefix} certificate SHA-256 digest: ${digest}\n${prefix} certificate SHA-1 digest: ${"1".repeat(40)}\n${prefix} certificate MD5 digest: ${"2".repeat(32)}\n`;
+
+  // stdout of build-tools 37.0.0 for the released 0.9.5 APK (probe run
+  // 52962061657), verbatim but for the certificate's name.
+  const REAL_37 = [
+    "V2 Signer: certificate DN: CN=Test",
+    "V2 Signer: certificate SHA-256 digest: 7f94cc1b901765456beb111c78b215f097177728ceab07e1abef341b627960c1",
+    "V2 Signer: certificate SHA-1 digest: 35cbe51e9a54e3f068afb06343f4a99c2483777f",
+    "V2 Signer: certificate MD5 digest: 0119ada8d363c66752623c9a58def111",
+    "",
+  ].join("\n");
 
   it("pins the certificate of the released APKs", () => {
     expect(SIGNER_SHA256).toBe("7f94cc1b901765456beb111c78b215f097177728ceab07e1abef341b627960c1");
   });
 
-  it("passes exactly one signer with our certificate", () => {
-    expect(signerMismatch(signer(1, SIGNER_SHA256))).toBeNull();
+  it("passes the real output of build-tools 37 and the older format", () => {
+    expect(signerMismatch(REAL_37)).toBeNull();
+    expect(signerMismatch(block("Signer #1"))).toBeNull();
+    expect(signerMismatch(block("Signer (minSdkVersion=24, maxSdkVersion=2147483647)"))).toBeNull();
   });
 
-  it("refuses another certificate, two signers and an output without a digest", () => {
-    expect(signerMismatch(signer(1, OTHER))).toMatch(/signer certificate SHA-256 is 0{64}/);
-    expect(signerMismatch(signer(1, SIGNER_SHA256) + signer(2, SIGNER_SHA256))).toMatch(/exactly one signer, found 2/);
-    expect(signerMismatch(signer(1, SIGNER_SHA256) + signer(2, OTHER))).toMatch(/exactly one signer, found 2/);
-    expect(signerMismatch("")).toMatch(/no signer certificate SHA-256 digest/);
-    expect(signerMismatch("Signer #1 certificate DN: CN=Test\n")).toMatch(/no signer certificate SHA-256 digest/);
+  it("passes several schemes with our certificate as one signer", () => {
+    expect(signerMismatch(block("V1 Signer:") + block("V2 Signer:") + block("V3 Signer:"))).toBeNull();
+  });
+
+  it("refuses an output without a digest line", () => {
+    expect(signerMismatch("")).toMatch(/no certificate SHA-256 digest/);
+    expect(signerMismatch("V2 Signer: certificate DN: CN=Test\nVerifies\n")).toMatch(/no certificate SHA-256 digest/);
+  });
+
+  it("refuses any line with another digest", () => {
+    expect(signerMismatch(block("V2 Signer:", OTHER))).toMatch(/has certificate SHA-256 0{64}/);
+    expect(signerMismatch(REAL_37 + block("Source Stamp Signer", OTHER))).toMatch(/Source Stamp Signer has certificate SHA-256 0{64}/);
+    expect(signerMismatch(REAL_37.replace("7f94cc1b", "7f94cc1c"))).toMatch(/expected 7f94cc1b/);
+  });
+
+  it("refuses a second signer", () => {
+    expect(signerMismatch(block("V2 Signer:") + block("V2 Signer:"))).toMatch(/a second signer: V2 Signer: twice/);
+    expect(signerMismatch(block("Signer #1") + block("Signer #2"))).toMatch(/a second signer: Signer #2/);
+    expect(signerMismatch(block("V2 Signer #2:"))).toMatch(/a second signer/);
+  });
+
+  it("refuses a digest line without 64 hex digits", () => {
+    expect(signerMismatch(REAL_37.replace(OURS, OURS.slice(0, 63)))).toMatch(/cannot read the digest/);
+    expect(signerMismatch(REAL_37.replace(OURS, `${OURS}ab`))).toMatch(/cannot read the digest/);
+    expect(signerMismatch(REAL_37.replace(OURS, OURS.replace("7", "g")))).toMatch(/cannot read the digest/);
   });
 });
 

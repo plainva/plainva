@@ -138,18 +138,31 @@ export function judgeCandidate(tag, commit, runs, releases, { allowPublished = f
 }
 
 /**
- * Checks `apksigner verify --print-certs`: exactly one signer, whose
- * certificate is ours. A second signer, another certificate or an output
- * this does not understand (no digest line) is refused.
- * @returns {string | null} the mismatch, or null when the APK is signed by us
+ * Checks `apksigner verify --print-certs` (stdout): every line that names a
+ * "certificate SHA-256 digest" must carry ours, whatever stands before it.
+ * The prefix depends on the build-tools version: build-tools 37.0.0 printed
+ * "V2 Signer:" for our APK (probe run 52962061657); the AOSP source of
+ * ApkSignerTool.java prints "Signer #N", "Signer (minSdkVersion=…, maxSdkVersion=…)"
+ * and "Source Stamp Signer". Several schemes with our certificate (V1, V2, V3
+ * once each) are one signer. Refused: no such line; any such line with another
+ * digest or without 64 hex digits; the same prefix twice, or "Signer #2" and
+ * higher (a second signer). The line with the certificate's name is not read.
+ * @returns {string | null} the mismatch, or null when the APK is signed by us alone
  */
 export function signerMismatch(printed, expected = SIGNER_SHA256) {
-  const lines = printed.split("\n").map((l) => l.trim());
-  const signers = new Set(lines.map((l) => /^Signer #(\d+) certificate\b/.exec(l)?.[1]).filter(Boolean));
-  const digests = lines.map((l) => /^Signer #(\d+) certificate SHA-256 digest: ([0-9a-f]{64})$/.exec(l)).filter(Boolean);
-  if (digests.length === 0) return "apksigner printed no signer certificate SHA-256 digest";
-  if (signers.size !== 1 || digests.length !== 1) return `expected exactly one signer, found ${Math.max(signers.size, digests.length)}`;
-  if (digests[0][2] !== expected) return `signer certificate SHA-256 is ${digests[0][2]}, expected ${expected}`;
+  const named = printed.split("\n").map((l) => l.trim()).filter((l) => l.includes("certificate SHA-256 digest"));
+  if (named.length === 0) return "apksigner printed no certificate SHA-256 digest";
+  const prefixes = new Set();
+  for (const line of named) {
+    const m = /^(.*?)\s*certificate SHA-256 digest:\s*([0-9a-fA-F]{64})$/.exec(line);
+    if (!m) return `cannot read the digest in '${line}'`;
+    const [, prefix, digest] = m;
+    if (digest.toLowerCase() !== expected) return `${prefix || "a signer"} has certificate SHA-256 ${digest.toLowerCase()}, expected ${expected}`;
+    const number = /#(\d+)/.exec(prefix);
+    if (number && Number(number[1]) >= 2) return `a second signer: ${prefix}`;
+    if (prefixes.has(prefix)) return `a second signer: ${prefix} twice`;
+    prefixes.add(prefix);
+  }
   return null;
 }
 
@@ -281,7 +294,7 @@ function main(argv) {
     const [file] = rest;
     const mismatch = signerMismatch(readFileSync(file, "utf8"));
     if (mismatch) throw new Error(`the candidate's APK is not signed by us: ${mismatch}`);
-    console.log(`APK signed by exactly one signer, certificate SHA-256 ${SIGNER_SHA256}`);
+    console.log(`APK signed by one signer, certificate SHA-256 ${SIGNER_SHA256}`);
     return;
   }
   if (mode === "verify-apk") {
