@@ -1,6 +1,6 @@
 # Calendario y tareas externas
 
-Última actualización: 2026-12-27
+Última actualización: 2026-12-31
 
 Plainva puede conectar tus cuentas de calendario y tareas existentes — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Calendario + Tareas) y **Microsoft** (Calendario de Outlook + To Do) — y trabajar con ellas en ambas direcciones. Tus notas siguen siendo el centro: los eventos pueden convertirse en notas de reunión, y las listas de tareas externas se reflejan en tu [base de datos de tareas predeterminada](Tasks.md) como notas normales.
 
@@ -141,7 +141,7 @@ A partir de ahí ambas quedan vinculadas, según tres reglas fijas:
 
 * **Si mueves la cita** en Google, Outlook o en el servidor CalDAV, **la columna de fecha de la nota la sigue.**
 * **Si borras la nota,** el diálogo de borrado indica que está vinculada a una cita. La cita permanece en tu proveedor: Plainva nunca la borra de paso.
-* **Si borras la cita,** solo desaparece el vínculo. La nota y su fecha quedan intactas.
+* **Si borras la cita,** solo desaparece el vínculo, en cuanto tu proveedor haya confirmado el borrado; eso puede llevar algunas sincronizaciones. Si no puede confirmarlo, el vínculo se queda hasta que lo quites tú: en **Código fuente Markdown**, borra el elemento de lista de la cita bajo `plainva.events` (empieza por `- uid:`; su línea `start` te dice de qué cita se trata). En cualquier caso, la nota y su fecha quedan intactas.
 
 Esto es distinto de **bloquear tiempo** en una tarea: allí reservas tiempo para algo y la fecha de la tarea no se mueve. Aquí dices: *esta entrada ES esta cita.*
 

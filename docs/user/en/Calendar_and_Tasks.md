@@ -1,6 +1,6 @@
 # Calendar & external tasks
 
-Last reviewed: 2026-12-27
+Last reviewed: 2026-12-31
 
 Plainva can connect your existing calendar and task accounts — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Calendar + Tasks) and **Microsoft** (Outlook calendar + To Do) — and work with them in both directions. Your notes stay the center: events can become meeting notes, and external task lists mirror into your [standard task database](Tasks.md) as ordinary notes.
 
@@ -141,7 +141,7 @@ From then on the two stay linked, by three fixed rules:
 
 * **Move the appointment** in Google, Outlook or on the CalDAV server and **the note's date column follows.**
 * **Delete the note** and the deletion dialog says that it is linked to an appointment. The appointment stays at your provider — Plainva never deletes it as a side effect.
-* **Delete the appointment** and only the link disappears. The note and its date are left untouched.
+* **Delete the appointment** and only the link disappears, once your provider has confirmed the deletion; that can take a few syncs. If it cannot confirm it, the link stays until you remove it yourself: in **Markdown Source**, delete the appointment's list item under `plainva.events` (it starts with `- uid:`; its `start` line tells you which appointment it is). Either way, the note and its date are left untouched.
 
 This is a different thing from **blocking time** on a task: there you reserve time for something, and the task's date stays where it is. Here you say: *this entry IS this appointment.*
 
