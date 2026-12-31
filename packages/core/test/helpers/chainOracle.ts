@@ -1,4 +1,5 @@
 import * as fs from "node:fs/promises";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { vi } from "vitest";
@@ -447,4 +448,22 @@ export function worseThanMain(v: readonly string[], onMain: readonly string[]): 
   const mainWorst = new Map<string, number>();
   for (const x of onMain) mainWorst.set(subject(x), Math.max(mainWorst.get(subject(x)) ?? 0, rank(x)));
   return v.filter((x) => rank(x) >= 3 && rank(x) > (mainWorst.get(subject(x)) ?? 0));
+}
+
+/**
+ * Whether the folder the chains play in tells "a.md" from "A.md" apart. The
+ * chains move notes onto names that differ only in case, and main's endings
+ * (`chainOracleMain*.json`) were played where the two are different files: on
+ * a folder that folds case (macOS, Windows) the test's adapter makes them one
+ * file, and the chains end otherwise at main as well, so the comparison does
+ * not hold there.
+ */
+export function folderFoldsCase(): boolean {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "plainva-case-"));
+  try {
+    writeFileSync(path.join(dir, "a.md"), "");
+    try { statSync(path.join(dir, "A.md")); return true; } catch { return false; }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { closeChains, KINDS, playChain, rankOf, worseThanMain, type Kind } from "../helpers/chainOracle.js";
+import { closeChains, KINDS, playChain, folderFoldsCase, rankOf, worseThanMain, type Kind } from "../helpers/chainOracle.js";
 
 /**
  * Chains where notes go or move without the app — another program, a file
@@ -48,7 +48,8 @@ async function judged(kind: Kind, seed: number): Promise<{ v: string[]; line: st
   }
 }
 
-describe("chains with notes gone or moved without the app (oracle)", () => {
+// Played only where main's endings were played: a folder that tells case apart (`folderFoldsCase`).
+describe.skipIf(folderFoldsCase())("chains with notes gone or moved without the app (oracle)", () => {
   const range = process.env.OUTSIDE_ORACLE_SEEDS;
   const seeds = range
     ? Array.from({ length: Number(range) }, (_, i) => Number(process.env.OUTSIDE_ORACLE_FROM ?? 1) + i)

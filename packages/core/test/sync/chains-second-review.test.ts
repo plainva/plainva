@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { rankOf, worseThanMain } from "../helpers/chainOracle.js";
+import { folderFoldsCase, rankOf, worseThanMain } from "../helpers/chainOracle.js";
 import { closeReviewChains, ORACLES, playReviewChain, type Kind, type OracleName } from "../helpers/reviewChains.js";
 
 /**
@@ -39,7 +39,14 @@ const B1 = { verdict: "foreign-moved", why: "B1: another device's note moved by 
 const B5 = { verdict: "foreign-lost-server", why: "B5: renames only in case at a service that does not tell case apart (folgestrang, case)" };
 const B5ONTO = { verdict: "own-lost", why: "B5: a rename only in case onto another file of this device: the test's adapter replaces that file here, which the app refuses (folgestrang, case); with an adapter that refuses, main and this branch end alike" };
 const B11 = { verdict: "own-lost-device", why: "B11: the note stays on the server under an old name, not here (folgestrang); nothing goes from the server" };
+// Chain 40109 ends this way at main too, by the order in which the cycles
+// meet the app's operations: under load, at main 3 of 72 runs, here 4 of 72
+// (drive and dropbox, 36 each); the rest end clean here and with a deleted
+// note back at main.
+const TIMING = { verdict: "foreign-moved S/r1.md -> S/r3.md", why: "chain 40109 reaches this at main too, by timing (main 3 of 72 runs under load, this branch 4 of 72)" };
 const KNOWN: Record<string, ReadonlyArray<{ verdict: string; why: string }>> = {
+  "orx:drive:40109": [TIMING],
+  "orx:dropbox:40109": [TIMING],
   "orx:s3:392": [B5ONTO],
   "orx:webdav:508": [B1],
   "orx:s3:508": [B1],
@@ -109,7 +116,8 @@ async function judged(name: OracleName, kind: Kind, seed: number): Promise<{ v: 
   }
 }
 
-describe("the chains of the second review (oracle)", () => {
+// Played only where main's endings were played: a folder that tells case apart (`folderFoldsCase`).
+describe.skipIf(folderFoldsCase())("the chains of the second review (oracle)", () => {
   const only = process.env.REVIEW_ORACLE as OracleName | undefined;
   const range = process.env.REVIEW_ORACLE_SEEDS;
   for (const name of Object.keys(ORACLES) as OracleName[]) {

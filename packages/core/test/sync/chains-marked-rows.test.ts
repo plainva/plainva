@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { closeChains, KINDS, playChain, rankOf, worseThanMain, type Kind } from "../helpers/chainOracle.js";
+import { closeChains, KINDS, playChain, folderFoldsCase, rankOf, worseThanMain, type Kind } from "../helpers/chainOracle.js";
 
 /**
  * Chains over rows an older version left to be compared again
@@ -44,7 +44,8 @@ async function judged(kind: Kind, seed: number): Promise<{ v: string[]; line: st
   }
 }
 
-describe("chains over rows marked to be compared again (oracle)", () => {
+// Played only where main's endings were played: a folder that tells case apart (`folderFoldsCase`).
+describe.skipIf(folderFoldsCase())("chains over rows marked to be compared again (oracle)", () => {
   const range = process.env.MARKED_ORACLE_SEEDS;
   const seeds = range
     ? Array.from({ length: Number(range) }, (_, i) => Number(process.env.MARKED_ORACLE_FROM ?? 1) + i)
@@ -71,7 +72,7 @@ describe("chains over rows marked to be compared again (oracle)", () => {
 // deleted note came back at Drive, Dropbox and WebDAV and a new note did not
 // go up. Not a comparison with main: these chains hold that upload's
 // condition, which no other test reaches.
-describe("chains over marked rows that end clean", () => {
+describe.skipIf(folderFoldsCase())("chains over marked rows that end clean", () => {
   for (const kind of KINDS) {
     it(`${kind}: chains 91 and 1018 bring nothing back and leave nothing behind`, async () => {
       expect.hasAssertions();
