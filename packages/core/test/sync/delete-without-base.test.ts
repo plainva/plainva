@@ -411,6 +411,57 @@ describe("chains through a refused or failed step, at four services (second revi
         expect(Object.entries(here).filter(([k]) => k.includes(".CONFLICT")).map(([, v]) => v)).toEqual(["A:v0\n"]);
       });
 
+      // The same, counted in cycles: the replaced rename asks the server
+      // about its name again in the cycle after the one that replaced it
+      // (`reconcileAgain`), not only once a later full listing happens to
+      // come round. Without that, Drive and Dropbox put the moved note
+      // beside the other device's a cycle later (review M4).
+      it("a synced note moved here; another device deleted the old name and wrote the new one: the moved one is beside it three cycles on (seed 1896, M4)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeTextFile("k1.md", "A:v0\n");
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        const e = await device(srv.target());
+        await e.first(); await e.settle();
+        await d.app.renameItem("k1.md", "r2.md");
+        await e.app.deleteItem("k1.md", false, CONFIRMED);
+        await e.app.writeTextFile("r2.md", THEIRS);
+        await e.settle();
+
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.cycle(); }
+        const here = own(await d.files());
+        expect(here["r2.md"]).toBe(THEIRS);
+        expect(Object.entries(here).filter(([k]) => k.includes(".CONFLICT")).map(([, v]) => v)).toEqual(["A:v0\n"]);
+        expect(srv.files()).toEqual({ "keep.md": "keep\n", "r2.md": THEIRS });
+      });
+
+      // As before with an attachment: its row knows the remote copy by the
+      // hash of its bytes and its marker, without a text. The move still finds
+      // its source missing, and the upload of the new name meets the other
+      // device's file instead of replacing it unconditionally (review M3).
+      it("an attachment moved here; another device deleted the old name and wrote the new one: its file stays, the moved one beside it (seed 1896, attachment)", async () => {
+        const srv = server(kind);
+        const d = await device(srv.target());
+        await d.app.writeBinaryFile("k1.png", new TextEncoder().encode("PNG-A\n"));
+        await d.app.writeTextFile("keep.md", "keep\n");
+        await d.first(); await d.settle();
+        const row = await d.repo.getSyncState("k1.png");
+        // The row knows the copy by the hash of its bytes and its marker, no text.
+        expect([!!row?.base_sha256, !!row?.base_etag, row?.base_text ?? null]).toEqual([true, true, null]);
+        const e = await device(srv.target());
+        await e.first(); await e.settle();
+        await d.app.renameItem("k1.png", "r2.png");
+        await e.app.deleteItem("k1.png", false, CONFIRMED);
+        await e.app.writeBinaryFile("r2.png", new TextEncoder().encode(THEIRS));
+        await e.settle();
+
+        for (let i = 0; i < 3; i++) { await d.db.execute("UPDATE offline_queue SET next_retry_at = 0"); await d.settle(); }
+        expect(srv.files()["r2.png"]).toBe(THEIRS);
+        expect(own(await d.files())["r2.png"]).toBe(THEIRS);
+        expect([...Object.values(srv.files()), ...Object.values(own(await d.files()))]).toContain("PNG-A\n");
+      });
+
       // Chain 41063 of the second review's oracle `ore`, form "c": a synced
       // note moved onto a name another device wrote, then on again; a new
       // note moved onto the second name behind that move. The first move

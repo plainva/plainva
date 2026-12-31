@@ -923,7 +923,11 @@ export class SyncEngine {
           // condition, or, on the old name's version, refused and then taken
           // for unchanged by the reconcile, which replaced the moved note with
           // that one (seed 1896 of the oracle over chains without the app).
-          if (this.stateRepo && op.expectedRemote?.kind !== "absent" && (await this.stateRepo.getSyncState(op.new_path))?.base_sha256) {
+          // A row with a base is one with a hash or a marker of it, as
+          // elsewhere in the queue: an attachment's row carries the hash of its
+          // bytes, no text.
+          const movedRow = this.stateRepo && op.expectedRemote?.kind !== "absent" ? await this.stateRepo.getSyncState(op.new_path) : null;
+          if (this.stateRepo && (movedRow?.base_sha256 || movedRow?.base_etag)) {
             console.warn(`[SyncEngine] rename source missing remotely; ${op.new_path} goes up as a file of its own and is compared with what lies there`);
             await this.queue.replaceRefusedRename(op, proven, (path) => this.vault.exists(path));
             this.reconcileAgain.add(op.new_path);
