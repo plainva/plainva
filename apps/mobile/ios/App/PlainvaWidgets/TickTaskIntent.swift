@@ -19,6 +19,11 @@ struct TickTaskIntent: AppIntent {
     static var title: LocalizedStringResource = "Tick off"
     /// The app stays closed: the point of the whole mechanism.
     static var openAppWhenRun: Bool = false
+    /// The order ends up in the vault: the app ticks the task off, dates it, carries a recurrence forward
+    /// and syncs it, without asking. So it is taken only from somebody the device knows, as every intent
+    /// that lands in the vault is (`PlainvaIntents.swift`), and not from any hand on a locked phone.
+    /// Without this line the policy is `.alwaysAllowed`, which runs "including when the device is locked".
+    static var authenticationPolicy: IntentAuthenticationPolicy = .requiresAuthentication
 
     @Parameter(title: "Row")
     var index: Int
