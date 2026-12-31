@@ -522,28 +522,39 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-08-20",
   },
   {
-    id: "base-column-width-set",
-    title: "Setting the width of a database table column",
+    id: "base-column-width-drawn",
+    title: "How a database table draws a column's stored width",
     area: "database",
-    kind: "gap",
+    kind: "decision",
     desktop: "yes",
-    mobile: null,
+    mobile: "partial",
     mobileReason:
-      "Both tables DRAW the widths a view stores (views[i].plainva.widths) " +
-      "through the same layout, tableColumnLayout. Only the desktop can SET " +
-      "one, by pulling the edge of a column head; the phone has no gesture or " +
-      "menu for it. How the phone sets a width is the maintainer's open " +
-      "decision (a contributor's pull request 227 brings a column menu). " +
-      "Found in review 2026-12-28; in the implementation plan as " +
-      "paritaet-nebenbefunde-1228, point 1. Drawn the same except below a " +
-      "column's needs: the desktop head carries sort and menu buttons, so a " +
-      "desktop column is never narrower than them (about 84 px) and widens " +
-      "for an open editor or a rating's marks, while the phone head has no " +
-      "buttons and draws the stored width exactly, down to 60 px (review " +
-      "2026-12-29, F6). A shared floor would mean the phone drawing room for " +
-      "buttons it does not have; the phone's own way to set a width decides " +
-      "its floor.",
-    verified: "2026-12-29",
+      "Both tables draw the widths a view stores (views[i].plainva.widths) " +
+      "through the same layout, tableColumnLayout, and both set them: the " +
+      "desktop by pulling the edge of a column head, the phone by the steps " +
+      "of a column's sheet (Automatic, 80, 140, 220; a tap on the head opens " +
+      "it, the name column's sheet holds only the width; maintainer " +
+      "2026-12-29). The phone sets only those three steps and Automatic, " +
+      "never a width of its own: a deliberately different interaction " +
+      "model (maintainer 2026-12-29), because an edge dragged under the " +
+      "finger would fight the sideways scroll the head's swipe starts; a " +
+      "width pulled on the desktop is shown and kept until a step replaces " +
+      "it. Only a column the table draws offers its width (review " +
+      "2026-12-30, F6), as only those have an edge on the desktop. They draw alike except below a column's needs: the " +
+      "desktop head carries sort and menu buttons, so a desktop column is " +
+      "never narrower than them (about 84 px), nor than a rating's marks or " +
+      "the disclosure of sub-items, which also set the floor a pull stores; " +
+      "it widens for an open editor, a suggested value or a comments button " +
+      "only while they are there, and stores without them; a pull starts " +
+      "from that width, so beside a suggested value in the pulled column the " +
+      "edge moves to it when the pull begins (suggestions only come with " +
+      "Plainva AI (Beta); review round 1 of the follow-up, F-B). The phone head " +
+      "has no buttons and draws the stored width exactly, down to 60 px " +
+      "(review 2026-12-29, F6); a shared floor would mean the phone drawing " +
+      "room for buttons it does not have. In a column with a width a long " +
+      "value wraps in both tables; a column without one wraps on the desktop " +
+      "and stays one line on the phone, whose rows are one line high.",
+    verified: "2026-12-30",
   },
   {
     id: "base-file-columns-phone",
@@ -658,6 +669,23 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "them; a tags or option list stays one line of text, because a row of coloured " +
       "chips per cell does not fit a 44 px row on a 360 px screen.",
     verified: "2026-12-28",
+  },
+  {
+    id: "editor-replace-in-note",
+    title: "Replacing text in the note: the replace row of the find bar",
+    area: "editor",
+    kind: "gap",
+    desktop: "yes",
+    mobile: "partial",
+    mobileReason:
+      "Both shells find in a note with the same bar and the same matches. On the " +
+      "desktop the bar has a second row that replaces one match or all of them; " +
+      "on the phone the search in a note does not reach that row, so a phone " +
+      "finds but does not replace there. To be closed (maintainer 2026-12-30), in " +
+      "the follow-up strand ersetzen-am-telefon, which first lays the ways out " +
+      "in a mockup; replacing stays where the note may be written, never in the " +
+      "reader.",
+    verified: "2026-12-30",
   },
   {
     id: "fold-in-reading-view",

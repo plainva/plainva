@@ -139,7 +139,9 @@ const BUDGET: Record<string, Counts> = {
    * The one z literal is the .m-header local stack (bars above scrolling
    * content, documented inline).
    */
-  "mobile.css": { zIndexRaw: 1, spacingRaw: 79, gapRaw: 35, sizeRaw: 59 },
+  // spacingRaw counts no custom property: the cells' padding (10px 10px, no spacing token is 10 px) stands in
+  // `--m-cell-pad` and is not counted, so 78 lowered nothing by itself (review 2026-12-30, F1).
+  "mobile.css": { zIndexRaw: 1, spacingRaw: 78, gapRaw: 35, sizeRaw: 59 },
   /**
    * Inline spacing in JSX (E5, entering the ratchet with N0.3). PinboardView
    * was the worst of them and has no entry any more: N3.6 took its 29 inline

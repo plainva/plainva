@@ -4871,7 +4871,16 @@
     "rollupFn_filled": "有值",
     "rollupFn_unique": "不同值",
     "existingNames": "已有属性",
-    "searchWholeVault": "搜索整个仓库"
+    "searchWholeVault": "搜索整个仓库",
+    "widthTitle": "此视图中的宽度",
+    "widthAuto": "自动",
+    "widthNarrow": "窄 · {{width}}",
+    "widthMedium": "中 · {{width}}",
+    "widthWide": "宽 · {{width}}",
+    "widthCustom": "自定义 · {{width}} px",
+    "widthHint": "仅应用于此视图。选择“自动”时，列宽随内容调整。",
+    "widthCustomHint": "自定义宽度，例如在桌面端拖动得到。选择一个档位会替换它，“自动”会删除它。",
+    "columnSheet": "列：{{column}}"
   },
   "docHeader": {
     "addIcon": "添加图标",
