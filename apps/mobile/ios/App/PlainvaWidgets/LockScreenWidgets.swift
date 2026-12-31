@@ -82,7 +82,7 @@ struct NextTaskView: View {
     private var destination: URL {
         if let snapshot = entry.snapshot, !snapshot.locked,
            let next = snapshot.nextTask(from: entry.day),
-           let url = widgetOpenURL(next, writtenAt: snapshot.writtenAt) {
+           let url = widgetOpenURL(next, in: snapshot) {
             return url
         }
         return widgetShortcutURL("today") ?? widgetAppURL()

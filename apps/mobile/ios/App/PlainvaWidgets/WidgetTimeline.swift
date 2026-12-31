@@ -112,10 +112,14 @@ func widgetAppURL() -> URL {
     URL(string: "\(widgetURLScheme)://")!
 }
 
-/** A tap travels as a POSITION on the app's scheme, never as a path. */
-func widgetOpenURL(_ row: WidgetSnapshot.Row, writtenAt: Date?) -> URL? {
-    let at = Int((writtenAt?.timeIntervalSince1970 ?? 0) * 1000)
-    return URL(string: "\(widgetURLScheme)://widget/open/\(row.index)?at=\(at)")
+/**
+ * A tap travels as a POSITION on the app's scheme, never as a path, together
+ * with the stamp of the snapshot the row was DRAWN from: an index only means a
+ * row within that one snapshot, and the app opens the day instead when the
+ * stamp is not the one on disk any more.
+ */
+func widgetOpenURL(_ row: WidgetSnapshot.Row, in snapshot: WidgetSnapshot) -> URL? {
+    URL(string: "\(widgetURLScheme)://widget/open/\(row.index)?at=\(snapshot.writtenAtMs)")
 }
 
 func widgetShortcutURL(_ which: String) -> URL? {

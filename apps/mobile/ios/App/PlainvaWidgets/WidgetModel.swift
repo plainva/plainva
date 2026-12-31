@@ -51,6 +51,9 @@ struct WidgetSnapshot {
     }
 
     let writtenAt: Date?
+    /// The same moment exactly as the app wrote it, in milliseconds: what a tap on a row of THIS
+    /// snapshot names (an order, `?at=`), so it is compared with the file on disk as an integer.
+    let writtenAtMs: Int64
     let vaultName: String
     let locked: Bool
     /// Tasks that were already overdue when the app wrote this.
@@ -80,6 +83,7 @@ struct WidgetSnapshot {
         let written = (root["writtenAt"] as? NSNumber)?.doubleValue ?? 0
         return WidgetSnapshot(
             writtenAt: written > 0 ? Date(timeIntervalSince1970: written / 1000) : nil,
+            writtenAtMs: max(0, (root["writtenAt"] as? NSNumber)?.int64Value ?? 0),
             vaultName: (root["vaultName"] as? String) ?? "",
             locked: (root["locked"] as? Bool) ?? false,
             overdueAtWrite: max(0, (root["overdue"] as? Int) ?? 0),
