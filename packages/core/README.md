@@ -4,7 +4,7 @@
 
 ## Install the reviewed archive
 
-Use Node.js 22.13 or later and an ESM project (`"type": "module"`). The package has no CommonJS entry point.
+Use Node.js 22.16 or later within 22, or 24 or later, and an ESM project (`"type": "module"`). The package has no CommonJS entry point.
 
 ```sh
 npm install /absolute/path/plainva-core-0.1.0-alpha.1.tgz
@@ -29,7 +29,7 @@ const edited = updateFrontmatterString(note, { status: 'ready' });
 | --- | --- | --- |
 | `@plainva/core` | Node or a browser bundler | Markdown/metadata/AST utilities, source positions, task and link helpers, conflicts, rollups, schema, adapter interfaces, index/query/graph services |
 | `@plainva/core/node` | Node | `LocalVaultAdapter` for a local directory |
-| `@plainva/core/sqlite` | Node 22.13 or later | `SqliteDatabaseAdapter` on Node's own SQLite (`node:sqlite`) |
+| `@plainva/core/sqlite` | Node 22.16+ or 24+ | `SqliteDatabaseAdapter` on Node's own SQLite (`node:sqlite`) |
 | `@plainva/core/package.json` | Package tooling | Version and manifest |
 
 The browser entry contains no filesystem or SQLite driver imports. Cloud provider authentication, sync workers and workspace encryption are app-internal and are not part of this SDK contract. Deep imports into `dist` or `src` are unsupported. JavaScript, declarations and source maps are included; raw TypeScript entry points are not published.
@@ -55,7 +55,7 @@ node node_modules/@plainva/core/examples/vault-summary.mjs /absolute/path/to/not
 
 ## SQLite adapter
 
-The default import works without SQLite. The SQLite subpath runs on Node's own SQLite (`node:sqlite`), so there is nothing to install and nothing to compile: it needs Node 22.13 or later. Node 22 marks `node:sqlite` as experimental and prints an `ExperimentalWarning` once, when the subpath is first imported; Node 24 prints none.
+The default import works without SQLite. The SQLite subpath runs on Node's own SQLite (`node:sqlite`), so there is nothing to install and nothing to compile: it needs Node 22.16 or later within 22, or Node 24 or later: Node's SQLite carries FTS5, which the schema needs, and the busy `timeout` only from 22.16 and 24.0 on (not in 22.13 to 22.15, nor in any Node 23). Node 22 marks `node:sqlite` as experimental and prints an `ExperimentalWarning` once, when the subpath is first imported; Node 24 prints none.
 
 ```js
 import { initializeSchema, VaultIndexer, VaultQueryService } from '@plainva/core';
@@ -76,6 +76,10 @@ try {
   await db.close();
 }
 ```
+
+Use one adapter per database file and process. `node:sqlite` waits for a lock synchronously: a second adapter on the same file in the same process stops the event loop while it waits, and fails with `SQLITE_BUSY` as long as the first holds a transaction across an `await`.
+
+Changed with `node:sqlite` (2026-12-31; until then the subpath took `sqlite3` and `sqlite` as peers): string literals in double quotes are refused (write `'text'`; a double-quoted word names a column); a BLOB reads as a `Uint8Array`, no longer a `Buffer` (same bytes); a `bigint` parameter binds as an integer instead of NULL; Node 22.16 or later within 22, or 24 or later, is needed.
 
 `IVaultAdapter` and `IDatabaseAdapter` are available for custom ports. The database schema and query services expect SQLite SQL with FTS5; implementing the interface on an unrelated SQL engine is not sufficient. Persistent adapters must preserve schema migrations and transaction semantics. The in-memory example creates only a disposable index and leaves source notes unchanged.
 

@@ -2,7 +2,9 @@ import { createRequire } from "node:module";
 import type { DatabaseSync as Connection, SQLInputValue, StatementSync } from "node:sqlite";
 import { IDatabaseAdapter, SqlStatements } from "./IDatabaseAdapter.js";
 
-// Node's own SQLite (`node:sqlite`, without a flag since Node 22.13). Loaded
+// Node's own SQLite (`node:sqlite`). The adapter needs Node 22.16 or later, or
+// Node 24 or later: Node's SQLite carries FTS5 and the constructor's `timeout`
+// only from 22.16 and 24.0 on (not in 22.13 to 22.15, nor in any Node 23). Loaded
 // through Node itself, as the core's tests do: a bundler's resolver may not
 // know the builtin, and nothing else of the core needs it.
 const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -23,10 +25,17 @@ const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof
  *   recognisers read (`fullTextDamage.ts`, `isLocalStoreBusy`, "no such table");
  * - a parameter binds as it did: an integer in the 32-bit range as INTEGER,
  *   any other number as REAL, `true`/`false` as 1/0, a `Date` as its
- *   milliseconds, `undefined` as NULL, any other object as its text;
+ *   milliseconds, `undefined` and a hole in a list as NULL, a typed array as
+ *   its bytes, a `RegExp` as its text and any other object as `[object Object]`;
  * - a row is a plain object, and an integer beyond 2^53 reads as the nearest
  *   number instead of failing;
- * - a statement waits up to a second for a lock another connection holds.
+ * - a statement waits up to a second for a lock another connection holds
+ *   (the constructor's `timeout`).
+ *
+ * One connection per file and process: `node:sqlite` waits for a lock
+ * synchronously, so a second adapter on the same file in the same process
+ * stops the event loop while it waits and fails with `SQLITE_BUSY` as long as
+ * the first holds a transaction across an `await` (it cannot go on to commit).
  */
 export class SqliteDatabaseAdapter implements IDatabaseAdapter {
   private db: Connection | null = null;
@@ -157,11 +166,16 @@ function bound(value: unknown): SQLInputValue {
   if (typeof value === "string" || typeof value === "bigint") return value;
   if (typeof value === "number") return Number.isInteger(value) && (value | 0) === value ? BigInt(value) : value;
   if (typeof value === "boolean") return value ? 1n : 0n;
-  if (value instanceof Uint8Array) return value;
+  if (isBytes(value)) return value instanceof Uint8Array ? value : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
   if (value instanceof Date) return value.getTime();
   if (value instanceof RegExp) return String(value);
   if (typeof value === "object") return "[object Object]";
   return null;
+}
+
+/** A typed array (a `Buffer` among them), which `sqlite3` bound as its bytes; a `DataView` is not one. */
+function isBytes(value: unknown): value is ArrayBufferView {
+  return ArrayBuffer.isView(value) && !(value instanceof DataView);
 }
 
 function prepared(db: Connection, sql: string): StatementSync {
@@ -172,8 +186,8 @@ function prepared(db: Connection, sql: string): StatementSync {
 
 /** Runs `step` with the parameters bound as `sqlite3` bound them: a list by position, an object by its keys. */
 function withParams<T>(statement: StatementSync, params: Params, step: (named: Record<string, SQLInputValue> | null, positional: SQLInputValue[]) => T): T {
-  if (Array.isArray(params)) return said(() => step(null, params.map(bound)));
-  if (params instanceof Date || params instanceof RegExp || params instanceof Uint8Array || typeof params !== "object" || params === null) return said(() => step(null, [bound(params)]));
+  if (Array.isArray(params)) return said(() => step(null, Array.from(params, bound)));
+  if (params instanceof Date || params instanceof RegExp || isBytes(params) || typeof params !== "object" || params === null) return said(() => step(null, [bound(params)]));
   const named: Record<string, SQLInputValue> = {};
   const positional: SQLInputValue[] = [];
   for (const [key, value] of Object.entries(params)) {

@@ -6,7 +6,7 @@
   "license": "AGPL-3.0-only",
   "packageManager": "pnpm@10.0.0",
   "engines": {
-    "node": ">=22.13.0"
+    "node": "^22.16.0 || >=24"
   },
   "scripts": {
     "build": "turbo run build",

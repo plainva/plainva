@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -121,6 +121,23 @@ describe("a failure of SQLite, in the words of sqlite3", () => {
     expect((await readFullTextDamage(db)).state).toBe("none");
   });
 
+  it("a failure of a statement without parameters (opening, BEGIN, COMMIT, a pragma) is named too", async () => {
+    const file = freshFile();
+    writeFileSync(file, "this is not a database file, and long enough to be read as one: ".repeat(4));
+    const db = new SqliteDatabaseAdapter(file);
+    const error = await failure(db.initialize());
+    expect(error.message).toBe("SQLITE_NOTADB: file is not a database");
+    expect(error.code).toBe("SQLITE_NOTADB");
+    expect(error.errno).toBe(26);
+  });
+
+  it("a string literal in double quotes is refused, where sqlite3 took it as text", async () => {
+    const db = await tracked();
+    const error = await failure(db.queryOne(`SELECT "text" v`));
+    expect(error.message).toMatch(/^SQLITE_ERROR: no such column: "?text\b/);
+    expect(await db.queryOne(`SELECT 'text' v`)).toEqual({ v: "text" });
+  });
+
   it("a failure that is not SQLite's goes on as it is", async () => {
     const db = new SqliteDatabaseAdapter(":memory:");
     await expect(db.query(`SELECT 1`)).rejects.toThrow("Database not initialized");
@@ -141,6 +158,33 @@ describe("parameters, bound as sqlite3 bound them", () => {
       [true, true, false, new Date(1500), new Date(1500), undefined, null, Buffer.from("ab"), { any: "thing" }],
     );
     expect(row).toEqual({ t: 1, tt: "integer", f: 0, d: 1500, td: "real", u: null, n: null, b: "blob", o: "[object Object]" });
+  });
+
+  it("a hole in a list as NULL, a typed array as its bytes (a DataView is not one), a RegExp as its text, a bigint as an integer", async () => {
+    const db = await tracked();
+    // eslint-disable-next-line no-sparse-arrays
+    expect(await db.queryOne(`SELECT ? a, typeof(?) b, ? c`, [1, , 3])).toEqual({ a: 1, b: "null", c: 3 });
+    const words = new Uint16Array([0x6261, 0x6463]);
+    const tail = Buffer.from("xyab").subarray(2);
+    const row = await db.queryOne(
+      `SELECT ? w, typeof(?) tw, ? f, ? t, ? v, ? r, ? g, typeof(?) tg`,
+      [words, words, new Float32Array([1]), tail, new DataView(new ArrayBuffer(2)), /a+/g, 2n ** 40n, 2n ** 40n],
+    );
+    expect(row).toEqual({
+      w: new Uint8Array(words.buffer),
+      tw: "blob",
+      f: new Uint8Array(new Float32Array([1]).buffer),
+      t: new Uint8Array([0x61, 0x62]),
+      v: "[object Object]",
+      r: "/a+/g",
+      g: 2 ** 40,
+      tg: "integer",
+    });
+  });
+
+  it("a single value instead of a list binds as the first parameter", async () => {
+    const db = await tracked();
+    expect(await db.queryOne(`SELECT ? d`, new Date(1500))).toEqual({ d: 1500 });
   });
 
   it("by name from an object with the prefix, and by number from an object's numbered keys", async () => {
@@ -186,6 +230,23 @@ describe("one connection with real transactions", () => {
     })).rejects.toThrow("body failed");
     expect(await db.query(`SELECT v FROM t`)).toEqual([]);
     await expect(handle!.execute(`INSERT INTO t VALUES (2)`)).rejects.toThrow("This transaction is over");
+  });
+
+  it("a handle's queryOne without a row gives null, as the adapter's does", async () => {
+    const db = await tracked();
+    await db.execute(`CREATE TABLE t (v)`);
+    expect(await db.transaction((tx) => tx.queryOne(`SELECT v FROM t`))).toBeNull();
+  });
+
+  it("close() closes the file and the adapter runs nothing after it", async () => {
+    const file = freshFile();
+    const db = await opened(file);
+    await db.execute(`CREATE TABLE t (v)`);
+    expect(existsSync(`${file}-wal`)).toBe(true);
+    await db.close();
+    // The last connection to close removes the write-ahead log.
+    expect(existsSync(`${file}-wal`)).toBe(false);
+    await expect(db.query(`SELECT 1`)).rejects.toThrow("Database not initialized");
   });
 
   it("a write sent to the adapter waits for the open transaction and runs after it, on its own", async () => {

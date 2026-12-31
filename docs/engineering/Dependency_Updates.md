@@ -453,16 +453,25 @@ with `tar` 8, so every `tar` 7 advisory stayed open with no update to take
 run on `node:sqlite` for a long time already; the adapter was the one place
 left on `sqlite3`, and no test reached it.
 
-The package needs Node 22.13 or later (`engines`): `node:sqlite` has needed no
-flag since then. Node 22 prints an `ExperimentalWarning` on stderr the first
+The package needs Node 22.16 or later within 22, or Node 24 or later
+(`engines`: `^22.16.0 || >=24`). `node:sqlite` has needed no flag since 22.13,
+but Node's SQLite carries FTS5 (the schema's full-text index) and the
+constructor's `timeout` (the busy wait) only from 22.16 and 24.0 on
+(`deps/sqlite/sqlite.gyp`); under 22.13 to 22.15 and in any Node 23 the schema
+fails with "no such module: fts5". Node 22 prints an `ExperimentalWarning` on stderr the first
 time the module loads; nothing in CI reads stderr for it. The adapter answers
 as `sqlite3` did, so the core's recognisers read the same words: a failure of
 SQLite is an `Error` with the primary result code's name before SQLite's
 message (`SQLITE_CORRUPT: database disk image is malformed`), `code` that name,
 `errno` that code (node:sqlite's extended `errcode` stays on it); values bind
 as `sqlite3` bound them (an integer in 32 bits as INTEGER, any other number as
-REAL, `true`/`false` as 1/0, a `Date` as its milliseconds, `undefined` as NULL);
-a statement waits a second for another connection's lock. The adapter's own
+REAL, `true`/`false` as 1/0, a `Date` as its milliseconds, `undefined` and a
+hole in a list as NULL, a typed array as its bytes); a statement waits a second
+for another connection's lock (the constructor's `timeout`). It waits
+synchronously, so one adapter per file and process: a second one in the same
+process fails with `SQLITE_BUSY` while the first holds a transaction across an
+`await`. What changed for users of the subpath (double-quoted literals refused,
+a BLOB as `Uint8Array`, `bigint` bound) stands in `packages/core/README.md`. The adapter's own
 test (`packages/core/test/sqlite-database-adapter.test.ts`) pins each of these
 and runs the recognisers (`fullTextDamage.ts`, `isLocalStoreBusy`) against the
 adapter's real failures. The package smoke indexes a note through the subpath
