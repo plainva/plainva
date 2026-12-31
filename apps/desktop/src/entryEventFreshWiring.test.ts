@@ -7,7 +7,9 @@ import { describe, expect, it } from "vitest";
  * of a vault (second review of anker-wanduhr-je-geraet, N10). The mark and `underFilesFreshness` are tested on their
  * own (services/pim/entryEventFreshFiles.test.ts); a load of VaultContext is not mounted in a test, so this pins the
  * wiring at its source: without any one of these lines the write-back of entries writes right after the open again,
- * and no other test turns red.
+ * and no other test turns red. It reads text only: it shows that the lines are there and where, not what they do (third
+ * review, F5; mutants that add a call beside them pass it). The run test comes with the follow-up strand that lifts the
+ * sync setup out of `loadVault` into a service (`abgleich-start-als-dienst`).
  */
 const source = readFileSync(path.join(__dirname, "contexts/VaultContext.tsx"), "utf8");
 const pimRuntime = readFileSync(path.join(__dirname, "services/pim/pimRuntime.ts"), "utf8");
