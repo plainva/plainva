@@ -55,7 +55,7 @@ public final class WidgetStore {
     /** One lock for both files: the provider and the bridge are in the same process. */
     private static final Object LOCK = new Object();
 
-    private static File directory(Context context) {
+    static File directory(Context context) {
         File dir = new File(context.getFilesDir(), DIR);
         if (!dir.exists()) dir.mkdirs();
         return dir;
@@ -198,12 +198,11 @@ public final class WidgetStore {
      * writing a new snapshot and the launcher redrawing, the widget still shows
      * the old rows, and the same index names a different task in the new one.
      * Stamped from the file, that tap would tick the other task off.
+     *
+     * There is no Context variant on purpose: the one caller is
+     * WidgetTapReceiver.tick, on {@link #directory(Context)}, so the unit tests
+     * (WidgetStoreTest, WidgetTapReceiverTest) drive the very code a tap runs.
      */
-    public static long enqueue(Context context, int index, long drawn, long at) {
-        return enqueue(directory(context), index, drawn, at);
-    }
-
-    /** The same on a plain directory: what the unit test drives (WidgetStoreTest). */
     static long enqueue(File dir, int index, long drawn, long at) {
         synchronized (LOCK) {
             long snapshotAt = snapshotWrittenAt(dir);

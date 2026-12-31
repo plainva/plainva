@@ -30,8 +30,10 @@ struct TickTaskIntent: AppIntent {
 
     /// `writtenAt` of the snapshot the row was DRAWN from. An index only means a row within that one
     /// snapshot; between the app writing a new one and WidgetKit redrawing, the same index names
-    /// another task. 0 (an intent made before the stamp travelled) names no snapshot and records nothing.
-    @Parameter(title: "Snapshot")
+    /// another task. 0 names no snapshot and records nothing; it is also the default, so an intent
+    /// archived before the stamp travelled (drawn by an older app, tapped after the update) decodes to
+    /// "record nothing" rather than to an undefined value. The initializer still demands a stamp.
+    @Parameter(title: "Snapshot", default: 0)
     var snapshotAt: Int
 
     init() {}

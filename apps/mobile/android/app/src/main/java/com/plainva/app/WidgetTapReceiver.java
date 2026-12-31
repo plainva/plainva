@@ -6,6 +6,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 
+import java.io.File;
+
 /**
  * What happens when a row of the "Today" widget is tapped (plan Widgets, W3).
  *
@@ -21,6 +23,14 @@ import android.net.Uri;
  * readable by the launcher; the stamp is what keeps an index honest, because
  * between the app writing a new snapshot and the launcher redrawing, the same
  * index names a different row.
+ *
+ * A tick is taken only while the device is unlocked (`tick` below), as iOS
+ * asks for authentication before TickTaskIntent runs. Named limit (review
+ * widget-action-stamp-1, F8): `isDeviceLocked()` is false under Smart Lock and
+ * in the grace period after the screen goes off, so a tap there would be
+ * recorded. In practice without effect: the widget is declared for the home
+ * screen only (`widgetCategory="home_screen"`), which is not shown on a locked
+ * device.
  */
 public class WidgetTapReceiver extends BroadcastReceiver {
 
@@ -31,11 +41,27 @@ public class WidgetTapReceiver extends BroadcastReceiver {
     static final String OPEN = "open";
     static final String TICK = "tick";
 
-    /** True while the device is locked behind a credential (see the tick above). */
-    static boolean lockedForTicks(Context context) {
-        KeyguardManager keyguard = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
-        // No keyguard service means none can be asked: refuse rather than guess.
-        return keyguard == null || keyguard.isDeviceLocked();
+    /** The keyguard's answer to "is unlocking guarded by a credential right now?". */
+    interface DeviceLock {
+        boolean isDeviceLocked();
+    }
+
+    /**
+     * A tap on a row's box, decided apart from the Android runtime so a unit
+     * test can drive it (WidgetTapReceiverTest). The order is recorded, against
+     * the snapshot the row was DRAWN from, only while the device is unlocked;
+     * locked, or with no keyguard to ask (`lock == null`: refuse rather than
+     * guess), nothing is recorded. Returns the order's id, 0 for none. The
+     * caller redraws either way, so a pressed box does not stay ticked.
+     *
+     * isDeviceLocked, not isKeyguardLocked: it holds only while unlocking needs
+     * the PIN, pattern, password or a biometric. A swipe-only keyguard stops
+     * nobody, and iOS without a passcode runs the intent as well. On the
+     * unlocked home screen it is false, so nothing changes there.
+     */
+    static long tick(File dir, DeviceLock lock, int index, long drawn, long at) {
+        if (lock == null || lock.isDeviceLocked()) return 0L;
+        return WidgetStore.enqueue(dir, index, drawn, at);
     }
 
     @Override
@@ -52,22 +78,15 @@ public class WidgetTapReceiver extends BroadcastReceiver {
             // TickTaskIntent asks for authentication. The widget is declared
             // for the home screen only, but a host may still draw it where the
             // device is locked; there a tap would record an order the app
-            // redeems on its next run without asking. isDeviceLocked, not
-            // isKeyguardLocked: it holds only while unlocking needs the PIN,
-            // pattern, password or a biometric. A swipe-only keyguard stops
-            // nobody, and iOS without a passcode runs the intent as well. On
-            // the unlocked home screen it is false, so nothing changes there.
-            if (lockedForTicks(context)) {
-                // Nothing recorded; redraw so a pressed box does not stay ticked.
-                TodayWidgetProvider.refresh(context);
-                return;
-            }
+            // redeems on its next run without asking.
+            //
             // A tick is an ORDER, not a change: ticking a task off means the
             // database's completion model, the recurrence and the provider
             // sync, and rebuilding that in Java would be a second truth. The
             // widget shows the tick at once; the app redeems it on its next
             // run.
-            WidgetStore.enqueue(context, index, drawn, System.currentTimeMillis());
+            KeyguardManager keyguard = (KeyguardManager) context.getSystemService(Context.KEYGUARD_SERVICE);
+            tick(WidgetStore.directory(context), keyguard == null ? null : keyguard::isDeviceLocked, index, drawn, System.currentTimeMillis());
             TodayWidgetProvider.refresh(context);
             return;
         }
