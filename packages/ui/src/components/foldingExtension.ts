@@ -1,27 +1,20 @@
 import { foldService, codeFolding, foldKeymap, foldable, foldEffect, unfoldEffect, foldedRanges } from "@codemirror/language";
 import { keymap, type EditorView } from "@codemirror/view";
-import type { EditorState } from "@codemirror/state";
+import { Prec, type EditorState } from "@codemirror/state";
+import { headingSectionAt, revealSearchHits, waitingFold } from "./headingFold";
 
 // Foldable headings & callouts (#10). No fold gutter is added (the line-number
 // gutter was intentionally removed in #6): folding is driven by the keymap
-// (Ctrl/Cmd-Shift-[ to fold, -] to unfold) and the folded range shows
-// CodeMirror's clickable "…" placeholder. Uses only @codemirror/language, which
+// (Ctrl/Cmd-Shift-[ to fold, -] to unfold), by the bullet of a list item and,
+// in the live preview, by the arrow at a heading (#242, `headingFold.ts`); the
+// folded range shows CodeMirror's clickable "…" placeholder. Uses only @codemirror/language, which
 // is already a dependency — no extra packages.
 
-// Fold a heading section: from the end of the heading line to just before the
-// next heading of the same or higher level (or the end of the document).
-const headingFold = foldService.of((state, lineStart) => {
-  const line = state.doc.lineAt(lineStart);
-  const m = line.text.match(/^(#{1,6})\s/);
-  if (!m) return null;
-  const level = m[1].length;
-  let end = state.doc.length;
-  for (let n = line.number + 1; n <= state.doc.lines; n++) {
-    const hm = state.doc.line(n).text.match(/^(#{1,6})\s/);
-    if (hm && hm[1].length <= level) { end = state.doc.line(n).from - 1; break; }
-  }
-  return end > line.to ? { from: line.to, to: end } : null;
-});
+// Fold a heading section (#10, #242): from the end of the heading to the end of
+// the last block before the next heading of the same or a higher level, read
+// from the syntax tree (`headingFold.ts`). Ahead of the other services, so a
+// heading line is folded by this reading and not by CodeMirror's own.
+const headingFold = Prec.high(foldService.of((state, lineStart) => headingSectionAt(state, lineStart)?.range ?? null));
 
 // Fold a multi-line blockquote / callout from its first line.
 const quoteFold = foldService.of((state, lineStart) => {
@@ -104,5 +97,5 @@ export function isLineFolded(state: EditorState, pos: number): boolean {
 }
 
 export function markdownFolding() {
-  return [headingFold, quoteFold, listFold, codeFolding(), keymap.of(foldKeymap)];
+  return [headingFold, quoteFold, listFold, codeFolding(), waitingFold, keymap.of(foldKeymap), revealSearchHits];
 }

@@ -3,6 +3,7 @@ import type { i18n as I18nInstance } from "i18next";
 import { Annotation, Compartment, EditorState, Extension, Prec, Transaction } from "@codemirror/state";
 import { EditorView, keymap, lineNumbers, highlightActiveLine, highlightActiveLineGutter, type KeyBinding } from "@codemirror/view";
 import { indentWithTab } from "@codemirror/commands";
+import { editorDefaultKeymap } from "./editorKeymap";
 import { basicSetup } from "@uiw/codemirror-extensions-basic-setup";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { languages as codeLanguages } from "@codemirror/language-data";
@@ -16,6 +17,7 @@ import {
   tableField,
   tableLinkHandlers,
 } from "./LivePreviewPlugin";
+import { leaveTableCells } from "./tableCellsOwed";
 import { imagePreviewPlugin, type ImageLookupFn } from "./ImagePreviewPlugin";
 import { selectAllBridge } from "./selectAllBridge";
 import { drawnSelectionFocus } from "./drawnSelectionFocus";
@@ -39,6 +41,7 @@ import { listIndentPlugin } from "./listIndent";
 import { caretInListItem } from "./editorTouchCommands";
 import { textDirectionExtension } from "./textDirectionExtension";
 import { markdownFolding } from "./foldingExtension";
+import { headingFoldExtension } from "./headingFold";
 import { searchPanelOpen } from "@codemirror/search";
 import { searchSetup } from "./searchSetup";
 import { blockHandles } from "./blockHandles";
@@ -301,6 +304,14 @@ export interface EditorSession {
    * host stops saving while it is on and turns `suggestion()` into records.
    */
   setSuggesting(on: boolean): void;
+  /**
+   * Writes what a table cell still holds (an open field, a carrying over that
+   * waits): the host calls it before it reads the text it saves when the note
+   * is left, or the window or the app goes. `setMode` and `setEditable` do it
+   * themselves; `destroy` does not write (its text is no longer saved), and a
+   * cell still owed then is held in the notice.
+   */
+  leaveTableCells(): void;
   /** The base the mode started from, or null outside it. */
   suggestionBase(): string | null;
   /**
@@ -412,6 +423,8 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
           ]
         : [],
       markdownDecorationPlugin(isLive),
+      // The fold arrow at every heading (#242): live preview only, source mode keeps the keymap.
+      isLive ? headingFoldExtension() : [],
       imagePreviewPlugin(
         cfg.vaultPath,
         isLive,
@@ -526,9 +539,11 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
 
   const extensions: Extension = plainFile ? [
     EditorView.contentAttributes.of({ "aria-label": "Text Editor" }),
-    // The search keys come from searchSetup() alone (see there: Mod+Shift+G).
-    basicSetup({ foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, searchKeymap: false }),
-    keymap.of([indentWithTab]),
+    // The search keys come from searchSetup() alone (see there: Mod+Shift+G);
+    // the default command keys from editorDefaultKeymap (see there: no block
+    // comment on Shift+Ctrl+A on a Mac).
+    basicSetup({ foldGutter: false, highlightActiveLine: false, highlightActiveLineGutter: false, searchKeymap: false, defaultKeymap: false }),
+    keymap.of([...editorDefaultKeymap, indentWithTab]),
     EditorView.theme({ "&": { height: "100%" }, "& .cm-scroller": { height: "100% !important" } }),
     // What a shell lays over the top edge stays out of every scroll's way.
     coveredTopMargins,
@@ -563,16 +578,19 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     // Same base setup (and package) the @uiw host used; the three gutter
     // switches moved into the mode compartment below. The touch profile drops
     // drawSelection so the platform draws (and can extend) the selection. The
-    // search keys come from searchSetup() alone (see there: Mod+Shift+G).
+    // search keys come from searchSetup() alone (see there: Mod+Shift+G), the
+    // default command keys from editorDefaultKeymap (see there: no block
+    // comment on Shift+Ctrl+A on a Mac).
     basicSetup({
       lineNumbers: false,
       foldGutter: false,
       highlightActiveLine: false,
       highlightActiveLineGutter: false,
       searchKeymap: false,
+      defaultKeymap: false,
       ...(cfg.touchInput ? { drawSelection: false } : {}),
     }),
-    keymap.of([indentWithTab]),
+    keymap.of([...editorDefaultKeymap, indentWithTab]),
     // The old host's container theme: the scroller fills the pane height.
     EditorView.theme({ "&": { height: "100%" }, "& .cm-scroller": { height: "100% !important" } }),
     // What a shell lays over the top edge stays out of every scroll's way.
@@ -700,11 +718,15 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     setMode(mode) {
       if (mode === currentMode) return;
       currentMode = mode;
+      // A cell field does not survive the swap (the plugins are built anew):
+      // what it holds is written first (strand zelle-offen-beim-zerstoeren).
+      if (!destroyed) leaveTableCells(view);
       view.dispatch({ effects: modeComp.reconfigure(modeExtensions(mode)) });
     },
     setEditable(on) {
       if (on === currentEditable) return;
       currentEditable = on;
+      if (!on && !destroyed) leaveTableCells(view);
       view.dispatch({ effects: editableComp.reconfigure(editableExtensions(on)) });
     },
     setAnchorHighlights(highlights) {
@@ -719,6 +741,9 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
         scrollIntoView: false,
       });
       return true;
+    },
+    leaveTableCells() {
+      if (!destroyed) leaveTableCells(view);
     },
     destroy() {
       destroyed = true;

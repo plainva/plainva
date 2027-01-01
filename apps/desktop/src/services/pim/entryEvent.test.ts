@@ -111,23 +111,26 @@ const anchor = (over: Partial<EntryEventAnchor> = {}): EntryEventAnchor => ({
 
 const row = (uid: string, accountId = "acc-1"): PimEventRow => ({ uid, accountId }) as unknown as PimEventRow;
 const known = new Set(["acc-1"]);
+const none = new Set<string>();
+/** The anchor evt-1 of acc-1 proved deleted by the provider (anker-loeschurteil-ohne-beleg). */
+const proved = new Set(["acc-1 evt-1"]);
 
 describe("reconcileEntryEvents", () => {
   it("direction 1: the appointment moved -> the entry's date follows", () => {
-    const out = reconcileEntryEvents([anchor()], [row("evt-1")], known, () => "2026-08-20", () => undefined);
+    const out = reconcileEntryEvents([anchor()], [row("evt-1")], known, () => "2026-08-20", () => undefined, undefined, undefined, none);
     expect(out.moves).toEqual([{ dateField: "faellig", day: "2026-08-20" }]);
     expect(out.keep[0]!.start).toBe("2026-08-20");
     expect(out.dropped).toEqual([]);
   });
 
   it("an unmoved appointment writes nothing", () => {
-    const out = reconcileEntryEvents([anchor()], [row("evt-1")], known, () => "2026-08-12", () => undefined);
+    const out = reconcileEntryEvents([anchor()], [row("evt-1")], known, () => "2026-08-12", () => undefined, undefined, undefined, none);
     expect(out.moves).toEqual([]);
     expect(out.keep).toEqual([anchor()]);
   });
 
-  it("direction 3: the appointment is gone -> the anchor drops, the note stays", () => {
-    const out = reconcileEntryEvents([anchor()], [], known, () => "", () => undefined);
+  it("direction 3: the appointment is proved deleted -> the anchor drops, the note stays", () => {
+    const out = reconcileEntryEvents([anchor()], [], known, () => "", () => undefined, undefined, undefined, proved);
     expect(out.dropped).toHaveLength(1);
     expect(out.keep).toEqual([]);
     // Nothing here deletes a note — the caller only ever rewrites frontmatter.
@@ -137,21 +140,49 @@ describe("reconcileEntryEvents", () => {
   it("does not confuse 'I did not look there' with 'it is gone'", () => {
     // An account that was not loaded keeps its anchors. Otherwise a briefly
     // unreachable account would erase every link it owns.
-    const out = reconcileEntryEvents([anchor({ account: "acc-2" })], [], known, () => "", () => undefined);
+    const out = reconcileEntryEvents([anchor({ account: "acc-2" })], [], known, () => "", () => undefined, undefined, undefined, none);
     expect(out.dropped).toEqual([]);
     expect(out.keep).toHaveLength(1);
   });
 
   it("matches per ACCOUNT, so the same uid in two accounts cannot cross", () => {
-    const out = reconcileEntryEvents([anchor()], [row("evt-1", "acc-2")], known, () => "2026-09-01", () => undefined);
+    const out = reconcileEntryEvents([anchor()], [row("evt-1", "acc-2")], known, () => "2026-09-01", () => undefined, undefined, undefined, proved);
     expect(out.moves).toEqual([]);
     expect(out.dropped).toHaveLength(1);
   });
 
+  it("keeps the anchor of an appointment without a row until the provider proved it deleted (anker-loeschurteil-ohne-beleg)", () => {
+    // No row may as well mean "moved out of the window": the link stays, the question is the caller's.
+    const out = reconcileEntryEvents([anchor()], [], known, () => "", () => undefined, undefined, undefined, none);
+    expect(out.dropped).toEqual([]);
+    expect(out.keep).toEqual([anchor()]);
+    // A proof for another account, or another event, is none for this one.
+    expect(reconcileEntryEvents([anchor()], [], known, () => "", () => undefined, undefined, undefined, new Set(["acc-2 evt-1", "acc-1 evt-2"])).dropped).toEqual([]);
+    // Outside the window even a proof is not looked at.
+    const out2 = reconcileEntryEvents([anchor()], [], known, () => "", () => undefined, { startDay: "2026-09-01", endDay: "2027-09-01" }, undefined, proved);
+    expect(out2.dropped).toEqual([]);
+  });
+
   it("carries a time when the appointment has one", () => {
-    const out = reconcileEntryEvents([anchor()], [row("evt-1")], known, () => "2026-08-12", () => 9 * 60 + 15);
+    const out = reconcileEntryEvents([anchor()], [row("evt-1")], known, () => "2026-08-12", () => 9 * 60 + 15, undefined, undefined, none);
     expect(out.moves[0]).toMatchObject({ day: "2026-08-12", minutes: 9 * 60 + 15 });
     expect(entryDateValue(out.moves[0]!)).toBe("2026-08-12T09:15");
+  });
+
+  it("leaves the anchor of a timed row read in another zone, or in one not known, as it is (anker-nach-zonenwechsel)", () => {
+    const at = (wallZone: string | null | undefined, allDay = false) => ({ ...row("evt-1"), allDay, wallZone });
+    const judge = (r: ReturnType<typeof at>) => reconcileEntryEvents([anchor()], [r], known, () => "2026-08-20", () => (r.allDay ? undefined : 4 * 60), undefined, "Asia/Tokyo", none);
+    // A mark ("?", and "?2"/"?1" while it is asked again) is a zone not known: never judged (N12 of the second review).
+    for (const other of ["Europe/Berlin", null, "?", "?2", "?1"]) {
+      const out = judge(at(other));
+      expect(out.moves, String(other)).toEqual([]);
+      expect(out.keep).toEqual([anchor()]);
+      expect(out.dropped).toEqual([]);
+    }
+    // Read in this zone, holding in every zone, or an all-day day: judged as before.
+    expect(judge(at("Asia/Tokyo")).moves).toHaveLength(1);
+    expect(judge(at(undefined)).moves).toHaveLength(1);
+    expect(judge(at("Europe/Berlin", true)).moves).toHaveLength(1);
   });
 
   it("writes a bare day for an all-day appointment", () => {

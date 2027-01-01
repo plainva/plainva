@@ -68,6 +68,13 @@ export interface WidgetSnapshot {
   vaultName: string;
   /** A sealed workspace: no rows, and the widget says so instead of showing nothing. */
   locked: boolean;
+  /**
+   * Whether titles leave the app (the device switch, E4). Said outright, not
+   * left to an empty title: the lock-screen widget offers its box only while
+   * this is true (issue 248), and a task can have an empty title too.
+   * False for a sealed workspace.
+   */
+  titles: boolean;
   /** How many tasks are due before today. A number, never a list. */
   overdue: number;
   rows: WidgetRow[];
@@ -112,6 +119,8 @@ export interface WidgetLabels {
   pending: string;
   newTask: string;
   newJournal: string;
+  /** What a screen reader says for the box that ticks a task off (issue 248). */
+  tick: string;
 }
 
 export interface WidgetSnapshotInput {
@@ -185,6 +194,7 @@ export function buildWidgetSnapshot(input: WidgetSnapshotInput): WidgetSnapshotR
     writtenAt: now.getTime(),
     vaultName: input.vaultName,
     locked: input.locked === true,
+    titles: input.locked !== true && input.showTitles !== false,
     overdue: 0,
     rows: [],
     labels,

@@ -440,6 +440,29 @@ describe("desktop reminder scheduler: checkbox tasks", () => {
     stop();
   });
 
+  // Review of `aufgaben-im-eigenschaftenblock`, F1 and F7: whether the planned
+  // note still exists is asked of the vault; only a note that is gone is looked
+  // for elsewhere, and a question that fails counts as "it exists".
+  it.each([
+    ["exists", async () => true, "Haushalt.md"],
+    ["cannot be asked", async () => { throw new Error("busy"); }, "Haushalt.md"],
+    ["is gone (renamed)", async (path: string) => path !== "Haushalt.md", "Archiv/Haushalt 2026.md"],
+  ] as const)("opens the planned note while it %s, never the one of the same line elsewhere", async (_case, exists, opened) => {
+    store.set(remindCheckboxesKey(VAULT), true);
+    const text = `Bob anrufen 📅 ${stamp(30)}`;
+    listTasks.mockResolvedValue(note("Haushalt.md", `- [ ] ${text}`));
+    const stop = startReminderScheduler({ ...withIndex, vaultAdapter: { ...deps.vaultAdapter, exists: vi.fn(exists) } });
+    await settle();
+    await vi.advanceTimersByTimeAsync(30 * 60_000);
+    expect(notify).toHaveBeenCalledTimes(1);
+    // Before the toast is clicked the planned note lost the line; another note holds it.
+    listTasks.mockResolvedValue(note("Archiv/Haushalt 2026.md", `- [ ] ${text}`));
+    toasts.info.mock.calls[0][1].run();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(openNoteAt).toHaveBeenCalledWith(opened, text);
+    stop();
+  });
+
   it("plans again a few seconds after the vault changed, not only at the next tick", async () => {
     store.set(remindCheckboxesKey(VAULT), true);
     const stop = startReminderScheduler(withIndex);

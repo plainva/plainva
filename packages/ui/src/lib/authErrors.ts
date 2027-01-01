@@ -1,4 +1,4 @@
-import { judgeSignIn, signInVerdict, type SignInVerdict } from "@plainva/core";
+import { connectionFailureCode, isRequestSendFailure, judgeSignIn, saysNoAnswer, signInVerdict, type SignInVerdict } from "@plainva/core";
 import { logDiagnosticCounted } from "../services/diagnosticsLog";
 
 /**
@@ -43,9 +43,12 @@ export const NO_STORED_SIGN_IN = "no_stored_sign_in";
  * while this file called it configuration), and both said "sign in again" to a
  * keychain that could not be read or a mail server that said "later".
  */
-// "http_network_error" is the phone's native HTTP layer saying nothing came back
-// (finding 2026-10-30: a calendar account read "could not be loaded" instead).
-const NETWORK = ["failed to fetch", "networkerror", "http_network_error", "timed out", "timeout", "enotfound", "econnrefused", "econnreset", "offline"];
+// A runtime's own sentence for "no answer" ("Failed to fetch", WebKit's "Load
+// failed", the phone's native "HTTP_NETWORK_ERROR", the desktop's "error sending
+// request") is read from the core's one table (`saysNoAnswer`, finding
+// 2026-12-29: this list lacked "Load failed" and the desktop's sentences, so an
+// iPhone without a network read "Did not complete"). These are the words besides.
+const NETWORK = ["networkerror", "timed out", "timeout", "enotfound", "econnrefused", "econnreset", "offline"];
 
 /**
  * Classifies a failure message. The sign-in part is the core's verdict; only
@@ -62,6 +65,10 @@ export function classifyAuthError(message: string | null | undefined, kept?: Sig
   if (verdict === "config") return "config";
   const text = message.toLowerCase();
   if (NETWORK.some((needle) => text.includes(needle))) return "network";
+  // A certificate failure arrives in the desktop's wrapper of a request without
+  // an answer ("error sending request … invalid peer certificate"): no "no connection".
+  if (isRequestSendFailure(message) && connectionFailureCode(message)?.startsWith("TLS_")) return "unknown";
+  if (saysNoAnswer(text) || isRequestSendFailure(message)) return "network";
   return "unknown";
 }
 

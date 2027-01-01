@@ -114,8 +114,9 @@ export function installMenuVault(): void {
         if (query.includes('SELECT DISTINCT path FROM files')) return dbFiles.map((f) => ({ path: f.path }));
         if (query.includes('SELECT path, title FROM files')) return dbFiles.map((f) => ({ path: f.path, title: f.title }));
         if (query.includes(`SELECT path FROM files WHERE mode != 'attachment'`)) return dbFiles.map((f) => ({ path: f.path }));
-        // The backlinks' link rows: this vault keeps no body links.
-        if (query.includes('COLLATE NOCASE')) return [];
+        // The backlinks' link rows: this vault keeps no body links, unless a
+        // spec lays some out in `mockBacklinks` (backlinksExcerpt.spec.ts).
+        if (query.includes('COLLATE NOCASE')) return query.includes('FROM links l') ? ((window as any).mockBacklinks ?? []) : [];
         if (query.includes(`WHERE path LIKE '%.base'`)) {
           return vaultFiles().filter((p) => p.endsWith('.base')).map((p) => ({ path: p.replace('/test-vault/', '') }));
         }

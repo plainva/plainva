@@ -1,9 +1,10 @@
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { getSettingsStore } from "./settingsStore";
+import { breaksOff, saysNoAnswer } from "@plainva/core";
 import { logDiagnostic, toast } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
-import { loadPart } from "@plainva/ui/partLoad";
+import { isPartLoadFailure, loadPart } from "@plainva/ui/partLoad";
 
 /**
  * The app-update service (P3.8): ALL updater-plugin access lives here — the
@@ -110,8 +111,10 @@ const REFUSED = [
   "invalid padding",
   "invalid input length",
 ];
-/** No answer, or the answer broke off: reqwest's request and body errors (connect, DNS, TLS, timeout, reset). */
-const NETWORK = ["error sending request", "request or response body error", "operation timed out"];
+// No answer, or the answer broke off: reqwest's request and body errors (connect,
+// DNS, TLS, timeout, reset) are read from the core's one table of such sentences
+// (`saysNoAnswer`, `breaksOff`; finding 2026-12-29). A certificate failure stays
+// "network" here as before: the updater offers the same retry for it.
 /** The server answered the download with an error status (a removed file, a rate limit): `Error::Network`. */
 const SERVER_STATUS = /download request failed with status: ([^`]+)/i;
 
@@ -119,7 +122,10 @@ export function classifyUpdateFailure(error: unknown): UpdateFailureKind {
   const text = String(error).toLowerCase();
   if (REFUSED.some((words) => text.includes(words))) return "refused";
   if (SERVER_STATUS.test(text)) return "server";
-  if (NETWORK.some((words) => text.includes(words))) return "network";
+  // A part of the app that could not be loaded (`leaveFlush` in the install's
+  // own try) is a local failure, though its sentence says "Failed to fetch".
+  if (isPartLoadFailure(error)) return "other";
+  if (saysNoAnswer(text) || breaksOff(text)) return "network";
   return "other";
 }
 

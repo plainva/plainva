@@ -1,6 +1,6 @@
 # Dateiformat-Referenz
 
-Stand: 2026-11-19
+Stand: 2026-12-31
 
 Diese Seite ist der genaue Formatvertrag für **jede Datei in einem Plainva-Vault**, so wie sie auf der Platte liegt. Sie ist so geschrieben, dass ein Werkzeug — ein anderes Programm, ein Skript oder ein KI-Assistent — Vault-Dateien direkt lesen und sicher bearbeiten kann, ohne den Umweg über Plainvas Oberfläche. Wenn Du nur die App nutzt, brauchst Du diese Seite nie; der normale Gebrauch steht in den [übrigen Handbuchseiten](README.md).
 
@@ -146,6 +146,7 @@ Plainva-spezifische Notiz-Extras liegen gebündelt unter einem einzigen `plainva
 | `tasks` | `false` | Schließt die Checkboxen dieser Notiz aus der [Aufgabenansicht](Tasks.md) aus |
 | `templateFor` | Liste von Wiki-Links auf `.base`-Dateien | Ordnet eine **Vorlage** den genannten Datenbanken zu (nur für Notizen im Vorlagen-Ordner von Bedeutung) |
 | `pim` | Mapping (siehe unten) | Anker, der die Notiz mit einem externen Termin, einer Aufgabe oder E-Mail verknüpft |
+| `events` | Liste von Mappings (siehe unten) | Verknüpft einen Datenbank-Eintrag mit dem Termin, als der er in den Kalender eingetragen wurde |
 | `ai` | Mapping `{cloud, web}`, je `allow` oder `deny` | KI-Datenschutzregel dieser Notiz (siehe unten) |
 
 Alle davon sind optional. Schreibst Du keinen davon, lass den `plainva:`-Schlüssel ganz weg. Ungültige Werte werden beim Lesen ignoriert, nie als Fehler behandelt.
@@ -166,6 +167,23 @@ plainva:
 **Wer die Herkunft beschreibt.** Bei einer Aufgabe zählen `uid` und `list` — eine `uid` ist bei **einem** Anbieter eindeutig, nicht über zwei hinweg. `provider` (`google`, `microsoft`, `caldav`) und `identity` (die geprüfte Kontokennung, sofern der Anbieter eine anbietet) grenzen zusätzlich ein und überleben eine Neuanmeldung. `account` ist die **lokale** Konto-Kennung: Plainva schreibt sie weiterhin, damit ältere Fassungen den Anker lesen, vergleicht sie aber nicht mehr — sie wird bei jeder Neuanmeldung neu vergeben und war damit der Grund, warum ein neu verbundenes Konto seine Aufgaben ein zweites Mal importierte. Wer Anker selbst schreibt, setzt `uid` und `list`; `provider`/`identity` sind empfohlen, `account` ist entbehrlich. `recurring: true` ergänzt Plainva an einem Aufgaben-Anker, sobald es gesehen hat, dass der Anbieter die Aufgabe wiederkehren lässt (erledigt, dann unter derselben `uid` mit späterem Datum wieder offen — oder, wo der Anbieter selbst sagt, dass sie sich wiederholt, wie eine Erinnerung am iPhone, einfach unter derselben `uid` mit späterem Datum offen). Der Schlüssel ist rein informativ, wird nie verglichen und darf entfernt werden.
 
 **Der Dateiname gehört nicht zur Identität.** Eine gespiegelte Aufgabe heißt wie ihr Titel (`<Titel>.md`, bei gleichem Titel `<Titel> 2.md` und so weiter); zugeordnet wird allein über den Anker. Werkzeuge dürfen die Datei umbenennen und verschieben, solange der Anker bleibt. Namen der Form `<Titel> — <16 oder 64 Hex-Zeichen>.md` stammen aus den Plainva-Fassungen vom 12. bis 24.09.2026: die Zeichen sind der Anfang eines SHA-256 über Anbieter, Identität, Liste und `uid`. Die Aufgabenansicht bietet einmal an, sie nach ihrem Titel umzubenennen — nur, wenn die Zeichen zum Anker derselben Datei passen.
+
+`events` schreibt **In Kalender eintragen** (siehe [Kalender & externe Aufgaben](Calendar_and_Tasks.md)): ein Mapping je Termin, als der der Eintrag in den Kalender eingetragen wurde. Beispiel:
+
+```yaml
+plainva:
+  events:
+    - uid: 7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37
+      account: 3f9c21ab
+      calendar: personal
+      dateField: due
+      start: 2027-03-11 20:00
+      at: 2027-03-11T19:00:00Z
+```
+
+`uid` ist die Kennung des Termins beim Anbieter, `account` die lokale Konto-Kennung und `calendar` der Kalender, in dem er angelegt wurde. `dateField` nennt die Eigenschaft mit dem Datum des Eintrags: wird der Termin verschoben, schreibt Plainva das neue Datum dorthin. `start` ist das Datum (`YYYY-MM-DD`) oder Datum mit Uhrzeit (`YYYY-MM-DD HH:MM`), das zuletzt dort geschrieben wurde, in der Uhrzeit des Geräts, das es schrieb. `at` ist der Beginn des Termins als Zeitpunkt in UTC, auf die Minute, genau in der Form `YYYY-MM-DDTHH:MM:00Z`. Plainva schreibt es nur für einen Termin mit Uhrzeit, dessen Beginn ein fester Zeitpunkt ist, und nie für einen ganztägigen Termin oder einen ohne eigene Zeitzone. Eine Verschiebung wird an `at` gemessen; derselbe Termin, in einer anderen Zeitzone gelesen, ist deshalb keine Verschiebung. Plainva nimmt `at` nur vom Termin selbst, nie aus `start`.
+
+Werkzeuge sollten `at` unverändert lassen. Ein Eintrag ohne `at` wurde geschrieben, bevor es `at` gab: Plainva vergleicht `start` mit der Uhrzeit des Termins und trägt `at`, wo beide übereinstimmen, aus dem Termin nach. Ein Wert, der nicht genau diese Form hat, gilt als nicht vorhanden. Ein Wert in dieser Form, der auf einen anderen Zeitpunkt geändert wurde, lässt sich von einem echten nicht unterscheiden: der nächste Abgleich hält ihn für eine Verschiebung und schreibt das tatsächliche Datum des Termins, `start` und `at`. Der geänderte Wert wird nie zum Datum. Wer die Datums-Eigenschaft oder `start` von Hand ändert, schreibt nichts in den Termin. Trägt der Eintrag `at`, lässt der nächste Abgleich beide stehen, bis sich der Termin selbst verschiebt. Ohne `at` (ganztägiger Termin, Termin ohne eigene Zeitzone, älterer Eintrag) vergleicht Plainva `start` mit der Uhrzeit des Termins und schreibt bei einer Abweichung das Datum des Termins zurück. Ein Eintrag ohne gültige `uid` oder `dateField` wird übergangen. Einen Eintrag aus `events` zu entfernen, trennt die Notiz nur von ihrem Termin; beim Anbieter wird nichts gelöscht.
 
 `templateFor` ist der Feldvertrag der Vorlagen-Zuordnung (siehe [Datenbanken](Databases_Base.md)): Auf einer Notiz im Vorlagen-Ordner listet es die Datenbanken, in deren **Eintrag**-Menü die Vorlage standardmäßig erscheint. Die Werte sind ganze Wiki-Links inklusive `.base`-Endung — bare (`"[[Tasks.base]]"` matcht die Datei dieses Namens in jedem Ordner, überlebt also reine Ordner-Verschiebungen) oder pfad-qualifiziert (`"[[Projekte/Tasks.base]]"` matcht exakt diesen Pfad). Plainva schreibt bare Links und qualifiziert nur, wenn zwei gleichnamige `.base`-Dateien existieren. Ein Skalar statt einer Liste wird toleriert. Beim Erstellen eines Eintrags aus der Vorlage wird `templateFor` — anders als die übrigen `plainva:`-Schlüssel — **nicht** in die neue Notiz übernommen.
 

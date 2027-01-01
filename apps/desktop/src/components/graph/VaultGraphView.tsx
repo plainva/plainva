@@ -271,7 +271,6 @@ export function VaultGraphView({ onOpenPath, onOpenInSplit, onToggleBookmark }: 
 
   useLayoutEffect(() => {
     depsRef.current = {
-      reducedMotion: () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
       onNodeDoubleClick: (id) => {
         if (id.startsWith("folder:")) {
           // Toggle: a collapsed bubble unfolds into a container circle; a

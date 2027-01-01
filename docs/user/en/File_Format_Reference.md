@@ -1,6 +1,6 @@
 # File Format Reference
 
-Last reviewed: 2026-11-19
+Last reviewed: 2026-12-31
 
 This page is the precise, on-disk contract for **every file in a Plainva vault**. It is written so that a tool — or another program, script or AI assistant — can read and safely edit vault files directly, without going through Plainva's user interface. If you only use the app, you never need this page; the [other guide pages](README.md) cover normal use.
 
@@ -146,6 +146,7 @@ Plainva-specific note extras are bundled under a single `plainva:` key so other 
 | `tasks` | `false` | Exclude this note's checkboxes from the [Tasks view](Tasks.md) |
 | `templateFor` | list of wiki links to `.base` files | Assigns a **template** to the listed databases (meaningful only for notes inside the template folder) |
 | `pim` | mapping (see below) | Anchor tying the note to an external calendar event, task or email |
+| `events` | list of mappings (see below) | Links a database entry to the appointment it was put in the calendar as |
 | `ai` | mapping `{cloud, web}`, each `allow` or `deny` | AI privacy policy of this note (see below) |
 
 All of these are optional. If you write none of them, omit the `plainva:` key entirely. Invalid values are ignored on read, never treated as an error.
@@ -166,6 +167,23 @@ plainva:
 **What describes the origin.** For a task, `uid` and `list` are what count — a `uid` is unique at ONE provider, not across two. `provider` (`google`, `microsoft`, `caldav`) and `identity` (the verified account identity, where the provider offers one) narrow it further, and both survive a reconnect. `account` is the LOCAL account id: Plainva still writes it so older versions can read the anchor, but no longer compares it — it is minted fresh on every connect, which is precisely why a reconnected account used to import its tasks a second time. If you write anchors yourself, set `uid` and `list`; `provider`/`identity` are recommended, `account` is not needed. `recurring: true` is added to a task anchor once Plainva has seen the provider bring the task round again (done, then open again under the same `uid` with a later date — or, where the provider itself says the task repeats, as a reminder on the iPhone does, simply open under the same `uid` with a later date). The key is purely informational, is never compared, and may be removed.
 
 **The file name is not part of the identity.** A mirrored task is named after its title (`<title>.md`, with the same title `<title> 2.md` and so on); matching goes by the anchor alone. Tools may rename and move the file as long as the anchor stays. Names of the form `<title> — <16 or 64 hex digits>.md` come from the Plainva versions of 12–24 September 2026: the digits are the start of a SHA-256 over provider, identity, list and `uid`. The tasks view offers once to rename them after their titles — only when the digits match the anchor in the same file.
+
+`events` is written by **Add to calendar** (see [Calendar & external tasks](Calendar_and_Tasks.md)): one mapping per appointment the entry was put in the calendar as. Example:
+
+```yaml
+plainva:
+  events:
+    - uid: 7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37
+      account: 3f9c21ab
+      calendar: personal
+      dateField: due
+      start: 2027-03-11 20:00
+      at: 2027-03-11T19:00:00Z
+```
+
+`uid` is the appointment's id at the provider, `account` the local account id and `calendar` the calendar it was created in. `dateField` names the property that holds the entry's date: when the appointment is moved, Plainva writes the new date there. `start` is the date (`YYYY-MM-DD`) or date and time (`YYYY-MM-DD HH:MM`) last written there, in the clock time of the device that wrote it. `at` is the appointment's start as an instant in UTC, to the minute, in exactly the form `YYYY-MM-DDTHH:MM:00Z`. Plainva writes it only for a timed appointment whose start is a fixed instant, and never for an all-day appointment or one without a time zone of its own. A move is judged by `at`, so the same appointment read in another time zone is not a move. Plainva takes `at` only from the appointment itself, never from `start`.
+
+Tools should leave `at` unchanged. An entry without `at` was written before `at` existed: Plainva compares `start` with the appointment's clock time and, where they agree, fills `at` in from the appointment. A value not in exactly that form counts as absent. A value in that form but changed to another instant cannot be told from a real one: the next sync takes it for a move and writes the appointment's actual date, `start` and `at`. The changed value never becomes the date. Changing the date property or `start` by hand writes nothing to the appointment. Where the entry carries `at`, the next sync leaves both until the appointment itself moves. Without `at` (an all-day appointment, one without a time zone of its own, an older entry), Plainva compares `start` with the appointment's time and, where they differ, writes the appointment's date back. An entry without a valid `uid` or `dateField` is ignored. Removing an entry from `events` only detaches the note from its appointment; nothing is deleted at the provider.
 
 `templateFor` is the field contract of the template assignment (see [databases](Databases_Base.md)): on a note inside the template folder it lists the databases whose **Entry** menu shows the template by default. Values are whole wiki links including the `.base` extension — bare (`"[[Tasks.base]]"` matches the file of that name in any folder, so it survives pure folder moves) or path-qualified (`"[[Projekte/Tasks.base]]"` matches exactly that path). Plainva writes bare links and only qualifies when two same-named `.base` files exist. A scalar instead of a list is tolerated. When an entry is created from the template, `templateFor` — unlike the other `plainva:` keys — is **not** copied into the new note.
 

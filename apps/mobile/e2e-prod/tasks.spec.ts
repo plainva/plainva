@@ -654,7 +654,8 @@ test("Create as a task in the share sheet: the shared text and file become a tas
 
 const CHORES = "# Haushalt\n\n- [ ] Drucker einrichten 📅 2026-09-19 #buero\n- [ ] Ohne Datum\n";
 
-test("the due day on the phone: a box a finger can hit, a tap on the date opens the date sheet, All to today moves the overdue ones — and both undo (plan Befunde 2026-10-06, W1-W3)", async ({ page, context }) => {
+test("the due day on the phone: a box a finger can hit, a tap on the date opens the date sheet, All to today moves the overdue ones — and both undo (plan Befunde 2026-10-06, W1-W3)", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   const sql = await installSqlBridge(context);
@@ -889,7 +890,8 @@ async function touchDrag(page: Page, x: number, y: number, dx: number, steps = 1
   await cdp.detach();
 }
 
-test("a swiped task row keeps itself in sight: three actions at most, and a tap on what is left closes it (TestFlight, build 139)", async ({ page, context }) => {
+test("a swiped task row keeps itself in sight: three actions at most, and a tap on what is left closes it (TestFlight, build 139)", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   // The task list put every action of a task into its swipe strip — six for a
   // checkbox in a note, 396 px on a phone a little wider than that. The strip
   // pushed the row off the screen, and nothing was left to tap or swipe back.
@@ -940,7 +942,8 @@ async function holdOn(page: Page, target: Locator) {
   await cdp.detach();
 }
 
-test("Today → No set time: a held task opens the sheet of the tasks tab, and what was ticked leaves the list (TestFlight wish E1; mockup T1)", async ({ page, context }) => {
+test("Today → No set time: a held task opens the sheet of the tasks tab, and what was ticked leaves the list (TestFlight wish E1; mockup T1)", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(120_000);
   const errors = collectErrors(page);
   const sql = await installSqlBridge(context);

@@ -58,7 +58,8 @@ async function touch(page: Page) {
   };
 }
 
-test("a held card opens its menu only when it was not moved; a carried card moves or stays, and opens nothing", async ({ page, context }) => {
+test("a held card opens its menu only when it was not moved; a carried card moves or stays, and opens nothing", async ({ page, context, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   test.setTimeout(90_000);
   const sql = await installSqlBridge(context);
   await context.addInitScript(() => localStorage.setItem("CapacitorStorage.mobile-settings", JSON.stringify({ onboarded: true, language: "en", motion: "off" })));

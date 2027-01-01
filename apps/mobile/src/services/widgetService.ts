@@ -63,6 +63,7 @@ function labels(): WidgetLabels {
     pending: i18n.t("widget.pending"),
     newTask: i18n.t("widget.newTask"),
     newJournal: i18n.t("widget.newJournal"),
+    tick: i18n.t("widget.tick"),
   };
 }
 

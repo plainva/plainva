@@ -1887,6 +1887,16 @@
     </div>
   </section>
 
+  <section id="heading-fold">
+    <h2>A heading's fold arrow stands after its text</h2>
+    <p class="sec-sub">Issue #242, both shells, live preview. A chevron (<code>.cm-md-heading-fold</code>, <code>--md-fold-size</code>) after the text of every top-level heading that has something under it — never in front of it: the heading stays flush with the body text, the phone's edge swipe keeps its strip, and the block grip keeps the margin. At rest in <code>--text-faint</code>; under the pointer (<code>@media (hover: hover)</code> only) on <code>--state-hover</code>; folded, it turns a quarter towards the text it hides and takes <code>--accent-color</code>, with <code>--dur-1</code> / <code>--ease-1</code>. Under a finger its hit area is <code>--touch-sm</code> (<code>--md-fold-hit</code> around the glyph) without growing the line. Folding never touches the file.</p>
+    <div class="card" style="max-width: 640px">
+      <div style="font-size: 1.5em; font-weight: 600; display: flex; align-items: center; gap: var(--space-2)">Project notes <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--text-faint)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></div>
+      <p style="margin: var(--space-1) 0 var(--space-3)">The section's text, open.</p>
+      <div style="font-size: 1.5em; font-weight: 600; display: flex; align-items: center; gap: var(--space-2)">Archive <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="var(--accent-color)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="transform: rotate(-90deg)" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg> <span style="font-size: var(--text-sm); color: var(--text-muted)">…</span></div>
+    </div>
+  </section>
+
   <section id="focus-frame">
     <h2>The frame of a keyboard surface wears no focus ring; its controls do</h2>
     <p class="sec-sub">Review 2026-11-10, X7. A dialog (<code>.pv-modal</code>), the file tree, the mail reader and a popover panel take the focus by code (<code>tabIndex={-1}</code>) as the frame the keyboard works in. They carry <code>.pv-focus-frame</code> (or are <code>.pv-modal</code>); the rule takes the global ring off them with <code>!important</code>, because the ring itself carries one. Without it every dialog that took the focus wore a teal frame that read like an error state. A button inside keeps its ring. The phone's sheets take no focus of their own.</p>

@@ -104,9 +104,9 @@ test("a table removed from outside gets nothing written from the positions it ha
   await expect.poll(() => editorText(page)).toBe(outside);
   await expect(field(page)).toHaveCount(0);
   // Case 3 of the mockup: what was typed stays within reach until closed.
-  await expect(page.getByText("The table cell you were typing in no longer exists. Your text was not added: “Vollkornbrot”")).toBeVisible();
+  await expect(page.getByText("Your text could not be added to the table cell you were typing in: “Vollkornbrot”")).toBeVisible();
   await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeVisible();
-  if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("phone-case3-gone.png") });
+  if (process.env.PLAINVA_EVIDENCE) await page.screenshot({ path: test.info().outputPath("phone-case3-not-added.png") });
   await page.waitForTimeout(500);
   expect(await editorText(page)).toBe(outside);
 });

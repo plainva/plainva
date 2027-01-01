@@ -5,6 +5,7 @@ import { Button, ICON, TextInput, isRecoveryGroupHidden, maskRecoveryGroup, pick
 import { vaultEntryName } from "../services/vaultEntryName";
 import { getVaultEntry } from "../services/vaultRegistry";
 import { SqlWorkspaceStateStore } from "@plainva/core/workspace";
+import { SyncQueue } from "@plainva/core";
 import { AppBar } from "../components/AppBar";
 import { useLeaveGuard } from "../hooks/useLeaveGuard";
 import { saveRecoveryFile } from "../services/recoveryFile";
@@ -194,6 +195,7 @@ export function SecurityWizardScreen({ flow, vault, onBack, onDone }: {
               // the permissioned + workspace-queueing chain exists after reload.
               vault: on.belowChain,
               state: new SqlWorkspaceStateStore(on.db),
+              queue: new SyncQueue(on.db),
               onProgress: (done, total) => setMigration({ done, total }),
             });
             toast.success(t("workspaceSecurity.migrationStarted", { n: result.queued, total: result.total }));

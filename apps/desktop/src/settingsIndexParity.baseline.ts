@@ -15,7 +15,7 @@ export const SETTINGS_INDEX_ASYMMETRY: Record<string, { desktopOnly: readonly st
   },
   "appearance": {
     desktopOnly: ["settings.customThemePageDesc","settings.customThemePairHint","settings.customThemeSyncEnabled","settings.customThemeSyncHint","settings.customThemeSyncNeeds","settings.customThemeSyncTitle","settings.density","settings.densityDesc","settings.fontCode","settings.fontCodeDesc","settings.fontContent","settings.fontContentDesc","settings.fontUi","settings.fontUiDesc","settings.language","settings.themeName","settings.uiZoom","settings.uiZoomDesc","themes.names.custom"],
-    mobileOnly: ["mobile.settingLanguage","mobile.settingMotion","settings.contextPanelDocked","settings.contextPanelDockedDesc","settings.contextPanelDockedWidth","settings.contrastAccentOnBg","settings.contrastAuto","settings.contrastOnAccent","settings.contrastTextOnBg"],
+    mobileOnly: ["mobile.settingLanguage","settings.contextPanelDocked","settings.contextPanelDockedDesc","settings.contextPanelDockedWidth","settings.contrastAccentOnBg","settings.contrastAuto","settings.contrastOnAccent","settings.contrastTextOnBg"],
   },
   "backup": {
     desktopOnly: ["settings.backupNow","settings.backupZipDest"],

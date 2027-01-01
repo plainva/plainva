@@ -11,6 +11,7 @@ import { AreaBoundary,
   getPlatformServices,
   formatDate,
   DAILY_NOTE_ICON,
+  scrollMotion,
 } from "@plainva/ui";
 import { AppBar } from "../components/AppBar";
 import { RowActionSheet } from "../components/RowActionSheet";
@@ -143,7 +144,7 @@ export function JournalScreen({
   useEffect(() => {
     if (!pendingJump || busy) return;
     const target = days.find((day) => day.key <= pendingJump);
-    if (target) ptrRef.current?.querySelector(`[data-day="${target.key}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    if (target) ptrRef.current?.querySelector(`[data-day="${target.key}"]`)?.scrollIntoView({ block: "start", behavior: scrollMotion() });
     setPendingJump(null);
   }, [pendingJump, busy, days]);
   const jumpTo = (dayKey: string) => {

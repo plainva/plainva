@@ -1,6 +1,6 @@
 # Dokumentacja formatu plików
 
-Stan na: 2026-11-19
+Stan na: 2026-12-31
 
 Ta strona to precyzyjny kontrakt formatu na dysku dla **każdego pliku w vaulcie Plainva**. Jest napisana tak, aby narzędzie — inny program, skrypt lub asystent AI — mógł czytać i bezpiecznie edytować pliki vaultu bezpośrednio, bez przechodzenia przez interfejs użytkownika Plainva. Jeśli używasz tylko aplikacji, ta strona nigdy nie jest Ci potrzebna; [pozostałe strony podręcznika](README.md) opisują zwykłe użycie.
 
@@ -146,6 +146,7 @@ Specyficzne dla Plainva dodatki do notatek są zgrupowane pod jednym kluczem `pl
 | `tasks` | `false` | Wyklucza pola wyboru tej notatki z [widoku Zadania](Tasks.md) |
 | `templateFor` | lista linków wiki do plików `.base` | Przypisuje **szablon** do wymienionych baz danych (istotne tylko dla notatek wewnątrz folderu szablonów) |
 | `pim` | mapowanie (patrz niżej) | Kotwica wiążąca notatkę z zewnętrznym wydarzeniem kalendarza, zadaniem lub e-mailem |
+| `events` | lista mapowań (patrz niżej) | Wiąże wpis bazy danych z wydarzeniem, jako które został wpisany do kalendarza |
 | `ai` | mapa `{cloud, web}`, każde `allow` lub `deny` | Reguła prywatności AI tej notatki (patrz niżej) |
 
 Wszystkie te pola są opcjonalne. Jeśli nie zapisujesz żadnego z nich, pomiń klucz `plainva:` całkowicie. Nieprawidłowe wartości są ignorowane przy odczycie, nigdy traktowane jako błąd.
@@ -166,6 +167,23 @@ plainva:
 **Co opisuje pochodzenie.** Dla zadania liczą się `uid` i `list` — `uid` jest unikalne u JEDNEGO dostawcy, nie u dwóch naraz. `provider` (`google`, `microsoft`, `caldav`) i `identity` (zweryfikowana tożsamość konta, jeśli dostawca ją udostępnia) zawężają to dalej, i oba przetrwają ponowne połączenie. `account` to LOKALNY identyfikator konta: Plainva nadal go zapisuje, aby starsze wersje mogły odczytać kotwicę, ale już go nie porównuje — jest on nadawany na nowo przy każdym połączeniu, i to właśnie dlatego ponownie połączone konto importowało kiedyś swoje zadania po raz drugi. Jeśli sam zapisujesz kotwice, ustaw `uid` i `list`; `provider`/`identity` są zalecane, `account` nie jest potrzebny. `recurring: true` Plainva dopisuje do kotwicy zadania, gdy zobaczy, że dostawca przywraca zadanie (ukończone, a potem ponownie otwarte pod tym samym `uid` z późniejszą datą — albo, gdy sam dostawca podaje, że zadanie się powtarza, jak przypomnienie na iPhonie, po prostu otwarte pod tym samym `uid` z późniejszą datą). Klucz ma charakter czysto informacyjny, nigdy nie jest porównywany i można go usunąć.
 
 **Nazwa pliku nie jest częścią tożsamości.** Odzwierciedlone zadanie nosi nazwę swojego tytułu (`<tytuł>.md`, przy tym samym tytule `<tytuł> 2.md` itd.); przypisanie odbywa się wyłącznie przez kotwicę. Narzędzia mogą zmieniać nazwę pliku i go przenosić, dopóki kotwica pozostaje. Nazwy w postaci `<tytuł> — <16 lub 64 znaki szesnastkowe>.md` pochodzą z wersji Plainva z 12–24 września 2026: znaki to początek skrótu SHA-256 z dostawcy, tożsamości, listy i `uid`. Widok zadań jednorazowo proponuje zmianę ich nazw na tytuły — tylko gdy znaki pasują do kotwicy w tym samym pliku.
+
+`events` zapisuje **Dodaj do kalendarza** (patrz [Kalendarz i zewnętrzne zadania](Calendar_and_Tasks.md)): jedno mapowanie na każde wydarzenie, jako które wpis został wpisany do kalendarza. Przykład:
+
+```yaml
+plainva:
+  events:
+    - uid: 7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37
+      account: 3f9c21ab
+      calendar: personal
+      dateField: due
+      start: 2027-03-11 20:00
+      at: 2027-03-11T19:00:00Z
+```
+
+`uid` to identyfikator wydarzenia u dostawcy, `account` lokalny identyfikator konta, a `calendar` kalendarz, w którym je utworzono. `dateField` wskazuje właściwość z datą wpisu: gdy wydarzenie zostanie przesunięte, Plainva zapisuje tam nową datę. `start` to data (`YYYY-MM-DD`) lub data z godziną (`YYYY-MM-DD HH:MM`) zapisana tam ostatnio, w czasie lokalnym urządzenia, które ją zapisało. `at` to początek wydarzenia jako moment w UTC, z dokładnością do minuty, dokładnie w postaci `YYYY-MM-DDTHH:MM:00Z`. Plainva zapisuje go tylko dla wydarzenia z godziną, którego początek jest stałym momentem, i nigdy dla wydarzenia całodniowego ani takiego bez własnej strefy czasowej. O przesunięciu decyduje `at`, więc to samo wydarzenie odczytane w innej strefie czasowej nie jest przesunięciem. Plainva bierze `at` tylko z samego wydarzenia, nigdy ze `start`.
+
+Narzędzia powinny zostawiać `at` bez zmian. Wpis bez `at` został zapisany, zanim `at` istniało: Plainva porównuje `start` z godziną wydarzenia i tam, gdzie się zgadzają, uzupełnia `at` z wydarzenia. Wartość, która nie ma dokładnie tej postaci, liczy się jako brak. Wartości w tej postaci, ale zmienionej na inny moment, nie da się odróżnić od prawdziwej: następna synchronizacja uzna ją za przesunięcie i zapisze rzeczywistą datę wydarzenia, `start` i `at`. Zmieniona wartość nigdy nie staje się datą. Ręczna zmiana właściwości daty lub `start` niczego nie zapisuje w wydarzeniu. Jeśli wpis ma `at`, następna synchronizacja zostawia oba, dopóki samo wydarzenie się nie przesunie. Bez `at` (wydarzenie całodniowe, wydarzenie bez własnej strefy czasowej, starszy wpis) Plainva porównuje `start` z godziną wydarzenia i przy rozbieżności zapisuje z powrotem datę wydarzenia. Wpis bez prawidłowego `uid` lub `dateField` jest pomijany. Usunięcie wpisu z `events` tylko odłącza notatkę od jej wydarzenia; u dostawcy nic nie jest usuwane.
 
 `templateFor` to kontrakt pola przypisania szablonu (patrz [Bazy danych (.base)](Databases_Base.md)): na notatce wewnątrz folderu szablonów wymienia bazy danych, w których menu **Wpis** domyślnie pokazuje ten szablon. Wartości to całe linki wiki wraz z rozszerzeniem `.base` — w formie gołej (`"[[Tasks.base]]"` pasuje do pliku o tej nazwie w dowolnym folderze, więc przetrwa samo przeniesienie folderu) albo kwalifikowanej ścieżką (`"[[Projekte/Tasks.base]]"` pasuje dokładnie do tej ścieżki). Plainva zapisuje gołe linki i kwalifikuje je tylko wtedy, gdy istnieją dwa pliki `.base` o tej samej nazwie. Skalar zamiast listy jest tolerowany. Gdy wpis jest tworzony z szablonu, `templateFor` — w odróżnieniu od pozostałych kluczy `plainva:` — **nie** jest kopiowany do nowej notatki.
 
