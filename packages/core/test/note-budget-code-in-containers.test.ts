@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
-import { mayReachABudget, NOTE_BUDGET, noteWeights, overBudgetInlineRanges, setNoteBudget } from "../src/inlineParseBudget.ts";
+import { fenceContainers, mayReachABudget, NOTE_BUDGET, noteWeights, overBudgetInlineRanges, setNoteBudget } from "../src/inlineParseBudget.ts";
+import { sweep } from "./sweep.ts";
 
 /**
  * Lines of fenced code in quotes and list items weigh the containers they stand
@@ -89,6 +90,92 @@ describe("a line of fenced code weighs the containers it stands in", () => {
   });
 });
 
+describe("the containers a fence stands in on the line it opens on", () => {
+  // Review of `index-speicher-listen-mit-zaeunen` (2026-12-27). F1: a fence on a footnote's label stands in the
+  // footnote, and its code, indented into it, too — the label weighed no level, and a note of them ran the phone's index
+  // out of 128 MB within its budget. F4: the levels of a line ran over at 65 535. F3 (blanks the parser reads as no
+  // container weighed levels) stays: a fence indented at the top weighs no block, and at the head that took those
+  // levels away a note of fences indented by three read whole ran the phone's index out of 128 MB.
+  const W = noteWeights();
+  const n = 400;
+
+  // Each comparison is between two notes whose fences stand alike behind the margin: a fence there weighs otherwise
+  // than one at it, whatever its containers, so each form is held to one of the same kind.
+  const indented = weightOf(fences(" ", " ", n));
+
+  it("a fence on a footnote's label: the footnote on each of its lines", () => {
+    expect.hasAssertions();
+    // Against a fence indented by one: the label five characters more on the fence's line, three blanks more in front
+    // of each later line, and one level on each of the five lines.
+    const footnote = weightOf(fences("[^f]: ", "    ", n));
+    expect(footnote - indented).toBe(n * (5 * W.marker + 5 + 4 * 3));
+    // A label with dashes: four characters more, and the dashes weigh a level each as they did before the label
+    // counted (F3 stays), on each of the five lines.
+    expect(weightOf(fences("[^a-b-c]: ", "    ", n)) - footnote).toBe(n * (4 + 5 * W.marker));
+  });
+
+  it("a fence in an item on a footnote's label: the item on top of the footnote", () => {
+    expect.hasAssertions();
+    // Two characters more on the fence's line, two blanks more in front of each later line, the item, a level a line.
+    expect(weightOf(fences("[^f]: - ", "      ", n)) - weightOf(fences("[^f]: ", "    ", n))).toBe(n * (W.item + 5 * W.marker + 2 + 4 * 2));
+  });
+
+  it("a fence indented by two or three at the top weighs a level, as it did before the label counted", () => {
+    expect.hasAssertions();
+    // Against a fence indented by one: one or two characters more on each of its five lines, and a level on each. Such
+    // a fence weighs no block at the top (`add` reads an indented line behind a blank as going on): without the level,
+    // a note of them read whole at its budget ran the phone's index out of 128 MB.
+    expect(weightOf(fences("  ", "  ", n)) - indented).toBe(n * 5 * (1 + W.marker));
+    expect(weightOf(fences("   ", "   ", n)) - indented).toBe(n * 5 * (2 + W.marker));
+  });
+
+  it("counts the levels in front of a fence as the parser opens them", () => {
+    expect.hasAssertions();
+    // A level for each marker and label, one for each two blanks but the one behind a marker or a label, as
+    // `tableMarkerCount` counts them; never fewer than it gives (a label's dashes).
+    const cases: [string, number, boolean][] = [
+      ["", 0, false],
+      [" ", 0, false],
+      ["   ", 1, false],
+      ["-   ", 2, true],
+      ["- ", 1, true],
+      ["1.    ", 2, true],
+      ["> > ", 2, false],
+      [">    ", 2, false],
+      ["[^f]: ", 1, false],
+      ["[^f]:    ", 2, false],
+      ["[^a-b-c]: ", 2, false],
+      ["[^f]: - ", 2, true],
+      ["> [^f]: - ", 3, true],
+      ["  ", 1, false],
+      ["    ", 2, false],
+      ["  - ", 2, true],
+      ["  -   ", 3, true],
+      ["  1.    ", 3, true],
+      ["  >   ", 3, false],
+      ["\t", 2, false],
+    ];
+    for (const [prefix, levels, item] of cases) expect(fenceContainers(prefix), JSON.stringify(prefix)).toEqual({ levels, item });
+  });
+
+  it("a line of 20 000 quotes in front of a fence weighs each of them", () => {
+    expect.hasAssertions();
+    const k = 20_000;
+    const behind = weightOf(`# Note\n\n${"> ".repeat(k)}\`\`\`\nx\n\`\`\`\n`);
+    const none = weightOf(`# Note\n\n\`\`\`\nx\n\`\`\`\n`);
+    // The fence's line behind k markers, and the two lines behind it, lazily out of the quotes: k levels on one line.
+    expect(behind - none).toBeGreaterThanOrEqual(k * W.marker);
+  }, 60_000);
+
+  sweep("a line of 65 537 quotes in front of a fence weighs each of them", () => {
+    expect.hasAssertions();
+    const k = 65_537;
+    const behind = weightOf(`# Note\n\n${"> ".repeat(k)}\`\`\`\nx\n\`\`\`\n`);
+    const none = weightOf(`# Note\n\n\`\`\`\nx\n\`\`\`\n`);
+    expect(behind - none).toBeGreaterThanOrEqual(k * W.marker);
+  }, 240_000);
+});
+
 describe("the upper bound holds the weight of code in containers", () => {
   // `mayReachABudget` spares the block stage for a note no budget can reach: it must weigh each line at least as the
   // scan does. Just over its edge, every form here is read with a block as text, with the bound and without it.
@@ -97,8 +184,16 @@ describe("the upper bound holds the weight of code in containers", () => {
     "an item": (n) => fences("- ", "  ", n),
     "an item in a quote": (n) => fences("> - ", ">   ", n),
     "four quotes, a tilde fence": (n) => fences("> > > > ", "> > > > ", n).replaceAll("```", "~~~"),
+    // A footnote's label in front of the fence, which the start of the line does not read as a marker (F5).
+    "a fence on a footnote's label": (n) => fences("[^f]: ", "    ", n),
+    "an item on a footnote's label": (n) => fences("[^f]: - ", "      ", n),
+    "an item on a footnote's label in a quote": (n) => fences("> [^f]: - ", ">       ", n),
     // Lines of code of blanks alone weigh nothing but the line and their containers: the bound must weigh those too,
     // all of them (six levels a line weigh more than the block each line of the bound holds besides).
+    // Thirty-two quotes behind a footnote's label, whose start reads no marker: only the fence's levels weigh them,
+    // more than the rest of the line.
+    "thirty-two quotes on a footnote's label": (n) =>
+      `# Note\n\n${Array.from({ length: n }, (_, i) => `[^f${i}]: ${"> ".repeat(32)}\`\`\`\n${" ".repeat(68)}\`\`\``).join("\n\n")}\n`,
     "blank lines of code six items deep": (n) => {
       const pad = " ".repeat(12);
       const unit = (i: number) =>
