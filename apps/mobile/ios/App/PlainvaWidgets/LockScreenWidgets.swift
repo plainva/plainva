@@ -93,7 +93,7 @@ struct NextTaskView: View {
             if #available(iOS 17.0, *) {
                 // The stamp of the snapshot this line was drawn from, as on the
                 // home screen: an order names a row only within that snapshot.
-                Button(intent: TickTaskIntent(index: task.row.index, snapshotAt: snapshot.writtenAtMs)) {
+                Button(intent: TickTaskIntent(index: task.row.index, snapshotAt: snapshot.writtenAtMs, key: task.row.key)) {
                     Image(systemName: task.row.pending ? "checkmark.square.fill" : "square")
                         .font(.system(size: 15))
                         .widgetAccentable()

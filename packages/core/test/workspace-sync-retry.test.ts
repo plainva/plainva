@@ -92,6 +92,35 @@ describe("encrypted workspace scheduling", () => {
     await worker.stopAndDrain();
   });
 
+  it("says every cycle that began and ended, a failed one too, the end with what its start gave (anker-wanduhr-je-geraet)", async () => {
+    // The calendar's write-back waits for a file cycle to END since the vault opened; a device whose sync never gets
+    // through must not wait for ever, so a failed cycle is said like one that went through.
+    vi.useFakeTimers();
+    const { worker } = fixture();
+    const ended: Array<number | undefined> = [];
+    let begun = 0;
+    worker.onCycleStart = () => ++begun;
+    worker.onCycleEnd = ({ started }) => ended.push(started);
+    vi.spyOn(worker, "runCycle").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(undefined);
+    worker.start();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(ended).toEqual([1]);
+    await worker.runNow();
+    expect(ended).toEqual([1, 2]);
+    await worker.stopAndDrain();
+  });
+
+  it("is halted only once it started and stopped (second review of anker-wanduhr-je-geraet, N11)", async () => {
+    vi.useFakeTimers();
+    const { worker } = fixture();
+    vi.spyOn(worker, "runCycle").mockResolvedValue(undefined);
+    expect(worker.halted).toBe(false);
+    worker.start();
+    expect(worker.halted).toBe(false);
+    await worker.stopAndDrain();
+    expect(worker.halted).toBe(true);
+  });
+
   it("queues one manual retry behind a failing active cycle without overlap", async () => {
     vi.useFakeTimers();
     const { worker, statuses } = fixture();

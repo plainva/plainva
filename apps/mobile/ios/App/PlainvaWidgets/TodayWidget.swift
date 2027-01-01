@@ -161,7 +161,7 @@ struct TodayRow: View {
             // An appointment is not something you tick off.
             Circle().fill(WidgetPalette.accent).frame(width: 7, height: 7)
         } else if #available(iOS 17.0, *) {
-            Button(intent: TickTaskIntent(index: row.index, snapshotAt: snapshot.writtenAtMs)) {
+            Button(intent: TickTaskIntent(index: row.index, snapshotAt: snapshot.writtenAtMs, key: row.key)) {
                 Image(systemName: row.pending ? "checkmark.square.fill" : "square")
                     .font(.system(size: 13))
                     .foregroundStyle(row.pending ? WidgetPalette.accent : WidgetPalette.faint)

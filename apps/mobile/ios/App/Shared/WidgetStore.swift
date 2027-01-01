@@ -148,25 +148,36 @@ public final class WidgetStore {
 
     // --------------------------------------------------------------- orders
 
+    /** A key has one shape (`WidgetSnapshot.rowKey`); anything else counts as none. */
+    static func validKey(_ key: String) -> String {
+        key.count == 16 && key.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) ? key : ""
+    }
+
     /**
      * Records a tick on a row of the snapshot stamped `snapshotAt` — the one
-     * the widget DREW — and only while that is still the snapshot on disk;
-     * answers the order's id, or 0 when there was nothing to record.
+     * the widget DREW — and answers the order's id, or 0 when there was
+     * nothing to record.
      *
      * The stamp comes from the caller and not from the file: between the app
      * writing a new snapshot and WidgetKit redrawing, the widget still shows
      * the old rows, and the same index names a different task in the new one.
-     * Stamped from the file, that tap would tick the other task off.
+     * Stamped from the file, that tap would tick the other task off. So the
+     * order is taken while the drawn snapshot is the one on disk, or when it
+     * carries the row's key: then the app finds the row by the key, and only
+     * a row whose ref has not changed carries it (`widgetRefFor`). Nothing is
+     * recorded without a snapshot on disk — a sealed workspace has none.
      */
     @discardableResult
-    public func enqueue(index: Int, snapshotAt drawn: Int64, at: Int64) -> Int64 {
+    public func enqueue(index: Int, snapshotAt drawn: Int64, key: String, at: Int64) -> Int64 {
         (try? locked { () -> Int64 in
-            let snapshotAt = _writtenAt()
-            guard snapshotAt != 0, drawn == snapshotAt, index >= 0 else { return 0 }
+            let onDisk = _writtenAt()
+            let rowKey = WidgetStore.validKey(key)
+            guard onDisk != 0, drawn != 0, index >= 0, drawn == onDisk || !rowKey.isEmpty else { return 0 }
             var kept: [[String: Any]] = []
             for action in _actions() {
                 // The same row tapped twice is one tick, not two.
-                if (action["snapshotAt"] as? NSNumber)?.int64Value == snapshotAt, (action["index"] as? NSNumber)?.intValue == index {
+                let sameRow = (action["snapshotAt"] as? NSNumber)?.int64Value == drawn && (action["index"] as? NSNumber)?.intValue == index
+                if sameRow || (!rowKey.isEmpty && (action["key"] as? String) == rowKey) {
                     return (action["id"] as? NSNumber)?.int64Value ?? 0
                 }
                 // An order whose snapshot is long gone can no longer name a row.
@@ -176,7 +187,9 @@ public final class WidgetStore {
             }
             guard kept.count < WidgetStore.maxActions else { return 0 }
             let id = _nextId()
-            kept.append(["id": NSNumber(value: id), "index": NSNumber(value: index), "snapshotAt": NSNumber(value: snapshotAt), "at": NSNumber(value: at)])
+            var order: [String: Any] = ["id": NSNumber(value: id), "index": NSNumber(value: index), "snapshotAt": NSNumber(value: drawn), "at": NSNumber(value: at)]
+            if !rowKey.isEmpty { order["key"] = rowKey }
+            kept.append(order)
             try _saveActions(kept, nextId: id + 1)
             return id
         }) ?? 0
@@ -197,16 +210,27 @@ public final class WidgetStore {
     }
 
     /**
-     * Which rows of the CURRENT snapshot carry a tick the app has not redeemed
-     * — what lets the widget show the tick the moment it is made.
+     * Which rows of the snapshot the widget is DRAWING carry a tick the app has
+     * not redeemed — what lets the widget show the tick the moment it is made.
+     *
+     * Asked with the drawn snapshot's stamp and its rows' keys, not with the
+     * file on disk: read a second time, the disk can already hold a newer
+     * snapshot, and its orders would mark these rows by index (F6 of the stamp
+     * round). An order marks the row it was made on, or the row carrying its
+     * key.
      */
-    public func pendingIndexes() -> Set<Int> {
-        (try? locked { () -> Set<Int> in
-            let snapshotAt = _writtenAt()
-            guard snapshotAt != 0 else { return [] }
+    public func pendingIndexes(drawn: Int64, keys: [Int: String]) -> Set<Int> {
+        guard drawn != 0 else { return [] }
+        let byKey = Dictionary(keys.map { ($0.value, $0.key) }, uniquingKeysWith: { first, _ in first })
+        return (try? locked { () -> Set<Int> in
             var out: Set<Int> = []
-            for action in _actions() where (action["snapshotAt"] as? NSNumber)?.int64Value == snapshotAt {
-                if let index = (action["index"] as? NSNumber)?.intValue, index >= 0 { out.insert(index) }
+            for action in _actions() {
+                if (action["snapshotAt"] as? NSNumber)?.int64Value == drawn,
+                   let index = (action["index"] as? NSNumber)?.intValue, index >= 0 {
+                    out.insert(index)
+                } else if let key = action["key"] as? String, !key.isEmpty, let index = byKey[key] {
+                    out.insert(index)
+                }
             }
             return out
         }) ?? []

@@ -1,3 +1,6 @@
+import { scanTasks } from "@plainva/core";
+import { sha256Bytes, toHex, utf8Encode } from "@plainva/core/workspace";
+import { noteTaskTick } from "./dueTasks";
 import { calendarDay } from "./today";
 import type { PlannerRow, TaskPriority } from "./taskPlanner";
 
@@ -43,8 +46,9 @@ export type WidgetRowKind = "task" | "event";
 export interface WidgetRow {
   /**
    * Position in this snapshot, from 0. A tap travels as
-   * `com.plainva.app://widget/open/<index>`; the app resolves it against the
-   * snapshot it last wrote. Never a title, never a path.
+   * `com.plainva.app://widget/open/<index>?at=<writtenAt>&k=<key>`; the app
+   * resolves it against the table it last wrote (`widgetRefFor`). Never a
+   * title, never a path.
    */
   index: number;
   kind: WidgetRowKind;
@@ -58,6 +62,15 @@ export interface WidgetRow {
   priority: TaskPriority;
   /** A task that has been ticked in the widget and is waiting for the app (E3). */
   pending?: boolean;
+  /**
+   * A task row's key: sixteen random hex digits that mean nothing outside the
+   * app, the same for as long as the row's ref stays the same from one
+   * snapshot to the next (`buildWidgetSnapshot`, `previous`). A tap carries it
+   * beside the index, so an order made on a snapshot the app has replaced since
+   * still finds its row — and only the row with exactly that ref. Absent on
+   * appointments, which nobody ticks off.
+   */
+  key?: string;
 }
 
 export interface WidgetSnapshot {
@@ -95,13 +108,42 @@ export interface WidgetRowRef {
   /** Checkbox ordinal inside the note; absent for a database row. */
   ordinal?: number;
   /**
-   * For a checkbox: the line's text and Tasks-plugin id, so a tick made on the
-   * home screen finds the line again in the note as it lies there when the app
-   * redeems it (`noteTaskTick`) — an ordinal alone would tick a neighbour once
-   * a line above it is gone.
+   * For a checkbox: a digest of the line's text (`widgetDigest`), and its
+   * Tasks-plugin id, so a tick made on the home screen finds the line again in
+   * the note as it lies there when the app redeems it (`widgetLineTick`) — an
+   * ordinal alone would tick a neighbour once a line above it is gone. A
+   * digest and not the text: the table lies in the app's preferences, which
+   * go into the device backup, and the line holds the task's title also while
+   * titles are off. Finding the line needs only "is this the same text".
    */
-  text?: string;
+  textHash?: string;
   taskId?: string;
+  /** The row's key (`WidgetRow.key`); kept here, beside the path, so an order can name the row by it. */
+  key?: string;
+  /**
+   * A digest of what the row shows of its task — title (also while titles are
+   * off), day, time and priority. Only the key reads it: a key stays with a
+   * row only while this is the same too, so a task deleted and another made
+   * under the same path keeps no key unless it looks exactly like the one that
+   * was tapped (review of widget-stamp-followup, oracle with reused paths).
+   */
+  shown?: string;
+}
+
+/**
+ * The paths behind the snapshot on disk, as the app keeps them in its own
+ * storage: same order and same length as the snapshot's rows, stamped with the
+ * snapshot they belong to.
+ */
+export interface WidgetRefTable {
+  writtenAt: number;
+  refs: (WidgetRowRef | null)[];
+  /**
+   * The highest stamp written before the table was emptied (`clearWidgets`):
+   * the next snapshot is stamped above it, so no order of an earlier one can
+   * ever name it.
+   */
+  floor?: number;
 }
 
 /** What the builder answers: the file, and the paths that stay behind. */
@@ -138,6 +180,15 @@ export interface WidgetSnapshotInput {
   labels: WidgetLabels;
   /** Injected in tests; the vault's own clock otherwise. */
   now?: Date;
+  /**
+   * The table written with the snapshot before this one, of the same vault.
+   * A task whose ref is the same as there keeps its key; and the new stamp is
+   * above the old one even if the clock went back, so two snapshots never
+   * share one (an order names its snapshot by the stamp).
+   */
+  previous?: WidgetRefTable | null;
+  /** Injected in tests; sixteen random hex digits otherwise. */
+  newKey?: () => string;
 }
 
 export interface WidgetEventInput {
@@ -149,6 +200,67 @@ export interface WidgetEventInput {
 }
 
 const OPEN_STATES = new Set(["open", "progress"]);
+
+/** What a row key looks like; anything else is no key at all. */
+const KEY_SHAPE = /^[0-9a-f]{16}$/;
+
+/** The key if it has the one shape a key has, else null. */
+export function widgetRowKey(value: unknown): string | null {
+  return typeof value === "string" && KEY_SHAPE.test(value) ? value : null;
+}
+
+/** Sixteen hex digits from the platform's random source: a key carries nothing about its row. */
+function randomKey(): string {
+  const bytes = new Uint8Array(8);
+  globalThis.crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * SHA-256 of a text, hex: what the ref table keeps in place of a line or a
+ * title (`WidgetRowRef.textHash`, `.shown`). It hides the text, it does not
+ * make it unguessable — a short title can be found by trying words — which is
+ * as far as a table that needs no key of its own can go.
+ */
+export function widgetDigest(text: string): string {
+  return toHex(sha256Bytes(utf8Encode(text)));
+}
+
+/**
+ * The change a redeemed tick makes to a checkbox's note: `noteTaskTick`, the
+ * write of the box in the app, on the line the ref names. The ref keeps only
+ * a digest of that line, so the line is read back from the note as it lies
+ * there: the one at the ordinal, taken only if its text has the same digest —
+ * exactly what `noteTaskTick` asks of a line by text. A line with a
+ * Tasks-plugin id is found by the id, as `noteTaskTick` finds it. Null when
+ * nothing matches: then nothing is written. A ref without a digest (a table
+ * written before it had one) finds nothing.
+ */
+export function widgetLineTick(ref: WidgetRowRef): (fresh: string) => string | null {
+  return (fresh) => {
+    if (ref.ordinal === undefined || ref.textHash === undefined) return null;
+    if (ref.taskId) return noteTaskTick({ ordinal: ref.ordinal, text: "", taskId: ref.taskId }, true)(fresh);
+    const line = scanTasks(fresh)[ref.ordinal];
+    if (!line || widgetDigest(line.text) !== ref.textHash) return null;
+    return noteTaskTick({ ordinal: ref.ordinal, text: line.text }, true)(fresh);
+  };
+}
+
+/**
+ * What makes two refs the same row: everything the redeeming write reads, and
+ * what the row showed. Two refs alike in all of it are ticked by the very same
+ * write and looked the same on the screen, so a key that stays with such a ref
+ * cannot make a tap tick anything a tap on the drawn row would not have ticked.
+ */
+function refIdentity(ref: WidgetRowRef): string {
+  return JSON.stringify([ref.path, ref.ordinal ?? null, ref.textHash ?? null, ref.taskId ?? null, ref.shown ?? null]);
+}
+
+/** The stamp for a snapshot written now: above every stamp the previous table knew. */
+function nextStamp(now: Date, previous: WidgetRefTable | null | undefined): number {
+  const before = previous ? Math.max(previous.writtenAt || 0, previous.floor ?? 0) : 0;
+  return Math.max(now.getTime(), before + 1);
+}
 
 /** `YYYY-MM-DD` plus `days`, on the calendar rather than on a timestamp. */
 function dayPlus(day: string, days: number): string {
@@ -191,7 +303,7 @@ export function buildWidgetSnapshot(input: WidgetSnapshotInput): WidgetSnapshotR
   const labels = input.labels;
   const base: WidgetSnapshot = {
     version: WIDGET_SNAPSHOT_VERSION,
-    writtenAt: now.getTime(),
+    writtenAt: nextStamp(now, input.previous),
     vaultName: input.vaultName,
     locked: input.locked === true,
     titles: input.locked !== true && input.showTitles !== false,
@@ -225,9 +337,12 @@ export function buildWidgetSnapshot(input: WidgetSnapshotInput): WidgetSnapshotR
         minutes: task.dueMinutes,
         priority: task.priority,
       },
-      ref: task.ordinal === undefined
-        ? { path: task.path }
-        : { path: task.path, ordinal: task.ordinal, ...(task.line ? { text: task.line.text, ...(task.line.taskId ? { taskId: task.line.taskId } : {}) } : {}) },
+      ref: {
+        ...(task.ordinal === undefined
+          ? { path: task.path }
+          : { path: task.path, ordinal: task.ordinal, ...(task.line ? { textHash: widgetDigest(task.line.text), ...(task.line.taskId ? { taskId: task.line.taskId } : {}) } : {}) }),
+        shown: widgetDigest(JSON.stringify([task.title, day, task.dueMinutes ?? null, task.priority])),
+      },
     });
   }
   if (input.showEvents !== false) {
@@ -251,8 +366,39 @@ export function buildWidgetSnapshot(input: WidgetSnapshotInput): WidgetSnapshotR
   // an arbitrary handful of whatever the caller happened to pass first.
   draft.sort((a, b) => compareRows({ ...a.row, index: 0 }, { ...b.row, index: 0 }));
   const kept = draft.slice(0, WIDGET_SNAPSHOT_MAX_ROWS);
-  base.rows = kept.map(({ row }, index) => ({ ...row, index }));
-  return { snapshot: base, refs: kept.map(({ ref }) => ref) };
+
+  // Keys: a ref the previous table held keeps its key, every other task row
+  // gets a fresh one. Alike refs in one table each keep one of theirs, in order.
+  const inherited = new Map<string, string[]>();
+  for (const ref of input.previous?.refs ?? []) {
+    const key = ref ? widgetRowKey(ref.key) : null;
+    if (!ref || !key) continue;
+    const identity = refIdentity(ref);
+    inherited.set(identity, [...(inherited.get(identity) ?? []), key]);
+  }
+  const used = new Set<string>();
+  const fresh = input.newKey ?? randomKey;
+  const keyFor = (ref: WidgetRowRef): string => {
+    const old = inherited.get(refIdentity(ref));
+    let key = old?.shift() ?? null;
+    // A fresh key that is taken (or a source that answers nonsense) is asked
+    // again, a bounded number of times: a table with two rows of one key
+    // would let a tap on one tick the other.
+    for (let attempt = 0; key === null || used.has(key); attempt++) {
+      if (attempt >= 32) throw new Error("widget: no fresh row key");
+      const next = widgetRowKey(fresh());
+      key = next !== null && !used.has(next) ? next : null;
+    }
+    used.add(key);
+    return key;
+  };
+  const keyed = kept.map(({ row, ref }) => {
+    if (!ref || row.kind !== "task") return { row, ref };
+    const key = keyFor(ref);
+    return { row: { ...row, key }, ref: { ...ref, key } };
+  });
+  base.rows = keyed.map(({ row }, index) => ({ ...row, index }));
+  return { snapshot: base, refs: keyed.map(({ ref }) => ref) };
 }
 
 /** The snapshot as the bytes the bridge writes. */
@@ -287,36 +433,64 @@ export interface WidgetPendingAction {
   snapshotAt: number;
   /** When the tap happened. */
   at: number;
+  /** The tapped row's key, when the widget drew one (`WidgetRow.key`). */
+  key?: string;
 }
 
 /**
- * Which actions still mean something, and which are stale.
+ * The ref an order (or a tapped link) means in the table the app holds NOW,
+ * or null when nothing can be trusted to be the row that was tapped.
  *
- * An index only means a row within ONE snapshot. If the app wrote a new one
- * between the tap and the app opening — a sync ran, a task was added — the
- * index may now point at a different row, and applying it would tick the wrong
- * task. Such an action is dropped, silently: the alternative is a dialogue
- * about a tap someone made yesterday on a home screen.
+ * - It names no snapshot (stamp 0, or none at all): null. An index alone means
+ *   nothing, and guessing would open or tick whatever sits there today.
+ * - It names the table's own snapshot: the row at its index — provided that
+ *   row carries the key the tap carried, if it carried one.
+ * - It names another snapshot: only its key can find the row, and only a row
+ *   whose ref has stayed exactly the same since (keys travel with unchanged
+ *   refs alone). Without a key it is dropped, as an index of a replaced
+ *   snapshot names another row.
+ */
+export function widgetRefFor(
+  order: { index: number; snapshotAt: number | null; key?: string | null },
+  table: WidgetRefTable | null,
+): WidgetRowRef | null {
+  if (!table || !table.writtenAt) return null;
+  if (!order.snapshotAt || !Number.isSafeInteger(order.snapshotAt) || order.snapshotAt < 0) return null;
+  const key = widgetRowKey(order.key);
+  if (order.snapshotAt === table.writtenAt) {
+    if (!Number.isInteger(order.index) || order.index < 0) return null;
+    const ref = table.refs[order.index] ?? null;
+    if (!ref || !ref.path) return null;
+    return key === null || ref.key === key ? ref : null;
+  }
+  if (key === null) return null;
+  return table.refs.find((ref) => ref !== null && ref.path !== "" && ref.key === key) ?? null;
+}
+
+/**
+ * Which orders still mean a task, and which: each usable order with the ref it
+ * means now. An order that names an appointment, a row that is gone or a
+ * replaced snapshot without a key falls out silently: the alternative is a
+ * dialogue about a tap someone made yesterday on a home screen.
  *
  * Generic on purpose: the native queue puts an id on each order so that
  * clearing it can name the ones it drops, and the caller gets its own rows
- * back rather than a copy stripped down to this model.
+ * back rather than a copy stripped down to this model. Two orders that mean
+ * the same row are one tick, not two.
  */
 export function usableWidgetActions<T extends WidgetPendingAction>(
   actions: readonly T[],
-  snapshot: WidgetSnapshot | null,
-): T[] {
-  if (!snapshot) return [];
-  const seen = new Set<number>();
-  const out: T[] = [];
+  table: WidgetRefTable | null,
+): { action: T; ref: WidgetRowRef }[] {
+  const seen = new Set<string>();
+  const out: { action: T; ref: WidgetRowRef }[] = [];
   for (const action of actions) {
-    if (action.snapshotAt !== snapshot.writtenAt) continue;
-    const row = snapshot.rows[action.index];
-    if (!row || row.kind !== "task") continue;
-    // The same row tapped twice is one tick, not two.
-    if (seen.has(action.index)) continue;
-    seen.add(action.index);
-    out.push(action);
+    const ref = widgetRefFor(action, table);
+    if (!ref) continue;
+    const identity = refIdentity(ref);
+    if (seen.has(identity)) continue;
+    seen.add(identity);
+    out.push({ action, ref });
   }
   return out;
 }

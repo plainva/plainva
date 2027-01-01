@@ -1,6 +1,6 @@
 # Kalendarz i zewnętrzne zadania
 
-Stan na: 2026-12-27
+Stan na: 2026-12-31
 
 Plainva może połączyć Twoje istniejące konta kalendarza i zadań — **CalDAV** (Nextcloud, Fastmail, mailbox.org …), **Google** (Kalendarz + Tasks) i **Microsoft** (kalendarz Outlook + To Do) — i pracować z nimi w obu kierunkach. Twoje notatki pozostają centrum: wydarzenia stają się notatkami ze spotkań, a zewnętrzne listy zadań odzwierciedlają się jako zwykłe notatki w Twojej [domyślnej bazie zadań](Tasks.md).
 
@@ -140,8 +140,9 @@ Wpis z datą może stać się **prawdziwym wydarzeniem** u Twojego dostawcy. Men
 Od tej chwili oba pozostają powiązane, według trzech stałych reguł:
 
 * **Gdy przesuniesz wydarzenie** w Google, Outlooku lub na serwerze CalDAV, **kolumna daty notatki podąża za nim.**
+  Podąża tylko za prawdziwym przesunięciem; nowa godzina jest wtedy zapisywana w strefie czasowej urządzenia, które jako pierwsze zsynchronizuje zmianę. Gdy podróżujesz do innej strefy czasowej albo drugie urządzenie w innej strefie czasowej pracuje w tym samym vaulcie, kolumna daty zostaje bez zmian. Starsze powiązanie, które nie ma jeszcze momentu wydarzenia, dostaje go przy następnej synchronizacji. Jeśli urządzenie jest wtedy w innej strefie czasowej niż to, które ostatnio zapisało godzinę, zapisuje datę i godzinę jeden raz w swojej.
 * **Gdy usuniesz notatkę,** okno usuwania informuje, że jest powiązana z wydarzeniem. Wydarzenie pozostaje u Twojego dostawcy — Plainva nigdy nie usuwa go przy okazji.
-* **Gdy usuniesz wydarzenie,** znika tylko powiązanie. Notatka i jej data pozostają nietknięte.
+* **Gdy usuniesz wydarzenie,** znika tylko powiązanie, gdy tylko Twój dostawca potwierdzi usunięcie; może to potrwać kilka synchronizacji. Jeśli nie może go potwierdzić, powiązanie zostaje, dopóki nie usuniesz go samodzielnie: w widoku **Źródło Markdown** usuń element listy wydarzenia pod `plainva.events` (zaczyna się od `- uid:`; o które wydarzenie chodzi, mówi wiersz `start`). W każdym przypadku notatka i jej data pozostają nietknięte.
 
 To coś innego niż **blokowanie czasu** przy zadaniu: tam rezerwujesz czas na coś, a data zadania zostaje na miejscu. Tutaj mówisz: *ten wpis JEST tym wydarzeniem.*
 

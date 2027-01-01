@@ -109,6 +109,9 @@ function publicationRecord(publicationId: string): WorkspacePublicationRecord {
   };
 }
 
+/** The plaintext queue an activation clears; the tests that do not look at it pass this one. */
+const noQueue = { clearAll: async () => undefined };
+
 describe("mobile encrypted-workspace first setup", () => {
   beforeEach(() => { prefs.clear(); secrets.clear(); });
 
@@ -128,17 +131,21 @@ describe("mobile encrypted-workspace first setup", () => {
 
   it("refuses a discarded or foreign draft", async () => {
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
+    const queue = { clearAll: vi.fn(async () => undefined) };
     const activate = (vaultId: string, draftId: string) => activatePreparedMobileWorkspace({
       vaultId, draftId,
       store: new FakeWorkspaceObjectStore(),
       vault: vaultWith({ "Note.md": "# Note" }),
       state: new MemoryWorkspaceStateStore(),
+      queue,
     });
     // Another vault must never activate this vault's draft.
     await expect(activate("other", prepared.draftId)).rejects.toThrow("workspace-draft-expired");
     discardPreparedMobileWorkspace(prepared.draftId);
     await expect(activate("v1", prepared.draftId)).rejects.toThrow("workspace-draft-expired");
     expect(secrets.size).toBe(0);
+    // A refused activation leaves the plaintext queue as it was.
+    expect(queue.clearAll).not.toHaveBeenCalled();
   });
 
   it("activation publishes the workspace and queues the local files", async () => {
@@ -146,15 +153,19 @@ describe("mobile encrypted-workspace first setup", () => {
     const store = new FakeWorkspaceObjectStore();
     const state = new MemoryWorkspaceStateStore();
     const progress: Array<[number, number]> = [];
+    const queue = { clearAll: vi.fn(async () => undefined) };
     const result = await activatePreparedMobileWorkspace({
       vaultId: "v1",
       draftId: prepared.draftId,
       store,
       vault: vaultWith({ "Note.md": "# Note", "Inbox/Second.md": "second" }),
       state,
+      queue,
       onProgress: (done, total) => progress.push([done, total]),
     });
     expect(result.total).toBe(2);
+    // The plaintext queue is cleared whole once the workspace stands, as on the desktop (review B9).
+    expect(queue.clearAll).toHaveBeenCalledTimes(1);
     expect(result.queued).toBe(2);
     expect(progress[progress.length - 1]).toEqual([2, 2]);
     expect(await store.get(".pvws/genesis.pvgen")).not.toBeNull();
@@ -166,7 +177,7 @@ describe("mobile encrypted-workspace first setup", () => {
     expect(status?.workspaceId).toBe(result.runtime.workspaceId);
     expect(status?.deviceName).toBe("Pixel");
     // A spent draft cannot be replayed.
-    await expect(activatePreparedMobileWorkspace({ vaultId: "v1", draftId: prepared.draftId, store, vault: vaultWith({}), state })).rejects.toThrow("workspace-draft-expired");
+    await expect(activatePreparedMobileWorkspace({ vaultId: "v1", draftId: prepared.draftId, store, vault: vaultWith({}), state, queue })).rejects.toThrow("workspace-draft-expired");
   });
 });
 
@@ -207,6 +218,7 @@ describe("mobile encrypted-workspace decommission", () => {
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
     const state = new MemoryWorkspaceStateStore();
     await activatePreparedMobileWorkspace({
+      queue: noQueue,
       vaultId: "v1", draftId: prepared.draftId,
       store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state,
     });
@@ -249,8 +261,11 @@ describe("mobile encrypted-workspace decommission", () => {
     expect.hasAssertions();
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
     failSet = "workspace_status_mobile_";
-    await activatePreparedMobileWorkspace({ vaultId: "v1", draftId: prepared.draftId, store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: new MemoryWorkspaceStateStore() }).catch(() => undefined);
+    const queue = { clearAll: vi.fn(async () => undefined) };
+    await activatePreparedMobileWorkspace({ queue, vaultId: "v1", draftId: prepared.draftId, store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: new MemoryWorkspaceStateStore() }).catch(() => undefined);
     failSet = null;
+    // A setup that did not stand keeps the plaintext queue: its pending work is not lost (review B9).
+    expect(queue.clearAll).not.toHaveBeenCalled();
     expect(await getMobileWorkspaceStatus("v1")).toBeNull();
     expect(secrets.has("workspace_runtime_mobile_v1")).toBe(true);
     // THE DEFECT (round 9): read from the leftovers, a device with a good key was told a decommission did not finish.
@@ -317,7 +332,7 @@ describe("mobile encrypted-workspace decommission", () => {
     await expect(decommissionMobileWorkspace({ vaultId: "v1", state: stopsAfterTheGate(state), stopSync: async () => {} })).rejects.toThrow();
     const fresh = new MemoryWorkspaceStateStore();
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
-    await activatePreparedMobileWorkspace({ vaultId: "v1", draftId: prepared.draftId, store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: fresh });
+    await activatePreparedMobileWorkspace({ queue: noQueue, vaultId: "v1", draftId: prepared.draftId, store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: fresh });
     expect(await getMobileWorkspaceStatus("v1")).not.toBeNull();
     expect(secrets.has("workspace_runtime_mobile_v1")).toBe(true);
     expect(await fresh.loadMeta()).not.toBeNull();
@@ -499,7 +514,7 @@ describe("mobile encrypted-workspace decommission", () => {
     expect(secrets.has("workspace_runtime_mobile_v1")).toBe(false);
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
     failRemove = "workspace_leaving_mobile_";
-    await activatePreparedMobileWorkspace({ vaultId: "v1", draftId: prepared.draftId, store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: new MemoryWorkspaceStateStore() }).catch(() => undefined);
+    await activatePreparedMobileWorkspace({ queue: noQueue, vaultId: "v1", draftId: prepared.draftId, store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: new MemoryWorkspaceStateStore() }).catch(() => undefined);
     failRemove = null;
     // The fact goes before the key: where it cannot go, no key is written under the old row.
     expect(secrets.has("workspace_runtime_mobile_v1") && (await mobileDecommissionUnfinished("v1")) !== null).toBe(false);
@@ -525,7 +540,7 @@ describe("mobile encrypted-workspace decommission", () => {
     expect(await mobileDecommissionUnfinished("v1")).toBe("decommission");
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
     failSet = "workspace_status_mobile_";
-    await activatePreparedMobileWorkspace({ vaultId: "v1", draftId: prepared.draftId, store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: new MemoryWorkspaceStateStore() }).catch(() => undefined);
+    await activatePreparedMobileWorkspace({ queue: noQueue, vaultId: "v1", draftId: prepared.draftId, store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: new MemoryWorkspaceStateStore() }).catch(() => undefined);
     failSet = null;
     expect(secrets.has("workspace_runtime_mobile_v1"), "the new setup's key").toBe(true);
     // THE DEFECT (H4): the old fact stood over the new half setup, and its button took the new key along.
@@ -663,6 +678,7 @@ describe("mobile encrypted-workspace owner transfer", () => {
     const store = new FakeWorkspaceObjectStore();
     const state = new MemoryWorkspaceStateStore();
     const { runtime } = await activatePreparedMobileWorkspace({
+      queue: noQueue,
       vaultId: "v1", draftId: prepared.draftId, store, vault: vaultWith({ "Note.md": "hello" }), state,
     });
     const owner = runtime.ownerMemberId;
@@ -689,6 +705,7 @@ describe("mobile encrypted-workspace owner transfer", () => {
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
     const store = new FakeWorkspaceObjectStore();
     const { runtime } = await activatePreparedMobileWorkspace({
+      queue: noQueue,
       vaultId: "v1", draftId: prepared.draftId, store, vault: vaultWith({}), state: new MemoryWorkspaceStateStore(),
     });
     const owner = runtime.ownerMemberId;
@@ -710,6 +727,7 @@ describe("mobile encrypted-workspace owner transfer", () => {
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
     const store = new FakeWorkspaceObjectStore();
     const { runtime } = await activatePreparedMobileWorkspace({
+      queue: noQueue,
       vaultId: "v1", draftId: prepared.draftId, store, vault: vaultWith({}), state: new MemoryWorkspaceStateStore(),
     });
     const owner = runtime.ownerMemberId;
@@ -751,6 +769,7 @@ describe("mobile encrypted-workspace owner transfer", () => {
     const prepared = await prepareMobileWorkspace({ vaultId: "v1", ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
     const store = new FakeWorkspaceObjectStore();
     const { runtime } = await activatePreparedMobileWorkspace({
+      queue: noQueue,
       vaultId: "v1", draftId: prepared.draftId, store, vault: vaultWith({}), state: new MemoryWorkspaceStateStore(),
     });
     const target = await inviteMobileWorkspaceMember({ vaultId: "v1", store, runtime, displayName: "Ada", role: "Admin" });
@@ -790,6 +809,7 @@ describe("mobile encrypted-workspace revocation", () => {
     const store = new FakeWorkspaceObjectStore();
     const state = new MemoryWorkspaceStateStore();
     const { runtime } = await activatePreparedMobileWorkspace({
+      queue: noQueue,
       vaultId: "v1", draftId: prepared.draftId, store, vault: vaultWith({ "Note.md": "hello" }), state,
     });
     return { store, state, runtime };
@@ -883,6 +903,7 @@ describe("mobile publication runtimes in the keystore", () => {
   async function openVault(vaultId: string): Promise<void> {
     const prepared = await prepareMobileWorkspace({ vaultId, ownerDisplayName: "Marco", deviceDisplayName: "Pixel" });
     await activatePreparedMobileWorkspace({
+      queue: noQueue,
       vaultId, draftId: prepared.draftId,
       store: new FakeWorkspaceObjectStore(), vault: vaultWith({ "Note.md": "hello" }), state: new MemoryWorkspaceStateStore(),
     });

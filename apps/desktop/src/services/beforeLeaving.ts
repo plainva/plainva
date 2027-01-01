@@ -1,5 +1,5 @@
 import { personWritesInFlight, settleInflightWrites } from "./inflightWrites";
-import { flushGraphStates, flushTaskViewStates, releaseHeldFieldBlur } from "@plainva/ui";
+import { flushGraphStates, flushTaskViewStates, leaveAllTableCells, releaseHeldFieldBlur } from "@plainva/ui";
 import { getWindowBus } from "./windowBus";
 
 /**
@@ -63,6 +63,10 @@ export async function settleBeforeLeaving(limitMs: number = SETTLE_LIMIT_MS, onO
   releaseHeldFieldBlur();
   const active = document.activeElement;
   if (active instanceof HTMLElement && active !== document.body) active.blur();
+  // A table cell's field without the focus, or one carried over that waits
+  // for the tree, takes no blur: it writes now (strand
+  // zelle-offen-beim-zerstoeren, review of 28.12., F3).
+  leaveAllTableCells();
   // The field's own handler runs on the blur; its write starts from there.
   await new Promise((resolve) => setTimeout(resolve, 0));
   const works: Promise<unknown>[] = [];

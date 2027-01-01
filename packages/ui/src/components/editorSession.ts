@@ -17,6 +17,7 @@ import {
   tableField,
   tableLinkHandlers,
 } from "./LivePreviewPlugin";
+import { leaveTableCells } from "./tableCellsOwed";
 import { imagePreviewPlugin, type ImageLookupFn } from "./ImagePreviewPlugin";
 import { selectAllBridge } from "./selectAllBridge";
 import { drawnSelectionFocus } from "./drawnSelectionFocus";
@@ -40,6 +41,7 @@ import { listIndentPlugin } from "./listIndent";
 import { caretInListItem } from "./editorTouchCommands";
 import { textDirectionExtension } from "./textDirectionExtension";
 import { markdownFolding } from "./foldingExtension";
+import { headingFoldExtension } from "./headingFold";
 import { searchPanelOpen } from "@codemirror/search";
 import { searchSetup } from "./searchSetup";
 import { blockHandles } from "./blockHandles";
@@ -302,6 +304,14 @@ export interface EditorSession {
    * host stops saving while it is on and turns `suggestion()` into records.
    */
   setSuggesting(on: boolean): void;
+  /**
+   * Writes what a table cell still holds (an open field, a carrying over that
+   * waits): the host calls it before it reads the text it saves when the note
+   * is left, or the window or the app goes. `setMode` and `setEditable` do it
+   * themselves; `destroy` does not write (its text is no longer saved), and a
+   * cell still owed then is held in the notice.
+   */
+  leaveTableCells(): void;
   /** The base the mode started from, or null outside it. */
   suggestionBase(): string | null;
   /**
@@ -413,6 +423,8 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
           ]
         : [],
       markdownDecorationPlugin(isLive),
+      // The fold arrow at every heading (#242): live preview only, source mode keeps the keymap.
+      isLive ? headingFoldExtension() : [],
       imagePreviewPlugin(
         cfg.vaultPath,
         isLive,
@@ -706,11 +718,15 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
     setMode(mode) {
       if (mode === currentMode) return;
       currentMode = mode;
+      // A cell field does not survive the swap (the plugins are built anew):
+      // what it holds is written first (strand zelle-offen-beim-zerstoeren).
+      if (!destroyed) leaveTableCells(view);
       view.dispatch({ effects: modeComp.reconfigure(modeExtensions(mode)) });
     },
     setEditable(on) {
       if (on === currentEditable) return;
       currentEditable = on;
+      if (!on && !destroyed) leaveTableCells(view);
       view.dispatch({ effects: editableComp.reconfigure(editableExtensions(on)) });
     },
     setAnchorHighlights(highlights) {
@@ -725,6 +741,9 @@ export function createEditorSession(cfg: EditorSessionConfig): EditorSession {
         scrollIntoView: false,
       });
       return true;
+    },
+    leaveTableCells() {
+      if (!destroyed) leaveTableCells(view);
     },
     destroy() {
       destroyed = true;
