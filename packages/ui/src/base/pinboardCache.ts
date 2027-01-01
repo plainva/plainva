@@ -21,19 +21,31 @@ const cutOrdinals = new WeakMap<NoteCardData, Map<number, number>>();
 /**
  * The card kept for a note: its text cut to `CARD_TEXT_LIMIT`. A cut card keeps
  * the task ordinals of the WHOLE note: a tick reads the whole note, and what a
- * line before the cut is can hang on text behind it (a properties block, fence
- * or comment that closes there) - a box in the block then took the number of
- * its twin behind it (second review round of `aufgaben-im-eigenschaftenblock`).
+ * line before the cut is can hang on text behind it (a properties block that
+ * closes there) - a box in the block then took the number of its twin behind
+ * it (second review round of `aufgaben-im-eigenschaftenblock`). Only this
+ * function cuts a card (`pinboardCardCut.test.ts`).
  */
 export function cardOf(incoming: NoteCardData): NoteCardData {
-  if (incoming.content.length <= CARD_TEXT_LIMIT) return incoming;
-  const card = { ...incoming, content: incoming.content.slice(0, CARD_TEXT_LIMIT) };
+  if (incoming.content.length < CARD_TEXT_LIMIT) return incoming;
+  const card = incoming.content.length === CARD_TEXT_LIMIT ? incoming : { ...incoming, content: incoming.content.slice(0, CARD_TEXT_LIMIT) };
   cutOrdinals.set(card, taskOrdinalsBeforeCut(incoming.content, card.content));
   return card;
 }
+/** No ordinals: every box is drawn, none can be ticked. */
+const NO_ORDINALS: ReadonlyMap<number, number> = new Map();
+/**
+ * The parsed card. A card as long as the cut that did not come from `cardOf`
+ * may be a cut of a longer note whose ordinals nobody read: its boxes are
+ * drawn but cannot be ticked, rather than ticked by the numbers of the cut.
+ */
 export function parsedPinboardCard(data: NoteCardData) {
   let value = parsed.get(data);
-  if (!value) { value = parseNoteCard(data.content, { dropLeadingH1: true, taskOrdinals: cutOrdinals.get(data) }); parsed.set(data, value); }
+  if (!value) {
+    const taskOrdinals = cutOrdinals.get(data) ?? (data.content.length >= CARD_TEXT_LIMIT ? NO_ORDINALS : undefined);
+    value = parseNoteCard(data.content, { dropLeadingH1: true, taskOrdinals });
+    parsed.set(data, value);
+  }
   return value;
 }
 export const cardRevision = (row: CardRow) => String(row["file.revision"] ?? `${row["file.mtime"]}:${row["file.size"]}`);
