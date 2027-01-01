@@ -57,7 +57,10 @@ public class TodayWidgetService extends RemoteViewsService {
                 drawnAt = 0L;
                 return;
             }
-            Set<Integer> pending = WidgetStore.pendingIndexes(context);
+            // The ticks of THIS snapshot's rows, by its stamp and its keys: a
+            // second look at the disk would mark the rows of a newer one over
+            // these (F6 of the stamp round).
+            Set<Integer> pending = WidgetStore.pendingIndexes(context, snapshot.writtenAt, snapshot.rowKeys());
             rows = snapshot.rowsOf(WidgetSnapshot.today(), pending);
             pendingLabel = snapshot.labels.pending;
             tickLabel = snapshot.labels.tick;
@@ -109,12 +112,14 @@ public class TodayWidgetService extends RemoteViewsService {
             Intent open = new Intent();
             open.putExtra(WidgetTapReceiver.EXTRA_INDEX, row.index);
             open.putExtra(WidgetTapReceiver.EXTRA_SNAPSHOT_AT, drawnAt);
+            open.putExtra(WidgetTapReceiver.EXTRA_KEY, row.key);
             open.putExtra(WidgetTapReceiver.EXTRA_ACTION, WidgetTapReceiver.OPEN);
             view.setOnClickFillInIntent(R.id.row_body, open);
 
             Intent tick = new Intent();
             tick.putExtra(WidgetTapReceiver.EXTRA_INDEX, row.index);
             tick.putExtra(WidgetTapReceiver.EXTRA_SNAPSHOT_AT, drawnAt);
+            tick.putExtra(WidgetTapReceiver.EXTRA_KEY, row.key);
             tick.putExtra(WidgetTapReceiver.EXTRA_ACTION, WidgetTapReceiver.TICK);
             view.setOnClickFillInIntent(R.id.row_check, tick);
 
