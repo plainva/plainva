@@ -511,18 +511,41 @@ function contentStartOf(text: string, at: number): number {
 const mayOpenTitle = (text: string, at: number): boolean => text.charCodeAt(at) === 0x22 || text.charCodeAt(at) === 0x27 || text.charCodeAt(at) === 0x28;
 
 /**
- * Whether a definition begun at the `[` at `at` fails on its own line, whatever follows the line: its label holds an
- * unescaped `[` before its `]`, or its `]` is not followed by `:` (micromark's `factoryLabel` and `definition`). Not
- * where a backslash comes first, nor where the line ends before the label does: the label may go on on the next line.
+ * Whether a definition begun at the `[` at `at` fails on its own line, whatever follows the line (micromark's
+ * `factoryLabel`, `factoryDestination` and `definition`):
+ * - its label holds an unescaped `[` before its `]`, or its `]` is not followed by `:`;
+ * - or, behind `label]:` and the blanks after it, a plain destination stands on the line, and behind it and its
+ *   blanks something that is neither the line's end nor a title's opening (`[INFO]: request 1 served`, a line of a
+ *   log: the destination `request`, then `1`, which no definition holds — F1 of the first review of
+ *   `blockstufe-definition-ueber-schnitt`: such lines made the stage give up, a paragraph of them read as unread).
+ * Not where a backslash comes first, nor where the line ends before the label, the destination or what follows it
+ * does (the definition may go on on the next line), nor for a footnote's label (`[^a]:` opens a definition whatever
+ * follows), nor for a destination in `<…>` or one with `(`, `)`, `\` or a control character, whose end the parser
+ * decides by rules of their own: those are left unproven, and the stage grows its window over them.
  */
 function definitionFailsOnItsLine(text: string, at: number): boolean {
-  for (let i = at + 1; i < text.length; i++) {
+  const isLineEnd = (code: number) => code === 0x0a || code === 0x0d || Number.isNaN(code);
+  const isBlank = (code: number) => code === 0x20 || code === 0x09;
+  let i = at + 1;
+  for (; ; i++) {
     const code = text.charCodeAt(i);
-    if (code === 0x0a || code === 0x0d || code === 0x5c) return false;
+    if (isLineEnd(code) || code === 0x5c) return false;
     if (code === 0x5b) return true;
-    if (code === 0x5d) return text.charCodeAt(i + 1) !== 0x3a;
+    if (code === 0x5d) break;
   }
-  return false;
+  if (text.charCodeAt(i + 1) !== 0x3a) return true;
+  if (text.charCodeAt(at + 1) === 0x5e) return false;
+  i += 2;
+  while (isBlank(text.charCodeAt(i))) i++;
+  if (isLineEnd(text.charCodeAt(i)) || text.charCodeAt(i) === 0x3c) return false;
+  for (; ; i++) {
+    const code = text.charCodeAt(i);
+    if (isLineEnd(code) || isBlank(code)) break;
+    if (code === 0x28 || code === 0x29 || code === 0x5c || code < 0x20 || code === 0x7f) return false;
+  }
+  while (isBlank(text.charCodeAt(i))) i++;
+  const code = text.charCodeAt(i);
+  return !isLineEnd(code) && code !== 0x22 && code !== 0x27 && code !== 0x28;
 }
 
 /** A list item or a footnote opened again in front of a window: where it began in the note, what opens it, and the line it was opened on. */

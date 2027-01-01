@@ -858,6 +858,84 @@ describe("a definition a window's cut stands within", () => {
     expect(found).toEqual([]);
   }, 120_000);
 
+  it("reads a title in single quotes behind a definition, and a label with an escaped `]`, as the note read whole", () => {
+    expect.hasAssertions();
+    // A title may open with `'` as with `"` or `(` (F5 of the first review, mutant N14b); a `\]` holds a label open
+    // over the line, where a later line may close it (mutant N15).
+    const found: string[] = [];
+    const forms: Record<string, (n: number) => string> = {
+      "a title in single quotes": (n) => `[a]: b\n'${rep(n, (i) => `q ${i}`)}'`,
+      "a title in single quotes behind two definitions": (n) => `[a]: b\n[c]: d\n'${rep(n, (i) => `q ${i}`)}'`,
+      "a label with an escaped bracket": (n) => `[mu\\]lti\n${rep(n, (i) => `l${i}`)}]: x`,
+      "a label with an escaped bracket behind a definition": (n) => `[a]: b\n[mu\\]lti\n${rep(n, (i) => `l${i}`)}]: x`,
+    };
+    for (const [name, make] of Object.entries(forms))
+      for (const n of [3, 12])
+        for (const tail of ["-", "==="])
+          for (const lines of [2, 3, 5, 8]) {
+            const diff = windowsAgainstWhole(`${make(n)}\n${tail}\n\nafter [[A]]\n`, NOTE, { lines, cost: Number.POSITIVE_INFINITY });
+            if (diff) found.push(`${name} (${n}) ${tail}, windows of ${lines}: ${diff.slice(0, 160)}`);
+          }
+    expect(found).toEqual([]);
+  }, 120_000);
+
+  it("reads a line behind whose label and destination stands what no definition holds as text, and no other", () => {
+    expect.hasAssertions();
+    // A line of a log, `[INFO]: request 1 served`, is no definition whatever follows: behind the destination `request`
+    // stands `1`, neither a title nor the line's end (F1 of the first review). Lines whose end the parser decides by
+    // rules of their own stay unproven: a title, a footnote's label, `<…>`, parentheses, a backslash, a line's end.
+    const found: string[] = [];
+    const firsts = [
+      "[INFO]: request 0 served in 3 ms",
+      "[10:00:00]: job done",
+      "[a]: b c",
+      "[a]:b c",
+      "[a]: b\tc",
+      "[a]: b \"t",
+      "[a]: b 't' x",
+      "[a]: b (t",
+      "[a]: b 't",
+      "[a]: <b c> \"t",
+      "[a]: <b> 't",
+      "[^a]: b c",
+      "[a]: <b> c",
+      "[a]: <b c",
+      "[a]: b(c) d",
+      "[a]: b(c d",
+      "[a]: b\\ c",
+      "[a]:",
+      // The destination on the next line, a title open behind it that closes far behind the window.
+      "[a]:\nb \"t",
+      "[a]:\n  b 't",
+      "[a]: b",
+      "[a]: b ",
+      "[a]:\tb\t",
+    ];
+    for (const first of firsts)
+      for (const behind of ["", "[c]: d\n"])
+        for (const n of [3, 12])
+          for (const run of [(i: number) => `[LOG]: line ${i} of it`, (i: number) => `"title ${i}`, (i: number) => `text ${i}`])
+            // A title that opens on the first line may close on the last, far behind a window.
+            for (const tail of ["-", "===", "\"closed\"\n-", "close\"\n-", "close'\n-", "close)\n-"])
+              for (const lines of [2, 3, 5]) {
+                const text = `${behind}${first}\n${rep(n, run)}\n${tail}\n\nafter [[A]]\n`;
+                const diff = windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY });
+                if (diff) found.push(`${JSON.stringify(text.slice(0, 60))}, windows of ${lines}: ${diff.slice(0, 160)}`);
+              }
+    expect(found).toEqual([]);
+  }, 300_000);
+
+  it("reads a paragraph of 20 000 lines of a log to its end at the phone's cost", () => {
+    expect.hasAssertions();
+    // At 19 039 such lines the stage gave up at the paragraph's start (H1 of the first review): every cut was refused.
+    // A line whose label no `:` follows fails on its line as well; read whole, such a paragraph ends near 60 000 lines.
+    for (const [lines, line] of [[20_000, (i: number) => `[INFO]: request ${i} served in ${i % 97} ms`], [60_000, (i: number) => `[INFO] request ${i} served`]] as const) {
+      const text = `# Tag\n\n${rep(lines, line)}\n\n## Journal\n\n- 09:00 x\n`;
+      const read = readNoteBlocks(text, lineStartsOf(text), NOTE);
+      expect([line(0), read.readTo]).toEqual([line(0), text.length]);
+    }
+  }, 120_000);
+
   it("reads a paragraph of 100 000 definitions behind a label over two lines to its end at the phone's cost", () => {
     expect.hasAssertions();
     const text = `[multi\nline]: x.md\n${rep(100_000, (i) => `[d${i}]: T${i}.md`)}\n\nafter [[A]]\n`;

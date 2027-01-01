@@ -148,7 +148,8 @@ export interface NoteOutline {
   nodes: NoteOutlineNode[];
   /**
    * Where the blocks of the note are not known from on (an offset in the unmodified note): the block stage could not
-   * read on there (`NoteBlocks.readTo`: a single line of tens of megabytes). Absent where the whole note was read.
+   * read on there (`NoteBlocks.readTo`: a single line of tens of megabytes, a paragraph no window proves the
+   * definitions of). Absent where the whole note was read.
    */
   unreadFrom?: number;
 }
@@ -163,7 +164,13 @@ export interface NoteOutline {
  */
 export function readNoteOutline(raw: string): NoteOutline {
   const clean = stripAnchorMarkers(raw);
-  if (!readAsTextParts(clean.text).ranges.some((range) => range.block)) return { nodes: analyzeNoteOutline(raw) };
+  const parts = readAsTextParts(clean.text);
+  // Where the block stage could not read on (`NoteBlocks.readTo`), the budget reads the rest as text, and not always as
+  // a block read as text: the tree then holds the rest as paragraphs, its headings none, and nothing says it was not
+  // read — the journal took its section for one that ran to the note's end and wrote an entry there, behind another
+  // heading (H1 of the first review of `blockstufe-definition-ueber-schnitt`). So the outline comes from the block
+  // stage wherever it stopped short, and says where (`unreadFrom`).
+  if (!parts.ranges.some((range) => range.block) && !(parts.unread.length > 0 && noteBlocksWithLines(clean.text).blocks.readTo < clean.text.length)) return { nodes: analyzeNoteOutline(raw) };
   return blockNoteOutline(raw, clean);
 }
 
@@ -346,14 +353,15 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
   // heading's (F6 of the review of `blockstufe-fenster-609601`: `\uFEFFJournal` over `===` read `Journal` over the
   // budget). The block stage begins no reading on such a line (`cleanAt`); this is the one place a line of the note is
   // read as a text of its own from its start.
-  const headingAlone = (source: string, end = endOfText(source)): { heading: SourceNode; before?: { from: number; to: number } } | undefined => {
+  // `shift`: how far the tree's places stand from the heading's own, what the parse was given in front of it.
+  const headingAlone = (source: string, end = endOfText(source)): { heading: SourceNode; shift: number; before?: { from: number; to: number } } | undefined => {
     const front = lead === "" && source.charCodeAt(0) === 0xfeff ? "\n" : lead;
     const own = (parseMarkdownTree(front + source).children as SourceNode[] | undefined ?? []).filter((node) => (node.position?.start.offset ?? 0) >= front.length);
     const at = own.findIndex((node) => node.type === "heading");
     if (at < 0 || own.some((node, i) => i !== at && node.type !== "definition")) return undefined;
     if ((own[at].position?.end.offset ?? 0) - front.length < end) return undefined;
-    if (at === 0) return { heading: own[at] };
-    return { heading: own[at], before: { from: own[0].position!.start.offset! - front.length, to: own[at - 1].position!.end.offset! - front.length } };
+    if (at === 0) return { heading: own[at], shift: front.length };
+    return { heading: own[at], shift: front.length, before: { from: own[0].position!.start.offset! - front.length, to: own[at - 1].position!.end.offset! - front.length } };
   };
   const nodes: NoteOutlineNode[] = [];
   const tops: number[] = [];
@@ -400,7 +408,7 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
         if (plain === null) entry.uncertain = true;
         else entry.text = plain;
       }
-      if (mayDefine && source.includes("[") && !(alone && bracketsOnlyInWikiLinks(source, alone.heading, lead.length))) entry.uncertain = true;
+      if (mayDefine && source.includes("[") && !(alone && bracketsOnlyInWikiLinks(source, alone.heading, alone.shift))) entry.uncertain = true;
       nodes.push(entry);
       continue;
     }

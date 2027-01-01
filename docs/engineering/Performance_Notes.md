@@ -1535,7 +1535,20 @@ the window proves where it stands — between two definitions, the line behind n
 title, or in text that no definition and no title may begin — and is replayed with `[x]: y` or `x`
 for that state, never within a definition (2027-01-01, `blockstufe-definition-ueber-schnitt`: before,
 a cut within one read a setext heading the note did not have, and a paragraph of 100 000 definitions
-behind a label over two lines was not read at all). A line of thousands of words
+behind a label over two lines was not read at all). A line that begins with `[` counts as text where
+it fails as a definition on its own line: its label holds a `[` or is not followed by `:`, or behind
+`label]:` a plain destination stands and behind it something that is neither a title's opening nor the
+line's end (`[INFO]: request 1 served`, a log); a footnote's label, a destination in `<…>` or with a
+parenthesis or backslash stay unproven. Where no window proves a paragraph, the stage ends there, and
+every reader says so: the journal's outline takes that end as `unreadFrom` whatever the budget made of
+the rest (first review, H1: the journal wrote an entry at the note's end, behind another heading). What
+that costs (first review, F2, measured again at the fix; phone unless named): a paragraph of a log is
+read whole as before, 10 000 to 200 000 lines at 0.98 to 1.02 times. A paragraph of 10 000 lines of
+prose behind an open title, of prose behind a link text over two lines or of a quote behind
+definitions took 116 to 146 ms against 62 to 72 ms before (1.6 to 2.1 times, 1.6 times its lines read,
+two windows grown), 50 000 on the desktop 499 to 588 against 330 to 360 ms (1.5 to 1.6 times); at
+50 000 lines on the phone and 200 000 on the desktop the stage ends at such a paragraph's start and
+says so, where it read them whole before. A line of thousands of words
 has the blanks behind its start read as `x` by the stage (the table parser makes a token of every word
 while it asks whether a line is a header row: a line of 232 KB of words between paragraphs, found by the
 hunt, ran the phone's stage out of 128 MB); its markers, its start, its pipes and its trailing blanks are
