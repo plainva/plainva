@@ -399,6 +399,22 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       read_only  INTEGER DEFAULT 0,
       PRIMARY KEY (account_id, cal_id)
     );`,
+    // An anchor whose event has no row asks here whether it is deleted (anker-loeschurteil-ohne-beleg): `verdict`
+    // NULL is a question the worker has still to ask the provider, 'gone' its proof that the event is deleted.
+    // `asked_at`: when the question was first put down; `wanted_at`: when an anchor last needed it; `attempts` and
+    // `next_at`: how often it went unanswered, and from when it may be asked again (`lookupPauseMs` in PimWorker).
+    `CREATE TABLE IF NOT EXISTS pim_event_lookups (
+      account_id TEXT NOT NULL,
+      cal_id     TEXT NOT NULL,
+      uid        TEXT NOT NULL,
+      verdict    TEXT,
+      asked_at   INTEGER NOT NULL,
+      tried_at   INTEGER,
+      wanted_at  INTEGER,
+      attempts   INTEGER NOT NULL DEFAULT 0,
+      next_at    INTEGER,
+      PRIMARY KEY (account_id, cal_id, uid)
+    );`,
     `CREATE TABLE IF NOT EXISTS pim_events (
       account_id    TEXT NOT NULL,
       cal_id        TEXT NOT NULL,
@@ -427,6 +443,7 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       categories    TEXT,
       status_kind   TEXT,
       working_loc   TEXT,
+      wall_zone     TEXT,
       PRIMARY KEY (account_id, cal_id, uid)
     );`,
     `CREATE TABLE IF NOT EXISTS pim_tasklists (
@@ -748,7 +765,9 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   // reminders, busy/free, the online-meeting link and categories. All four are
   // cache-only and fully rebuildable from the provider, so an ALTER with no
   // backfill is enough — the next pull fills them.
-  for (const column of ["reminders TEXT", "busy TEXT", "meeting_url TEXT", "categories TEXT", "status_kind TEXT", "working_loc TEXT"]) {
+  // `wall_zone` (anker-nach-zonenwechsel, 2026-12-30): the device zone a floating time was read in; a row stored
+  // before it stays NULL, "not known", until a pull writes it again.
+  for (const column of ["reminders TEXT", "busy TEXT", "meeting_url TEXT", "categories TEXT", "status_kind TEXT", "working_loc TEXT", "wall_zone TEXT"]) {
     try {
       await db.execute(`ALTER TABLE pim_events ADD COLUMN ${column};`);
     } catch {

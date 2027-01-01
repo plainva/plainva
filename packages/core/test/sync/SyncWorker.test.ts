@@ -777,6 +777,36 @@ describe("SyncWorker", () => {
     expect([...totals]).toEqual([1]);
   });
 
+  it("says every cycle that began and ended, a failed one too, the end with what its start gave (anker-wanduhr-je-geraet)", async () => {
+    // The calendar's write-back waits for a file cycle to END since the vault opened or the app came back; a device
+    // whose sync never gets through must not wait for ever, so a failed cycle is said like one that went through.
+    const ended: Array<number | undefined> = [];
+    let begun = 0;
+    worker.onCycleStart = () => ++begun;
+    worker.onCycleEnd = ({ started }) => ended.push(started);
+    target.pull.mockRejectedValueOnce(new Error("offline"));
+    await worker["executeCycle"]().catch(() => undefined);
+    expect(ended).toEqual([1]);
+    await worker["executeCycle"]().catch(() => undefined);
+    expect(ended).toEqual([1, 2]);
+    worker.stop();
+  });
+
+  it("is halted only once it started and stopped: one built and not started yet may still bring a cycle", () => {
+    // The mark of fresh files waits for no cycle of a worker that stopped (paused, ended after an error it does not
+    // retry); one a gate still holds is waited for (second review of anker-wanduhr-je-geraet, N11).
+    // The fixture marks its worker running without starting it; this one starts from built.
+    worker["isRunning"] = false;
+    expect(worker.halted).toBe(false);
+    worker.start();
+    expect(worker.halted).toBe(false);
+    worker.stop();
+    expect(worker.halted).toBe(true);
+    worker.start();
+    expect(worker.halted).toBe(false);
+    worker.stop();
+  });
+
   it("fires onFirstCycleComplete once after the first successful cycle (3c)", async () => {
     const spy = vi.fn();
     worker.onFirstCycleComplete = spy;
