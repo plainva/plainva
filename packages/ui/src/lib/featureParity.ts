@@ -1343,7 +1343,7 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "widget can be placed there with the same box; Android has no small lock-screen " +
       "families like the iPhone's, and a tick is taken only while the device is " +
       "unlocked (WidgetTapReceiver.tick; plan Widgets, E9).",
-    verified: "2026-12-28",
+    verified: "2027-01-01",
   },
   {
     id: "multi-vault",

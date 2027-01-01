@@ -1,3 +1,6 @@
+import { scanTasks } from "@plainva/core";
+import { sha256Bytes, toHex, utf8Encode } from "@plainva/core/workspace";
+import { noteTaskTick } from "./dueTasks";
 import { calendarDay } from "./today";
 import type { PlannerRow, TaskPriority } from "./taskPlanner";
 
@@ -105,19 +108,22 @@ export interface WidgetRowRef {
   /** Checkbox ordinal inside the note; absent for a database row. */
   ordinal?: number;
   /**
-   * For a checkbox: the line's text and Tasks-plugin id, so a tick made on the
-   * home screen finds the line again in the note as it lies there when the app
-   * redeems it (`noteTaskTick`) — an ordinal alone would tick a neighbour once
-   * a line above it is gone.
+   * For a checkbox: a digest of the line's text (`widgetDigest`), and its
+   * Tasks-plugin id, so a tick made on the home screen finds the line again in
+   * the note as it lies there when the app redeems it (`widgetLineTick`) — an
+   * ordinal alone would tick a neighbour once a line above it is gone. A
+   * digest and not the text: the table lies in the app's preferences, which
+   * go into the device backup, and the line holds the task's title also while
+   * titles are off. Finding the line needs only "is this the same text".
    */
-  text?: string;
+  textHash?: string;
   taskId?: string;
   /** The row's key (`WidgetRow.key`); kept here, beside the path, so an order can name the row by it. */
   key?: string;
   /**
-   * What the row shows of its task — title (also while titles are off), day,
-   * time and priority — as one string. Only the key reads it: a key stays with
-   * a row only while this is the same too, so a task deleted and another made
+   * A digest of what the row shows of its task — title (also while titles are
+   * off), day, time and priority. Only the key reads it: a key stays with a
+   * row only while this is the same too, so a task deleted and another made
    * under the same path keeps no key unless it looks exactly like the one that
    * was tapped (review of widget-stamp-followup, oracle with reused paths).
    */
@@ -211,13 +217,43 @@ function randomKey(): string {
 }
 
 /**
+ * SHA-256 of a text, hex: what the ref table keeps in place of a line or a
+ * title (`WidgetRowRef.textHash`, `.shown`). It hides the text, it does not
+ * make it unguessable — a short title can be found by trying words — which is
+ * as far as a table that needs no key of its own can go.
+ */
+export function widgetDigest(text: string): string {
+  return toHex(sha256Bytes(utf8Encode(text)));
+}
+
+/**
+ * The change a redeemed tick makes to a checkbox's note: `noteTaskTick`, the
+ * write of the box in the app, on the line the ref names. The ref keeps only
+ * a digest of that line, so the line is read back from the note as it lies
+ * there: the one at the ordinal, taken only if its text has the same digest —
+ * exactly what `noteTaskTick` asks of a line by text. A line with a
+ * Tasks-plugin id is found by the id, as `noteTaskTick` finds it. Null when
+ * nothing matches: then nothing is written. A ref without a digest (a table
+ * written before it had one) finds nothing.
+ */
+export function widgetLineTick(ref: WidgetRowRef): (fresh: string) => string | null {
+  return (fresh) => {
+    if (ref.ordinal === undefined || ref.textHash === undefined) return null;
+    if (ref.taskId) return noteTaskTick({ ordinal: ref.ordinal, text: "", taskId: ref.taskId }, true)(fresh);
+    const line = scanTasks(fresh)[ref.ordinal];
+    if (!line || widgetDigest(line.text) !== ref.textHash) return null;
+    return noteTaskTick({ ordinal: ref.ordinal, text: line.text }, true)(fresh);
+  };
+}
+
+/**
  * What makes two refs the same row: everything the redeeming write reads, and
  * what the row showed. Two refs alike in all of it are ticked by the very same
  * write and looked the same on the screen, so a key that stays with such a ref
  * cannot make a tap tick anything a tap on the drawn row would not have ticked.
  */
 function refIdentity(ref: WidgetRowRef): string {
-  return JSON.stringify([ref.path, ref.ordinal ?? null, ref.text ?? null, ref.taskId ?? null, ref.shown ?? null]);
+  return JSON.stringify([ref.path, ref.ordinal ?? null, ref.textHash ?? null, ref.taskId ?? null, ref.shown ?? null]);
 }
 
 /** The stamp for a snapshot written now: above every stamp the previous table knew. */
@@ -304,8 +340,8 @@ export function buildWidgetSnapshot(input: WidgetSnapshotInput): WidgetSnapshotR
       ref: {
         ...(task.ordinal === undefined
           ? { path: task.path }
-          : { path: task.path, ordinal: task.ordinal, ...(task.line ? { text: task.line.text, ...(task.line.taskId ? { taskId: task.line.taskId } : {}) } : {}) }),
-        shown: JSON.stringify([task.title, day, task.dueMinutes ?? null, task.priority]),
+          : { path: task.path, ordinal: task.ordinal, ...(task.line ? { textHash: widgetDigest(task.line.text), ...(task.line.taskId ? { taskId: task.line.taskId } : {}) } : {}) }),
+        shown: widgetDigest(JSON.stringify([task.title, day, task.dueMinutes ?? null, task.priority])),
       },
     });
   }

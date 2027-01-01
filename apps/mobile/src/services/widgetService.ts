@@ -1,9 +1,10 @@
 import { Preferences } from "@capacitor/preferences";
-import { addLocalDays, buildWidgetSnapshot, calendarDay, noteTaskTick, serializeWidgetSnapshot, toast, usableWidgetActions, widgetRefFor, WIDGET_SNAPSHOT_DAYS, type PlannerRow, type WidgetEventInput, type WidgetLabels, type WidgetRefTable, type WidgetRowRef } from "@plainva/ui";
+import { addLocalDays, buildWidgetSnapshot, calendarDay, serializeWidgetSnapshot, toast, usableWidgetActions, widgetLineTick, widgetRefFor, WIDGET_SNAPSHOT_DAYS, type PlannerRow, type WidgetEventInput, type WidgetLabels, type WidgetRefTable, type WidgetRowRef } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
 import { clearWidgetActions, clearWidgetSnapshot, readWidgetActions, widgetsAvailable, writeWidgetSnapshot } from "../platform/widgetBridge";
 import { getMobileSettings } from "./mobileSettings";
 import { isMobileWorkspaceLocked } from "./mobileWorkspaceLock";
+import { APP_URL } from "./appScheme";
 import { getActiveVaultEntry } from "./vaultRegistry";
 import { vaultEntryName } from "./vaultEntryName";
 import { loadPart } from "@plainva/ui/partLoad";
@@ -57,6 +58,9 @@ export type { WidgetRefTable };
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 let queued = false;
+/** The write running now (one `writeOnce`), and how many have started. */
+let writing: Promise<void> | null = null;
+let writesStarted = 0;
 let wired = false;
 
 /** The handful of fixed words the widget shows, in the app's language. */
@@ -116,6 +120,21 @@ async function saveRefs(table: StoredRefTable): Promise<void> {
   }
 }
 
+/**
+ * The table, if it belongs to the vault that is active now; null otherwise.
+ * What redeems a tick or opens a note reads it through here, so a table the
+ * switch to another vault did not get to clear (the process died in between)
+ * ticks nothing and opens nothing in the vault that came after it. A table
+ * without a vault (written before tables named one) is treated the same:
+ * when in doubt a tap lapses. A registry that cannot be read names no vault.
+ */
+async function activeVaultRefs(): Promise<StoredRefTable | null> {
+  const table = await readWidgetRefs();
+  if (!table) return null;
+  const active = await getActiveVaultEntry().then((entry) => entry?.id, () => undefined);
+  return active !== undefined && table.vault === active ? table : null;
+}
+
 /** Where the rows of the snapshot on disk lead. Null when there is none. */
 export async function readWidgetRefs(): Promise<StoredRefTable | null> {
   try {
@@ -146,10 +165,14 @@ export async function refreshWidgets(): Promise<void> {
   try {
     do {
       queued = false;
-      await writeOnce();
+      writesStarted += 1;
+      writing = writeOnce();
+      await writing;
+      writing = null;
     } while (queued);
   } finally {
     running = false;
+    writing = null;
   }
 }
 
@@ -216,7 +239,10 @@ export async function redeemWidgetActions(): Promise<number> {
   // Resolved against the table the app wrote last: an order of that snapshot
   // by its index, one of a snapshot replaced since by its row's key, which
   // stays only with a ref that has not changed (`widgetRefFor`).
-  const refs: { ref: WidgetRowRef }[] = usableWidgetActions(actions, await readWidgetRefs()).map(({ ref }) => ({ ref }));
+  // Only the active vault's table: a process that died between switching the
+  // registry and clearing the widgets left the old vault's table behind, and
+  // its paths and keys mean nothing here. Those orders are dropped below.
+  const refs: { ref: WidgetRowRef }[] = usableWidgetActions(actions, await activeVaultRefs()).map(({ ref }) => ({ ref }));
   // Checkboxes of one note from the bottom up: ticking a repeating one writes
   // its successor ABOVE it, and every box below would then sit one ordinal
   // further down than its ref says — found by its text no more, and dropped.
@@ -228,13 +254,14 @@ export async function redeemWidgetActions(): Promise<number> {
     try {
       if (ref.ordinal !== undefined) {
         // A checkbox: its line, found again in the note as it lies there now
-        // (`noteTaskTick`) — the write the box in the app makes. A ref
-        // written before the line travelled with it cannot be trusted to
-        // name the same line any more, and falls out like a moved task.
-        if (ref.text === undefined) continue;
+        // (`widgetLineTick`, i.e. `noteTaskTick`) — the write the box in the
+        // app makes. A ref without the line's digest (written before the line
+        // travelled with it, or by a build that kept the text itself) cannot
+        // be trusted to name the same line any more, and falls out like a
+        // moved task.
+        if (ref.textHash === undefined) continue;
         const { getMobileVault, vaultOps } = await loadPart(() => import("./vaultService"));
-        const tick = noteTaskTick({ ordinal: ref.ordinal, text: ref.text, ...(ref.taskId ? { taskId: ref.taskId } : {}) }, true);
-        if ((await vaultOps.update(await getMobileVault(), ref.path, tick)).changed) done += 1;
+        if ((await vaultOps.update(await getMobileVault(), ref.path, widgetLineTick(ref))).changed) done += 1;
         continue;
       }
       const { setTaskDone } = await loadPart(() => import("./taskCompletionAction"));
@@ -297,12 +324,15 @@ export function consumeWidgetOpen(): WidgetOpenTarget | null {
  * and only while its ref is unchanged; otherwise nothing is opened by guess —
  * the Today screen is, which is where someone tapping a widget was heading.
  */
+/** The one shape of a widget's open link, from the app's own scheme to the end. */
+const WIDGET_OPEN_LINK = new RegExp(`^${APP_URL.replace(/[.]/g, "\\.")}widget/open/(\\d{1,9})\\?at=(\\d{1,16})(?:&k=([0-9a-f]{16}))?$`);
+
 export async function routeWidgetOpen(url: string): Promise<void> {
   // The whole tail, or nothing: a link without a stamp, or with anything
   // after it but a key, names no snapshot and opens Today. Every link a
   // widget has built carried `?at=` since the first widget (September 2026),
   // so this turns away only links somebody else made.
-  const parsed = /widget\/open\/(\d{1,9})\?at=(\d{1,16})(?:&k=([0-9a-f]{16}))?$/.exec(url);
+  const parsed = WIDGET_OPEN_LINK.exec(url);
   const target = parsed ? await resolveWidgetRow(Number(parsed[1]), Number(parsed[2]), parsed[3] ?? null) : null;
   if (!target) {
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("m-shortcut", { detail: { which: "today" } }));
@@ -320,7 +350,7 @@ export async function routeWidgetOpen(url: string): Promise<void> {
  * and ticking never disagree about which row a tap meant.
  */
 export async function resolveWidgetRow(index: number, snapshotAt: number | null, key: string | null = null): Promise<WidgetOpenTarget | null> {
-  const ref = widgetRefFor({ index, snapshotAt, key }, await readWidgetRefs());
+  const ref = widgetRefFor({ index, snapshotAt, key }, await activeVaultRefs());
   return ref ? { path: ref.path, ...(ref.ordinal !== undefined ? { ordinal: ref.ordinal } : {}) } : null;
 }
 
@@ -344,6 +374,19 @@ export async function clearWidgets(): Promise<void> {
     clearTimeout(timer);
     timer = null;
   }
+  // A write already running may have read the rows before the seal, and
+  // would put them back after this emptied the widgets. So it is waited for
+  // and the widgets are emptied once more — unless a write has started since,
+  // which read after the seal and is the one to keep.
+  const inFlight = writing;
+  await clearOnce();
+  if (!inFlight) return;
+  const startedBefore = writesStarted;
+  await inFlight;
+  if (writesStarted === startedBefore) await clearOnce();
+}
+
+async function clearOnce(): Promise<void> {
   // The floor first, before the table goes: the next snapshot is stamped
   // above every one written before, so no order of those can name it.
   const before = await readWidgetRefs();

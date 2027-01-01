@@ -4,6 +4,8 @@ import {
   parseWidgetSnapshot,
   serializeWidgetSnapshot,
   usableWidgetActions,
+  widgetDigest,
+  widgetLineTick,
   widgetRefFor,
   widgetRowKey,
   WIDGET_SNAPSHOT_MAX_ROWS,
@@ -379,10 +381,60 @@ describe("a row's key: the same row across snapshots, and only that row", () => 
     expect(full({ previous: { writtenAt: 5, refs: [] } }).snapshot.writtenAt).toBe(NOW.getTime());
   });
 
+  it("is not inherited by a checkbox that moved to another place in its note (review widget-stempel-nachzug-1, V2)", () => {
+    // The same text one box further down: the redeeming write looks at the
+    // ordinal, so a key that followed the text would name another line.
+    const at = (ordinal: number) => task({ due: "2026-09-23", title: "Kasten", source: "note", ordinal, line: { ordinal, text: "Kasten" } });
+    const a = full({ tasks: [at(2)] });
+    const b = full({ previous: { writtenAt: a.snapshot.writtenAt, refs: a.refs }, newKey: keys(0xbb), tasks: [at(3)] });
+    expect(b.refs[0]!.key).toBe("00000000000000bb");
+    const c = full({ previous: { writtenAt: a.snapshot.writtenAt, refs: a.refs }, newKey: keys(0xcc), tasks: [at(2)] });
+    expect(c.refs[0]!.key).toBe(a.refs[0]!.key);
+  });
+
+  it("is never handed to two rows, even by a damaged table that holds one key twice (U1)", () => {
+    const damaged: WidgetRefTable = {
+      writtenAt: first.snapshot.writtenAt,
+      refs: first.refs.map((ref) => (ref ? { ...ref, key: "0000000000000abc" } : ref)),
+    };
+    const next = full({ now: new Date(NOW.getTime() + 60_000), previous: damaged, newKey: keys(0xd0), tasks: [task({ due: "2026-09-23", title: "Miete" }), task({ due: "2026-09-23", title: "Post" })] });
+    expect(new Set(next.snapshot.rows.map((row) => row.key)).size).toBe(2);
+  });
+
+  it("finds nothing through a damaged ref: no path, or a key that is null (F3, F4)", () => {
+    const other = before.writtenAt + 1_000;
+    const noPath: WidgetRefTable = { writtenAt: other, refs: [{ path: "", key: "0000000000000001" }] };
+    expect(widgetRefFor({ index: 0, snapshotAt: before.writtenAt, key: "0000000000000001" }, noPath)).toBeNull();
+    const nullKey = { writtenAt: other, refs: [{ path: "Aufgaben/Miete.md", key: null as unknown as string }] } satisfies WidgetRefTable;
+    expect(widgetRefFor({ index: 0, snapshotAt: before.writtenAt, key: null }, nullKey)).toBeNull();
+    expect(widgetRefFor({ index: 0, snapshotAt: before.writtenAt }, nullKey)).toBeNull();
+  });
+
   it("is random by default: sixteen hex digits, different every time", () => {
     const a = buildWidgetSnapshot({ vaultName: "Notizen", labels: LABELS, now: NOW, tasks: [task({ due: "2026-09-23", title: "Eins" })] });
     const b = buildWidgetSnapshot({ vaultName: "Notizen", labels: LABELS, now: NOW, tasks: [task({ due: "2026-09-23", title: "Eins" })] });
     expect(widgetRowKey(a.snapshot.rows[0]!.key)).not.toBeNull();
     expect(a.snapshot.rows[0]!.key).not.toBe(b.snapshot.rows[0]!.key);
+  });
+});
+
+describe("a checkbox's line in the app's storage (review widget-stempel-nachzug-1, FP2)", () => {
+  const ref = (text: string, over: Record<string, unknown> = {}) => ({ path: "Haushalt.md", ordinal: 1, textHash: widgetDigest(text), ...over });
+  const note = "- [ ] Brot kaufen\n- [ ] Drucker einrichten 📅 2026-09-23\n";
+
+  it("ticks the line whose text has the digest, as the box in the app would", () => {
+    expect(widgetLineTick(ref("Drucker einrichten 📅 2026-09-23"))(note)).toMatch(/^- \[ \] Brot kaufen\n- \[x\] Drucker einrichten 📅 2026-09-23 ✅ \d{4}-\d{2}-\d{2}\n$/);
+  });
+
+  it("writes nothing where another line stands, or the ref has no digest", () => {
+    expect(widgetLineTick(ref("Brot kaufen"))(note)).toBeNull();
+    expect(widgetLineTick(ref("Drucker einrichten 📅 2026-09-23"))("- [ ] Drucker einrichten 📅 2026-09-23\n")).toBeNull();
+    expect(widgetLineTick({ path: "Haushalt.md", ordinal: 1 })(note)).toBeNull();
+    expect(widgetLineTick({ path: "Haushalt.md" })(note)).toBeNull();
+  });
+
+  it("finds a line with a Tasks-plugin id by its id, as `noteTaskTick` does", () => {
+    const moved = "- [ ] Steuer 🆔 abc 📅 2026-09-18\n- [ ] Brot\n";
+    expect(widgetLineTick(ref("Steuer 🆔 abc 📅 2026-09-18", { taskId: "abc" }))(moved)).toMatch(/^- \[x\] Steuer 🆔 abc 📅 2026-09-18 ✅ /);
   });
 });
