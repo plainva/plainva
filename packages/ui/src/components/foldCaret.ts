@@ -1,7 +1,7 @@
 import { completionStatus } from "@codemirror/autocomplete";
 import { foldedRanges, unfoldEffect } from "@codemirror/language";
 import { Annotation, EditorSelection, EditorState, Prec, Transaction, type Extension, type SelectionRange, type StateEffect, type TransactionSpec } from "@codemirror/state";
-import { keymap, type EditorView } from "@codemirror/view";
+import { EditorView, keymap } from "@codemirror/view";
 
 /**
  * The visible end of a folded line belongs to the line you see (review
@@ -15,7 +15,8 @@ import { keymap, type EditorView } from "@codemirror/view";
  * with the fold still shut.
  *
  * So no empty caret rests at a fold's end: after every transaction (a click,
- * End, Undo, a fold made under the caret) it moves to the fold's start, the
+ * End, a fold made under the caret; Undo and Redo right after theirs) it
+ * moves to the fold's start, the
  * end of the line's own text, and typing, pasting and an input method start
  * from there. Nothing else is moved or rewritten (second review, H1, H2):
  * - a change goes where its command put it — a task's due day set from a
@@ -30,6 +31,11 @@ import { keymap, type EditorView } from "@codemirror/view";
  * changes out of sight: Backspace or Delete joining the line under a fold
  * onto the hidden text; Enter behind a fold whose last line is an empty list
  * item or quote line starts a plain line instead of rewriting that one.
+ * Nothing hidden is ever deleted from a caret (third review, H1): a deletion
+ * from the end of a folded line's text that would reach into the fold —
+ * Delete, Ctrl-K or Cmd-Delete on a Mac, which run to the fold's end, a cut
+ * of the whole line — deletes nothing and opens the fold; the next press
+ * acts on what is then in sight.
  */
 
 /** A caret of our own that rests on a fold's end: Enter's step behind the fold. */
@@ -99,9 +105,43 @@ function foldsChangedOutOfSight(tr: Transaction): Fold[] {
   return changed.map((fold) => ({ from: tr.changes.mapPos(fold.from, 1), to: tr.changes.mapPos(fold.to, -1) }));
 }
 
+/** A key's deletion at the caret: Backspace, Delete and their word and line forms, Mod-Shift-K, a cut without a selection. Never a command's at a place it computed (a block's "delete", a marker's cleanup). */
+const DELETIONS_AT_CARET: ReadonlySet<string> = new Set(["delete.backward", "delete.forward", "delete.line", "delete.cut"]);
+
+/**
+ * Folds a deletion from empty carets would take hidden text from (third
+ * review, H1): the caret stands at the end of the folded line's text, and
+ * from there the line runs on to the fold's end — Ctrl-K and Cmd-Delete on a
+ * Mac delete to that end, the whole hidden section, with nothing of it in
+ * sight and nothing left to show. Any character of a shut fold's range
+ * counts, the line break at its start too. As they stand before the edit.
+ */
+function foldsADeletionEmpties(tr: Transaction): Fold[] {
+  const event = tr.annotation(Transaction.userEvent);
+  if (!tr.docChanged || event === undefined || !DELETIONS_AT_CARET.has(event)) return [];
+  const carets = tr.startState.selection.ranges.filter((range) => range.empty);
+  const hit: Fold[] = [];
+  tr.changes.iterChangedRanges((fromA, toA) => {
+    if (toA <= fromA || !carets.some((caret) => fromA <= caret.head && caret.head <= toA)) return;
+    foldedRanges(tr.startState).between(fromA, toA, (from, to) => {
+      if (fromA < to && toA > from && !hit.some((fold) => fold.from === from)) hit.push({ from, to });
+    });
+  });
+  return hit;
+}
+
 const keepOffFoldEnds = EditorState.transactionFilter.of((tr): Transaction | readonly TransactionSpec[] => {
   if (tr.annotation(behindFold)) return tr;
   if (!tr.selection && !tr.docChanged && foldedRanges(tr.startState) === foldedRanges(tr.state)) return tr;
+  // Such a deletion deletes nothing: the fold opens instead, and the caret stays. The next press acts on what is in sight.
+  const emptied = foldsADeletionEmpties(tr);
+  if (emptied.length > 0) {
+    return [{
+      effects: [...tr.effects, ...emptied.map((fold): StateEffect<unknown> => unfoldEffect.of(fold))],
+      annotations: Transaction.userEvent.of(tr.annotation(Transaction.userEvent)!),
+      scrollIntoView: tr.scrollIntoView,
+    }];
+  }
   const opening = foldsChangedOutOfSight(tr);
   const specs: TransactionSpec[] = [];
   if (opening.length > 0) specs.push({ effects: opening.map((fold): StateEffect<unknown> => unfoldEffect.of(fold)), sequential: true });
@@ -110,6 +150,22 @@ const keepOffFoldEnds = EditorState.transactionFilter.of((tr): Transaction | rea
   if (selection) specs.push({ selection, sequential: true });
   return specs.length > 0 ? [tr, ...specs] : tr;
 });
+
+/**
+ * Undo and Redo bypass every transaction filter (CodeMirror's history
+ * dispatches them with `filter: false`), so the caret they restore may stand
+ * on a fold's end — what was typed next went to the hidden last line (third
+ * review, N1). Right after such a step the caret moves to the fold's start,
+ * as after any other transaction: one selection of its own, kept out of the
+ * history (no undo step, Redo stays), and it cannot trigger itself. Last of
+ * the update listeners, so every other one has seen the step first.
+ */
+const keepOffFoldEndsAfterHistory = Prec.lowest(EditorView.updateListener.of((update) => {
+  if (!update.transactions.some((tr) => tr.isUserEvent("undo") || tr.isUserEvent("redo"))) return;
+  const selection = caretsOffFoldEnds(update.state, update.state.selection, new Set());
+  if (!selection || update.view.state !== update.state) return;
+  update.view.dispatch({ selection, annotations: Transaction.addToHistory.of(false) });
+}));
 
 /**
  * Right (and the word step, and both with Shift) from the end of a folded
@@ -179,6 +235,7 @@ function enterBehindFold(view: EditorView): boolean {
 /** Keeps carets off fold ends, and the keys that step over a fold. Part of `markdownFolding` (both shells). */
 export const foldCaret: Extension = [
   keepOffFoldEnds,
+  keepOffFoldEndsAfterHistory,
   Prec.high(keymap.of([
     { key: "ArrowRight", run: stepOverFold(false), shift: stepOverFold(true) },
     { key: "Mod-ArrowRight", mac: "Alt-ArrowRight", run: stepOverFold(false), shift: stepOverFold(true) },

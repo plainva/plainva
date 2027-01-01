@@ -1,5 +1,5 @@
 import { EditorState } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView, drawSelection, keymap } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { foldedRanges } from "@codemirror/language";
@@ -52,6 +52,8 @@ function createProbe() {
       view = new EditorView({ parent: host, state: EditorState.create({ doc: HEADING_FOLD_DOC, extensions: [
         markdown(), editorTheme, markdownTheme(), EditorView.lineWrapping, markdownDecorationPlugin(true), markdownFolding(), headingFoldExtension(),
         history(), keymap.of([...defaultKeymap, ...historyKeymap]),
+        // as the editor session: the desktop draws its selection, the touch profile leaves it to the platform
+        shell === "desktop" ? drawSelection() : [],
       ] }) });
     },
     text() { return view!.state.doc.toString(); },

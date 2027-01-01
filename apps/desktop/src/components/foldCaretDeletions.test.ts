@@ -1,0 +1,355 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it } from "vitest";
+import { EditorSelection, EditorState, Prec, Transaction, type Extension } from "@codemirror/state";
+import { EditorView, keymap } from "@codemirror/view";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { ensureSyntaxTree, foldable, foldedRanges, foldEffect } from "@codemirror/language";
+import {
+  cursorLineBoundaryForward, defaultKeymap, deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteGroupForward,
+  deleteLine, deleteLineBoundaryBackward, deleteLineBoundaryForward, deleteToLineEnd, deleteToLineStart, history, historyKeymap,
+  moveLineUp, redo, redoDepth, undo, undoDepth,
+} from "@codemirror/commands";
+import { listKeymap, markdownFolding } from "@plainva/ui";
+import { foldCaret } from "../../../../packages/ui/src/components/foldCaret";
+import { copiedRanges } from "../../../../packages/ui/src/components/editorClipboard";
+
+/**
+ * Nothing hidden is deleted from a caret (third review of the fold caret,
+ * 2027-01-01, H1; both shells share the editor session). The caret stands at
+ * the end of a folded line's text, and from there the line runs on to the
+ * fold's end: Ctrl-K and Cmd-Delete on a Mac deleted the whole hidden
+ * section. Any deletion from an empty caret that would reach into a shut fold
+ * deletes nothing and opens the fold. Measured against the "twin": the same
+ * folding without the caret filter, which leaves the caret at the fold's end
+ * as the fold arrows before the filter did (part A). Also the net's own
+ * events and Undo (N1, N10). The forms are the reviewer's.
+ */
+
+// jsdom has no layout: a range's rectangles are empty, and CodeMirror then moves by characters.
+const rangeProto = (globalThis as unknown as { Range: { prototype: Record<string, unknown> } }).Range.prototype;
+rangeProto.getClientRects ??= () => ({ length: 0, item: () => null, [Symbol.iterator]: function* () { /* none */ } });
+rangeProto.getBoundingClientRect ??= () => ({ x: 0, y: 0, width: 0, height: 0, top: 0, left: 0, right: 0, bottom: 0 });
+
+const views: EditorView[] = [];
+const tallies = new WeakMap<EditorView, { n: number }>();
+const measure = EditorView.updateListener.of((update) => {
+  const tally = tallies.get(update.view);
+  if (tally) for (const tr of update.transactions) tally.n += hiddenDeletedFromCarets(tr);
+});
+const viewOf = (doc: string, caret = true) => {
+  const folding = (markdownFolding() as Extension[]).filter((e) => caret || e !== foldCaret);
+  const state = EditorState.create({
+    doc,
+    extensions: [markdown({ base: markdownLanguage }), Prec.high(keymap.of(listKeymap)), ...folding, history(), EditorState.allowMultipleSelections.of(true), measure, keymap.of([...defaultKeymap, ...historyKeymap])],
+  });
+  const view = new EditorView({ state, parent: document.body.appendChild(document.createElement("div")) });
+  views.push(view);
+  return view;
+};
+afterEach(() => { while (views.length) views.pop()!.destroy(); document.body.replaceChildren(); });
+
+type Range = [number, number];
+const foldsOf = (state: EditorState) => {
+  const out: Range[] = [];
+  foldedRanges(state).between(0, state.doc.length, (a, b) => { out.push([a, b]); });
+  return out;
+};
+const foldAtLine = (view: EditorView, number: number): Range | null => {
+  ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+  const line = view.state.doc.line(number);
+  const range = foldable(view.state, line.from, line.to);
+  if (!range) return null;
+  view.dispatch({ effects: foldEffect.of(range) });
+  return [range.from, range.to];
+};
+const lineOf = (doc: string, text: string) => doc.split("\n").indexOf(text) + 1;
+
+/** Characters of shut folds a transaction deleted while every caret before it was empty: deleted out of sight from a caret. */
+const hiddenDeletedFromCarets = (tr: Transaction) => {
+  if (!tr.docChanged || tr.startState.selection.ranges.some((range) => !range.empty)) return 0;
+  const shut = foldsOf(tr.startState);
+  let n = 0;
+  tr.changes.iterChangedRanges((fromA, toA) => {
+    for (const [from, to] of shut) n += Math.max(0, Math.min(toA, to) - Math.max(fromA, from));
+  });
+  return n;
+};
+const measured = (view: EditorView, run: () => unknown) => {
+  const tally = { n: 0 };
+  tallies.set(view, tally);
+  try { run(); } finally { tallies.delete(view); }
+  return tally.n;
+};
+
+const cut = (view: EditorView) => {
+  const { ranges } = copiedRanges(view.state, true, view);
+  view.dispatch({ changes: ranges, scrollIntoView: true, userEvent: "delete.cut" });
+  return true;
+};
+const DELETIONS: Record<string, (view: EditorView) => unknown> = {
+  "Ctrl-K on a Mac (deleteToLineEnd)": deleteToLineEnd,
+  "Cmd-Delete on a Mac (deleteLineBoundaryForward)": deleteLineBoundaryForward,
+  "Cmd-Backspace on a Mac (deleteLineBoundaryBackward)": deleteLineBoundaryBackward,
+  "deleteToLineStart": deleteToLineStart,
+  "Delete": deleteCharForward,
+  "Ctrl-Delete": deleteGroupForward,
+  "Backspace": deleteCharBackward,
+  "Ctrl-Backspace": deleteGroupBackward,
+  "Mod-Shift-K (deleteLine)": deleteLine,
+  "a cut without a selection": cut,
+};
+
+const FORMS: Record<string, { doc: string; at: string }> = {
+  heading: { doc: "# T\n\n## A\nfirst line\n\n```js\nlet a = 1;\n```\n\n## B\nbody\n", at: "## A" },
+  bigSection: { doc: "# T\n\n## A\n" + Array.from({ length: 200 }, (_, i) => `paragraph ${i} with words`).join("\n") + "\n\n## B\nbody\n", at: "## A" },
+  headingEnd: { doc: "# T\n\n## A\nfirst line\nlast line", at: "## A" },
+  list: { doc: "- parent\n  - child one\n  - child two\n- next\n", at: "- parent" },
+  quote: { doc: "> quote one\n> quote two\n\nafter\n", at: "> quote one" },
+};
+const PATHS: Record<string, (view: EditorView, line: number, fold: Range) => void> = {
+  End: (view, line) => { view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(line).from) }); cursorLineBoundaryForward(view); },
+  "a click right of the line": (view, _line, [, to]) => { view.dispatch({ selection: EditorSelection.cursor(to, -1), userEvent: "select.pointer" }); },
+};
+
+describe("a deletion from the end of a folded line deletes nothing hidden (H1)", () => {
+  for (const [form, { doc, at }] of Object.entries(FORMS)) for (const [path, place] of Object.entries(PATHS)) for (const [name, command] of Object.entries(DELETIONS)) {
+    it(`${form}, ${path}, ${name}`, () => {
+      const view = viewOf(doc);
+      const line = lineOf(doc, at);
+      const fold = foldAtLine(view, line)!;
+      place(view, line, fold);
+      expect(view.state.selection.main.head).toBe(fold[0]);
+      const hidden = measured(view, () => command(view));
+      expect(hidden).toBe(0);
+      // the deleted text, if any, was in sight: nothing of the fold's range is gone while it was shut
+      const after = view.state.doc.toString();
+      if (foldsOf(view.state).some(([from]) => from === fold[0])) expect(after.slice(fold[0], fold[1])).toBe(doc.slice(fold[0], fold[1]));
+    });
+  }
+
+  it("Ctrl-K at the end of a folded heading opens the section and deletes nothing; the next Ctrl-K deletes the line break in sight", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const line = lineOf(doc, at);
+    const [from] = foldAtLine(view, line)!;
+    PATHS.End(view, line, [from, 0]);
+    expect(deleteToLineEnd(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(foldsOf(view.state)).toEqual([]);
+    expect(view.state.selection.main.head).toBe(from);
+    expect(undoDepth(view.state)).toBe(0);
+    deleteToLineEnd(view);
+    expect(view.state.doc.toString()).toBe(doc.slice(0, from) + doc.slice(from + 1));
+  });
+
+  it("the twin (no caret filter) deletes out of sight where the caret filter deletes nothing: the measure sees it", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc, false);
+    const line = lineOf(doc, at);
+    const [from, to] = foldAtLine(view, line)!;
+    view.dispatch({ selection: EditorSelection.cursor(from) });
+    expect(measured(view, () => deleteToLineEnd(view))).toBe(to - from);
+  });
+
+  for (const [name, command] of [["Backspace", deleteCharBackward], ["Delete", deleteCharForward]] as const) {
+    it(`${name} at a second caret inside the hidden text deletes nothing there and opens the fold`, () => {
+      const { doc, at } = FORMS.heading;
+      const view = viewOf(doc);
+      const [from, to] = foldAtLine(view, lineOf(doc, at))!;
+      view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(to + 3), EditorSelection.cursor(from + 4)], 0) });
+      expect(foldsOf(view.state)).toHaveLength(1);
+      expect(measured(view, () => command(view))).toBe(0);
+      expect(view.state.doc.toString()).toBe(doc);
+      expect(foldsOf(view.state)).toEqual([]);
+    });
+  }
+
+  it("a deletion at another caret than the one at the fold's end is not held back", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from] = foldAtLine(view, lineOf(doc, at))!;
+    const bodyAt = doc.indexOf("body") + 2;
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(bodyAt)]) });
+    deleteCharForward(view);
+    expect(view.state.doc.toString()).toBe(doc.slice(0, bodyAt) + doc.slice(bodyAt + 1));
+    expect(foldsOf(view.state)[0]![0]).toBe(from);
+  });
+
+  it("a deletion event away from every caret is a command's, not a key's: not held back", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from, to] = foldAtLine(view, lineOf(doc, at))!;
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    view.dispatch({ changes: { from: from + 1, to: to }, userEvent: "delete.forward" });
+    expect(view.state.doc.toString()).toBe(doc.slice(0, from + 1) + doc.slice(to));
+  });
+
+  it("a command's deletion at a place it computed (a block's delete) is not held back", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from, to] = foldAtLine(view, lineOf(doc, at))!;
+    view.dispatch({ selection: EditorSelection.cursor(from) });
+    view.dispatch({ changes: { from: from - 4, to: to + 1 }, userEvent: "delete" });
+    expect(view.state.doc.toString()).toBe(doc.slice(0, from - 4) + doc.slice(to + 1));
+  });
+});
+
+/** A small seeded generator (mulberry32). */
+const random = (seed: number) => () => {
+  seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const BLOCKS = [
+  () => "## Heading", () => "### Sub", () => "Some paragraph text.", () => "", () => "```js\nlet a = 1;\n```",
+  () => "- item\n  - child one\n  - child two", () => "> quote one\n> quote two", () => "1. first\n2. second", () => "- [ ] task",
+];
+const noteOf = (next: () => number) => {
+  const parts: string[] = ["# T"];
+  const n = 4 + Math.floor(next() * 10);
+  for (let i = 0; i < n; i++) parts.push(BLOCKS[Math.floor(next() * BLOCKS.length)]!());
+  return parts.join("\n") + (next() < 0.5 ? "\n" : "");
+};
+
+describe("deleted out of sight from an empty caret, fuzzed against the twin (H1)", () => {
+  it("the caret filter never deletes out of sight from a caret, the twin does; per command never more than the twin", () => {
+    const names = Object.keys(DELETIONS);
+    const head: Record<string, number> = {};
+    const twin: Record<string, number> = {};
+    let rounds = 0;
+    for (let seed = 1; seed <= 800; seed++) {
+      const next = random(seed);
+      const doc = noteOf(next);
+      const lines = doc.split("\n").length;
+      const pick = () => 1 + Math.floor(next() * lines);
+      const folded = [pick(), pick()];
+      const place = next();
+      const anywhere = next();
+      const steps = Array.from({ length: 1 + Math.floor(next() * 3) }, () => names[Math.floor(next() * names.length)]!);
+      for (const [kind, tally] of [[true, head], [false, twin]] as const) {
+        const view = viewOf(doc, kind);
+        const shut = folded.map((line) => foldAtLine(view, line)).filter((fold): fold is Range => fold !== null);
+        if (shut.length === 0) continue;
+        const [from, to] = shut[0]!;
+        const line = view.state.doc.lineAt(from).number;
+        if (place < 0.4) PATHS.End(view, line, [from, to]);
+        else if (place < 0.8) PATHS["a click right of the line"](view, line, [from, to]);
+        else view.dispatch({ selection: EditorSelection.cursor(Math.floor(anywhere * (view.state.doc.length + 1))) });
+        if (kind) rounds++;
+        for (const step of steps) tally[step] = (tally[step] ?? 0) + measured(view, () => DELETIONS[step]!(view));
+        view.destroy();
+        views.splice(views.indexOf(view), 1);
+      }
+    }
+    expect(rounds).toBeGreaterThan(400);
+    (globalThis as { foldFuzzTally?: unknown }).foldFuzzTally = { rounds, head, twin };
+    for (const name of names) expect(head[name] ?? 0, name).toBe(0);
+    expect(Object.values(twin).reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+  });
+});
+
+describe("the net opens what an edit of the user's own changes out of sight (N10)", () => {
+  const { doc, at } = FORMS.heading;
+  const shutView = () => {
+    const view = viewOf(doc);
+    const fold = foldAtLine(view, lineOf(doc, at))!;
+    return { view, fold };
+  };
+  // CodeMirror opens a fold the main head enters; a selection whose anchor lies inside and whose head stands before it, or a second caret inside, keep it shut.
+  for (const event of ["input.type", "input.type.compose", "input.complete", "input.paste"]) {
+    it(`${event} over a selection from inside the hidden text back onto the heading opens the fold (D04, D06)`, () => {
+      const { view, fold: [from] } = shutView();
+      view.dispatch({ selection: EditorSelection.range(from + 6, from - 2) });
+      expect(foldsOf(view.state)).toHaveLength(1);
+      view.dispatch(view.state.replaceSelection("X"), { userEvent: event });
+      expect(view.state.doc.toString()).toBe(doc.slice(0, from - 2) + "X" + doc.slice(from + 6));
+      expect(foldsOf(view.state)).toEqual([]);
+    });
+    it(`${event} at a second caret inside the hidden text opens the fold (D35)`, () => {
+      const { view, fold: [from, to] } = shutView();
+      view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(to + 2), EditorSelection.cursor(from + 4)], 0) });
+      expect(foldsOf(view.state)).toHaveLength(1);
+      view.dispatch(view.state.replaceSelection("X"), { userEvent: event });
+      expect(view.state.doc.toString()).toBe(doc.slice(0, from + 4) + "X" + doc.slice(from + 4, to + 2) + "X" + doc.slice(to + 2));
+      expect(foldsOf(view.state)).toEqual([]);
+    });
+  }
+  it("Backspace over a selection from inside the hidden text back onto the heading opens the fold (D09)", () => {
+    const { view, fold: [from] } = shutView();
+    view.dispatch({ selection: EditorSelection.range(from + 6, from - 2) });
+    expect(foldsOf(view.state)).toHaveLength(1);
+    deleteCharBackward(view);
+    expect(view.state.doc.toString()).toBe(doc.slice(0, from - 2) + doc.slice(from + 6));
+    expect(foldsOf(view.state)).toEqual([]);
+  });
+  it("typed over a selection from the fold's start into it, the fold opens (D33)", () => {
+    const { view, fold: [from] } = shutView();
+    view.dispatch({ selection: EditorSelection.range(from + 6, from) });
+    expect(foldsOf(view.state)).toHaveLength(1);
+    view.dispatch(view.state.replaceSelection("X"), { userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(doc.slice(0, from) + "X" + doc.slice(from + 6));
+    expect(foldsOf(view.state)).toEqual([]);
+  });
+  it("a command that is not an edit at the caret (Alt-Up from the line under the fold) leaves the folds as the twin does (D15)", () => {
+    const results = [true, false].map((caret) => {
+      const view = viewOf(doc, caret);
+      const [, to] = foldAtLine(view, lineOf(doc, at))!;
+      view.dispatch({ selection: EditorSelection.cursor(to + 1) });
+      moveLineUp(view);
+      return { text: view.state.doc.toString(), folds: foldsOf(view.state) };
+    });
+    expect(results[0]).toEqual(results[1]);
+    expect(results[0]!.folds).toHaveLength(1);
+  });
+  it("a change that moves the text under the caret keeps the caret where the filter put it, in the new document (D20)", () => {
+    const { view, fold: [from, to] } = shutView();
+    view.dispatch({ changes: { from: 0, insert: "abc" }, selection: EditorSelection.cursor(to + 3), userEvent: "input.type" });
+    expect(foldsOf(view.state)).toEqual([[from + 3, to + 3]]);
+    expect(view.state.selection.main.head).toBe(from + 3);
+  });
+});
+
+describe("Undo and Redo leave no caret on a fold's end (N1)", () => {
+  it("Backspace at the section's end, folded, undone, redone: the caret is at the fold's start, not on its end", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const line = lineOf(doc, at);
+    ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    const range = foldable(view.state, view.state.doc.line(line).from, view.state.doc.line(line).to)!;
+    view.dispatch({ selection: EditorSelection.cursor(range.to), userEvent: "select.pointer" });
+    deleteCharBackward(view);
+    undo(view);
+    const [from] = foldAtLine(view, line)!;
+    redo(view);
+    expect(view.state.doc.toString()).toBe(doc.slice(0, range.to - 1) + doc.slice(range.to));
+    expect(foldsOf(view.state).some(([, b]) => b === view.state.selection.main.head)).toBe(false);
+    if (foldsOf(view.state).some(([a]) => a === from)) expect(view.state.selection.main.head).toBe(from);
+    expect(redoDepth(view.state)).toBe(0);
+    expect(undoDepth(view.state)).toBe(1);
+  });
+
+  for (const [form, { doc, at }] of Object.entries(FORMS)) {
+    it(`${form}: typed at the section's end, folded, undone: the caret is at the fold's start, and what is typed next is in sight`, () => {
+      const view = viewOf(doc);
+      const line = lineOf(doc, at);
+      ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+      const range = foldable(view.state, view.state.doc.line(line).from, view.state.doc.line(line).to)!;
+      view.dispatch({ selection: EditorSelection.cursor(range.to), userEvent: "select.pointer" });
+      view.dispatch({ changes: { from: range.to, insert: "x" }, selection: EditorSelection.cursor(range.to + 1), userEvent: "input.type" });
+      const [from] = foldAtLine(view, line)!;
+      expect(undoDepth(view.state)).toBe(1);
+      undo(view);
+      const shut = foldsOf(view.state).find(([a]) => a === from);
+      if (shut) expect(view.state.selection.main.head).toBe(from);
+      expect(foldsOf(view.state).some(([, b]) => b === view.state.selection.main.head)).toBe(false);
+      // no undo step of its own, and Redo still there
+      expect(undoDepth(view.state)).toBe(0);
+      expect(redoDepth(view.state)).toBe(1);
+      redo(view);
+      expect(view.state.doc.toString()).toBe(doc.slice(0, range.to) + "x" + doc.slice(range.to));
+      expect(foldsOf(view.state).some(([, b]) => b === view.state.selection.main.head)).toBe(false);
+      expect(undoDepth(view.state)).toBe(1);
+    });
+  }
+});

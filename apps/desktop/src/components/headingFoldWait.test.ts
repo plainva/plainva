@@ -160,6 +160,12 @@ describe("a heading that goes while the fold waits (N1)", () => {
     expect(folds(view)).toEqual([]);
   }, 90_000);
 
+  it("a level added at the start of its line (## becomes ###): the heading it waited for is gone, nothing is folded (D41)", async () => {
+    const view = await waitingOn((v, heading) => v.dispatch({ changes: { from: heading.from, insert: "#" }, userEvent: "input.type" }));
+    expect(view.state.doc.toString()).toContain("\n### Long\n");
+    expect(folds(view)).toEqual([]);
+  }, 90_000);
+
   it("typed above it, the heading still folds", async () => {
     const view = await waitingOn((v) => v.dispatch({ changes: { from: 0, insert: "typed\n" }, userEvent: "input.type" }));
     await vi.waitFor(() => expect(folds(view)).toHaveLength(1), { timeout: 30_000, interval: 20 });

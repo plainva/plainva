@@ -166,3 +166,135 @@ test("Shift-End on a folded heading selects its text only, and typing keeps the 
   expect(await probe("text")).toBe(before.replace("## Plan\n", "Y\n"));
   expect(await probe("folds")).toHaveLength(1);
 });
+
+/**
+ * A selection from the end of a folded heading over its placeholder (third
+ * review of the fold caret, N4): Shift-Right there takes the hidden section
+ * with it, and Backspace deletes it. That is the selection doing what it
+ * shows, as in other editors — only while the placeholder is drawn selected.
+ * Desktop: CodeMirror draws the selection; touch: the platform draws it
+ * natively. Both must mark the placeholder.
+ */
+for (const touchInChromium of [false, true]) {
+  test.describe(touchInChromium ? "with a touch screen" : "as configured", () => {
+    if (touchInChromium) test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
+    test("Shift-Right from the end of a folded heading marks the placeholder as selected, and Backspace deletes what it marked", async ({ page, browserName }, testInfo) => {
+      const touch = touchInChromium || !!testInfo.project.use.hasTouch;
+      test.skip(touchInChromium && browserName !== "chromium", "the WebKit run has a touch screen already");
+      await loadProbe(page);
+      const probe = (f: string, ...a: unknown[]) => page.evaluate(([f, a]) => ((window as HeadingFoldProbeWindow).headingFoldProbe as never as Record<string, (...x: unknown[]) => unknown>)[f as string]!(...(a as unknown[])), [f, a] as const);
+      await probe("mount", touch ? "mobile" : "desktop");
+      const before = (await probe("text")) as string;
+      const editor = page.locator(".cm-content");
+      const arrow = editor.locator(".cm-md-heading-fold").nth(1);
+      if (touch) await arrow.tap(); else await arrow.click();
+      const [[from, to]] = (await probe("folds")) as Array<[number, number]>;
+      await probe("caretTo", await probe("lineFrom", 4));
+      await page.keyboard.press("End");
+      expect(await probe("head")).toBe(from);
+      const placeholder = editor.locator(".cm-foldPlaceholder");
+      await expect(placeholder).toHaveCount(1);
+      const box = (await placeholder.boundingBox())!;
+      // the inner part of the placeholder: the caret beside it blinks
+      const clip = { x: box.x + 3, y: box.y + 2, width: Math.max(2, box.width - 6), height: Math.max(2, box.height - 4) };
+      const unselected = await page.screenshot({ clip });
+      await page.keyboard.press("Shift+ArrowRight");
+      expect(await page.evaluate(() => { const s = getSelection(); return s ? [s.anchorNode !== null, s.isCollapsed] : null; })).toEqual([true, false]);
+      await page.waitForTimeout(100);
+      const selected = await page.screenshot({ clip });
+      expect(selected.equals(unselected), "the placeholder looks selected").toBe(false);
+      if (touch) {
+        // the platform's own selection runs over the placeholder
+        expect(await placeholder.evaluate((el) => getSelection()!.containsNode(el, true))).toBe(true);
+      } else {
+        const overlaps = await page.evaluate(([x, y, w, h]) => [...document.querySelectorAll(".cm-selectionBackground")].some((el) => {
+          const r = el.getBoundingClientRect();
+          return r.left < x + w && r.right > x && r.top < y + h && r.bottom > y;
+        }), [clip.x, clip.y, clip.width, clip.height]);
+        expect(overlaps).toBe(true);
+      }
+      await page.keyboard.press("Backspace");
+      expect(await probe("text")).toBe(before.slice(0, from) + before.slice(to + 1));
+    });
+  });
+}
+
+/**
+ * The Mac's keys at the end of a folded heading (third review of the fold
+ * caret, H1 and D29). CodeMirror reads the platform when it loads, so the
+ * page says it is a Mac before the probe loads. Ctrl-K and Cmd-Delete run to
+ * the end of the visible line, which is the fold's end: they delete nothing
+ * hidden and open the section instead. Cmd-Shift-Right selects the heading's
+ * own text, as Shift-End does.
+ */
+test.describe("on a Mac", () => {
+  test.beforeEach(async ({ page }) => {
+    await page.addInitScript(() => { Object.defineProperty(Navigator.prototype, "platform", { get: () => "MacIntel" }); });
+  });
+  for (const keys of ["Control+k", "Meta+Delete"]) {
+    test(`${keys} after End on a folded heading deletes nothing hidden: the section opens`, async ({ page }, testInfo) => {
+      const touch = !!testInfo.project.use.hasTouch;
+      await loadProbe(page);
+      expect(await page.evaluate(() => navigator.platform)).toBe("MacIntel");
+      const probe = (f: string, ...a: unknown[]) => page.evaluate(([f, a]) => ((window as HeadingFoldProbeWindow).headingFoldProbe as never as Record<string, (...x: unknown[]) => unknown>)[f as string]!(...(a as unknown[])), [f, a] as const);
+      await probe("mount", touch ? "mobile" : "desktop");
+      const before = (await probe("text")) as string;
+      const editor = page.locator(".cm-content");
+      const arrow = editor.locator(".cm-md-heading-fold").nth(1);
+      if (touch) await arrow.tap(); else await arrow.click();
+      const [[from]] = (await probe("folds")) as Array<[number, number]>;
+      await probe("caretTo", await probe("lineFrom", 4));
+      await page.keyboard.press("End");
+      expect(await probe("head")).toBe(from);
+      await page.keyboard.press(keys);
+      expect(await probe("text")).toBe(before);
+      expect(await probe("folds")).toEqual([]);
+      await expect(editor.getByText("Hidden plan line")).toBeVisible();
+    });
+  }
+  test("Cmd-Shift-Right on a folded heading selects its text only, and typing keeps the hidden section", async ({ page }, testInfo) => {
+    const touch = !!testInfo.project.use.hasTouch;
+    await loadProbe(page);
+    const probe = (f: string, ...a: unknown[]) => page.evaluate(([f, a]) => ((window as HeadingFoldProbeWindow).headingFoldProbe as never as Record<string, (...x: unknown[]) => unknown>)[f as string]!(...(a as unknown[])), [f, a] as const);
+    await probe("mount", touch ? "mobile" : "desktop");
+    const before = (await probe("text")) as string;
+    const editor = page.locator(".cm-content");
+    const arrow = editor.locator(".cm-md-heading-fold").nth(1);
+    if (touch) await arrow.tap(); else await arrow.click();
+    await probe("caretTo", await probe("lineFrom", 4));
+    await page.keyboard.press("Meta+Shift+ArrowRight");
+    await page.keyboard.type("Y");
+    expect(await probe("text")).toBe(before.replace("## Plan\n", "Y\n"));
+    expect(await probe("folds")).toHaveLength(1);
+  });
+});
+
+/**
+ * An input method after a tap at the end of a folded heading (third review of
+ * the fold caret, N6), in Chromium with a touch screen, through the DevTools
+ * protocol. Once the editor has taken the tap's caret it stands at the end of
+ * the heading's text, and the composition lands there, with the section shut.
+ */
+test.describe("an input method after a tap", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
+  test("a composition after a tap at the end of a folded heading lands on the heading", async ({ page, browserName }) => {
+    test.skip(browserName !== "chromium", "the input method is driven through the DevTools protocol");
+    await loadProbe(page);
+    const probe = (f: string, ...a: unknown[]) => page.evaluate(([f, a]) => ((window as HeadingFoldProbeWindow).headingFoldProbe as never as Record<string, (...x: unknown[]) => unknown>)[f as string]!(...(a as unknown[])), [f, a] as const);
+    await probe("mount", "mobile");
+    const before = (await probe("text")) as string;
+    const editor = page.locator(".cm-content");
+    await editor.locator(".cm-md-heading-fold").nth(1).tap();
+    const [[from]] = (await probe("folds")) as Array<[number, number]>;
+    const box = (await page.locator(".cm-line").nth(3).boundingBox())!;
+    await page.touchscreen.tap(box.x + box.width - 4, box.y + box.height / 2);
+    await expect.poll(() => probe("head")).toBe(from);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Input.imeSetComposition", { text: "に", selectionStart: 1, selectionEnd: 1 });
+    await cdp.send("Input.imeSetComposition", { text: "にほ", selectionStart: 2, selectionEnd: 2 });
+    await cdp.send("Input.insertText", { text: "日本" });
+    await cdp.detach();
+    await expect.poll(() => probe("text")).toBe(before.replace("## Plan\n", "## Plan日本\n"));
+    expect(await probe("folds")).toHaveLength(1);
+  });
+});

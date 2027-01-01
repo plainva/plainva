@@ -142,14 +142,16 @@ describe("keys at the visible end of a folded line", () => {
     expect(view.state.doc.toString()).toBe(doc.replace("## A\n", "## \n"));
   });
 
-  it("Delete joins the first hidden line onto the heading and opens the fold", () => {
+  it("Delete opens the fold and deletes nothing hidden; the next Delete joins the first line, now in sight, onto the heading", () => {
     const doc = docWith(LAST_BLOCKS.paragraph!);
     const view = viewOf(doc);
     const { fold } = foldLine(view, "## A");
     view.dispatch({ selection: EditorSelection.cursor(fold[1]) });
     deleteCharForward(view);
-    expect(view.state.doc.toString()).toBe(doc.replace("## A\nfirst line", "## Afirst line"));
+    expect(view.state.doc.toString()).toBe(doc);
     expect(folds(view)).toHaveLength(0);
+    deleteCharForward(view);
+    expect(view.state.doc.toString()).toBe(doc.replace("## A\nfirst line", "## Afirst line"));
   });
 
   it("Enter starts a new line behind the hidden text", () => {
