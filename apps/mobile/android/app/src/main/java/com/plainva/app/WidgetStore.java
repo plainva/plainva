@@ -12,7 +12,9 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -190,23 +192,27 @@ public final class WidgetStore {
 
     /**
      * Records a tick made on the home screen on a row of the snapshot stamped
-     * {@code drawn} - the one the widget DREW - and only while that is still
-     * the snapshot on disk. Returns the order's id, or 0 when there was
-     * nothing to record.
+     * {@code drawn} - the one the widget DREW. Returns the order's id, or 0
+     * when there was nothing to record.
      *
      * The stamp comes from the row and not from the file: between the app
      * writing a new snapshot and the launcher redrawing, the widget still shows
      * the old rows, and the same index names a different task in the new one.
-     * Stamped from the file, that tap would tick the other task off.
+     * Stamped from the file, that tap would tick the other task off. So the
+     * order is taken while the drawn snapshot is the one on disk, or when it
+     * carries the row's {@code key}: then the app finds the row by the key, and
+     * only a row whose ref has not changed carries it (widgetRefFor). Nothing
+     * is recorded without a snapshot on disk - a sealed workspace has none.
      *
      * There is no Context variant on purpose: the one caller is
      * WidgetTapReceiver.tick, on {@link #directory(Context)}, so the unit tests
      * (WidgetStoreTest, WidgetTapReceiverTest) drive the very code a tap runs.
      */
-    static long enqueue(File dir, int index, long drawn, long at) {
+    static long enqueue(File dir, int index, long drawn, String key, long at) {
+        String rowKey = WidgetSnapshot.rowKey(key);
         synchronized (LOCK) {
-            long snapshotAt = snapshotWrittenAt(dir);
-            if (snapshotAt == 0L || drawn != snapshotAt || index < 0) return 0L;
+            long onDisk = snapshotWrittenAt(dir);
+            if (onDisk == 0L || drawn == 0L || index < 0 || (drawn != onDisk && rowKey.isEmpty())) return 0L;
             JSONArray existing = readActions(dir);
             JSONArray kept = new JSONArray();
             for (int i = 0; i < existing.length(); i++) {
@@ -214,7 +220,8 @@ public final class WidgetStore {
                 if (action == null) continue;
                 // The same row tapped twice is one tick, and an order whose
                 // snapshot is long gone can no longer name a row.
-                if (action.optLong("snapshotAt") == snapshotAt && action.optInt("index", -1) == index) return action.optLong("id");
+                if (action.optLong("snapshotAt") == drawn && action.optInt("index", -1) == index) return action.optLong("id");
+                if (!rowKey.isEmpty() && rowKey.equals(action.optString("key", ""))) return action.optLong("id");
                 if (at - action.optLong("at") > ACTION_TTL_MS) continue;
                 kept.put(action);
             }
@@ -224,8 +231,9 @@ public final class WidgetStore {
                 JSONObject action = new JSONObject();
                 action.put("id", id);
                 action.put("index", index);
-                action.put("snapshotAt", snapshotAt);
+                action.put("snapshotAt", drawn);
                 action.put("at", at);
+                if (!rowKey.isEmpty()) action.put("key", rowKey);
                 kept.put(action);
             } catch (Exception e) {
                 return 0L;
@@ -263,21 +271,40 @@ public final class WidgetStore {
     }
 
     /**
-     * Which rows of the CURRENT snapshot carry a tick that the app has not
-     * redeemed yet — what lets the widget show the tick the moment it is made.
+     * Which rows of the snapshot the widget is DRAWING carry a tick the app has
+     * not redeemed - what lets the widget show the tick the moment it is made.
+     *
+     * Asked with the drawn snapshot's stamp and its rows' keys, not with the
+     * file on disk: read a second time, the disk can already hold a newer
+     * snapshot, and its orders would mark these rows by index (F6 of the stamp
+     * round). An order marks the row it was made on, or the row carrying its
+     * key.
      */
-    public static Set<Integer> pendingIndexes(Context context) {
+    public static Set<Integer> pendingIndexes(Context context, long drawn, Map<Integer, String> keys) {
+        return pendingIndexes(directory(context), drawn, keys);
+    }
+
+    static Set<Integer> pendingIndexes(File dir, long drawn, Map<Integer, String> keys) {
         Set<Integer> out = new HashSet<Integer>();
+        if (drawn == 0L) return out;
+        Map<String, Integer> byKey = new HashMap<String, Integer>();
+        if (keys != null) {
+            for (Map.Entry<Integer, String> entry : keys.entrySet()) {
+                if (entry.getValue() != null && !entry.getValue().isEmpty() && !byKey.containsKey(entry.getValue())) byKey.put(entry.getValue(), entry.getKey());
+            }
+        }
         synchronized (LOCK) {
-            File dir = directory(context);
-            long snapshotAt = snapshotWrittenAt(dir);
-            if (snapshotAt == 0L) return out;
             JSONArray actions = readActions(dir);
             for (int i = 0; i < actions.length(); i++) {
                 JSONObject action = actions.optJSONObject(i);
-                if (action == null || action.optLong("snapshotAt") != snapshotAt) continue;
+                if (action == null) continue;
                 int index = action.optInt("index", -1);
-                if (index >= 0) out.add(Integer.valueOf(index));
+                if (action.optLong("snapshotAt") == drawn && index >= 0) {
+                    out.add(Integer.valueOf(index));
+                    continue;
+                }
+                Integer byItsKey = byKey.get(action.optString("key", ""));
+                if (byItsKey != null) out.add(byItsKey);
             }
         }
         return out;

@@ -108,6 +108,24 @@ public class WidgetSnapshotTest {
     }
 
     @Test
+    public void readsARowKeyInItsOneShapeOnly() {
+        // A key names a row across snapshots; a damaged one must name none.
+        String json = snapshot(at(2026, 9, 23, 8, 0), false, 0,
+                row(0, "task", "Eins", "2026-09-23", "null", 0),
+                row(1, "task", "Zwei", "2026-09-23", "null", 0),
+                row(2, "task", "Drei", "2026-09-23", "null", 0))
+                .replace("\"index\":0,", "\"index\":0,\"key\":\"0123456789abcdef\",")
+                .replace("\"index\":1,", "\"index\":1,\"key\":\"0123456789ABCDEF\",")
+                .replace("\"index\":2,", "\"index\":2,\"key\":\"0123\",");
+        WidgetSnapshot s = WidgetSnapshot.parse(json);
+        assertNotNull(s);
+        assertEquals("0123456789abcdef", s.rows.get(0).key);
+        assertEquals("upper case is no key", "", s.rows.get(1).key);
+        assertEquals("a short one is no key", "", s.rows.get(2).key);
+        assertEquals(Collections.singletonMap(Integer.valueOf(0), "0123456789abcdef"), s.rowKeys());
+    }
+
+    @Test
     public void aSealedVaultBringsNoRowsAtAll() {
         WidgetSnapshot s = WidgetSnapshot.parse(snapshot(at(2026, 9, 23, 8, 0), true, 0));
         assertNotNull(s);

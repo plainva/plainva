@@ -28,6 +28,10 @@ struct WidgetSnapshot {
         let minutes: Int?
         /// 0 = none, 3 = highest.
         let priority: Int
+        /// A task row's key: sixteen random hex digits the app keeps with the row for as long as its
+        /// ref is unchanged. A tap sends it beside the index, so the app finds the row even after it
+        /// has written a newer snapshot. Empty for an appointment and in a snapshot of an older app.
+        var key = ""
         /// Ticked on the home screen, waiting for the app to redeem it.
         var pending = false
 
@@ -85,7 +89,8 @@ struct WidgetSnapshot {
                 title: (raw["title"] as? String) ?? "",
                 day: day,
                 minutes: raw["minutes"] as? Int,
-                priority: min(3, max(0, (raw["priority"] as? Int) ?? 0))
+                priority: min(3, max(0, (raw["priority"] as? Int) ?? 0)),
+                key: WidgetSnapshot.rowKey(raw["key"])
             ))
         }
 
@@ -100,6 +105,20 @@ struct WidgetSnapshot {
             rows: rows,
             labels: Labels((root["labels"] as? [String: Any]) ?? [:])
         )
+    }
+
+    /// A key has one shape; anything else is no key, so a damaged file cannot make a tap name a row.
+    static func rowKey(_ value: Any?) -> String {
+        guard let text = value as? String, text.count == 16,
+              text.unicodeScalars.allSatisfy({ ("0"..."9").contains($0) || ("a"..."f").contains($0) }) else { return "" }
+        return text
+    }
+
+    /// The key of every row that has one, by index: what the store matches waiting orders against.
+    var rowKeys: [Int: String] {
+        var out: [Int: String] = [:]
+        for row in rows where !row.key.isEmpty { out[row.index] = row.key }
+        return out
     }
 
     // MARK: - what the widget works out for itself
