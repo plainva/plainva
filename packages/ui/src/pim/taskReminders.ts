@@ -1,4 +1,4 @@
-import type { TaskRecord } from "@plainva/core";
+import { TASK_READING, type TaskRecord } from "@plainva/core";
 import type { ReminderLine, ReminderSubject } from "./reminderPlan";
 import { dueTaskRows } from "../lib/dueTasks";
 import { isOpenState, type PlannerRow } from "../lib/taskPlanner";
@@ -117,7 +117,7 @@ export function checkboxReminderSources(rows: readonly PlannerRow[]): TaskRemind
       due: row.due,
       dueMinutes: row.dueMinutes,
       done: !isOpenState(row.state),
-      reminderLine: { path: row.path, ordinal: row.line.ordinal, text: row.line.text, ...(row.line.taskId ? { taskId: row.line.taskId } : {}) },
+      reminderLine: { path: row.path, ordinal: row.line.ordinal, text: row.line.text, ...(row.line.taskId ? { taskId: row.line.taskId } : {}), reading: TASK_READING },
     });
   }
   return out;
@@ -146,14 +146,51 @@ export function checkboxReminderKey(path: string, line: Pick<ReminderLine, "text
  * reminder is acted on: in its own note if it is still there, else in the one
  * other note that holds the same line — the note was renamed or moved since
  * the reminder was planned. Null when no note, or more than one, holds it.
+ *
+ * Only a note that is gone is looked for elsewhere. While the reminder's own
+ * note exists — `ownNoteExists`, asked of the vault by the caller, or any task
+ * row of the index under its path — a line not found there is not found at
+ * all: a line that left its note (deleted, reworded, or a box line in the
+ * properties block that is no task since `aufgaben-im-eigenschaftenblock`)
+ * never turns the reminder into a task of the same words in another note.
+ * Without `ownNoteExists` only the rows decide, and a note without a task row
+ * counts as gone.
+ *
+ * Nor is a line of an older reading (`ReminderLine.reading` other than
+ * `TASK_READING`, or none) looked for elsewhere: its words may be those of a
+ * box line in the properties block that is no task now, and in a note renamed
+ * since it would tick the task of the same words in another note (third review
+ * round of `aufgaben-im-eigenschaftenblock`, F1'). Such a line opens and ticks
+ * in its own note only; once, after the update, a reminder of a renamed note
+ * that already lay in the tray does not follow it.
+ *
+ * A named limit: among several tasks of the same words in its note, the one
+ * at the reminder's old number wins, and that number can be stale. Found is
+ * always a task of the reminder's words (with a 🆔 the one that carries it),
+ * never one of other words; but of two twins it can be the other one. The
+ * number goes stale when a line moves above it, and once for every note that
+ * had box lines in its properties block when `scanTasks` stopped reading them
+ * as tasks (`aufgaben-im-eigenschaftenblock`, 2026-12-30). The window: the
+ * phone plans its reminders anew, with the numbers of the day, at every app
+ * start, every finished PIM cycle and every return to the foreground
+ * (`reminderScheduler.ts`), so a pending one carries an old number only until
+ * the next of those; one already delivered and lying in the tray keeps its
+ * number until it is acted on or dismissed. The reminder carries no line to
+ * choose by instead.
  */
-export function relocateReminderLine(notes: readonly TaskRecord[], line: ReminderLine): ReminderLine | null {
+export function relocateReminderLine(notes: readonly TaskRecord[], line: ReminderLine, ownNoteExists?: boolean): ReminderLine | null {
   const same = (task: TaskRecord) => (line.taskId ? task.taskId === line.taskId : task.text === line.text);
   const found = notes.filter(same);
   const here = found.filter((task) => task.path === line.path);
-  const pick = here.length > 0 ? here.find((task) => task.ordinal === line.ordinal) ?? here[0] : new Set(found.map((task) => task.path)).size === 1 ? found[0] : null;
+  const ownNote = ownNoteExists ?? notes.some((task) => task.path === line.path);
+  const pick =
+    here.length > 0
+      ? here.find((task) => task.ordinal === line.ordinal) ?? here[0]
+      : !ownNote && line.reading === TASK_READING && new Set(found.map((task) => task.path)).size === 1
+        ? found[0]
+        : null;
   if (!pick) return null;
-  return { path: pick.path, ordinal: pick.ordinal, text: pick.text, ...(pick.taskId ? { taskId: pick.taskId } : {}) };
+  return { path: pick.path, ordinal: pick.ordinal, text: pick.text, ...(pick.taskId ? { taskId: pick.taskId } : {}), reading: TASK_READING };
 }
 
 /* ------------------------------------------------------------------ "later" */

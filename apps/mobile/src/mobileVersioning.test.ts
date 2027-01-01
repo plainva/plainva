@@ -17,10 +17,12 @@ describe("T15 mobile build version contract", () => {
 
   it("accepts a fourth segment only as the Android versionName", () => {
     const workflow = read(".github/workflows/release-mobile.yml");
+    // The plan job resolves the version (candidates: mobileReleasePlan.test.ts).
+    const plan = read("apps/mobile/scripts/mobile-release-plan.mjs");
     const gradle = read("apps/mobile/android/app/build.gradle");
 
-    expect(workflow).toContain("Android version name must be X.Y.Z or X.Y.Z.N");
-    expect(workflow).toContain("VERSION_NAME: ${{ steps.mobile_version.outputs.version }}");
+    expect(plan).toContain("Android version name must be X.Y.Z or X.Y.Z.N");
+    expect(workflow).toContain("VERSION_NAME: ${{ needs.plan.outputs.version }}");
     expect(workflow).toContain("VERSION_CODE: ${{ github.run_number }}");
     expect(gradle).toContain('System.getenv("VERSION_NAME")');
     expect(gradle).toContain("versionName resolvedVersionName");

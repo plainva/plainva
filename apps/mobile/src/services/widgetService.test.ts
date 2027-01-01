@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseWidgetSnapshot, type WidgetSnapshot } from "@plainva/ui";
 
 /**
@@ -15,7 +18,7 @@ import { parseWidgetSnapshot, type WidgetSnapshot } from "@plainva/ui";
 const written: string[] = [];
 let cleared = 0;
 let native = true;
-let queue: { id: number; index: number; snapshotAt: number; at: number }[] = [];
+let queue: { id: number; index: number; snapshotAt: number; at: number; key?: string }[] = [];
 const clearedIds: number[] = [];
 
 vi.mock("../platform/widgetBridge", () => ({
@@ -61,7 +64,9 @@ vi.mock("./mobileWorkspaceSecurity", () => ({
 let events: { title: string; allDay: boolean; start: { ts: number; date?: string } }[] = [];
 vi.mock("./pim/pimService", () => ({ listPimEvents: vi.fn(async () => events) }));
 
-vi.mock("./vaultRegistry", () => ({ getActiveVaultEntry: vi.fn(async () => ({ id: "v1", name: "Notizen" })) }));
+/** The vault the registry names as active; a test of a switch moves it. */
+let activeVault = "v1";
+vi.mock("./vaultRegistry", () => ({ getActiveVaultEntry: vi.fn(async () => ({ id: activeVault, name: "Notizen" })) }));
 /** What the note behind a checkbox row holds, and what a tick wrote into it. */
 let noteText = "";
 const noteWrites: { path: string; text: string }[] = [];
@@ -84,7 +89,15 @@ vi.mock("@plainva/ui/i18n", () => ({ default: { t: (key: string) => key } }));
 let tasks: unknown[] = [];
 // Which tasks a day surface reads is `loadPhoneDueTasks`'s answer and has its
 // own tests; here the rows are the fixture.
-vi.mock("./dueTasks", () => ({ loadPhoneDueTasks: vi.fn(async () => ({ rows: tasks, dueKey: null, database: true })) }));
+/** Set to hold a write while it reads its rows, as a slow index does. */
+let stall: Promise<void> | null = null;
+vi.mock("./dueTasks", () => ({
+  loadPhoneDueTasks: vi.fn(async () => {
+    const rows = tasks;
+    if (stall) await stall;
+    return { rows, dueKey: null, database: true };
+  }),
+}));
 vi.mock("@plainva/ui", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   toast: { info: (message: string) => void toasts.push(message), warning: (message: string) => void toasts.push(message) },
@@ -133,6 +146,8 @@ beforeEach(() => {
   noteText = "";
   noteWrites.length = 0;
   settings = { taskDatabase: "Tasks.base", widgetShowTitles: true, widgetShowEvents: true };
+  activeVault = "v1";
+  stall = null;
 });
 
 afterEach(() => {
@@ -188,6 +203,54 @@ describe("what reaches the home screen", () => {
   });
 });
 
+describe("the words the widget shows", () => {
+  /** What `widgetService.ts` hands over, by name: the i18n mock answers each key with itself. */
+  const LABELS = {
+    today: "widget.today",
+    overdue: "widget.overdue",
+    empty: "widget.empty",
+    locked: "widget.locked",
+    pending: "widget.pending",
+    newTask: "widget.newTask",
+    newJournal: "widget.newJournal",
+    tick: "widget.tick",
+  };
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "..");
+
+  it("hands every label over from its own key", async () => {
+    // A swapped or missing key would put the wrong word on a home screen, or
+    // read "pending" to a screen reader as the name of the box (review
+    // widget-abhaken-1, F3).
+    await refreshWidgets();
+    expect(last().labels).toEqual(LABELS);
+    phase = "locked";
+    await refreshWidgets();
+    expect(last().labels).toEqual(LABELS);
+  });
+
+  it("has a word for every label in all ten languages", () => {
+    const folder = join(root, "packages", "ui", "src", "locales");
+    const locales = readdirSync(folder).filter((name) => name.endsWith(".json"));
+    expect(locales).toHaveLength(10);
+    for (const file of locales) {
+      const widget = (JSON.parse(readFileSync(join(folder, file), "utf8")) as { widget: Record<string, unknown> }).widget;
+      for (const key of Object.values(LABELS)) {
+        const word = widget[key.slice("widget.".length)];
+        expect(typeof word === "string" && word.trim() !== "", `${file}: ${key}`).toBe(true);
+      }
+    }
+  });
+
+  it("is read under the same names by both native widgets", () => {
+    const swift = readFileSync(join(root, "apps", "mobile", "ios", "App", "PlainvaWidgets", "WidgetModel.swift"), "utf8");
+    const java = readFileSync(join(root, "apps", "mobile", "android", "app", "src", "main", "java", "com", "plainva", "app", "WidgetSnapshot.java"), "utf8");
+    for (const name of Object.keys(LABELS)) {
+      expect(swift, `Swift: ${name}`).toContain(`pick("${name}", `);
+      expect(java, `Java: ${name}`).toContain(`o.optString("${name}", `);
+    }
+  });
+});
+
 describe("where a tapped row leads", () => {
   it("keeps the paths out of the widget's file and in the app's own storage", async () => {
     tasks = [task({ title: "Miete überweisen", due: "2026-09-23", path: "Aufgaben/Miete.md" })];
@@ -200,7 +263,35 @@ describe("where a tapped row leads", () => {
     expect(table.writtenAt).toBe(last().writtenAt);
     // Same order and same length as the rows: the appointment resolves to
     // nothing, the task to its note.
-    expect(table.refs).toEqual([null, { path: "Aufgaben/Miete.md" }]);
+    expect(table.refs).toEqual([null, { path: "Aufgaben/Miete.md", key: last().rows[1]!.key, shown: expect.any(String) }]);
+    // The key travels in both: the widget's file names the row by it, and nothing else.
+    expect(last().rows[1]!.key).toMatch(/^[0-9a-f]{16}$/);
+    expect(table.vault).toBe("v1");
+  });
+
+  it("keeps a row's key from one snapshot to the next while its ref is unchanged", async () => {
+    tasks = [task({ id: "a", title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" })];
+    await refreshWidgets();
+    const key = last().rows[0]!.key;
+    vi.setSystemTime(new Date(2026, 8, 23, 11, 0));
+    tasks = [task({ id: "b", title: "Neu", due: "2026-09-23", priority: 3, path: "Aufgaben/Neu.md" }), ...tasks];
+    await refreshWidgets();
+    expect(last().rows.find((r) => r.title === "Miete")!.key).toBe(key);
+    expect(last().rows.find((r) => r.title === "Neu")!.key).not.toBe(key);
+  });
+
+  it("hands no key from one vault to another", async () => {
+    tasks = [task({ title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" })];
+    await refreshWidgets();
+    const key = last().rows[0]!.key;
+    // The same path in another vault: a key of the first must not find it.
+    prefs.set("widget-refs-v1", JSON.stringify({ ...(await readWidgetRefs())!, vault: "other" }));
+    const floor = (await readWidgetRefs())!.writtenAt;
+    vi.setSystemTime(new Date(2026, 8, 23, 9, 0));
+    await refreshWidgets();
+    expect(last().rows[0]!.key).not.toBe(key);
+    // ...but its stamp is a floor all the same.
+    expect(last().writtenAt).toBe(floor + 1);
   });
 
   it("stamps the table with the snapshot it belongs to, so a stale index resolves to nothing", async () => {
@@ -217,8 +308,14 @@ describe("where a tapped row leads", () => {
   it("empties the table when the vault is cleared", async () => {
     tasks = [task({ due: "2026-09-23" })];
     await refreshWidgets();
+    const at = (await readWidgetRefs())!.writtenAt;
     await clearWidgets();
-    expect(await readWidgetRefs()).toEqual({ writtenAt: 0, refs: [] });
+    // Empty, but with a floor: the next snapshot is stamped above every one
+    // before, so no order of those can name it (F7 of the stamp round).
+    expect(await readWidgetRefs()).toEqual({ writtenAt: 0, refs: [], floor: at });
+    vi.setSystemTime(new Date(NOW.getTime() - 3_600_000));
+    await refreshWidgets();
+    expect(last().writtenAt).toBe(at + 1);
   });
 });
 
@@ -273,6 +370,54 @@ describe("a tapped row finds its note", () => {
   it("opens the day when there is no table at all", async () => {
     await routeWidgetOpen("com.plainva.app://widget/open/0?at=1");
     expect(shortcuts).toEqual(["today"]);
+  });
+
+  it("opens the day for a link that names no snapshot (review widget-action-stamp-1, F1)", async () => {
+    // No widget ever built one: the first widget of each shell carried `?at=`
+    // already (September 2026). Only a link made elsewhere looks like this, and
+    // it must not open whatever the index names on disk.
+    const at = await place();
+    const key = (await readWidgetRefs())!.refs[0]!.key!;
+    for (const url of [
+      "com.plainva.app://widget/open/0",
+      "com.plainva.app://widget/open/0?at=",
+      "com.plainva.app://widget/open/0?at=0",
+      "com.plainva.app://widget/open/0?at=-5",
+      `com.plainva.app://widget/open/0?at=-${at}`,
+      `com.plainva.app://widget/open/0?at=${at}.0`,
+      `com.plainva.app://widget/open/0?at=${at}abc`,
+      `com.plainva.app://widget/open/0?at=${at}&k=${key}x`,
+      `com.plainva.app://widget/open/0?x=1&at=${at}`,
+      `com.plainva.app://widget/open/0?at=1e3`,
+      `com.plainva.app://widget/open/0?k=${key}`,
+      // Read from the app's own scheme on (review widget-stempel-nachzug-1, FP6).
+      `x?at=1/com.plainva.app://widget/open/0?at=${at}`,
+      `other.app://widget/open/0?at=${at}`,
+      `com.plainva.app://x/widget/open/0?at=${at}`,
+    ]) {
+      await routeWidgetOpen(url);
+      expect(consumeWidgetOpen(), url).toBeNull();
+    }
+    expect(shortcuts).toHaveLength(14);
+    expect(shortcuts.every((which) => which === "today")).toBe(true);
+  });
+
+  it("finds the tapped row by its key after the app has written a newer snapshot", async () => {
+    const drawn = await place();
+    const key = (await readWidgetRefs())!.refs[0]!.key!;
+    // A new task sorts above: index 0 now names "Neu".
+    vi.setSystemTime(new Date(2026, 8, 23, 10, 1));
+    tasks = [task({ id: "n", title: "Neu", due: "2026-09-23", priority: 3, path: "Aufgaben/Neu.md" }), ...tasks];
+    await refreshWidgets();
+    await routeWidgetOpen(`com.plainva.app://widget/open/0?at=${drawn}&k=${key}`);
+    expect(consumeWidgetOpen()).toEqual({ path: "Aufgaben/Miete.md" });
+    // Without the key the same stale link opens the day, as before.
+    await routeWidgetOpen(`com.plainva.app://widget/open/0?at=${drawn}`);
+    expect(consumeWidgetOpen()).toBeNull();
+    // And a key that is not the row's at its own stamp opens nothing.
+    const now = (await readWidgetRefs())!.writtenAt;
+    await routeWidgetOpen(`com.plainva.app://widget/open/0?at=${now}&k=${key}`);
+    expect(consumeWidgetOpen()).toBeNull();
   });
 });
 
@@ -446,6 +591,62 @@ describe("a tick made on the home screen", () => {
     expect(last().writtenAt).toBeGreaterThan(at);
   });
 
+  it("ticks nothing off for a tap on a row of a snapshot the app has since replaced", async () => {
+    // Review widget-abhaken-1, F1. The widget still draws snapshot A ("Miete"
+    // at index 0) while the app has written B ("Arzt" at index 0). The order
+    // carries the stamp of the snapshot that was DRAWN (iOS: TickTaskIntent's
+    // snapshotAt; Android: the row's fill-in intent); stamped from the file
+    // on disk instead, this tap would tick "Arzt" off.
+    const drawn = await place({ id: "t1", title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" }, { id: "t2", title: "Arzt", due: "2026-09-24", path: "Aufgaben/Arzt.md" });
+    vi.setSystemTime(new Date(2026, 8, 23, 10, 1));
+    const onDisk = await place({ id: "t2", title: "Arzt", due: "2026-09-24", path: "Aufgaben/Arzt.md" });
+    expect(onDisk).not.toBe(drawn);
+    queue = [{ id: 1, index: 0, snapshotAt: drawn, at: onDisk + 5 }];
+
+    expect(await redeemWidgetActions()).toBe(0);
+
+    expect(ticked).toEqual([]);
+    expect(noteWrites).toEqual([]);
+    expect(clearedIds).toEqual([1]);
+    // The same tap on the snapshot drawn now ticks the task it showed.
+    queue = [{ id: 2, index: 0, snapshotAt: onDisk, at: onDisk + 6 }];
+    expect(await redeemWidgetActions()).toBe(1);
+    expect(ticked).toEqual([{ path: "Aufgaben/Arzt.md", done: true }]);
+  });
+
+  it("ticks the row a tap on a replaced snapshot names by its key, and only that row", async () => {
+    // The 24.5 % of review widget-abhaken-2: a tap whose unlock succeeds after
+    // the app has written again. Same snapshot A/B as above, but the order
+    // carries the key of the row that was drawn.
+    const drawn = await place({ id: "t1", title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" }, { id: "t2", title: "Arzt", due: "2026-09-24", path: "Aufgaben/Arzt.md" });
+    const keys = (await readWidgetRefs())!.refs.map((ref) => ref!.key!);
+    vi.setSystemTime(new Date(2026, 8, 23, 10, 1));
+    const onDisk = await place({ id: "t2", title: "Arzt", due: "2026-09-24", path: "Aufgaben/Arzt.md" });
+    expect(onDisk).not.toBe(drawn);
+    // "Arzt" kept its key; "Miete" is gone, and its key finds nothing.
+    expect((await readWidgetRefs())!.refs[0]!.key).toBe(keys[1]);
+    queue = [
+      { id: 1, index: 1, snapshotAt: drawn, at: onDisk + 5, key: keys[1] },
+      { id: 2, index: 0, snapshotAt: drawn, at: onDisk + 6, key: keys[0] },
+    ] as typeof queue;
+    expect(await redeemWidgetActions()).toBe(1);
+    expect(ticked).toEqual([{ path: "Aufgaben/Arzt.md", done: true }]);
+    expect(clearedIds).toEqual([1, 2]);
+  });
+
+  it("ticks nothing when the key's row has changed its line since", async () => {
+    // A key stays only with an unchanged ref: a checkbox whose line was edited
+    // is a new row, and the tap on the old one falls out.
+    noteText = "- [ ] Kasten";
+    const drawn = await place({ id: "c", source: "note", title: "Kasten", due: "2026-09-23", path: "Haushalt.md", ordinal: 0, line: { ordinal: 0, text: "- [ ] Kasten" } });
+    const key = (await readWidgetRefs())!.refs[0]!.key!;
+    vi.setSystemTime(new Date(2026, 8, 23, 10, 1));
+    await place({ id: "c", source: "note", title: "Kasten", due: "2026-09-23", path: "Haushalt.md", ordinal: 0, line: { ordinal: 0, text: "- [ ] Kasten neu" } });
+    queue = [{ id: 1, index: 0, snapshotAt: drawn, at: drawn + 5, key }] as typeof queue;
+    expect(await redeemWidgetActions()).toBe(0);
+    expect(noteWrites).toEqual([]);
+  });
+
   it("asks the queue nothing where there is no home screen", async () => {
     const bridge = await import("../platform/widgetBridge");
     native = false;
@@ -486,5 +687,142 @@ describe("when it is written", () => {
     scheduleWidgetRefresh();
     await vi.advanceTimersByTimeAsync(500);
     expect(written).toEqual([]);
+  });
+});
+
+describe("what the app's storage keeps of a row (review widget-stempel-nachzug-1, FP2)", () => {
+  it("keeps neither a database task's title nor a checkbox's line, with titles on or off", async () => {
+    for (const widgetShowTitles of [true, false]) {
+      settings = { ...settings, widgetShowTitles };
+      tasks = [
+        task({ id: "a", title: "Arzttermin Dr. Kern", due: "2026-09-23", path: "Aufgaben/A1.md" }),
+        task({ id: "b", source: "note", title: "Steuererklärung abgeben", due: "2026-09-23", path: "Haushalt.md", ordinal: 0, line: { ordinal: 0, text: "Steuererklärung abgeben 📅 2026-09-23" } }),
+      ];
+      await refreshWidgets();
+      const stored = prefs.get("widget-refs-v1")!;
+      expect(stored).not.toContain("Arzttermin");
+      expect(stored).not.toContain("Steuererklärung");
+      expect(stored).not.toContain("2026-09-23");
+      const refs = (await readWidgetRefs())!.refs.filter((ref) => ref !== null);
+      for (const ref of refs) expect(ref!.shown).toMatch(/^[0-9a-f]{64}$/);
+      expect(refs.find((ref) => ref!.ordinal === 0)!.textHash).toMatch(/^[0-9a-f]{64}$/);
+      expect(refs.some((ref) => "text" in ref!)).toBe(false);
+    }
+  });
+
+  it("ticks nothing from a table that still holds a line's text, and writes that text over", async () => {
+    // A table as the build before kept it: the line in the clear, no digest.
+    noteText = "- [ ] Drucker einrichten 📅 2026-09-23\n";
+    tasks = [task({ id: "n", source: "note", title: "Drucker einrichten", due: "2026-09-23", path: "Haushalt.md", ordinal: 0, line: { ordinal: 0, text: "Drucker einrichten 📅 2026-09-23" } })];
+    await refreshWidgets();
+    const table = (await readWidgetRefs())!;
+    const { textHash: _digest, ...plain } = table.refs[0]!;
+    prefs.set("widget-refs-v1", JSON.stringify({ ...table, refs: [{ ...plain, text: "Drucker einrichten 📅 2026-09-23" }] }));
+    queue = [{ id: 1, index: 0, snapshotAt: table.writtenAt, at: table.writtenAt, key: table.refs[0]!.key }];
+
+    await catchUpWidgets();
+
+    // When in doubt the tap lapses; the next table keeps a digest only.
+    expect(noteWrites).toEqual([]);
+    expect(clearedIds).toEqual([1]);
+    expect(prefs.get("widget-refs-v1")).not.toContain("Drucker");
+  });
+
+  it("finds the line by its digest, and not a line that only stands at its place", async () => {
+    noteText = "- [ ] Drucker einrichten 📅 2026-09-23\n";
+    tasks = [task({ id: "n", source: "note", title: "Drucker einrichten", due: "2026-09-23", path: "Haushalt.md", ordinal: 0, line: { ordinal: 0, text: "Drucker einrichten 📅 2026-09-23" } })];
+    await refreshWidgets();
+    const at = last().writtenAt;
+    noteText = "- [ ] Drucker einrichten 📅 2026-09-24\n";
+    queue = [{ id: 1, index: 0, snapshotAt: at, at }];
+    expect(await redeemWidgetActions()).toBe(0);
+    expect(noteWrites).toEqual([]);
+    noteText = "- [ ] Drucker einrichten 📅 2026-09-23\n";
+    queue = [{ id: 2, index: 0, snapshotAt: at, at }];
+    expect(await redeemWidgetActions()).toBe(1);
+    expect(noteText).toMatch(/^- \[x\] Drucker einrichten 📅 2026-09-23 ✅ 2026-09-23$/m);
+  });
+});
+
+describe("a table of another vault (review widget-stempel-nachzug-1, FP1)", () => {
+  it("ticks nothing and opens nothing in the vault that came after it, and drops its orders", async () => {
+    tasks = [task({ title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" })];
+    await refreshWidgets();
+    const at = last().writtenAt;
+    const key = last().rows[0]!.key;
+    // The registry moved on; the process died before the widgets were cleared.
+    activeVault = "v2";
+    queue = [{ id: 1, index: 0, snapshotAt: at, at, key }];
+
+    expect(await redeemWidgetActions()).toBe(0);
+    expect(ticked).toEqual([]);
+    expect(clearedIds).toEqual([1]);
+
+    const today: string[] = [];
+    const onToday = (event: Event) => void today.push((event as CustomEvent).detail.which);
+    window.addEventListener("m-shortcut", onToday);
+    try {
+      await routeWidgetOpen(`com.plainva.app://widget/open/0?at=${at}&k=${key}`);
+      await routeWidgetOpen(`com.plainva.app://widget/open/0?at=${at}`);
+    } finally {
+      window.removeEventListener("m-shortcut", onToday);
+    }
+    expect(consumeWidgetOpen()).toBeNull();
+    expect(today).toEqual(["today", "today"]);
+
+    // Back in the vault the table belongs to, the same order counts.
+    activeVault = "v1";
+    queue = [{ id: 2, index: 0, snapshotAt: at, at, key }];
+    expect(await redeemWidgetActions()).toBe(1);
+  });
+
+  it("treats a table that names no vault as another vault's", async () => {
+    tasks = [task({ title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" })];
+    await refreshWidgets();
+    const { vault: _vault, ...table } = (await readWidgetRefs())!;
+    prefs.set("widget-refs-v1", JSON.stringify(table));
+    queue = [{ id: 1, index: 0, snapshotAt: table.writtenAt, at: table.writtenAt }];
+    expect(await redeemWidgetActions()).toBe(0);
+    expect(ticked).toEqual([]);
+  });
+});
+
+describe("sealing while a write runs (review widget-stempel-nachzug-1, FP3)", () => {
+  it("empties the widgets again after a write that read the rows before the seal", async () => {
+    let release!: () => void;
+    stall = new Promise<void>((resolve) => (release = resolve));
+    tasks = [task({ title: "Arzttermin", due: "2026-09-23", path: "Aufgaben/A.md" })];
+    const write = refreshWidgets();
+    await vi.advanceTimersByTimeAsync(0);
+    const seal = clearWidgets();
+    await vi.advanceTimersByTimeAsync(0);
+    release();
+    await Promise.all([write, seal]);
+
+    // The stalled write put its full snapshot back; the seal took it away again.
+    expect(written).toHaveLength(1);
+    expect(cleared).toBe(2);
+    expect((await readWidgetRefs())!.refs).toEqual([]);
+  });
+
+  it("keeps a write that started after the seal", async () => {
+    let release!: () => void;
+    stall = new Promise<void>((resolve) => (release = resolve));
+    tasks = [task({ title: "Arzttermin", due: "2026-09-23", path: "Aufgaben/A.md" })];
+    const first = refreshWidgets();
+    await vi.advanceTimersByTimeAsync(0);
+    const seal = clearWidgets();
+    await vi.advanceTimersByTimeAsync(0);
+    // The vault that came next asks for its snapshot while the first write still runs.
+    tasks = [task({ title: "Neu", due: "2026-09-23", path: "Aufgaben/N.md" })];
+    const next = refreshWidgets();
+    release();
+    stall = null;
+    await Promise.all([first, seal, next]);
+
+    expect(written).toHaveLength(2);
+    expect(cleared).toBe(1);
+    expect(last().rows.map((row) => row.title)).toEqual(["Neu"]);
+    expect((await readWidgetRefs())!.refs).toHaveLength(1);
   });
 });

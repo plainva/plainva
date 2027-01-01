@@ -19,6 +19,7 @@ import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wik
 import { tableSourceLines } from "../../../../packages/ui/src/components/tableModel";
 import { lineBelow, tableContainersAt, tableInRange } from "../../../../packages/ui/src/components/tableContainers";
 import { formulaHoldsWikiLink } from "@plainva/core";
+import { forceFullParse } from "../test-parse";
 
 /**
  * Performance plan L6: the block fields (tables, Mermaid and `$$`, ```tasks)
@@ -273,6 +274,17 @@ function runSeed(seed: number, steps: number, blocks: number) {
   }
 }
 
+/**
+ * The state with its own tree read to the end: one `ensureSyntaxTree` with a
+ * deadline can stop early under load, and then a test reads half a tree for no
+ * named reason (strand wackler-tabelle-im-container-last, 29.12.).
+ */
+function parsedToTheEnd(state: EditorState): EditorState {
+  const parsed = forceFullParse(state);
+  expect(syntaxTree(parsed).length, "the tree is read to the end").toBe(parsed.doc.length);
+  return parsed;
+}
+
 describe("block fields that follow the text (L6)", () => {
   it("equal a search from scratch after every random transaction (small notes)", () => {
     for (let seed = 1; seed <= 60; seed++) runSeed(seed, 250, 6 + (seed % 10));
@@ -292,8 +304,7 @@ describe("block fields that follow the text (L6)", () => {
     const field = tableField(true);
     const doc = "| a | b |\n| - | - |\n| 1 | 2 |\n=\n| 3 | 4 |\n| - | - |\n| 5 | 6 |\n\nend";
     let state = EditorState.create({ doc, selection: EditorSelection.cursor(doc.length), extensions: [markdownExt, field] });
-    ensureSyntaxTree(state, state.doc.length, 5000);
-    state = state.update({}).state;
+    state = parsedToTheEnd(state);
     const second = doc.indexOf("| 3 | 4 |");
     const drawsSecond = () => items(blockFieldDecorations(state, field), state.doc.length).some((i) => i.from === second);
     expectSame(blockFieldDecorations(state, field), tableDecorationsFromScratch(state), state, "before");
@@ -301,8 +312,7 @@ describe("block fields that follow the text (L6)", () => {
     const delim = doc.indexOf("| - | - |");
     for (const [insert, drawn] of [["| x | x |", true], ["| - | - |", false]] as const) {
       state = state.update({ changes: { from: delim, to: delim + insert.length, insert }, selection: EditorSelection.cursor(state.doc.length) }).state;
-      ensureSyntaxTree(state, state.doc.length, 5000);
-      state = state.update({}).state;
+      state = parsedToTheEnd(state);
       expectSame(blockFieldDecorations(state, field), tableDecorationsFromScratch(state), state, `after ${insert}`);
       expect(drawsSecond(), insert).toBe(drawn);
     }
@@ -312,8 +322,7 @@ describe("block fields that follow the text (L6)", () => {
     const field = tableField(true);
     let state = EditorState.create({ doc: "para one\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\npara two\n\npara three", extensions: [markdownExt, field] });
     state = state.update({}).state;
-    ensureSyntaxTree(state, state.doc.length, 5000);
-    state = state.update({}).state;
+    state = parsedToTheEnd(state);
     const before = blockFieldDecorations(state, field);
     expect(items(before, state.doc.length)).toHaveLength(1);
     state = state.update({ selection: EditorSelection.cursor(state.doc.length - 3) }).state;

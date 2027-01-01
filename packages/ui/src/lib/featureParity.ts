@@ -1340,6 +1340,29 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-09-20",
   },
   {
+    id: "lock-screen-widgets",
+    title: "Lock-screen widgets: the due count and the next task, ticked off from there",
+    area: "platform",
+    kind: "decision",
+    desktop: null,
+    desktopReason:
+      "A computer's lock screen takes no app content: neither Windows, macOS nor " +
+      "the Linux desktops let an app place a widget there. The desktop's answer to " +
+      "a glance without opening Plainva is the tray, as for the home-screen widgets.",
+    mobile: "partial",
+    mobileReason:
+      "Own lock-screen widgets on the iPhone only (LockScreenWidgets.swift; the box " +
+      "since issue 248, iOS 17 and up, while titles are on). Android took lock-screen " +
+      "widgets out in Android 5 and brought them back with Android 16 QPR1 (tablets) " +
+      "and QPR2 (phones, the lock screen's widget page): there the system offers every " +
+      "home-screen widget unless it opts out (widgetCategory not_keyguard, Google's " +
+      "lock-screen widget FAQ, March 2025). Plainva does not opt out, so its Today " +
+      "widget can be placed there with the same box; Android has no small lock-screen " +
+      "families like the iPhone's, and a tick is taken only while the device is " +
+      "unlocked (WidgetTapReceiver.tick; plan Widgets, E9).",
+    verified: "2027-01-01",
+  },
+  {
     id: "multi-vault",
     title: "Work in two vaults at the same time, one per window",
     area: "platform",

@@ -59,6 +59,11 @@ export interface ReminderLine {
   ordinal: number;
   text: string;
   taskId?: string;
+  /** `TASK_READING` of the scan that named `ordinal`; absent on a line planned
+   * before it was carried (a notification in the phone's tray from an older
+   * version). Only a line of the current reading is looked for in another note
+   * (`relocateReminderLine`). */
+  reading?: number;
 }
 
 export interface ReminderSubject {

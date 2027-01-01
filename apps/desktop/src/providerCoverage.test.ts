@@ -31,6 +31,8 @@ const PLACES: Array<[string, readonly string[]]> = [
   ["packages/ui/src/lib/pimAccountFailure.ts", ALL],
   // what travels in the settings profile — the device account does not (E8)
   ["packages/ui/src/lib/accountProfile.ts", ALL],
+  // whose times are fixed instants: the entry reconcile and the worker's cursor read it (anker-nach-zonenwechsel)
+  ["packages/core/src/pim/providerTimes.ts", ALL],
   // family of a calendar account (card grouping), the family's name, the mobile provider of a family
   ["packages/ui/src/lib/cloudAccounts.ts", ["caldav", "device"]],
   ["packages/ui/src/lib/cloudAccountsLabels.ts", ["device"]],

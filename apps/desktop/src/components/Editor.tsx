@@ -93,7 +93,7 @@ import { frontmatterSpan, isNotTextFileError, readIndexedIdentity, vaultFolderIs
 import { EditorSaveLifetime } from "../services/editorSaveLifetime";
 import { propertyCommentStore } from "../services/propertyComments";
 import { editorCommandTarget } from "../services/editorCommandTarget";
-import { recallScrollTop, rememberScrollTop } from "@plainva/ui";
+import { recallScrollTop, rememberScrollTop, scrollMotion } from "@plainva/ui";
 import { createSaveRetryTimer, type SaveRetryState } from "../services/saveRetryTimer";
 import { adoptLeftNoteSave } from "../services/leftNoteSaves";
 import { leftNoteSaveDue } from "../services/leftNoteSaveDue";
@@ -1519,7 +1519,7 @@ export const Editor: React.FC<{
       const selector = escaped ? `[id="${escaped}"]` : `[data-source-line="${line}"]`;
       const el = Array.from(root.querySelectorAll(selector)).find((element) => element.closest(".markdown-reader") === root);
       if (!el) return false;
-      (el as HTMLElement).scrollIntoView({ behavior: "smooth", block: "start" });
+      (el as HTMLElement).scrollIntoView({ behavior: scrollMotion(), block: "start" });
       return true;
     }
     const view = sessionRef.current?.view;
@@ -3131,6 +3131,9 @@ export const Editor: React.FC<{
     // links style immediately instead of only after the next resolver bump.
     if (wikiResolverRef.current) session.view.dispatch({ effects: setWikiResolver.of(wikiResolverRef.current) });
     return () => {
+      // What a table cell still holds is written first, so the text read
+      // below carries it (strand zelle-offen-beim-zerstoeren, review of 28.12., F1).
+      session.leaveTableCells();
       // Flush pending debounced work with the final text so (a) the read view
       // renders fresh content immediately and (b) the last edit window is
       // never lost on file switch / unmount. persistText is the closure of
@@ -3179,7 +3182,7 @@ export const Editor: React.FC<{
     setActiveCommentId(commentId);
     if (!commentId) return;
     if (isReadMode) {
-      editorRootRef.current?.querySelector<HTMLElement>(`[data-comment-id="${commentId}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" });
+      editorRootRef.current?.querySelector<HTMLElement>(`[data-comment-id="${commentId}"]`)?.scrollIntoView({ behavior: scrollMotion(), block: "center" });
       return;
     }
     const resolution = anchorResolutions.get(commentId);

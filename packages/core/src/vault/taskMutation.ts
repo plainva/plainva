@@ -1,14 +1,23 @@
 import { sha256Hex, utf8Encode } from "../workspace/encoding.js";
 import { createFenceTracker } from "../markdownFence.js";
 import { joinSourceLines, sourceLinesOf } from "../sourceLines.js";
-import { GFM_TASK_LINE, scanTasks, taskBoxChar, type ScannedTask, type TaskBoxState } from "./taskScan.js";
+import { GFM_TASK_LINE, propertiesLineCount, scanTasks, taskBoxChar, type ScannedTask, type TaskBoxState } from "./taskScan.js";
 import { nextTasksDates, readTasksMetadata, setTasksDue, setTasksField, setTasksPriority, tasksDayNumber, withoutBlockId } from "./taskMetadata.js";
 import { htmlInputTagRanges, readHtmlCheckbox, withHtmlCheckboxChecked } from "./htmlCheckbox.js";
 
 export { readHtmlCheckbox };
 
 export interface ChecklistMutationOptions { today?: string; newId?: () => string }
-export interface ChecklistMutationResult { content: string; changed: boolean }
+export interface ChecklistMutationResult {
+  content: string;
+  changed: boolean;
+  /**
+   * Set by `setChecklistTaskDue` when taking the due date away was refused:
+   * a second due date stands on the line and would become its due date
+   * (`setTasksField`), so the line keeps the one it has. Whoever writes says so.
+   */
+  kept?: true;
+}
 
 /** Explicit identities survive a line move. Duplicate IDs are ambiguous. */
 export function resolveTaskOrdinal(content: string, reference: Pick<ScannedTask, "ordinal" | "text" | "taskId">): number {
@@ -107,12 +116,17 @@ export function setChecklistTaskPriority(content: string, index: number, rank: 0
 /**
  * Sets or clears the due day (`📅 YYYY-MM-DD`) of one checkbox — the field the
  * Tasks plugin reads. A line that already carries two due dates is ambiguous
- * and stays as it is (`changed: false`), like every other field edit.
+ * and stays as it is (`changed: false`), like every other field edit. Taking
+ * the date away from a line where a second one would become the due date is
+ * refused the same way, and the result says so (`kept`).
  */
 export function setChecklistTaskDue(content: string, index: number, day: string | null, time?: string | null): ChecklistMutationResult {
   if (day !== null && tasksDayNumber(day) === null) throw new Error("invalid_task_due_day");
   // `time`: undefined keeps a written time, null removes it, `HH:MM` writes it after the date (`setTasksDue`).
-  return rewriteChecklistTaskText(content, index, (text) => setTasksDue(text, day, time));
+  const result = rewriteChecklistTaskText(content, index, (text) => setTasksDue(text, day, time));
+  if (result.changed || day !== null) return result;
+  const task = scanTasks(content)[index];
+  return task && readTasksMetadata(task.text).due !== null ? { ...result, kept: true } : result;
 }
 
 /**
@@ -145,13 +159,15 @@ export function setChecklistTaskState(content: string, index: number, state: Tas
  * ordinals would make every later task line address the wrong row. Fenced
  * code is skipped, by the same fence rule as the GFM scan (`markdownFence.ts`). Finding the tags and
  * reading them is `htmlCheckbox.ts` — one linear tokenizer for reader and
- * writer (plan Befunde 24.09., E6).
+ * writer (plan Befunde 24.09., E6). So is the properties block, as the scan
+ * skips it (`propertiesLineCount`): the reader draws no box of the YAML, so
+ * a box counted there made a click write the box before the one it drew.
  */
 export function setHtmlCheckboxChecked(content: string, index: number, checked: boolean): ChecklistMutationResult {
   const lines = sourceLinesOf(content);
   let ordinal = 0;
   const fence = createFenceTracker();
-  for (let i = 0; i < lines.length; i++) {
+  for (let i = propertiesLineCount(content); i < lines.length; i++) {
     const line = lines[i].text;
     if (fence.step(line) !== null) continue;
     for (const range of htmlInputTagRanges(line)) {

@@ -70,6 +70,266 @@ async function knownAtRemote(sql: SqlStatements, path: string, withUpload: boole
   return { known: REMOTE_KNOWN_IF_OWN_UPLOAD, uploads: JSON.stringify(uploads) };
 }
 
+/**
+ * Whether the deletion with this id still waits in the queue: a mark of one
+ * that left it unresolved (discarded for a restore, the queue cleared) marks
+ * nothing any more.
+ */
+async function deletionWaits(sql: SqlStatements, id: number | null): Promise<boolean> {
+  if (id == null) return false;
+  return !!(await sql.queryOne(`SELECT id FROM offline_queue WHERE id = ? AND operation = 'delete'`, [id]));
+}
+
+/**
+ * The row at `path` gives way to the row of a file moved there (the arriving
+ * row describes the file that lies there now). Where a deletion still waiting
+ * had marked it, that deletion still means the copy it describes at the
+ * remote: what it expects of that copy is kept for it (`owed_rows`,
+ * `owedRowOf`), never taken from the row that arrived, which describes
+ * another note (abgleich-eigene-notiz-verloren, seed 99 of the reviewer's
+ * oracle: the deletion was refused as changed elsewhere and the note came
+ * back).
+ *
+ * `movedOnto`: the arriving row is that of a file this device moved onto the
+ * name, which then holds the name here while the deletion waits
+ * (`SyncQueue.markSynced`, `moved_over`). Never for a row still to be
+ * compared with the remote copy (`SyncState.recheck`): the remote copy may be
+ * the only original, and nothing this device did since may replace it
+ * unasked. A move onto the name then meets it as any other device's file,
+ * as it did before `moved_over`, whichever deletion the mark belongs to: one
+ * nobody confirmed never goes out (`SyncEngine`), and one confirmed in the
+ * app may have meant another note written there meanwhile, never the copy
+ * nobody compared (recheck-zeile-nach-ausweichen, U3).
+ *
+ * Named limit (family A): a row that no deletion marked gives way without
+ * owing one. Where a note went without the app and another took its name
+ * before the app noticed, the vanished note's copy stays at the remote; a
+ * later deletion or move at the name expects the arriving note's version, is
+ * refused, and the original comes back once (nothing is lost; the user
+ * deletes it again). Main deleted it there unconditionally, the path that
+ * deletes another device's notes elsewhere (review 2, H1). Over seeds 1–2400
+ * ×4 it comes back in 85 of 9 600 chains without the app and 55 of 9 600
+ * with marked rows; chains 7, 181, 200, 554, 1090, 1705, 1974, 2168
+ * (`FAMILY_A` in `chains-outside-the-app.test.ts` and
+ * `chains-marked-rows.test.ts`;
+ * `docs/engineering/Sync_Retry_And_Recovery.md`).
+ */
+async function giveWay(sql: SqlStatements, path: string, movedOnto = false): Promise<void> {
+  const row = await sql.queryOne<{ owed_delete_id: number | null; base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null; recheck: number | null }>(
+    `SELECT owed_delete_id, base_etag, base_sha256, pending_push_sha, recheck FROM sync_state WHERE path = ? COLLATE BINARY`,
+    [path]
+  );
+  if (row?.owed_delete_id != null && (await deletionWaits(sql, row.owed_delete_id))) {
+    await sql.execute(
+      `INSERT OR REPLACE INTO owed_rows (delete_id, base_etag, base_sha256, pending_push_sha, moved_onto) VALUES (?, ?, ?, ?, ?)`,
+      [row.owed_delete_id, row.base_etag, row.base_sha256, row.pending_push_sha, movedOnto && !row.recheck ? 1 : 0]
+    );
+  }
+  await sql.execute(`DELETE FROM sync_state WHERE path = ? COLLATE BINARY`, [path]);
+}
+
+/**
+ * The moves queued after the move of a file `op` that retires
+ * (`replaceRefusedRename`) whose source is its destination `to` — or the end
+ * of such a move in turn — and that went as known (`remote_known` 1, or not
+ * recorded) go as moves of what this device did not know at the remote
+ * (`remote_known` 0): their knowledge came from the rows of the move that
+ * never arrived. Only where that move went as known itself: one that knew
+ * nothing there carried no knowledge on, and the rows a later move found
+ * were another file's. A move resting on the bytes of this device's uploads
+ * (`REMOTE_KNOWN_IF_OWN_UPLOAD`) keeps its proof, which the engine checks
+ * against the remote before it moves anything (an upload of this device whose
+ * answer never came may lie at the destination: nachzug F3, seed 92). A name
+ * stops counting once a move of another file ends there: what lies there then
+ * is that file. Byte for byte, as everywhere in the queue.
+ */
+async function unknownAfterRetiredMove(sql: SqlStatements, op: SyncOperation, to: string): Promise<void> {
+  if (op.remote_known != null && op.remote_known !== 1) return;
+  const later = await sql.query<{ id: number; file_path: string; new_path: string | null; remote_known: number | null }>(
+    `SELECT id, file_path, new_path, remote_known FROM offline_queue WHERE operation = 'rename' AND id > ? ORDER BY id`, [op.id]
+  );
+  let unknown = [to];
+  const named = new Set([to]);
+  // Where the file lies here now: the end of its moves from `to`.
+  let end = to;
+  const downgrade: number[] = [];
+  const within = (path: string, name: string) => path === name || path.startsWith(name + "/");
+  for (const move of later) {
+    if (!move.new_path) continue;
+    if (move.file_path === end) end = move.new_path;
+    if (unknown.includes(move.file_path)) {
+      named.add(move.new_path);
+      if (move.remote_known != null && move.remote_known !== 1) continue;
+      downgrade.push(move.id);
+      unknown.push(move.new_path);
+    } else {
+      unknown = unknown.filter((name) => !within(name, move.new_path!));
+    }
+  }
+  // The move of a folder: its rows lie below one of its names. A folder's
+  // later moves meet what lies in it at the remote by its files' own rows;
+  // gone as unknown, they were rebuilt from this device's copies, which
+  // another device's file there then ended (chains 41003 and 508 of the
+  // second review's oracles).
+  for (const name of named) {
+    if (await sql.queryOne(`SELECT path FROM sync_state WHERE substr(path, 1, length(?)) = ? COLLATE BINARY LIMIT 1`, [name + "/", name + "/"])) return;
+  }
+  for (const id of downgrade) {
+    await sql.execute(`UPDATE offline_queue SET remote_known = 0, own_uploads = NULL WHERE id = ?`, [id]);
+  }
+  if (downgrade.length === 0 || end === op.file_path) return;
+  // The row that moved on with the file describes the copy at the retired
+  // move's source, the only one the remote has of it from here: never one at
+  // the name the file now lies at. Left there, the upload of that name
+  // expected that copy's marker, met nothing or another device's file there,
+  // and the reconcile took the file for one deleted at the remote and removed
+  // it here (chains 40883, 40045, 40413, 40582 and 40831 of the third
+  // review's oracles). The row keeps no base: the file goes up as one of its
+  // own, expecting no file, and is compared with what lies there. The copy at
+  // the source stays at the remote and comes here as any file of the remote:
+  // deleted beside the upload, it went where the upload did not arrive, and
+  // a later change here took the only copy of the note (chain 20289), and a
+  // note gone without the app may have left the row to a new file of its
+  // name, whose source copy is the gone one's only original (chains 50116
+  // and 50190).
+  const row = await sql.queryOne<{ base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null; owed_delete_id: number | null }>(
+    `SELECT base_etag, base_sha256, pending_push_sha, owed_delete_id FROM sync_state WHERE path = ? COLLATE BINARY AND (base_etag IS NOT NULL OR base_sha256 IS NOT NULL)`, [end]
+  );
+  if (!row) return;
+  // A deletion of the file queued since, marked on the row, keeps what it
+  // expects (`owed_rows`): the copy at the source, never at that name —
+  // without it, it went with no condition and took another device's note
+  // there (chain 1056 of the marked rows' oracle).
+  if (row.owed_delete_id != null) {
+    await sql.execute(
+      `INSERT OR REPLACE INTO owed_rows (delete_id, base_etag, base_sha256, pending_push_sha) VALUES (?, ?, ?, ?)`,
+      [row.owed_delete_id, row.base_etag, row.base_sha256, row.pending_push_sha]
+    );
+    await sql.execute(`UPDATE sync_state SET owed_delete_id = NULL WHERE path = ? COLLATE BINARY`, [end]);
+  }
+  await sql.execute(
+    `UPDATE sync_state SET base_etag = NULL, base_sha256 = NULL, base_text = NULL, remote_etag = NULL, remote_id = NULL WHERE path = ? COLLATE BINARY`, [end]
+  );
+}
+
+/** Drops what discarded deletions had kept (`giveWay`). */
+async function dropOrphanedOwedRows(sql: SqlStatements): Promise<void> {
+  await sql.execute(`DELETE FROM owed_rows WHERE delete_id NOT IN (SELECT id FROM offline_queue WHERE operation = 'delete')`);
+}
+
+/**
+ * A deletion just queued (`id`, of `path`) marks the note it means: the row
+ * at exactly its path, where that row describes a copy at the remote (a base)
+ * — in the same transaction (abgleich-eigene-notiz-verloren). The mark moves
+ * with the row, wherever later moves take it (`queueRename`), and a move of
+ * the row carries it too; whether the row still describes a copy at the
+ * remote is decided when the deletion goes or is dropped
+ * (`resolveOwedIn`).
+ *
+ * Only that row, at that moment: a row that comes under the name later is
+ * another note's, which this deletion never meant (review 1, H1), and a
+ * folder's deletion marks nothing — each of its files has a deletion of its
+ * own, and the folder's never takes a file's version as its condition (H2–H4).
+ *
+ * A row marked by an earlier deletion still waiting keeps that mark: the
+ * earlier one was queued while the row described the remote copy, and this
+ * one is queued on what that one leaves. This one then waits on it
+ * (`offline_queue.owed_delete_id`): gone, it no longer knows the path at the
+ * remote (H5).
+ */
+async function markDeletedRow(sql: SqlStatements, id: number, path: string): Promise<void> {
+  const row = await sql.queryOne<{ owed_delete_id: number | null }>(
+    `SELECT owed_delete_id FROM sync_state
+     WHERE path = ? COLLATE BINARY AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL)`,
+    [path]
+  );
+  if (!row) return;
+  if (row.owed_delete_id !== id && (await deletionWaits(sql, row.owed_delete_id))) {
+    await sql.execute(`UPDATE offline_queue SET owed_delete_id = ? WHERE id = ?`, [row.owed_delete_id, id]);
+    return;
+  }
+  await sql.execute(`UPDATE sync_state SET owed_delete_id = ? WHERE path = ? COLLATE BINARY`, [id, path]);
+}
+
+/**
+ * The mark a move of the file at `path` carries (`queueRename`): the one its
+ * row bears, where that deletion still waits. A row without one that has
+ * come to describe this device's copy at that path at the remote while a
+ * deletion of the path waited — an upload of a new note there went through
+ * (the reconcile uploads a file without a base) — is marked now with the
+ * last such deletion: what happens to that copy is decided there too, and a
+ * move would otherwise move another device's version that deletion found
+ * there. Not a row a waiting move brought under the name (review 1, H1):
+ * that one describes another note, still at its old name at the remote.
+ */
+async function markOfMovedFile(sql: SqlStatements, path: string): Promise<number | null> {
+  const row = await sql.queryOne<{ owed_delete_id: number | null }>(
+    `SELECT owed_delete_id FROM sync_state
+     WHERE path = ? COLLATE BINARY AND (base_sha256 IS NOT NULL OR base_etag IS NOT NULL)`,
+    [path]
+  );
+  if (!row) return null;
+  if (await deletionWaits(sql, row.owed_delete_id)) return row.owed_delete_id;
+  const deletion = await lastDeletionOf(sql, path);
+  if (deletion == null) return null;
+  // Its copy was replaced by an upload of a new note under the name
+  // (`uploadReplacedDeleted`): this row describes that new note.
+  if (await sql.queryOne(`SELECT 1 FROM owed_rows WHERE delete_id = ?`, [deletion])) return null;
+  const broughtHere = await sql.queryOne(
+    `SELECT id FROM offline_queue
+     WHERE operation = 'rename' AND id > ?
+       AND (new_path = ? COLLATE BINARY OR substr(?, 1, length(new_path) + 1) = new_path || '/' COLLATE BINARY)
+     LIMIT 1`,
+    [deletion, path, path]
+  );
+  if (broughtHere) return null;
+  await sql.execute(`UPDATE sync_state SET owed_delete_id = ? WHERE path = ? COLLATE BINARY`, [deletion, path]);
+  return deletion;
+}
+
+/**
+ * The row a deletion marked (`owedRowOf`): its path where it still is a sync
+ * row, null where it gave way at its path (`giveWay`).
+ */
+export type OwedRow = { path: string | null; base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null };
+
+/** The id of the deletion of this path queued last (just inserted, in the same transaction). */
+async function lastDeletionOf(sql: SqlStatements, path: string): Promise<number | null> {
+  return (await sql.queryOne<{ id: number | null }>(
+    `SELECT max(id) AS id FROM offline_queue WHERE operation = 'delete' AND file_path = ? COLLATE BINARY`,
+    [path]
+  ))?.id ?? null;
+}
+
+/**
+ * The deletion with this id is done with (abgleich-eigene-notiz-verloren):
+ * whether the remote copy the row marked with it describes is `gone` — the
+ * deletion removed it, or the remote refused it because another device
+ * replaced that copy — or still there, the deletion dropped unsent. Gone:
+ * the row goes; a move or a later deletion that waits on it (marked with it)
+ * no longer knows its source at the remote (`remote_known` 0: a move finds
+ * the source missing and uploads the file at its new name; a deletion takes
+ * only this device's bytes). Still there: they carry it as before; only the
+ * marks go. In the transaction that retires the deletion (`markSynced`).
+ */
+async function resolveOwedIn(sql: SqlStatements, id: number, gone: boolean): Promise<void> {
+  if (gone) {
+    await sql.execute(`DELETE FROM sync_state WHERE owed_delete_id = ?`, [id]);
+    await sql.execute(`UPDATE offline_queue SET remote_known = 0 WHERE owed_delete_id = ? AND operation IN ('rename', 'delete')`, [id]);
+  } else {
+    await sql.execute(`UPDATE sync_state SET owed_delete_id = NULL WHERE owed_delete_id = ?`, [id]);
+  }
+  await sql.execute(`UPDATE offline_queue SET owed_delete_id = NULL WHERE owed_delete_id = ?`, [id]);
+  await sql.execute(`DELETE FROM owed_rows WHERE delete_id = ?`, [id]);
+}
+
+/**
+ * `owed_rows.moved_onto` for the version an upload put at a deletion's name
+ * when it carried the bytes of the new file written there
+ * (`SyncQueue.uploadWentForDeletion`).
+ */
+const UPLOAD_OF_THE_NEW_FILE = 2;
+
 /** The most uploads a move records to prove (`knownAtRemote`); each costs a download when it goes. */
 export const MAX_OWN_UPLOADS = 100;
 
@@ -193,6 +453,8 @@ export class SyncQueue {
           `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, ?, ?, ?, ?)`,
           [path, "delete", at, confirmation?.confirmed ? at : null, (await knownAtRemote(tx, path, false)).known]
         );
+        const queued = await lastDeletionOf(tx, path);
+        if (queued != null) await markDeletedRow(tx, queued, path);
         await tx.execute(
           `UPDATE files SET sync_state = 'local_ahead', is_deleted = 1 WHERE path = ?`,
           [path]
@@ -246,9 +508,12 @@ export class SyncQueue {
       // local content now living at its destination.
       // Asked before step 4 moves the rows (`knownAtRemote`).
       const { known, uploads } = await knownAtRemote(tx, oldPath, true);
+      // A file whose row a waiting deletion marked: the move carries the mark
+      // (`resolveOwedIn`). A folder's move carries none; its rows keep theirs.
+      const owed = await markOfMovedFile(tx, oldPath);
       await tx.execute(
-        `INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known, own_uploads) VALUES (?, ?, ?, ?, ?, ?)`,
-        [oldPath, "rename", newPath, Date.now(), known, uploads]
+        `INSERT INTO offline_queue (file_path, operation, new_path, queued_at, remote_known, own_uploads, owed_delete_id) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [oldPath, "rename", newPath, Date.now(), known, uploads, owed]
       );
 
       const writes = await tx.query<{ id: number; file_path: string }>(
@@ -327,7 +592,7 @@ export class SyncQueue {
         // A row can already sit at the target: a file deleted there earlier keeps
         // its state on purpose (the remote delete must still be pushed). The row
         // arriving with the rename is the one that describes this file, so it wins.
-        await tx.execute(`DELETE FROM sync_state WHERE path = ?`, [updatedPath]);
+        await giveWay(tx, updatedPath, true);
         await tx.execute(`UPDATE sync_state SET path = ? WHERE path = ?`, [updatedPath, p]);
       }
     });
@@ -380,14 +645,59 @@ export class SyncQueue {
       // deleted only where it holds the bytes of that upload
       // (`SyncEngine.deleteWhereOnlyTheMarkerMoved`), and another device's
       // note stays (umbenennen-nach-gescheitertem-hochladen-nachzug, F2).
+      // A deletion queued at a new name after this move marked the moved
+      // file's row there: what it expects describes the copy at the OLD name,
+      // which the refused move never brought to the new one. Where a later
+      // move onto the new name parked that row (`giveWay`, `movedOnto`), the
+      // deletion never meant a version of the remote at the new name, and
+      // nothing of it may later count as what lies there (`moved_over`;
+      // seeds 9, 397, 614 of the reviewer's oracle: another device's note at
+      // the new name was replaced, or deleted, as if it were the moved one).
+      for (const { newPath } of pairs) {
+        await tx.execute(
+          `UPDATE owed_rows SET moved_onto = 0 WHERE delete_id IN (SELECT id FROM offline_queue WHERE operation = 'delete' AND file_path = ? COLLATE BINARY AND id > ?)`,
+          [newPath, op.id]
+        );
+      }
       const deletions: { path: string; known: number }[] = [];
       // A file lies at the old name here again (a later move brought it
       // back): that name is not this move's to delete.
       const livesHere = async (path: string) => (await here?.(path)) ?? false;
       for (const { newPath, oldPath, known } of pairs) {
+        // A deletion queued at the new name after the move keeps what it
+        // expects of the copy there (`owed_rows`), and the row, moved back to
+        // the old name, describes the copy there, which the deletion queued
+        // below at that name marks as its own. Left marked, the row made the
+        // deletion at the old name wait on the one at the new name: that one
+        // went on nothing there (the remote had refused the move) and
+        // settled the copy as gone, and the deletion at the old name expected
+        // nothing there — the note came back (seed 540).
+        const row = await tx.queryOne<{ owed_delete_id: number | null; base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null }>(
+          `SELECT owed_delete_id, base_etag, base_sha256, pending_push_sha FROM sync_state WHERE path = ? COLLATE BINARY`, [newPath]
+        );
+        const over = await tx.queryOne<{ base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null }>(
+          `SELECT base_etag, base_sha256, pending_push_sha FROM moved_over WHERE path = ? COLLATE BINARY`, [newPath]
+        );
+        if (row?.owed_delete_id != null && row.owed_delete_id > op.id && (await tx.queryOne(
+          `SELECT id FROM offline_queue WHERE id = ? AND operation = 'delete' AND file_path = ? COLLATE BINARY`, [row.owed_delete_id, newPath]
+        ))) {
+          // Where this device had deleted the remote's version at the new
+          // name before it moved the file there (`moved_over`), that version
+          // still lies there — the move never arrived — and is the copy at
+          // that name the later deletion removes; the moved file's row
+          // describes a copy the remote never had there (seed 752 of the
+          // reviewer's oracle: the deletion expected the moved file's version
+          // and the deleted note came back).
+          const meant = over ?? row;
+          await tx.execute(
+            `INSERT OR REPLACE INTO owed_rows (delete_id, base_etag, base_sha256, pending_push_sha) VALUES (?, ?, ?, ?)`,
+            [row.owed_delete_id, meant.base_etag, meant.base_sha256, meant.pending_push_sha]
+          );
+          await tx.execute(`UPDATE sync_state SET owed_delete_id = NULL WHERE path = ? COLLATE BINARY`, [newPath]);
+        }
         const taken = await tx.queryOne<{ path: string }>(`SELECT path FROM sync_state WHERE path = ? COLLATE BINARY`, [oldPath]);
         if (taken) {
-          await tx.execute(`DELETE FROM sync_state WHERE path = ? COLLATE BINARY`, [newPath]);
+          await giveWay(tx, newPath);
           continue;
         }
         await tx.execute(`UPDATE sync_state SET path = ? WHERE path = ? COLLATE BINARY`, [oldPath, newPath]);
@@ -411,14 +721,39 @@ export class SyncQueue {
           `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, 'delete', ?, ?, ?)`,
           [path, at, at, known]
         );
+        const queued = await lastDeletionOf(tx, path);
+        if (queued != null) await markDeletedRow(tx, queued, path);
       }
       for (const { newPath } of pairs) {
+        // The version this device deleted at the new name before moving the
+        // file there (`moved_over`) stays recorded by name, and never becomes
+        // a row of the moved file: the upload of the new name expects its
+        // marker, and the reconcile lets this device's file replace it only
+        // while the remote shows exactly that marker
+        // (`SyncWorker.replacesOwnDeletedVersion`). Its hash as the moved
+        // file's base made a file with the deleted version's bytes count as
+        // unchanged here, and where the deletion had arrived without its
+        // answer and another device had written the name since, that
+        // device's version replaced it here with no conflict copy (review 3,
+        // N2, chain 50475: the note was lost on the remote and here).
         const queued = await tx.queryOne<{ id: number }>(
           `SELECT id FROM offline_queue WHERE file_path = ? AND operation = 'write' AND id > ? LIMIT 1`,
           [newPath, op.id]
         );
         if (!queued) await tx.execute(`INSERT INTO offline_queue (file_path, operation, queued_at) VALUES (?, 'write', ?)`, [newPath, at]);
       }
+      // Moves queued after this one out of its destination knew the remote
+      // there only through this move's rows (`knownAtRemote`, asked when each
+      // was queued): the remote never got the file there from this device —
+      // it holds another device's file there, or nothing. Each such move goes
+      // as one of a file the remote never had from here, and so does every
+      // move on from where it ended, until a file this device knows is moved
+      // onto that name. Left as known, a later move carried no condition and
+      // moved another device's note that lay at its source — and an upload
+      // after it replaced that note (review 3, N1, chain 40354: the note was
+      // lost on the remote and on both devices; and the chains of rank 3).
+      // Only for the move of a file (`unknownAfterRetiredMove`).
+      await unknownAfterRetiredMove(tx, op, to);
       await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [op.id]);
     });
   }
@@ -580,16 +915,206 @@ export class SyncQueue {
    * Moves a deletion to the end of the queue, as it is: the person's
    * confirmation stays with it (`delete_confirmed_at`), so the guard against
    * mass deletions still counts it as confirmed (F44), and so does what this
-   * device knew of the path at the remote (`remote_known`).
+   * device knew of the path at the remote (`remote_known`), which uploads of
+   * its own it may take there (`own_uploads`), whether its journal entry is
+   * written (`delete_journaled`), and the earlier deletion it waits on
+   * (`owed_delete_id`). Taken from the row as the queue holds it, not from
+   * `op`: what was read for the push may be older. Without them the
+   * deletion went on as one that waited on nothing (review B8).
    */
   async requeueDeletionBehind(op: SyncOperation): Promise<void> {
     await this.db.transaction(async (tx) => {
-      await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [op.id]);
       await tx.execute(
-        `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known) VALUES (?, 'delete', ?, ?, ?)`,
-        [op.file_path, Date.now(), op.delete_confirmed_at ?? null, op.remote_known ?? null]
+        `INSERT INTO offline_queue (file_path, operation, queued_at, delete_confirmed_at, remote_known, own_uploads, owed_delete_id, delete_journaled)
+         SELECT file_path, 'delete', ?, delete_confirmed_at, remote_known, own_uploads, owed_delete_id, delete_journaled FROM offline_queue WHERE id = ? AND operation = 'delete'`,
+        [Date.now(), op.id]
       );
+      await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [op.id]);
+      // The rows and moves marked with the deletion follow it to its new id.
+      const renewed = await lastDeletionOf(tx, op.file_path);
+      if (renewed != null) {
+        await tx.execute(`UPDATE sync_state SET owed_delete_id = ? WHERE owed_delete_id = ?`, [renewed, op.id]);
+        await tx.execute(`UPDATE offline_queue SET owed_delete_id = ? WHERE owed_delete_id = ?`, [renewed, op.id]);
+        await tx.execute(`UPDATE owed_rows SET delete_id = ? WHERE delete_id = ?`, [renewed, op.id]);
+      }
     });
+  }
+
+  /** What the queue records now of an operation's knowledge of its path at the remote, and the mark it waits on. */
+  /**
+   * An upload at `path` is about to go out, its journal entry not yet written
+   * (`setPendingPushSha`), its bytes read from `contentAt` on. Where the row
+   * there bears the mark of a deletion queued before then, the upload is of a
+   * note made under the name after the deletion — also where the upload was
+   * queued before it, and only took the new note's bytes along (seed 392 of
+   * the reviewer's oracle: the deletion went on those bytes and took the new
+   * note at the remote): the row is about to describe that note,
+   * never the one the deletion meant (review 1, item 1). What the deletion
+   * expects of its copy is kept for it as it stands now (`owed_rows`) — the
+   * base, and the journal of an upload of that copy whose answer never came —
+   * and the row loses the mark, so neither the deletion nor a later move
+   * takes the new note's version or journal as the deletion's (seed 752 of
+   * the reviewer's oracle: the deletion went on the new note's bytes and
+   * took it at the remote; seed 2682: the new note's journal replaced the
+   * one of the copy the deletion meant, which then lay at the remote
+   * unrecognised and came back).
+   */
+  async uploadReplacedDeleted(path: string, contentAt: number): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      const row = await tx.queryOne<{ owed_delete_id: number | null; base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null }>(
+        `SELECT owed_delete_id, base_etag, base_sha256, pending_push_sha FROM sync_state WHERE path = ? COLLATE BINARY`,
+        [path]
+      );
+      if (row?.owed_delete_id == null) return;
+      const deletion = await tx.queryOne<{ queued_at: number }>(
+        `SELECT queued_at FROM offline_queue WHERE id = ? AND operation = 'delete'`, [row.owed_delete_id]
+      );
+      if (!deletion || deletion.queued_at > contentAt) return;
+      await tx.execute(
+        `INSERT OR REPLACE INTO owed_rows (delete_id, base_etag, base_sha256, pending_push_sha) VALUES (?, ?, ?, ?)`,
+        [row.owed_delete_id, row.base_etag, row.base_sha256, row.pending_push_sha]
+      );
+      await tx.execute(`UPDATE sync_state SET owed_delete_id = NULL WHERE path = ? COLLATE BINARY`, [path]);
+    });
+  }
+
+  /**
+   * Forgets the row at the path of a deletion that went. Where a deletion
+   * still waiting marked that row (a later deletion queued over it, or a move
+   * refused and replaced by a deletion), the row is what that one expects of
+   * the copy it means: it is kept for it (`giveWay`), never dropped, or that
+   * deletion goes unconditionally (seed 993 of the reviewer's oracle: it took
+   * another device's note at its name).
+   */
+  async forgetRowAt(path: string): Promise<void> {
+    await this.db.transaction(async (tx) => giveWay(tx, path));
+  }
+
+  /**
+   * What this device expected of the version at `path` it deleted while it
+   * moved another file onto that name (`moved_over`), or null.
+   */
+  async movedOver(path: string): Promise<{ base_etag: string | null; base_sha256: string | null; pending_push_sha: string | null } | null> {
+    return (await this.db.queryOne(`SELECT base_etag, base_sha256, pending_push_sha FROM moved_over WHERE path = ? COLLATE BINARY`, [path])) ?? null;
+  }
+
+  /**
+   * The deletion of `path` queued after the upload `id`, if any, and whether
+   * a move after that deletion brought another file's row under the name.
+   * Such an upload reads, when it goes, the bytes of the file that came to
+   * the name after its note was deleted: moved there, or a new note written
+   * there (seeds 29 and 678 of the review oracle).
+   */
+  async deletionAfterUpload(id: number, path: string): Promise<{ id: number; brought: boolean } | null> {
+    const row = await this.db.queryOne<{ id: number; brought: number; based: number; known: number | null }>(
+      `SELECT d.id AS id, d.remote_known AS known,
+              EXISTS (SELECT 1 FROM offline_queue m WHERE m.id > d.id AND m.operation = 'rename'
+                AND (m.new_path = d.file_path COLLATE BINARY OR substr(d.file_path, 1, length(m.new_path) + 1) = m.new_path || '/' COLLATE BINARY)) AS brought,
+              EXISTS (SELECT 1 FROM sync_state s WHERE s.path = d.file_path COLLATE BINARY AND (s.base_etag IS NOT NULL OR s.base_sha256 IS NOT NULL)) AS based
+         FROM offline_queue d WHERE d.id > ? AND d.operation = 'delete' AND d.file_path = ? COLLATE BINARY ORDER BY d.id LIMIT 1`,
+      [id, path]
+    );
+    // A file moved there that has no version at the remote yet (its row
+    // knows none): the upload carried that file's own bytes, its first
+    // version there, and is recorded for it as any upload. And a note
+    // written there after the deletion of one the remote never had: the
+    // upload is the one that carries the new note (`uploadReplacedDeleted`;
+    // seed 392 of the review oracle: dropped, the new note went up twice).
+    if (!row || (row.brought ? !row.based : row.known !== 1)) return null;
+    return { id: row.id, brought: !!row.brought };
+  }
+
+  /**
+   * Whether a file the remote does not know of (`remote_known` other than 1)
+   * is moved onto `path` after `op` was queued — a move still queued behind
+   * it that ends there. What lies at that name once `op` went is then no
+   * version of that file (`SyncEngine`, after a move).
+   */
+  async unknownFileMovedOntoLater(op: SyncOperation, path: string): Promise<boolean> {
+    return (await this.db.queryOne(
+      `SELECT id FROM offline_queue WHERE operation = 'rename' AND new_path = ? COLLATE BINARY AND id > ? AND COALESCE(remote_known, 0) <> 1 LIMIT 1`,
+      [path, op.id]
+    )) != null;
+  }
+
+  /**
+   * An upload of `path` went that a deletion of the name queued after it
+   * overtook (`deletionAfterUpload`): it put the bytes of the file that has
+   * come to the name since at the remote, replacing the version that
+   * deletion meant. Where a move after the deletion brought another file's
+   * row under the name, the deletion removes exactly the upload's version
+   * now (`owed_rows`), and that row is left as it is — it is what the move
+   * brings, and a later upload or deletion of that file expects it (seed
+   * 678: the upload's version took its place, the move brought another, and
+   * the file's deletion was refused). Otherwise — a new note written at the
+   * name after the deletion of one the remote had — the upload carried that
+   * note's bytes, and its row records them as any upload (the caller), no
+   * longer marked for the deletion: should the note still be at the name
+   * when the deletion goes, the deletion stays here, and the note's version
+   * at the remote is the upload's (seed 595). The deletion expects that
+   * version (`owed_rows`, `moved_onto` 2), behind a move of the note that is
+   * yet to go (`uploadWaitsForMove`).
+   */
+  async uploadWentForDeletion(deleteId: number, path: string, brought: boolean, etag: string | null, sha256: string): Promise<void> {
+    await this.db.transaction(async (tx) => {
+      await tx.execute(`UPDATE sync_state SET owed_delete_id = NULL WHERE path = ? COLLATE BINARY AND owed_delete_id = ?`, [path, deleteId]);
+      await tx.execute(
+        `INSERT INTO owed_rows (delete_id, base_etag, base_sha256, pending_push_sha, moved_onto) VALUES (?, ?, ?, NULL, ?)
+         ON CONFLICT(delete_id) DO UPDATE SET base_etag = excluded.base_etag, base_sha256 = excluded.base_sha256, pending_push_sha = NULL, moved_onto = excluded.moved_onto`,
+        [deleteId, etag, sha256, brought ? 0 : UPLOAD_OF_THE_NEW_FILE]
+      );
+      if (brought) await tx.execute(`UPDATE sync_state SET pending_push_sha = NULL WHERE path = ? COLLATE BINARY`, [path]);
+    });
+  }
+
+  /**
+   * Whether the version the deletion `deleteId` of `path` expects is the one
+   * an upload of the file that came to the name put there
+   * (`uploadWentForDeletion`), a file of this device holds it still, and a
+   * move of that name queued after the deletion is yet to go: the move takes
+   * that version along, and the deletion waits behind it. Removed first, it
+   * was the moved file's only copy (seed 2421 of the review oracle); once
+   * the move went, nothing of it lies at the name, and where the remote
+   * refused it, the deletion removes the upload there (seed 29).
+   */
+  async uploadWaitsForMove(deleteId: number, path: string): Promise<boolean> {
+    return !!(await this.db.queryOne(
+      `SELECT 1 FROM owed_rows o JOIN sync_state s ON s.base_etag = o.base_etag AND s.base_sha256 = o.base_sha256
+        WHERE o.delete_id = ? AND o.moved_onto = ${UPLOAD_OF_THE_NEW_FILE}
+          AND EXISTS (SELECT 1 FROM offline_queue m WHERE m.id > o.delete_id AND m.operation = 'rename'
+            AND (m.file_path = ? COLLATE BINARY OR substr(?, 1, length(m.file_path) + 1) = m.file_path || '/' COLLATE BINARY))
+        LIMIT 1`,
+      [deleteId, path, path]
+    ));
+  }
+
+  /** A push changed the remote at these names: what `moved_over` recorded of them no longer holds. */
+  async forgetMovedOver(...paths: string[]): Promise<void> {
+    await this.db.execute(`DELETE FROM moved_over WHERE path IN (${paths.map(() => "?").join(", ")})`, paths);
+  }
+
+  async knowledgeOf(id: number): Promise<Pick<SyncOperation, "remote_known" | "owed_delete_id">> {
+    const row = await this.db.queryOne<{ remote_known: number | null; owed_delete_id: number | null }>(
+      `SELECT remote_known, owed_delete_id FROM offline_queue WHERE id = ?`,
+      [id]
+    );
+    return row ? { remote_known: row.remote_known, owed_delete_id: row.owed_delete_id } : {};
+  }
+
+  /**
+   * What the deletion with this id is meant to remove where no row is left at
+   * its path: the version the one row marked with it describes (its remote
+   * marker and its bytes), or null where none or several are marked.
+   */
+  async owedRowOf(id: number): Promise<OwedRow | null> {
+    const rows = await this.db.query<OwedRow>(
+      `SELECT path, base_etag, base_sha256, pending_push_sha FROM sync_state WHERE owed_delete_id = ?
+       UNION ALL
+       SELECT NULL AS path, base_etag, base_sha256, pending_push_sha FROM owed_rows WHERE delete_id = ?
+       LIMIT 2`,
+      [id, id]
+    );
+    return rows.length === 1 ? rows[0]! : null;
   }
 
   async getPendingDeletePaths(): Promise<string[]> {
@@ -652,6 +1177,7 @@ export class SyncQueue {
       const rows = (await tx.query<SyncOperation>(`SELECT * FROM offline_queue WHERE operation = 'delete' ORDER BY id`))
         .filter((op) => ids.has(op.id));
       for (const row of rows) await tx.execute(`DELETE FROM offline_queue WHERE id = ? AND operation = 'delete'`, [row.id]);
+      await dropOrphanedOwedRows(tx);
       const paths = [...new Set(rows.map((row) => row.file_path))];
       for (const path of paths) await tx.execute(`DELETE FROM sync_state WHERE path = ?`, [path]);
       return paths;
@@ -663,12 +1189,14 @@ export class SyncQueue {
       const rows = (await this.getPendingDeleteOperations()).filter((op) => ids.has(op.id));
       await this.db.transaction(async (tx) => {
         for (const row of rows) await tx.execute(`DELETE FROM offline_queue WHERE id = ? AND operation = 'delete'`, [row.id]);
+        await dropOrphanedOwedRows(tx);
       });
       return [...new Set(rows.map((row) => row.file_path))];
     }
     const paths = await this.getPendingDeletePaths();
     if (paths.length > 0) {
       await this.db.execute(`DELETE FROM offline_queue WHERE operation = 'delete'`);
+      await dropOrphanedOwedRows(this.db);
     }
     return paths;
   }
@@ -800,7 +1328,14 @@ export class SyncQueue {
    * would act on that folder (third review of plan "Verbinden", finding 1).
    */
   async clearAll(): Promise<void> {
-    await this.db.execute("DELETE FROM offline_queue");
+    // In one transaction: a queue cleared without its marks left them to
+    // speak for deletions that no longer exist.
+    await this.db.transaction(async (tx) => {
+      await tx.execute("DELETE FROM offline_queue");
+      await tx.execute("UPDATE sync_state SET owed_delete_id = NULL WHERE owed_delete_id IS NOT NULL");
+      await tx.execute("DELETE FROM owed_rows");
+      await tx.execute("DELETE FROM moved_over");
+    });
   }
 
   async resetStuckOperations(): Promise<void> {
@@ -849,9 +1384,38 @@ export class SyncQueue {
   /**
    * Removes an operation from the queue once successfully synced.
    */
-  async markSynced(queueId: number, originalPath: string, syncedPath: string = originalPath): Promise<void> {
+  /**
+   * `owed`, for a deletion: whether the copy its marked row describes is gone
+   * or still there (`resolveOwedIn`), settled in the same transaction — a
+   * stop between the two left the mark behind, and the note's later move
+   * moved a copy no longer there (review 1, crash window).
+   */
+  async markSynced(queueId: number, originalPath: string, syncedPath: string = originalPath, owed?: "gone" | "there"): Promise<void> {
     await this.db.transaction(async (tx) => {
       await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [queueId]);
+      // A deletion that settled as "the name is still here" because this
+      // device moved another file onto the name (`giveWay`, `movedOnto`): the
+      // remote's version it meant still lies there until the move arrives.
+      // What the deletion expected of it is kept by name (`moved_over`), so
+      // the move — refused there as a MOVE onto an existing file, or carried
+      // out as an upload — and any later deletion at the name replace or
+      // remove exactly that version, never another device's (seeds 752, 803,
+      // 1040, 406, 1633, 1699, 1796 of the reviewer's oracle: the deleted
+      // note came back). Only with a marker: a condition on bytes alone
+      // replaces unconditionally (`expectedRemoteOf`). And never the version
+      // a file of this device holds: one version of the remote is one copy,
+      // and a deletion that expected it at this name had followed that
+      // file's row there through a move the remote never made (seed 614: the
+      // deletion was queued at the old name of a refused move).
+      if (owed === "there") {
+        await tx.execute(
+          `INSERT OR REPLACE INTO moved_over (path, base_etag, base_sha256, pending_push_sha)
+           SELECT ?, o.base_etag, o.base_sha256, o.pending_push_sha FROM owed_rows o WHERE o.delete_id = ? AND o.moved_onto = 1 AND o.base_etag IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM sync_state s WHERE s.base_etag = o.base_etag)`,
+          [originalPath, queueId]
+        );
+      }
+      if (owed) await resolveOwedIn(tx, queueId, owed === "gone");
       
       const pending = await tx.queryOne(
         `SELECT id FROM offline_queue

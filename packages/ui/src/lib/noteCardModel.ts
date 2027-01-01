@@ -9,15 +9,26 @@ import { embedKindOf } from "./imageTarget";
  * everything else (tables, math, embeds) to a labeled placeholder plus a short
  * raw preview for fenced code. Clicking a card opens the full note anyway.
  *
- * Task ORDINALS count exactly like `toggleTaskAtIndex` (same TASK_LINE regex,
- * the one fence rule `createFenceTracker`): a rendered checkbox flips precisely
- * its own line, even when other task lines hide inside quotes or code fences —
- * a fence inside a callout included (finding 2026-10-25).
+ * Task ORDINALS are the ones `scanTasks` names for the box's own line: a
+ * rendered checkbox flips precisely its own line, even when other task lines
+ * hide inside quotes or code fences — a fence inside a callout included
+ * (finding 2026-10-25) — and even where the card reads its head wider than the
+ * properties block (`splitFrontmatter` closes at `...` or an indented `---`,
+ * ADR 0009 addendum point 6; the scan skips up to the `---` `frontmatterSpan`
+ * closes at). A box the scan does not know (its line lies in the block) is
+ * shown but carries no ordinal: nothing can tick it, so no tick lands on a
+ * twin of the same words in another line.
+ *
+ * A card drawn from a CUT of its note (the pinboard keeps 200 000 characters)
+ * takes its ordinals from the scan of the whole note (`taskOrdinals`): what a
+ * line before the cut is (in the block, in a fence, in a comment) can depend on
+ * text behind the cut, and the tick reads the whole note (second review round
+ * of `aufgaben-im-eigenschaftenblock`, H1).
  */
 
 import * as yaml from "yaml";
 import { parseInlineMarkdown, type InlineNode } from "./inlineMarkdown";
-import { createFenceTracker, readQuoteDepth, sourceLinesOf, stripQuoteMarkers } from "@plainva/core";
+import { createFenceTracker, propertiesLineCount, readQuoteDepth, scanTasks, sourceLinesOf, stripQuoteMarkers } from "@plainva/core";
 import { TASK_LINE_RE } from "./taskToggle";
 
 export type NoteCardBlock =
@@ -25,8 +36,10 @@ export type NoteCardBlock =
   | { kind: "para"; inline: InlineNode[] }
   /** `text` is the line's source after the box, as `listTaskLines` reads it: with
    * the ordinal it names the box, so a tick finds its line in the note as it is
-   * when it is written, not by a place an older state of the note had (§ 3.87 Nr. 4). */
-  | { kind: "task"; ordinal: number; text: string; done: boolean; closed: boolean; indent: number; inline: InlineNode[] }
+   * when it is written, not by a place an older state of the note had (§ 3.87 Nr. 4).
+   * `ordinal` is null when the task scan knows no task on this line (it lies in
+   * the properties block): the box is drawn but cannot be ticked. */
+  | { kind: "task"; ordinal: number | null; text: string; done: boolean; closed: boolean; indent: number; inline: InlineNode[] }
   | { kind: "bullet"; indent: number; ordered: boolean; inline: InlineNode[] }
   | { kind: "quote"; inline: InlineNode[] }
   | { kind: "image"; target: string; alt: string }
@@ -84,10 +97,10 @@ export function inlineToPlain(nodes: InlineNode[]): string {
 }
 
 /** Split "---" frontmatter off; returns body lines and the parsed fm (or null). */
-function splitFrontmatter(content: string): { fm: Record<string, unknown> | null; body: string[] } {
+function splitFrontmatter(content: string): { fm: Record<string, unknown> | null; body: string[]; bodyStart: number } {
   // The task scan's lines (`sourceLines.ts`): the card counts its checkboxes as a tick writes them.
   const lines = sourceLinesOf(content).map((line) => line.text);
-  if (lines[0]?.trim() !== "---") return { fm: null, body: lines };
+  if (lines[0]?.trim() !== "---") return { fm: null, body: lines, bodyStart: 0 };
   for (let i = 1; i < lines.length; i++) {
     const t = lines[i].trim();
     if (t === "---" || t === "...") {
@@ -98,19 +111,63 @@ function splitFrontmatter(content: string): { fm: Record<string, unknown> | null
       } catch {
         /* malformed frontmatter — render the body, drop the meta */
       }
-      return { fm, body: lines.slice(i + 1) };
+      return { fm, body: lines.slice(i + 1), bodyStart: i + 1 };
     }
   }
   // Unterminated frontmatter: treat everything as body (never hide the note).
-  return { fm: null, body: lines };
+  return { fm: null, body: lines, bodyStart: 0 };
+}
+
+/**
+ * The ordinal of each task line of `whole` that lies wholly in `cut`, a prefix
+ * of it, as `scanTasks(whole)` names it.
+ *
+ * A line of the cut counts when its text is the text of the same line of the
+ * whole note: a line the cut goes through does not, nor the empty line a cut
+ * behind `X\r\r` of an `\r\r\n` makes up; a whole line the cut ends behind
+ * does, even before its line end. Whether a line is a task, and its ordinal,
+ * hang only on the lines before it and on where the properties block ends
+ * (`taskScan.ts`): where the block ends alike in the cut and in the whole, the
+ * scan of the cut names the same ordinals, so the whole note is not scanned
+ * (6 MB took 116 ms a card). Where the block of the whole closes behind the
+ * cut, every line of the cut is in it: no task.
+ */
+export function taskOrdinalsBeforeCut(whole: string, cut: string): Map<number, number> {
+  const out = new Map<number, number>();
+  if (cut.length >= whole.length) {
+    for (const task of scanTasks(whole)) out.set(task.line, task.ordinal);
+    return out;
+  }
+  const cutLines = sourceLinesOf(cut);
+  // A line end is at most three characters: behind them the lines of the cut are settled.
+  const head = whole.slice(0, cut.length + 3);
+  const headLines = sourceLinesOf(head);
+  const settled = (i: number) =>
+    headLines[i] !== undefined && headLines[i].text === cutLines[i].text && (i < headLines.length - 1 || head.length === whole.length);
+  const block = propertiesLineCount(whole);
+  if (block >= cutLines.length) return out;
+  const source = propertiesLineCount(cut) === block ? cut : whole;
+  for (const task of scanTasks(source)) {
+    if (task.line < cutLines.length && settled(task.line)) out.set(task.line, task.ordinal);
+  }
+  return out;
 }
 
 export function parseNoteCard(
   content: string,
-  opts?: { maxBlocks?: number; dropLeadingH1?: boolean },
+  opts?: {
+    maxBlocks?: number;
+    dropLeadingH1?: boolean;
+    /** Line -> ordinal from `scanTasks` over the WHOLE note when `content` is a
+     * cut of it (`taskOrdinalsBeforeCut`); without it the card scans `content`. */
+    taskOrdinals?: ReadonlyMap<number, number>;
+  },
 ): ParsedNoteCard {
   const maxBlocks = opts?.maxBlocks ?? DEFAULT_MAX_BLOCKS;
-  const { fm, body } = splitFrontmatter(content ?? "");
+  const { fm, body, bodyStart } = splitFrontmatter(content ?? "");
+  // The ordinal of each task line, as a tick counts it (`noteTaskTick` resolves
+  // through the same scan): the card never counts on its own.
+  const ordinalAt = opts?.taskOrdinals ?? taskOrdinalsBeforeCut(content ?? "", content ?? "");
 
   const pv = fm && typeof fm.plainva === "object" && fm.plainva && !Array.isArray(fm.plainva)
     ? (fm.plainva as Record<string, unknown>)
@@ -127,8 +184,6 @@ export function parseNoteCard(
   let leadingH1: string | null = null;
   let sawContent = false;
 
-  // Task ordinals: count EXACTLY like toggleTaskAtIndex (fence-aware, whole doc).
-  let taskOrdinal = 0;
   const fence = createFenceTracker();
   let fenceDepth = 0;
   let inFence = false;
@@ -150,7 +205,8 @@ export function parseNoteCard(
     paraLines = [];
   };
 
-  for (const line of body) {
+  for (let at = 0; at < body.length; at++) {
+    const line = body[at];
     // The one fence rule (the fence lines themselves never count). A fence
     // also ends with the quote it stood in: then this line is no code at all.
     const kind = fence.step(line);
@@ -175,10 +231,9 @@ export function parseNoteCard(
 
     const taskMatch = line.match(TASK_LINE_RE);
     if (taskMatch) {
-      const ordinal = taskOrdinal++;
-      // Inside a quote or a $$ block the line renders differently, but it
-      // still consumed its ordinal above (toggleTaskAtIndex knows no math
-      // blocks) so rendered checkboxes stay aligned with the file.
+      const ordinal = ordinalAt.get(bodyStart + at) ?? null;
+      // Inside a quote or a $$ block the line renders differently (no box);
+      // its ordinal is the scan's either way, so no other box drifts.
       if (!inMath && !/^\s*>/.test(line)) {
         flushPara();
         tableOpen = false;

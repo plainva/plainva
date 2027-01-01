@@ -473,11 +473,16 @@ html[data-theme-name="lcars"][data-tag-colors="on"] [data-tag-color] { backgroun
   animation: pv-lcars-alert 1.6s ease-in-out infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  [data-theme-name="lcars"][data-theme-variant="red-alert"] header[data-tauri-drag-region]::after,
-  [data-theme-name="lcars"][data-theme-variant="red-alert"] aside[aria-label="Left Sidebar"]::after,
-  [data-theme-name="lcars"][data-theme-variant="red-alert"] aside[aria-label="Right Sidebar"]::after {
+  :root[data-theme-name="lcars"][data-theme-variant="red-alert"]:not([data-motion="on"]) header[data-tauri-drag-region]::after,
+  :root[data-theme-name="lcars"][data-theme-variant="red-alert"]:not([data-motion="on"]) aside[aria-label="Left Sidebar"]::after,
+  :root[data-theme-name="lcars"][data-theme-variant="red-alert"]:not([data-motion="on"]) aside[aria-label="Right Sidebar"]::after {
     animation: none;
   }
+}
+:root[data-theme-name="lcars"][data-theme-variant="red-alert"][data-motion="off"] header[data-tauri-drag-region]::after,
+:root[data-theme-name="lcars"][data-theme-variant="red-alert"][data-motion="off"] aside[aria-label="Left Sidebar"]::after,
+:root[data-theme-name="lcars"][data-theme-variant="red-alert"][data-motion="off"] aside[aria-label="Right Sidebar"]::after {
+  animation: none;
 }
 
 /* Red alert (desktop): a very faint red frame breathes around the whole main

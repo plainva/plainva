@@ -1,6 +1,6 @@
 # FAQ & Troubleshooting
 
-Last reviewed: 2026-12-29
+Last reviewed: 2026-12-30
 
 Answers to the most common questions — from Obsidian compatibility to conflict files and backups.
 
@@ -128,7 +128,7 @@ Plainva skips system files: `.DS_Store`, `Thumbs.db`, `desktop.ini`, `Icon` (fol
 
 ### Why don't I see any animations?
 
-Plainva honors your system's "reduce motion" setting. If transitions and effects are missing (buttons, menus and highlights don't move), animations are turned off in your operating system. On **Windows**: Settings → Accessibility → Visual effects → turn **Animation effects** on. On **macOS**: System Settings → Accessibility → Display → turn **Reduce motion** off.
+Plainva honors your system's "reduce motion" setting. If transitions and effects are missing (buttons, menus and highlights don't move), animations are turned off in your operating system. On **Windows**: Settings → Accessibility → Visual effects → turn **Animation effects** on. On **macOS**: System Settings → Accessibility → Display → turn **Reduce motion** off. To see them in Plainva anyway, set **Animations** to **On** under **Settings → App → Appearance** (on the phone **Settings → Appearance**); **Off** works the other way round and takes them out in Plainva only.
 
 ### How do I change the language?
 

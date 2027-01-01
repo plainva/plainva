@@ -64,6 +64,40 @@ const readerTextParserWithoutCodeSpans = unified()
     (data.micromarkExtensions ??= []).push({ disable: { null: ["codeText"] } });
   });
 
+/**
+ * The constructs micromark reads only inside a paragraph, a heading or a
+ * cell's text (its `text` content): what the blocks of a note are never
+ * decided by. Block, flow and container constructs, and the `string` content
+ * of a fence's info and a definition, are all kept.
+ */
+const TEXT_CONSTRUCTS = ["attention", "autolink", "codeText", "hardBreakEscape", "htmlText", "labelEnd", "labelStartImage", "labelStartLink"];
+
+/** An extension (or a list of them) without what it adds to micromark's `text` content. */
+function withoutTextConstructs(extension: unknown): unknown {
+  if (Array.isArray(extension)) return extension.map(withoutTextConstructs);
+  if (!extension || typeof extension !== "object") return extension;
+  return Object.fromEntries(Object.entries(extension).filter(([key]) => key !== "text"));
+}
+
+/**
+ * A note's blocks as `markdownParser` reads them, without reading the text in
+ * them: every extension of that parser with its block constructs (GFM's
+ * tables and footnote definitions, the properties block), none of what is
+ * read in a paragraph's text. micromark decides every block before it reads
+ * any text in it (the text is tokenized from the blocks' chunks afterwards),
+ * so the blocks are the same, and each is placed at the same lines
+ * (`parseMarkdownBlocks`).
+ */
+const markdownBlockParser = unified()
+  .use(remarkParse)
+  .use(remarkGfm)
+  .use(remarkFrontmatter, ["yaml"])
+  .use(remarkWikiLinks)
+  .use(function withoutText(this: Processor) {
+    const data = this.data() as unknown as { micromarkExtensions?: unknown[] };
+    data.micromarkExtensions = [...(data.micromarkExtensions ?? []).map(withoutTextConstructs), { disable: { null: TEXT_CONSTRUCTS } }];
+  });
+
 const BYTE_ORDER_MARK = 0xfeff;
 
 /** A place in a text: `offset` counts UTF-16 units from its start, `line` and `column` are 1-based. */
@@ -367,6 +401,18 @@ export function parseMarkdownAst(
  */
 export function parseMarkdownTree(text: string, reading: MarkdownReading = NOTE_READING): MarkdownTreeNode {
   return parsedInText((source) => markdownParser.parse(source), text, reading) as unknown as MarkdownTreeNode;
+}
+
+/**
+ * The blocks of a note as `parseMarkdownTree` reads them, for a reader of
+ * where blocks start and end: the same root, quotes, lists, items, footnote
+ * definitions, code, HTML, the properties block, tables with their rows, at
+ * the same lines; no node of the text in them (a paragraph, a heading or a
+ * cell has none). Read under the same budget (`budgetReadingFailed` answers
+ * for it as for that reading).
+ */
+export function parseMarkdownBlocks(text: string, reading: MarkdownReading = NOTE_READING): MarkdownTreeNode {
+  return parsedInText((source) => markdownBlockParser.parse(source), text, reading) as unknown as MarkdownTreeNode;
 }
 
 /**

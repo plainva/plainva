@@ -5,8 +5,10 @@ import org.json.JSONObject;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -50,22 +52,51 @@ public final class WidgetSnapshot {
         public final int minutes;
         /** 0 = none, 3 = highest. */
         public final int priority;
+        /**
+         * A task row's key: sixteen random hex digits the app keeps with the
+         * row for as long as its ref is unchanged. A tap sends it beside the
+         * index, so the app finds the row even after it has written a newer
+         * snapshot. Empty for an appointment and in a snapshot of an older app.
+         */
+        public final String key;
         /** Ticked on the home screen, waiting for the app to redeem it. */
         public boolean pending;
 
-        Row(int index, boolean task, String title, String day, int minutes, int priority) {
+        Row(int index, boolean task, String title, String day, int minutes, int priority, String key) {
             this.index = index;
             this.task = task;
             this.title = title;
             this.day = day;
             this.minutes = minutes;
             this.priority = priority;
+            this.key = rowKey(key);
         }
+    }
+
+    /** A key has one shape; anything else is no key, so a damaged file cannot make a tap name a row. */
+    static String rowKey(String value) {
+        if (value == null || value.length() != 16) return "";
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return "";
+        }
+        return value;
+    }
+
+    /** The key of every row that has one, by index: what the store matches waiting orders against. */
+    public Map<Integer, String> rowKeys() {
+        Map<Integer, String> out = new HashMap<Integer, String>();
+        for (Row row : rows) {
+            if (!row.key.isEmpty()) out.put(Integer.valueOf(row.index), row.key);
+        }
+        return out;
     }
 
     /** The handful of fixed words, in the app's language — dates are formatted natively. */
     public static final class Labels {
         public final String today, overdue, empty, locked, pending, newTask, newJournal;
+        /** What a screen reader says for the box (issue #248); empty in a snapshot of an older app. */
+        public final String tick;
 
         Labels(JSONObject o) {
             today = o.optString("today", "Today");
@@ -75,6 +106,7 @@ public final class WidgetSnapshot {
             pending = o.optString("pending", "");
             newTask = o.optString("newTask", "");
             newJournal = o.optString("newJournal", "");
+            tick = o.optString("tick", "");
         }
     }
 
@@ -107,7 +139,8 @@ public final class WidgetSnapshot {
                         o.optString("title", ""),
                         day,
                         o.isNull("minutes") ? -1 : o.optInt("minutes", -1),
-                        Math.max(0, Math.min(3, o.optInt("priority", 0)))));
+                        Math.max(0, Math.min(3, o.optInt("priority", 0))),
+                        o.optString("key", "")));
             }
             JSONObject labels = root.optJSONObject("labels");
             return new WidgetSnapshot(
