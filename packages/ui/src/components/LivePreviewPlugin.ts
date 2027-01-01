@@ -1116,8 +1116,18 @@ class TableWidget extends WidgetType {
         const value = changed ? editTextToTableCell(input.value) : original;
         renderCell(cell, value); // remove the field, restore the rendered cell
         cell.style.minWidth = heldWidth;
-        if (changed && !replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value))) {
-          tellCarryOver("not-a-table", input.value);
+        // Read in the tree the carrying over reads in (`tableReadIn`): parsed
+        // on to the line below the table's end within the same budget. An
+        // edit from outside far above the open table can leave the state's
+        // tree short of it for a while; where the budget does not reach that
+        // line either, nothing is written and the text stays in the notice
+        // (review of tabellenende-wie-markdown-nachzug, round 4, L1).
+        if (changed) {
+          const doc = view.state.doc;
+          const end = Math.min(this.to, doc.length);
+          const below = doc.lineAt(end).number < doc.lines ? doc.line(doc.lineAt(end).number + 1).to : doc.length;
+          const tree = treeUpTo(view.state, below) ?? undefined;
+          if (!replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value), tree)) tellCarryOver("not-a-table", input.value);
         }
       };
       input.addEventListener("input", () => fitFieldHeight(input));
