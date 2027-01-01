@@ -1,4 +1,5 @@
 import { isLocalStoreBusy, isRequestSendFailure, syncErrorMessage } from "./errorKind.js";
+import { saysNoAnswer } from "./noAnswer.js";
 
 /**
  * Did the SIGN-IN say no? One answer for every account a vault holds: the
@@ -149,9 +150,13 @@ const CONFIG: ReadonlyArray<readonly [string, RegExp]> = [
   ["invalid_scope", /invalid_scope/],
 ];
 
-/** No answer, or an answer that says "later". */
+/**
+ * No answer, or an answer that says "later". A runtime's own sentence for "no
+ * answer" is read from `noAnswer.ts`; one whose answer broke off (`breaksOff`)
+ * is not, and stays "unknown" as before, for the sync classifier to decide.
+ */
 const TRANSIENT_WORDS =
-  /timed out|timeout|\babort|network|offline|failed to fetch|load failed|connection (?:reset|refused|closed|lost|aborted)|socket|\bdns\b|\beconn|enotfound|etimedout|eai_again|temporar|try again|http_network_error|broken pipe|unexpected eof|too many (?:simultaneous )?connections/;
+  /timed out|timeout|\babort|network|offline|connection (?:reset|refused|closed|lost|aborted)|socket|\bdns\b|\beconn|enotfound|etimedout|eai_again|temporar|try again|broken pipe|unexpected eof|too many (?:simultaneous )?connections/;
 
 /**
  * The verdict for one failure, and why. Pure; never throws.
@@ -195,7 +200,7 @@ export function judgeSignIn(error: unknown): SignInJudgement {
   const named = /\b(408|429|5\d\d)\b/.exec(bare);
   if (named) return { verdict: "transient", reason: `http_${named[1]}` };
   const name = error instanceof Error ? error.name : "";
-  if (name === "AbortError" || name === "TimeoutError" || TRANSIENT_WORDS.test(text)) return { verdict: "transient", reason: "network" };
+  if (name === "AbortError" || name === "TimeoutError" || TRANSIENT_WORDS.test(text) || saysNoAnswer(text)) return { verdict: "transient", reason: "network" };
   return { verdict: "unknown", reason: "unrecognised" };
 }
 

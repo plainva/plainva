@@ -614,6 +614,8 @@ const DUE_SAID: Claim<PlaceContext> = [
     return c.s.callsOf("toast.error").some((t) => !!t.args[0] && ts.isIdentifier(bare(t.args[0])) && bound.includes((bare(t.args[0]) as ts.Identifier).text) && c.s.conditionsOf(t).some((k) => k.holds && bound.some((b) => k.test.uses(b))));
   },
 ];
+/** The outcome of a move of due dates goes to the shared `announceTaskDue`. */
+const SAID_BY_ANNOUNCE: Claim<PlaceContext> = ["the outcome is said by announceTaskDue", (c) => c.s.callsOf("announceTaskDue").some((t) => t.args.length === 3)];
 /** The handler of one call answers with an object holding that flag. */
 const callAnswers = (callee: string, flag: string): Claim<PlaceContext> => [
   `a failure of ${callee} is answered as ${flag}: true`,
@@ -855,8 +857,9 @@ const STRETCHES: Stretch[] = [
       P_COUNTED,
     ],
   },
-  { file: "apps/desktop/src/components/tasks/TasksView.tsx", at: "moveDue", calls: {}, how: "the desktop says what taskDueFailureText words", claims: [DUE_SAID] },
-  { file: "apps/mobile/src/services/taskDueAction.ts", at: "announceTaskDue", calls: {}, how: "the phone says what taskDueFailureText words, on the tasks screen and on Today", claims: [DUE_SAID] },
+  { file: "packages/ui/src/lib/taskDueWrite.ts", at: "announceTaskDue", calls: {}, how: "both shells say what taskDueFailureText words, in their task views and on Today", claims: [DUE_SAID] },
+  { file: "apps/desktop/src/components/tasks/TasksView.tsx", at: "moveDue", calls: {}, how: "the desktop's task view says it through announceTaskDue", claims: [SAID_BY_ANNOUNCE] },
+  { file: "apps/desktop/src/components/today/TodayView.tsx", at: "pickDue", calls: {}, how: "Today on the desktop says it through announceTaskDue", claims: [SAID_BY_ANNOUNCE] },
   {
     file: "packages/ui/src/lib/taskRecurrence.ts", at: "writeNextOccurrenceNote", calls: { [set]: 3, [del]: 3 },
     how: "thrown on to whoever ticks the task off: the tick has landed by then, and the failure is answered as spawnFailed",

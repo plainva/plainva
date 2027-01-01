@@ -349,3 +349,21 @@ describe("a series-wide save moves the series by what the person changed (iPhone
     expect(port.eventRows[0]).toMatchObject({ startTs: at(9, 9, 30) });
   });
 });
+
+describe("a timed event without a zone of its own (anker-wanduhr-je-geraet, first review, N8)", () => {
+  it("records the device's zone it was read in; a zoned or all-day event records none", async () => {
+    expect.hasAssertions();
+    const port = new FakePort();
+    const base = { title: "x", version: "v1", allDay: false } as const;
+    port.eventRows = [
+      { ...base, id: "cal-1:float", startTs: 1_000_000, endTs: 2_000_000, floating: true },
+      { ...base, id: "cal-1:zoned", startTs: 1_000_000, endTs: 2_000_000 },
+      { ...base, id: "cal-1:day", startTs: 1_000_000, endTs: 2_000_000, allDay: true, floating: true },
+    ];
+    const { events } = await new DevicePimTarget(port).pullEvents("cal-1", 0, 10_000_000);
+    const zoneOf = (uid: string) => events.find((e) => e.uid === uid)?.wallZone;
+    expect(zoneOf("cal-1:float")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(zoneOf("cal-1:zoned")).toBeUndefined();
+    expect(zoneOf("cal-1:day")).toBeUndefined();
+  });
+});

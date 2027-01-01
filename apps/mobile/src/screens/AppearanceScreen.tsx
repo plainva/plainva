@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ChevronRight, Pencil } from "lucide-react";
-import { AreaBoundary, capitalize, LinkStylePreview, NOTE_LINK_STYLES, WEB_LINK_STYLES, readNoteLinkStyle, readWebLinkStyle } from "@plainva/ui";
+import { AreaBoundary, capitalize, LinkStylePreview, MOTION_PREF_LABEL, MOTION_PREFS, NOTE_LINK_STYLES, WEB_LINK_STYLES, readNoteLinkStyle, readWebLinkStyle } from "@plainva/ui";
 import { APP_LANGUAGES, AVAILABLE_THEMES, clampContentFontSize, getWeekStartSetting, GroupCard, ICON, Row, RowList, SectionLabel, Segmented, SettingField, setWeekStartSetting, Switch, type FontChoice, type FontSlot, type WeekStartSetting, CUSTOM_THEME_ID, themesWithCustom, IconButton } from "@plainva/ui";
 import { FontSlotSheet } from "../components/FontSlotSheet";
 import { FrequencyChips } from "../components/FrequencyChips";
@@ -55,12 +55,6 @@ const LINK_STYLE_LABEL: Record<string, string> = {
   color: "settings.linkStyleColor",
   subtle: "settings.linkStyleSubtle",
 };
-
-const MOTIONS: Array<[MotionPref, string]> = [
-    ["system", t("mobile.motionSystem")],
-    ["on", t("mobile.motionOn")],
-    ["off", t("mobile.motionOff")],
-  ];
 
   // Language sits in the appearance area (desktop parity, redesign P4).
   const languageLabel = (code: string) =>
@@ -243,12 +237,13 @@ const MOTIONS: Array<[MotionPref, string]> = [
         <SectionLabel>{t("settings.groupDisplay")}</SectionLabel>
         <GroupCard>
           <RowList>
-            <SettingField isStatic label={t("mobile.settingMotion")}>
+            {/* The same three choices as the desktop's (issue 245, lib/motion.ts). */}
+            <SettingField isStatic label={t("settings.motion")} info={t("settings.motionDesc")}>
               <Segmented
-                ariaLabel={t("mobile.settingMotion")}
-                options={MOTIONS.map(([id, label]) => ({ value: id, label }))}
+                ariaLabel={t("settings.motion")}
+                options={MOTION_PREFS.map((id) => ({ value: id, label: t(MOTION_PREF_LABEL[id]), testId: `motion-${id}` }))}
                 value={settings.motion}
-                onChange={(v) => update({ motion: v as (typeof MOTIONS)[number][0] })}
+                onChange={(v) => update({ motion: v as MotionPref })}
               />
             </SettingField>
             <Row

@@ -18,6 +18,7 @@ import { AutostartRow, BackgroundSettings } from "./BackgroundSettings";
 import { QuickCaptureSettings } from "./QuickCaptureSettings";
 import { StartViewRow, WindowRestoreRow } from "./WindowSettings";
 import { LinkStyleSettings } from "./LinkStyleSettings";
+import { MotionSettingRow } from "./MotionSettings";
 import { StoredCredentialsCard } from "./StoredCredentialsCard";
 import { Select } from "../Select";
 import { getThemeDef, isModePinned, type ThemePref } from "../../services/theme";
@@ -256,6 +257,7 @@ export const AppearancePage: React.FC<AppearancePageProps> = (p) => {
             />
           </div>
         </SettingRow>
+        <MotionSettingRow />
       </SettingCard>
 
       <SettingCard label={t("settings.groupLinksTags")} testId="appearance-links-tags">

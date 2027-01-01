@@ -577,6 +577,82 @@ Idle cycles against the stand-in with Nextcloud's properties and subtree tags, a
 
 At the 15 s default and 10 000 files that is about 0.22 GB an hour instead of 0.86 GB (a listing by name every cycle) or 1.41 GB (`allprop` every cycle). The device's own time per idle cycle falls with the bytes it parses; the server's time is not measured here.
 
+## Expanding CalDAV objects off the main thread: what it costs (measured 2026-12-27)
+
+A measurement for the expansion worker (one CalDAV object expanded per job, with a deadline, so that an object ical.js does not finish holds neither the interface nor the cycle). It sets the deadline and decides how jobs reach the worker. Nothing in the product changed with it.
+
+```bash
+pnpm exec tsx scripts/perf/caldav-expansion-time.ts                     # Node and WebKit
+pnpm exec tsx scripts/perf/caldav-expansion-time.ts --engine webkit --seeds 0
+```
+
+(from `packages/core`). The script builds `scripts/perf/caldavExpansionBench.ts` once, with the shipped `expandIcsEvents` and ical.js, into one bundle (Vite of `apps/desktop`). Node's main thread, a `worker_threads` worker, a page in Playwright's WebKit and its Web Worker all run that bundle. The window is the app's own: 60 days back, 400 ahead.
+
+**One object, under the work budget (`EXPANSION_WORK_LIMIT`).** Each object is expanded three times and the median counts. There are 27 aimed shapes: the forms of the reviews of `caldav-alte-serien`, rounds 2 and 3, and a few of the same kind in St. John's, Kiritimati and Etc/GMT+12. There are also 480 random series: 12 seeds of 40, any frequency, ages back to the year 1, up to 3 000 exceptions and 500 EXDATEs.
+
+| | Node 24 (V8) | WebKit (JavaScriptCore) |
+|---|---|---|
+| Slowest aimed shape | 485 ms (monthly, `BYSETPOS=-1`, Berlin, since 1970) | 111 ms (the same) |
+| Random series, median | 5.5 ms | 3 ms |
+| Random series, 99th percentile | 135 ms | 36 ms |
+| Slowest random series | 837 ms (monthly, `BYSETPOS=2`, since 1901, 903 exceptions; cut by the work budget) | 171 ms (the same) |
+
+The slowest objects are monthly rules with `BYSETPOS` from long ago. The budget counts the instants ical.js returns, not the days it tests in between, so these are not cut early. V8 is three to five times slower than JavaScriptCore on this code. Of the shells, the Windows desktop (WebView2) and Android (WebView) run V8; macOS, Linux (WebKitGTK) and the iPhone run JavaScriptCore.
+
+**A full pull through a worker.** A calendar as a server lists it: 70 % single events, the rest weekly, daily and monthly series with up to three exceptions. That makes about 25 rows per object in the window. The table compares each object on the main thread, as `pullEvents` does today, with the same objects through a worker with one message in flight. The best of three rounds counts, the order turned each round. Two runs on a machine shared with other work; the numbers move by a few percent between runs.
+
+| Objects | Engine | Main thread | 1 per message | 10 per message | 50 per message | 200 per message | 50 per message, answers as JSON text | The copy alone (`structuredClone`, 10 per message) |
+|---|---|---|---|---|---|---|---|---|
+| 2 000 | Node | 2.8–2.9 s | +11 to +25 % | +7 to +14 % | +5 to +12 % | +6 to +12 % | +4 % | +4 to +6 % |
+| 10 000 | Node | 14.4–14.9 s | +18 to +19 % | +12 to +14 % | +11 to +12 % | +11 % | +10 % | +5 to +7 % |
+| 2 000 | WebKit | 0.97–1.10 s | +22 to +43 % | +8 to +30 % | +6 to +21 % | +8 to +20 % | −3 % | −3 to +19 % |
+| 10 000 | WebKit | 5.0 s | +42 to +49 % | +28 to +30 % | +27 % | +27 % | +14 % | +20 % |
+
+What follows from it:
+
+- **Today a full pull holds the main thread for its whole length.** For 10 000 objects that is 5 s in JavaScriptCore and 15 s in V8 on this machine, and longer on a phone. A worker gives that time back to the interface. The pull itself then takes the extra time in the table.
+- **One object per message costs too much** (+18 to +49 % at 10 000). Most of the rest is the copy of the answers: in WebKit, `structuredClone` of the rows alone costs +20 %. **Answers sent back as one JSON text**, with 50 objects per message, cost the least: +4 % and −3 % at 2 000 objects, +10 % and +14 % at 10 000. Above about 10 % stays only WebKit at 10 000. So the worker takes bundles of 50 and answers each object as JSON text as soon as it is done (`workerExpander` in `packages/core/src/pim/caldavExpansion.ts`).
+
+**The deadline is per object, not per bundle.** It counts from the previous answer and is `max(5 s, 10 × the slowest object seen)`, so a calendar of heavy but legitimate series loses no time to it, however large the bundle. A missed deadline says nothing about one object: the worker is stopped, and the object it was on runs alone in a fresh worker with twice the deadline. Only a miss there marks it overdue (its rows are kept, its address and ETag remembered for the hour of a full refresh, and skipped wherever it stands in a later request: a bundle ends before it); the rest of the bundle goes on in that worker. The base deadline does not grow after a miss, so a hanging object costs at most about three deadlines. Time counts only while the page is visible and the heartbeat (every 250 ms) is on time; a gap over 1 s (the app suspended) or a hidden page counts nothing. JSON does not carry `undefined`, `NaN`, `±Infinity`, `-0` or a `Date`; the answer tags them and the reader puts them back, so a row read through the worker is the row read on the main thread, key for key (an oracle in four device zones, `caldav-expansion-worker.test.ts`).
+
+**The worst case of the deadline, measured 2026-12-28** (`caldav-expansion-time.ts --part expander --heavy 500 --ordinary 2000`; the real `workerExpander`, one run each, this machine; Node 24 for V8, Playwright WebKit for JavaScriptCore). The heavy calendar is 500 monthly `BYSETPOS` series from 1960 to 1999, each legitimate (under the work budget) and among the slowest shapes:
+
+| Full pull | V8: main thread | V8: worker | JSC: main thread | JSC: worker | Overdue |
+|---|---|---|---|---|---|
+| 500 heavy series | 154.3 s | 144.1 s (−6.6 %) | 29.8 s | 30.9 s (+4 %) | 0 of 500 in both |
+| 2 000 ordinary objects | 3.5 s | 3.8 s (+6.7 %) | 1.2 s | 1.5 s (+19 %) | 0 |
+
+No deadline was missed and no object was rerun: a calendar of heavy series loses no time to deadlines, and it takes as long through the worker as on the main thread, which it now leaves free. The +19 % at 2 000 ordinary objects in WebKit is 232 ms in one run, including the worker's start; the throughput table above (+4 % / −3 % at 2 000) measured the transport alone. The phone is measured in package 4, below.
+
+**The worker's start, and whether it stays (measured 2026-12-28, package 4).** Both shells hand every CalDAV target of the cycle the one expander of the session (`sharedCalDavExpander`, `packages/ui/src/pim/caldavExpander.ts`). Its worker starts with the first object a pull hands it and stays: it is started once per app session, not per cycle or per account, and again only after a missed deadline or a crash. `caldav-expansion-time.ts --part start --engine node,chromium,webkit --ordinary 2000`, one run each; Chromium is the engine of the Android WebView, WebKit's JavaScriptCore that of the iPhone, on this machine's CPU:
+
+| 2 000 ordinary objects | Worker start alone | Main thread | Cold (fresh expander) | Warm (same expander, four pulls) |
+|---|---|---|---|---|
+| Node (V8) | 36–41 ms | 3 302 ms | 3 665 ms | 3 415–3 442 ms |
+| Chromium (V8) | 16–26 ms | 2 151 ms | 2 352 ms | 2 189–2 207 ms |
+| WebKit (JSC) | 17–21 ms | 1 106 ms | 1 469 ms | 1 252–1 355 ms |
+
+The worker's start alone is about 20 ms. The rest of a cold pull's surcharge is ical.js running for the first time in a fresh thread (its code not yet optimised), which a warm worker does not pay again. That explains most of the +19 % in WebKit of the table above (232 ms there, 363 ms here, cold). Warm, WebKit still costs +13 to +23 %, the copy of the answers in JavaScriptCore; V8 costs +2 to +4 %.
+
+The idle worker's memory, in Chromium through the DevTools protocol after a collection (`Runtime.getHeapUsage` of the worker): 1.4 MB of heap after one pull, 1.4 MB after five, the same 10 s later. It does not grow with pulls. An idle worker runs no timer (the heartbeat runs only while a bundle is out), so it costs no CPU. **So the worker stays for the session**: 1.4 MB against about 100 to 360 ms of every cold pull. What a thread costs beyond its heap (stack, the engine's own structures) is not in this number. JavaScriptCore has no such interface in Playwright; there the memory is not measured.
+
+**The worker's own file.** A worker build used to carry the whole package entry it imported from: Vite's worker build ran without `packageBarrels()`, so `import { serveExpansionRequest } from "@plainva/core"` brought all of the core (zod, parse5, yaml, micromark, HPKE). Both shells now give their worker builds the same plugin as the page (`worker.plugins` in both `vite.config.ts`). Measured with `pnpm perf:bundle`; the files of the start and of shortly after the start are unchanged:
+
+| Worker file | Before | After |
+|---|---|---|
+| `caldavExpansionWorker` (both shells) | 607 KB | 256 KB (ical.js 268 KB of source in it) |
+| `readAsTextWorker` (the editor's scan, both shells) | 493 KB | 216 KB |
+| `kdf.worker` (key derivation, desktop) | 482 KB | 30 KB |
+| `scriptWorker`, `spawnWorker` | 9 KB, 371 KB | unchanged |
+
+**Bundle gate with the wiring:** desktop start 4.08 MB (baseline 4.07 MB), shortly after 1.83 MB (1.81 MB); phone start 4.29 MB (4.27 MB), shortly after 1.03 MB (1.03 MB); within the budget. On the desktop the expander (`caldavExpander.ts`, 1 KB) loads shortly after the start with the calendar runtime; `caldavExpansion.ts` was there already with package 2. On the phone both come with the calendar targets (`pimTargets`, loaded with the first account).
+- **The deadline.** The base is `EXPANSION_DEADLINE_MS` = 5 s, the floor of the build plan; per session the rule is ten times the slowest answer so far. On the desktop the slowest object takes 0.84 s in V8, so a legitimate object can only miss 5 s on a device five or more times slower than this machine. The phone is not measured here: the factor of a phone against this machine has to come from the Android emulator in CI or from a device, and the base moves with it. A bundle's deadline is the base, not 50 times it, because a bundle of ordinary objects takes milliseconds.
+
+**`performance.now()` while the app is suspended.** WebKit's `performance.now()` comes from `MonotonicTime::now()`, which is `mach_absolute_time()` on Darwin (`Source/WTF/wtf/CurrentTime.cpp`, `Source/WebCore/page/Performance.cpp`). Chromium's `TimeTicks::Now()` on Android is `CLOCK_MONOTONIC` (`base/time/time_now_posix.cc`); timers in both run on the same clocks. Both clocks stop while the device sleeps, but not while only the app is suspended and the device is awake. A deadline measured with them, or with a timer, can therefore pass while neither the worker nor the main thread ran. This was read in the sources and not measured on a device. Two consequences:
+
+- The expansion worker counts its deadline only while the page is visible and the main thread kept time. It uses a heartbeat on the main thread, and a gap longer than a second does not count.
+- **A finding in the existing code:** the scan worker of the editor (`noteScanner` in `packages/ui/src/components/readAsTextScan.ts`) reads neither visibility nor such a gap. A scan that runs while the app goes to the background can count as missed on return. That stops the worker and doubles the deadline, and from then on that editor scans nothing on its own thread. Nothing is written by that; what happens is what follows a missed deadline. It is not changed here.
+
 ## Budgets of the performance plan (§ 4), measured 2026-11-10
 
 Core numbers from `pnpm perf:core` (10 000-note fixture, this machine, after L1); bundle numbers

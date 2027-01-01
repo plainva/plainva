@@ -48,7 +48,11 @@ async function currentLine(line: ReminderLine): Promise<ReminderLine> {
   try {
     const vault = await getMobileVault();
     const notes = await vault.queryService?.listTasks();
-    return (notes && relocateReminderLine(notes, line)) || line;
+    if (!notes) return line;
+    // A note that exists is never left for another one (an unanswered
+    // question counts as "exists": the tick then finds nothing and writes nothing).
+    const ownNoteExists = await vault.adapter.exists(line.path).catch(() => true);
+    return relocateReminderLine(notes, line, ownNoteExists) || line;
   } catch {
     return line;
   }

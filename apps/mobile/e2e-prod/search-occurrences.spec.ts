@@ -74,7 +74,11 @@ test("the phone's search field reaches the sort button", async ({ page, context 
       const gap = s!.x - (f!.x + f!.width);
       expect(gap).toBeGreaterThanOrEqual(0);
       expect(gap).toBeLessThanOrEqual(12);
-      expect(f!.width / viewport!.width).toBeGreaterThan(0.7);
+      // And from the back button on: beside the field stays only what the back button, the sort button and their
+      // gaps take — 118 px in both engines at every width (measured 2026-12-30 at 360, 390 and 412). A share of the
+      // width held only from 394 px on. The field that stays as wide as its content (the fault of 2026-09-24, its
+      // holder put back) leaves 150 to 207 px at 390 and 412; at 360 that field happens to fill the row anyway.
+      expect(viewport!.width - f!.width).toBeLessThanOrEqual(130);
     }).toPass({ timeout: 5000 });
   } finally { sql.close(); }
 });

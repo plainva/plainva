@@ -61,7 +61,7 @@ describe("the account snapshot carries every column of its tables", () => {
     }
   });
 
-  it("brings back reminders, free/busy, the meeting link, categories, the status kind, the working location, the blocks and a task's recurrence", async () => {
+  it("brings back reminders, free/busy, the meeting link, categories, the status kind, the working location, the blocks, the zone a time was read in and a task's recurrence", async () => {
     expect.hasAssertions();
     const event: PimEvent = {
       uid: "e1",
@@ -77,12 +77,13 @@ describe("the account snapshot carries every column of its tables", () => {
       statusKind: "workingLocation",
       workingLocation: "Office",
       blocks: [{ accountId: "acc2", calendarId: "cal9", uid: "x1", mode: "busy" }],
+      wallZone: "Europe/Berlin",
     };
     await repo.replaceEventWindow("acc1", "cal1", 0, Date.parse("2027-01-01T00:00:00Z"), [event]);
     await repo.replaceTaskLists("acc1", [{ id: "l1", name: "Tasks" }]);
     await repo.replaceTasks("acc1", "l1", [{ uid: "t1", listId: "l1", title: "T", completed: false, recurring: true }]);
     const before = { events: await repo.listEvents(0, Date.parse("2027-01-01T00:00:00Z")), tasks: await repo.listTasks("acc1", "l1") };
-    expect(before.events[0]).toMatchObject({ reminders: [10, 0], busy: "free", workingLocation: "Office" });
+    expect(before.events[0]).toMatchObject({ reminders: [10, 0], busy: "free", workingLocation: "Office", wallZone: "Europe/Berlin" });
     expect(before.tasks[0]).toMatchObject({ recurring: true });
 
     const snapshot = await repo.snapshotAccount("acc1");
@@ -106,7 +107,7 @@ describe("the account snapshot carries every column of its tables", () => {
       ...snapshot,
       tables: {
         ...snapshot.tables,
-        pim_events: snapshot.tables.pim_events.map(({ blocks: _b, reminders: _r, busy: _bu, meeting_url: _m, categories: _c, status_kind: _s, working_loc: _w, ...row }) => row),
+        pim_events: snapshot.tables.pim_events.map(({ blocks: _b, reminders: _r, busy: _bu, meeting_url: _m, categories: _c, status_kind: _s, working_loc: _w, wall_zone: _z, ...row }) => row),
         pim_tasks: snapshot.tables.pim_tasks.map(({ recurring: _r, ...row }) => row),
       },
     };
@@ -121,7 +122,8 @@ describe("the account snapshot carries every column of its tables", () => {
     const [task] = await repo.listTasks("acc1", "l1");
     expect(task).toMatchObject({ uid: "t1", title: "T" });
     expect(task!.recurring).toBeUndefined();
-    const raw = await db.query<Record<string, unknown>>("SELECT busy, reminders, working_loc FROM pim_events WHERE uid = 'e1'");
-    expect(raw).toEqual([{ busy: null, reminders: null, working_loc: null }]);
+    const raw = await db.query<Record<string, unknown>>("SELECT busy, reminders, working_loc, wall_zone FROM pim_events WHERE uid = 'e1'");
+    // A row restored without its zone is one stored before the cache knew it: not judged until read again.
+    expect(raw).toEqual([{ busy: null, reminders: null, working_loc: null, wall_zone: null }]);
   });
 });

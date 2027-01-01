@@ -15,7 +15,8 @@ export interface MailFieldsProbeWindow extends Window {
     /** The words of `raw` as a person and the assistant part them: at white space and angle brackets, no format character. */
     words(raw: string): string[];
     /** The words of the element `selector` (the `nth` of them) as a person reads them. */
-    judge(selector: string, nth: number, words: string[]): FieldWordRead[];
+    /** `mayShorten`: the field is a list row, which cuts its line (see `fieldWordsRead`). */
+    judge(selector: string, nth: number, words: string[], mayShorten: boolean): FieldWordRead[];
     /** The same words in the model of the field the measurement lays out. */
     model(selector: string, nth: number, raw: string, lines: boolean, words: string[]): FieldWordRead[];
   };
@@ -44,6 +45,6 @@ page.mailFieldsProbe = {
   },
   // Split where a head puts an address in angle brackets; a list's comma and a sentence's end are no part of a word.
   words: (raw) => stripInvisible(raw).text.split(/[\s<>]+/).map((word) => word.replace(/^[,;]+|[,;:.!]+$/g, "")).filter(Boolean),
-  judge: (selector, nth, words) => fieldWordsRead(element(selector, nth), words),
+  judge: (selector, nth, words, mayShorten) => fieldWordsRead(element(selector, nth), words, mayShorten),
   model: (selector, nth, raw, lines, words) => fieldModelRead(element(selector, nth), raw, lines, words),
 };

@@ -602,6 +602,14 @@ export class SyncWorker {
    * already holds notes never makes them silently (review 2026-10-27).
    */
   public onFirstCycleComplete?: (outcome: { skipped: string[]; conflictCopies: string[] }) => void;
+  /**
+   * Every cycle that begins, and every one that ended, whether it got through or failed or was abandoned: what a
+   * shell's `FilesFreshness` waits for before the calendar's write-back writes (anker-wanduhr-je-geraet). What
+   * `onCycleStart` gives back comes back to `onCycleEnd` for the same cycle (a cycle the watchdog abandoned may end
+   * after the next one began). Never thrown out of: a hook that throws is logged.
+   */
+  public onCycleStart?: () => number;
+  public onCycleEnd?: (info: { started: number | undefined }) => void;
   private firstCycleComplete = false;
   /** The conflict copies the sync kept before its first complete cycle. */
   private firstCycleCopies: string[] = [];
@@ -916,9 +924,16 @@ export class SyncWorker {
     }
   }
 
+  /** Started once and stopped since (paused, ended after an error it does not retry): no cycle of it will come. */
+  public get halted(): boolean {
+    return this.everStarted && !this.isRunning;
+  }
+  private everStarted = false;
+
   public start() {
     if (this.isRunning) return;
     this.isRunning = true;
+    this.everStarted = true;
     console.log(`[SyncWorker] started (poll interval ${this.intervalMs}ms)`);
     // Recover operations that got stuck (manual-intervention / backoff) in a
     // previous session before running the first cycle, then sync.
@@ -1125,10 +1140,22 @@ export class SyncWorker {
     this.isSyncing = true;
     const gen = ++this.activeCycleGen;
     this.armWatchdog(gen);
+    let started: number | undefined;
+    try {
+      started = this.onCycleStart?.();
+    } catch (e) {
+      console.error("[SyncWorker] onCycleStart failed:", e);
+    }
     const cycle = (async () => {
       try {
         await this.runCycle(gen);
       } finally {
+        // Said for a cycle the watchdog abandoned too, once it settles, with what its own start was given.
+        try {
+          this.onCycleEnd?.({ started });
+        } catch (e) {
+          console.error("[SyncWorker] onCycleEnd failed:", e);
+        }
         // A watchdog abandon bumped the generation and already freed the
         // worker — a zombie cycle settling later must not clear the fresh
         // cycle's state or double-schedule.

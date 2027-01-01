@@ -1,5 +1,6 @@
 import { test, expect, type Page } from "./clockedTest";
 import { readVaultFile, seedExampleNote, type MobileTestGlobals, vaultFolderNames } from "./exampleVault";
+import { selectAllInEditor } from "./selectAll";
 
 async function read(page: Page, path: string) {
   return page.evaluate(async path => (await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.readFile({ path: "vault/" + path, directory: "DATA", encoding: "utf8" })).data, path);
@@ -13,7 +14,7 @@ async function openNote(page: Page) {
   await expect(page.getByTestId("note-menu")).toBeVisible();
 }
 
-test("a real mobile conflict keeps one editable local copy through saves, reload and resolution", async ({ page }) => {
+test("a real mobile conflict keeps one editable local copy through saves, reload and resolution", async ({ page, browserName }) => {
   test.setTimeout(90_000);
   const errors: string[] = [];
   page.on("pageerror", error => errors.push(error.message));
@@ -35,7 +36,7 @@ test("a real mobile conflict keeps one editable local copy through saves, reload
     // Use the editor's selection command, including its frontmatter protection.
     // Native contenteditable fill bypasses CodeMirror's transaction selection.
     await editor.click();
-    await page.keyboard.press("ControlOrMeta+A");
+    await selectAllInEditor(page, browserName);
     await page.keyboard.insertText(latest.slice("---\ntype: Note\n---\n".length));
     await expect.poll(async () => {
       const copies = (await vaultFolderNames(page)).filter(name => name.includes(".CONFLICT-"));
@@ -72,7 +73,7 @@ for (const exit of [
   { id: "compare-keep-both", name: "keep both" },
   { id: "compare-discard", name: "delete the copy" },
 ] as const) {
-  test(`after "${exit.name}" in the comparison, the open note shows the note again, not the working copy`, async ({ page }) => {
+  test(`after "${exit.name}" in the comparison, the open note shows the note again, not the working copy`, async ({ page, browserName }) => {
     test.setTimeout(90_000);
     const errors: string[] = [];
     page.on("pageerror", error => errors.push(error.message));
@@ -89,7 +90,7 @@ for (const exit of [
       await (globalThis as MobileTestGlobals).Capacitor.Plugins.Filesystem.writeFile({ path: "vault/Example.md", directory: "DATA", encoding: "utf8", data });
     }, foreign);
     await editor.click();
-    await page.keyboard.press("ControlOrMeta+A");
+    await selectAllInEditor(page, browserName);
     await page.keyboard.insertText("# Example\n\nLocal text.\n");
     await expect.poll(async () => (await vaultFolderNames(page)).filter(name => name.includes(".CONFLICT-")).length).toBe(1);
     const banner = page.getByText("You are editing your conflict copy. It will sync after you merge it.");
