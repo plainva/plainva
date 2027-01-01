@@ -493,6 +493,38 @@ function leafReplay(text: string, leaf: Token, line: number, quotes: number): st
   return null;
 }
 
+/**
+ * Where a paragraph stands in its reference definitions at a line (`contentReplay`): behind text (`TEXT`, every later
+ * line is text), or behind definitions only, none of them open across the line (`DEFINITIONS`, the line may begin
+ * another one).
+ */
+const TEXT = 1;
+const DEFINITIONS = 2;
+
+/** Where the text of a paragraph's line begins behind its markers: past every quote marker, blank and tab. */
+function contentStartOf(text: string, at: number): number {
+  while (text.charCodeAt(at) === 0x20 || text.charCodeAt(at) === 0x09 || text.charCodeAt(at) === 0x3e) at++;
+  return at;
+}
+
+/** Whether the character at `at` may open a definition's title (`"`, `'`, `(`). */
+const mayOpenTitle = (text: string, at: number): boolean => text.charCodeAt(at) === 0x22 || text.charCodeAt(at) === 0x27 || text.charCodeAt(at) === 0x28;
+
+/**
+ * Whether a definition begun at the `[` at `at` fails on its own line, whatever follows the line: its label holds an
+ * unescaped `[` before its `]`, or its `]` is not followed by `:` (micromark's `factoryLabel` and `definition`). Not
+ * where a backslash comes first, nor where the line ends before the label does: the label may go on on the next line.
+ */
+function definitionFailsOnItsLine(text: string, at: number): boolean {
+  for (let i = at + 1; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0x0a || code === 0x0d || code === 0x5c) return false;
+    if (code === 0x5b) return true;
+    if (code === 0x5d) return text.charCodeAt(i + 1) !== 0x3a;
+  }
+  return false;
+}
+
 /** A list item or a footnote opened again in front of a window: where it began in the note, what opens it, and the line it was opened on. */
 interface Opener {
   origin: number;
@@ -780,6 +812,8 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   let replay = "";
   // The leaf the replay opens again, and the list items and footnotes it opens again (`containerReplay`).
   let pending: Token | null = null;
+  // Where the replayed leaf, a paragraph, stands in its definitions at the window's first line (`contentReplay`).
+  let pendingMode = TEXT;
   let reopened: Opener[] = [];
   const openers = new Map<number, Opener>();
   // How the window's first line was reached: at a clean line (a block of the note may begin there), or by a replay.
@@ -893,7 +927,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
   // The windows read before this one, each as it began (`taken`): where a replay its check let through reads otherwise
   // in the window it begins, the window that cut is read again without the cut (`untaken`) — and so on back, where
   // that window, grown, reads its own replay otherwise.
-  const taken: Array<{ first: number; replay: string; pending: Token | null; reopened: Opener[]; startFacts: number; count: number }> = [];
+  const taken: Array<{ first: number; replay: string; pending: Token | null; pendingMode: number; reopened: Opener[]; startFacts: number; count: number }> = [];
   const untaken = new Map<number, Set<number>>();
   // The leaves a window may not be cut in, by the window's first line: a leaf whose replay the window behind read
   // otherwise. Such a leaf is one whose kind its end decides (a definition and a paragraph under an underline, a
@@ -978,7 +1012,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
         down.add(pending.from);
         leavesDown.set(before.first, down);
       }
-      ({ first, replay, pending, reopened, startFacts } = before);
+      ({ first, replay, pending, pendingMode, reopened, startFacts } = before);
       store.count = before.count;
       want = windowLines;
       continue;
@@ -1058,9 +1092,57 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
       if (state.leaves.length > 0 || state.quotes + state.lists + state.footnotes > 0 || lazyLine(index)) return false;
       return !isBlankLine(text.slice(lineStarts[index], lineEndOf(index)));
     };
+    /**
+     * The replay of the paragraph `leaf` open across the line `index`, and where the paragraph then stands in its
+     * definitions (`TEXT`, `DEFINITIONS`). A paragraph whose text begins with `[` may begin with reference
+     * definitions, and what a later line makes of it hangs on them: an underline makes a heading only of text. Its
+     * first line alone does not stand where the paragraph stands at the cut — `[a` of `[a\nb]: c` is text alone, and
+     * `[a]: b` alone is a definition where the note has text behind it — and a definition over several lines, its
+     * label or its title, is decided only where it ends: the title of `[a]: b` on the next line, open across ten
+     * thousand lines, makes them one definition if it closes and text if it does not (`blockstufe-definition-ueber-
+     * schnitt`, F1 of the review of `blockstufe-fenster-609601`: in windows a setext heading the note did not have,
+     * and the journal over its budget wrote an entry behind the first of two). So such a paragraph is cut only where
+     * the window proves where it stands, whatever the lines behind the window hold, and is replayed with a line of its
+     * own in that state:
+     * - behind definitions only, the last of them ending on the line before and the line not one that may open its
+     *   title: `[x]: y` — the line begins what it begins behind any definition;
+     * - behind text: `x`, where the text began on a line no definition and no title may begin on (the paragraph's
+     *   first line itself where nothing stands in front of it: read alone, it is the text it is in the note).
+     * Never within a definition the window read across the line, nor where a definition or a title may begin on the
+     * text's first line: the window grows over it instead, and where no window holds it the reading ends there,
+     * its rest unread and said so (`readTo`).
+     */
+    const contentReplay = (leaf: Token, index: number, own: string): { replay: string; mode: number } | null => {
+      if (text.charCodeAt(blanksAfter(text, leaf.from)) !== 0x5b) return { replay: own, mode: TEXT };
+      const at = lineStarts[index];
+      const definitions = tokensRead.definitions;
+      if (definitions.some((definition) => definition.from < at && definition.to > at)) return null;
+      const prefix = text.slice(lineStartOf(text, leaf.from), leaf.from);
+      const opensHere = leaf.from >= start;
+      if (!opensHere && pendingMode === TEXT) return { replay: `${prefix}x\n`, mode: TEXT };
+      // The window's lines of the paragraph in front of the cut: definitions from its first line on, then text.
+      let line = opensHere ? lineIndexIn(leaf.from) : first;
+      let defined = !opensHere;
+      const before = definitions.filter((definition) => definition.from >= Math.max(leaf.from, start) && definition.from < at).sort((a, b) => a.from - b.from);
+      for (const definition of before) {
+        // A definition behind text the parser does not read: the window is not read as the note.
+        if (lineIndexIn(definition.from) !== line) return null;
+        line = lineIndexIn(definition.to) + 1;
+        defined = true;
+      }
+      if (line === index) {
+        if (mayOpenTitle(text, contentStartOf(text, at))) return null;
+        return { replay: `${prefix}[x]: y\n`, mode: DEFINITIONS };
+      }
+      const textAt = opensHere && line === lineIndexIn(leaf.from) ? blanksAfter(text, leaf.from) : contentStartOf(text, lineStarts[line]);
+      if (defined && mayOpenTitle(text, textAt)) return null;
+      if (text.charCodeAt(textAt) === 0x5b && !definitionFailsOnItsLine(text, textAt)) return null;
+      return { replay: defined ? `${prefix}x\n` : own, mode: TEXT };
+    };
     let cut = -1;
     let leaf: Token | null = null;
     let next = "";
+    let nextMode = TEXT;
     let opened: Opener[] = [];
     if (!whole) {
       windowRejected = 0;
@@ -1088,8 +1170,11 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
         // text there and an item alone).
         if (open?.type === "table" && lineStartOf(text, at - 1) <= lineStartOf(text, lineStartOf(text, open.from) + lineOf(text, open.from).length)) continue;
         if (open?.type === "content" && open.from >= start && (interrupting(lineIndexIn(open.from)) || behindIndentedCode[lineIndexIn(open.from) - first]) && !paragraphAlone(open)) continue;
-        const own = open ? leafReplay(text, open, at, state.quotes) : "";
-        if (own === null) continue;
+        const leafOwn = open ? leafReplay(text, open, at, state.quotes) : "";
+        if (leafOwn === null) continue;
+        const ownRead = open?.type === "content" ? contentReplay(open, index, leafOwn) : { replay: leafOwn, mode: TEXT };
+        if (ownRead === null) continue;
+        const own = ownRead.replay;
         let plan: { replay: string; opened: Opener[] } | null = { replay: "", opened: [] };
         if (state.lists + state.footnotes > 0) {
           const spanning = tokens.filter((token) => CONTAINER_OF[token.type] !== undefined && token.from < at && token.to > at);
@@ -1100,6 +1185,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
         cut = index;
         leaf = open ?? null;
         next = plan.replay + own;
+        nextMode = ownRead.mode;
         opened = plan.opened;
       }
     }
@@ -1127,7 +1213,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     }
     stats.windows++;
     if (leaf || next !== "") stats.replays++;
-    taken.push({ first, replay, pending, reopened, startFacts, count: store.count });
+    taken.push({ first, replay, pending, pendingMode, reopened, startFacts, count: store.count });
     const until = whole ? last : cut;
     const untilAt = whole ? text.length : lineStarts[cut];
     // The leaves of the window up to its cut, and the facts of its lines.
@@ -1146,6 +1232,7 @@ export function readNoteBlocks(text: string, lineStarts: readonly number[], read
     // The facts of the line the next window begins on, as this window read it: a cut by a replay is no clean line.
     startFacts = (cleanAt(cut, false) ? LINE_BLOCK_START : 0) | (cleanAt(cut, true) ? LINE_PIECE_START : 0) | (topAt(cut) ? LINE_TOP_BEGINS : 0);
     pending = leaf;
+    pendingMode = nextMode;
     replay = next;
     reopened = opened;
     first = cut;

@@ -341,13 +341,19 @@ export function blockNoteOutline(raw: string, clean: ReturnType<typeof stripAnch
   const lead = opensUnclosedProperties(text) ? "---\n\n" : "";
   // Only where the leaf, read alone, is one heading over all its lines — definitions in front of it aside —: a first
   // line that alone opens another block (a lazy `- a` of the note) reads otherwise alone (undefined).
+  // A heading whose first line begins with U+FEFF, behind a blank line: at the start of the text the parser takes the
+  // character for a byte order mark and leaves it out, where the note, in which it stands within, reads it as the
+  // heading's (F6 of the review of `blockstufe-fenster-609601`: `\uFEFFJournal` over `===` read `Journal` over the
+  // budget). The block stage begins no reading on such a line (`cleanAt`); this is the one place a line of the note is
+  // read as a text of its own from its start.
   const headingAlone = (source: string, end = endOfText(source)): { heading: SourceNode; before?: { from: number; to: number } } | undefined => {
-    const own = (parseMarkdownTree(lead + source).children as SourceNode[] | undefined ?? []).filter((node) => (node.position?.start.offset ?? 0) >= lead.length);
+    const front = lead === "" && source.charCodeAt(0) === 0xfeff ? "\n" : lead;
+    const own = (parseMarkdownTree(front + source).children as SourceNode[] | undefined ?? []).filter((node) => (node.position?.start.offset ?? 0) >= front.length);
     const at = own.findIndex((node) => node.type === "heading");
     if (at < 0 || own.some((node, i) => i !== at && node.type !== "definition")) return undefined;
-    if ((own[at].position?.end.offset ?? 0) - lead.length < end) return undefined;
+    if ((own[at].position?.end.offset ?? 0) - front.length < end) return undefined;
     if (at === 0) return { heading: own[at] };
-    return { heading: own[at], before: { from: own[0].position!.start.offset! - lead.length, to: own[at - 1].position!.end.offset! - lead.length } };
+    return { heading: own[at], before: { from: own[0].position!.start.offset! - front.length, to: own[at - 1].position!.end.offset! - front.length } };
   };
   const nodes: NoteOutlineNode[] = [];
   const tops: number[] = [];

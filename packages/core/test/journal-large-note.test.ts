@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { analyzeNoteOutline } from "../src/noteSource.ts";
+import { analyzeNoteOutline, readNoteOutline } from "../src/noteSource.ts";
 import { insertJournalEntry, parseJournal, removeJournalEntry, replaceJournalEntry, restoreJournalEntry, setJournalEntryTask, toggleJournalTask } from "../src/journal.ts";
 import { DESKTOP_NOTE_BUDGET, INLINE_PARSE_BUDGET, NOTE_BUDGET, readAsTextParts, setNoteBudget } from "../src/inlineParseBudget.ts";
 import { rng } from "../scripts/perf/blockStageNotes.ts";
@@ -104,9 +104,14 @@ describe("the journal of a note over its budget", () => {
     // one — and the heading ended the journal's section there (seed 609601 of the block stage search, 2026-12-26).
     // Over its budget the entry went under the heading, past `09:00`, or into the next section.
     const definitions = Array.from({ length: 1_500 }, (_, i) => `[d${i}]: T${i}.md`).join("\n");
+    const title = Array.from({ length: 1_500 }, (_, i) => `q ${i}`).join("\n");
     const DAYS: Record<string, string> = {
       "a definition over two lines in front of them": `## Journal\n\n[multi\nline]: d.md\n${definitions}\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
       "a definition and text in front of them": `## Journal\n\n- 08:00 first\n\n[a]: b\ntext\n${definitions}\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
+      // A definition whose title runs over the window's cut (F1 of the review of `blockstufe-fenster-609601`): read
+      // again from the paragraph's first line, the windows read a heading, and the entry went behind the first.
+      "a definition over two lines whose title runs over 1 500 lines": `## Journal\n\n- 08:00 first\n\n[multi\nline]: d.md\n"${title}"\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
+      "a destination on the next line and a title over 1 500 lines": `## Journal\n\n- 08:00 first\n\n[first]:\n  d.md\n"${title}"\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
     };
     for (const [day, raw] of Object.entries(DAYS)) {
       setNoteBudget(OFF);
@@ -116,6 +121,24 @@ describe("the journal of a note over its budget", () => {
       expect(whole[1], day).toMatchObject({ ok: true });
     }
   }, 120_000);
+
+  it("reads the text of a heading whose first line begins with U+FEFF as with the budget off", () => {
+    expect.hasAssertions();
+    // A heading read alone began its text with the character, which the parser took for a byte order mark and left
+    // out: over the budget the journal's heading read `Journal`, with the budget off `\uFEFFJournal` (F6 of the review
+    // of `blockstufe-fenster-609601`, seed 990202 of its journal oracle, note 48).
+    const found: string[] = [];
+    for (const heading of ["\uFEFFJournal\n===", "\uFEFFJournal [[x]]\n---", "\uFEFFJour\nnal\n==="]) {
+      // Long enough that a budget can read it (`overTheGate`).
+      const raw = `# Tag\n\n- 08:00 a\n\n${"Ein Absatz mit [[Link]] und etwas Text.\n\n".repeat(200)}${heading}\n\n- 09:00 first\n\ntext [[A]]\n`;
+      setNoteBudget(OFF);
+      const whole = [parseJournal(raw, { heading: "\uFEFFJournal" }), analyzeNoteOutline(raw).filter((node) => node.type === "heading").map((node) => node.text)];
+      setNoteBudget(1);
+      const over = [parseJournal(raw, { heading: "\uFEFFJournal" }), readNoteOutline(raw).nodes.filter((node) => node.type === "heading").map((node) => node.text)];
+      if (JSON.stringify(over) !== JSON.stringify(whole)) found.push(`${JSON.stringify(heading)}: ${JSON.stringify(over)} against ${JSON.stringify(whole)}`);
+    }
+    expect(found).toEqual([]);
+  });
 
   const hhmm = (i: number) => `${String(Math.floor(i / 60) % 24).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`;
   const DAYS: Record<string, (n: number) => string> = {

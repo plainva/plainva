@@ -1528,7 +1528,14 @@ stage, run in windows of at most `BLOCK_STAGE_COST` (32 MB of what the stage hol
 times that on the desktop). A window ends at a line nothing open crosses, or behind a replay of what is
 open there — a table's head and delimiter row, a fence's or an HTML block's opening line, a paragraph's
 first line and the line before, the list items and footnotes around — and the parser's reading of the
-replay must agree with the window before it is used. A line of thousands of words
+replay must agree with the window before it is used. A paragraph whose text begins with `[` may begin
+with reference definitions, and a definition over several lines is decided only where it ends (a title
+of ten thousand lines is one definition if it closes, text if not): such a paragraph is cut only where
+the window proves where it stands — between two definitions, the line behind not one that may open a
+title, or in text that no definition and no title may begin — and is replayed with `[x]: y` or `x`
+for that state, never within a definition (2027-01-01, `blockstufe-definition-ueber-schnitt`: before,
+a cut within one read a setext heading the note did not have, and a paragraph of 100 000 definitions
+behind a label over two lines was not read at all). A line of thousands of words
 has the blanks behind its start read as `x` by the stage (the table parser makes a token of every word
 while it asks whether a line is a header row: a line of 232 KB of words between paragraphs, found by the
 hunt, ran the phone's stage out of 128 MB); its markers, its start, its pipes and its trailing blanks are

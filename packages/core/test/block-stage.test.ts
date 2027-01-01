@@ -758,6 +758,114 @@ describe("a paragraph read again from its first line in the run of its definitio
   }, 120_000);
 });
 
+describe("a definition a window's cut stands within", () => {
+  // A definition over several lines — its label, its destination on the next line, its title — is decided only where
+  // it ends: a title of ten thousand lines makes one definition if it closes and text if it does not. A paragraph cut
+  // within one was read again from its first line alone, which stands elsewhere than the cut in the definition; the
+  // check of the cut read to the window's end only, and where the window did not reach the definition's end, both
+  // read it alike, and the next window read a setext heading the note does not have (F1 of the review of
+  // `blockstufe-fenster-609601`: 2 352 of 277 992 readings of its form search, at `main` and the head alike). Such a
+  // paragraph is now cut only where the window proves where it stands, and read again with a line of that state.
+  const rep = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+  const HEADS: Record<string, string> = {
+    "a label over two lines": "[multi\nline]: def.md",
+    "a label over three lines": "[multi\nline\nmore]: def.md",
+    "a destination on the next line": "[first]:\n  def.md",
+    "a title on the third line": "[a]:\n  b\n  \"title\"",
+    "a title over three lines": "[a]: b \"t\nu\nv\"",
+    "a title never closed": "[a]: b \"never closed",
+  };
+  const RUNS: Record<string, (n: number) => string> = {
+    "a title of n lines": (n) => `"${rep(n, (i) => `q ${i}`)}"`,
+    "a title in parentheses": (n) => `(${rep(n, (i) => `p ${i}`)})`,
+    "a definition with a long title": (n) => `[t]: x "${rep(n, (i) => `title line ${i}`)}"`,
+    "a long label": (n) => `[${rep(n, (i) => `label${i}`)}]: x`,
+  };
+  const BOXES: Record<string, [string, string]> = { "": ["", ""], "in a quote": ["> ", "> "], "in an item": ["- ", "  "] };
+  const form = (head: string, run: string, tail: string, [first, rest]: [string, string]) =>
+    `${[head, run, tail].join("\n").split("\n").map((line, i) => (i === 0 ? first : rest) + line).join("\n")}\n\nafter [[A]]\n\n## Next\n\n- 09:00 x\n`;
+
+  it("reads every form of it as the note read whole, in windows of every size", () => {
+    expect.hasAssertions();
+    const found: string[] = [];
+    for (const [h, head] of Object.entries(HEADS))
+      for (const [r, run] of Object.entries(RUNS))
+        for (const n of [3, 12])
+          for (const tail of ["-", "===", "---"])
+            for (const [b, box] of Object.entries(BOXES)) {
+              const text = form(head, run(n), tail, box);
+              for (const lines of [2, 3, 5, 8, 13]) {
+                const diff = windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY });
+                if (diff) found.push(`${h}, ${r} (${n}), ${tail} ${b}, windows of ${lines}: ${diff.slice(0, 160)}`);
+              }
+            }
+    expect(found).toEqual([]);
+  }, 300_000);
+
+  it("reads the smallest note of the review as read whole", () => {
+    expect.hasAssertions();
+    const text = `[multi\nline]: def.md\n"${rep(6, (i) => `q ${i}`)}"\n-\n\nafter [[A]]\n`;
+    for (const lines of [3, 8]) expect(windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY }), `${lines}`).toBeNull();
+  });
+
+  it("reads a title longer than a window in the product's windows as read whole", () => {
+    expect.hasAssertions();
+    const found: string[] = [];
+    for (const head of ["[multi\nline]: def.md", "[first]:\n  def.md"]) {
+      for (const tail of ["-", "==="]) {
+        const diff = windowsAgainstWhole(`${head}\n"${rep(1_500, (i) => `q ${i}`)}"\n${tail}\n\nafter [[A]]\n`, NOTE, {});
+        if (diff) found.push(`${head.split("\n")[0]} ${tail}: ${diff.slice(0, 160)}`);
+      }
+    }
+    expect(found).toEqual([]);
+  }, 120_000);
+
+  it("cuts between definitions and in text behind them, where nothing of a definition stands open", () => {
+    expect.hasAssertions();
+    // A paragraph whose first line alone is no definition, then a long run of definitions (F2 of the review): read
+    // again from that line, the run behind a cut was text, so no cut held, and the reading gave up at the paragraph's
+    // start (100 000 lines on the phone). Cut between two definitions, read again behind one, it reads on.
+    const defs = rep(2_000, (i) => `[d${i}]: T${i}.md`);
+    const found: string[] = [];
+    for (const [name, text] of Object.entries({
+      "a label over two lines, definitions": `[multi\nline]: x.md\n${defs}\n\nafter [[A]]\n`,
+      "a definition, text, definitions": `[a]: b\ntext\n${defs}\n-\n\nafter [[A]]\n`,
+      "definitions, text": `[multi\nline]: x.md\n${defs}\n${rep(2_000, (i) => `text ${i}`)}\n-\n\nafter [[A]]\n`,
+    })) {
+      const stats = { windows: 0, replays: 0, regrows: 0, rejected: 0, passes: 0, lines: 0, exhausted: 0 };
+      const diff = windowsAgainstWhole(text, NOTE, { lines: 100, cost: Number.POSITIVE_INFINITY, stats });
+      if (diff) found.push(`${name}: ${diff.slice(0, 160)}`);
+      // Every window is cut: none grows over the paragraph.
+      if (stats.regrows > 0) found.push(`${name}: ${stats.regrows} windows grew`);
+    }
+    expect(found).toEqual([]);
+  }, 120_000);
+
+  it("reads text behind definitions as text where a later line could close a label its first line opens", () => {
+    expect.hasAssertions();
+    // Behind definitions the paragraph's text is text whatever follows; its first line `[multi` read again would open a
+    // label that `l4]: x` closes in the next window — a definition, and a heading under it the note does not have.
+    const found: string[] = [];
+    for (const mid of ["line]: d.md\ntext", "text", "line]: d.md\n[c]: e\ntext"])
+      for (const n of [2, 5, 12])
+        for (const close of ["]: x", "]: x \"t\"", "]:\n  x"])
+          for (const tail of ["-", "==="])
+            for (const lines of [2, 3, 5, 8]) {
+              const text = `[multi\n${mid}\n${rep(n, (i) => `l${i}`)}${close}\n${tail}\n\nafter [[A]]\n`;
+              const diff = windowsAgainstWhole(text, NOTE, { lines, cost: Number.POSITIVE_INFINITY });
+              if (diff) found.push(`${JSON.stringify(mid)}, ${n}, ${JSON.stringify(close)} ${tail}, windows of ${lines}: ${diff.slice(0, 160)}`);
+            }
+    expect(found).toEqual([]);
+  }, 120_000);
+
+  it("reads a paragraph of 100 000 definitions behind a label over two lines to its end at the phone's cost", () => {
+    expect.hasAssertions();
+    const text = `[multi\nline]: x.md\n${rep(100_000, (i) => `[d${i}]: T${i}.md`)}\n\nafter [[A]]\n`;
+    const read = readNoteBlocks(text, lineStartsOf(text), NOTE);
+    expect([read.readTo, read.count]).toEqual([text.length, 2]);
+  }, 120_000);
+});
+
 describe("the check's comparison of a line", () => {
   it("tells two readings of a line apart that differ in its laziness alone, or in any one thing that stands across it", () => {
     expect.hasAssertions();
