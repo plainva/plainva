@@ -5,8 +5,7 @@ vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { parseMarkdownTree } from "@plainva/core";
-import { tableInRange } from "@plainva/ui";
+import { parseMarkdownBlocks, parseMarkdownTree } from "@plainva/core";
 import { frontmatterBlock } from "../../../../packages/ui/src/components/frontmatterBlockParser";
 import { anchorAwareHtmlBlock } from "../../../../packages/ui/src/components/anchorBlockParser";
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
@@ -14,6 +13,7 @@ import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wik
 import { tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
 import { tableReadingsChangedTo, tableReadingsField, tablesAsRead } from "../../../../packages/ui/src/components/tableProof";
 import { forceFullParse } from "../test-parse";
+import { tableGates } from "../test-table-gates";
 
 /**
  * A table is drawn only where micromark reads the same start and the same
@@ -25,27 +25,35 @@ type MdNode = { type: string; children?: MdNode[]; position?: { start: { line: n
 const lang = markdown({ base: markdownLanguage, extensions: [frontmatterBlock, anchorAwareHtmlBlock, boundedInlineSyntax, wikiLinkInlineSyntax] });
 const tablesOf = (n: MdNode, out: MdNode[] = []): MdNode[] => { if (n.type === "table") out.push(n); for (const c of n.children ?? []) tablesOf(c, out); return out; };
 
-/** The rows and last line (1-based) the editor draws of the table with its head on line `line` (0-based), and Markdown's; null: none. */
+/**
+ * The rows and last line (1-based) the proof reads of the table with its head
+ * on line `line` (0-based), and Markdown's; null: none. What the editor draws
+ * is held to main's decision and the proof together (`tableGates`; round 3,
+ * the cut): where main draws no table, the proof is asked alone here.
+ */
 function readAt(doc: string, line: number) {
   const state = forceFullParse(EditorState.create({ doc, extensions: [lang] }));
   const from = state.doc.line(line + 1).from;
   const range = tableStartingAt(state, from);
-  const model = range && range.from === from ? tableInRange(state, range.from, range.to).model : null;
+  const gates = range && range.from === from ? tableGates(state, range.from, range.to) : null;
+  const model = gates?.proven ?? null;
   const md = tablesOf(parseMarkdownTree(doc) as unknown as MdNode).find((t) => t.position!.start.line === line + 1);
   return {
-    drawn: model ? model.rows.length : null,
+    proven: model ? model.rows.length : null,
+    main: gates?.main ? gates.main.rows.length : null,
+    drawn: gates?.drawn ? gates.drawn.rows.length : null,
     markdown: md ? (md.children?.length ?? 1) - 1 : null,
-    drawnEnd: model && range ? state.doc.lineAt(range.to).number : null,
+    provenEnd: model && range ? state.doc.lineAt(range.to).number : null,
     markdownEnd: md ? md.position!.end.line : null,
   };
 }
 
-/** Drawn only as Markdown reads it: the same rows, up to the same line. */
-function drawnAsMarkdown(doc: string, line: number) {
+/** Proven only as Markdown reads it: the same rows, up to the same line. */
+function provenAsMarkdown(doc: string, line: number) {
   const got = readAt(doc, line);
-  if (got.drawn !== null) {
-    expect(got.drawn, JSON.stringify(doc)).toBe(got.markdown);
-    expect(got.drawnEnd, JSON.stringify(doc)).toBe(got.markdownEnd);
+  if (got.proven !== null) {
+    expect(got.proven, JSON.stringify(doc)).toBe(got.markdown);
+    expect(got.provenEnd, JSON.stringify(doc)).toBe(got.markdownEnd);
   }
   return got;
 }
@@ -58,21 +66,21 @@ describe("a free table is proven by its end too (round 2, HA)", () => {
   // more row to it, and the editor ends the table there.
   for (const [name, first] of [["`---`", "---"], ["a byte order mark", "﻿---"], ["`--- `", "--- "]] as const) {
     for (const above of ["- x\n", "1. x\n", "k: v\n", ""]) {
-      it(`under ${name}, ${above ? JSON.stringify(above) : "nothing"} above, \`- z\` below: not drawn`, () => {
+      it(`under ${name}, ${above ? JSON.stringify(above) : "nothing"} above, \`- z\` below: not proven`, () => {
         const doc = `${first}\n${above}${T}- z\n`;
         const line = above ? 2 : 1;
-        expect(drawnAsMarkdown(doc, line)).toMatchObject({ drawn: null, markdown: 2 });
+        expect(provenAsMarkdown(doc, line)).toMatchObject({ proven: null, markdown: 2 });
       });
     }
   }
-  it("closed, the note's properties: the table ends at `- z` for both, drawn", () => {
-    expect(drawnAsMarkdown(`---\nk: v\n---\n${T}- z\n`, 3)).toMatchObject({ drawn: 1, markdown: 1 });
+  it("closed, the note's properties: the table ends at `- z` for both, proven", () => {
+    expect(provenAsMarkdown(`---\nk: v\n---\n${T}- z\n`, 3)).toMatchObject({ proven: 1, markdown: 1 });
   });
-  it("without the line below it, drawn under the open `---`", () => {
-    expect(drawnAsMarkdown(`---\n- x\n${T}`, 2)).toMatchObject({ drawn: 1, markdown: 1 });
+  it("without the line below it, proven under the open `---`", () => {
+    expect(provenAsMarkdown(`---\n- x\n${T}`, 2)).toMatchObject({ proven: 1, markdown: 1 });
   });
-  it("a quote below the last row is no row to Markdown either way: closed above, drawn", () => {
-    expect(drawnAsMarkdown(`x\n\n${T}> q\n`, 2)).toMatchObject({ drawn: 1, markdown: 1 });
+  it("a quote below the last row is no row to Markdown either way: closed above, proven", () => {
+    expect(provenAsMarkdown(`x\n\n${T}> q\n`, 2)).toMatchObject({ proven: 1, markdown: 1 });
   });
 });
 
@@ -90,51 +98,51 @@ describe("the stretch micromark reads begins at a start proven for the whole not
     ["a processing instruction with a blank line and a heading", "<?x\n\n# h\n?>\n2. y\n  x | y\n  --|--\n  3 | 4\n", 5],
   ];
   for (const [name, doc, line] of FORMS) {
-    it(`${name}: no table to Markdown, none drawn`, () => {
-      expect(drawnAsMarkdown(doc, line)).toMatchObject({ drawn: null, markdown: null });
+    it(`${name}: no table to Markdown, none proven`, () => {
+      expect(provenAsMarkdown(doc, line)).toMatchObject({ proven: null, markdown: null });
     });
   }
-  it("lezer and micromark read a fence across a blank line otherwise: a table lezer reads free is not drawn", () => {
+  it("lezer and micromark read a fence across a blank line otherwise: a table lezer reads free is not proven", () => {
     // lezer reads the fence on line 7 at the top level and the table below it;
     // micromark reads that fence in a list item and opens one on line 9 that
     // runs to the note's end.
     const doc = "a\n-\n> foo\n   bar\na\n-\n  ```\n2. foo\n```\n\n" + T;
-    expect(drawnAsMarkdown(doc, 10)).toMatchObject({ drawn: null, markdown: null });
+    expect(provenAsMarkdown(doc, 10)).toMatchObject({ proven: null, markdown: null });
   });
   it("a container line right below an open paragraph is no fresh start: `> 2) bar` under `foo` holds no item", () => {
-    expect(drawnAsMarkdown("foo\n> 2) bar\n> " + T.trimEnd().split("\n").join("\n> ") + "\n\nEnde\n", 2)).toMatchObject({ drawn: 1, markdown: 1 });
+    expect(provenAsMarkdown("foo\n> 2) bar\n> " + T.trimEnd().split("\n").join("\n> ") + "\n\nEnde\n", 2)).toMatchObject({ proven: 1, markdown: 1 });
   });
 });
 
 describe("what the excerpt above the head lost is drawn again (round 2, L1–L3)", () => {
-  it("L1: a fence with a blank line or a heading in it, a table right below it: drawn", () => {
-    expect(drawnAsMarkdown("```\na\n\nb\n```\n| a | b |\n| - | - |\n| 1 | 2 |\n", 5)).toMatchObject({ drawn: 1, markdown: 1 });
-    expect(drawnAsMarkdown("```\n#\n```\n| a | b |\n| - | - |\n| 1 | 2 |\n", 3)).toMatchObject({ drawn: 1, markdown: 1 });
-    expect(drawnAsMarkdown("```\n- x\n```\n| a | b |\n| - | - |\n| 1 | 2 |\n", 3)).toMatchObject({ drawn: 1, markdown: 1 });
+  it("L1: a fence with a blank line or a heading in it, a table right below it: proven", () => {
+    expect(provenAsMarkdown("```\na\n\nb\n```\n| a | b |\n| - | - |\n| 1 | 2 |\n", 5)).toMatchObject({ proven: 1, markdown: 1 });
+    expect(provenAsMarkdown("```\n#\n```\n| a | b |\n| - | - |\n| 1 | 2 |\n", 3)).toMatchObject({ proven: 1, markdown: 1 });
+    expect(provenAsMarkdown("```\n- x\n```\n| a | b |\n| - | - |\n| 1 | 2 |\n", 3)).toMatchObject({ proven: 1, markdown: 1 });
   });
   it("L2: an HTML block at the note's start, a loose item below it, then a table: as Markdown reads it", () => {
     for (const tag of ["<div>", "<!-- c -->", "<details>"]) {
-      const got = drawnAsMarkdown(`${tag}\n-   x\n\n    y\n${T}`, 4);
-      expect(got.drawn).toBe(got.markdown);
+      const got = provenAsMarkdown(`${tag}\n-   x\n\n    y\n${T}`, 4);
+      expect(got.proven).toBe(got.markdown);
     }
   });
-  it("L3: a table in a list item under five hundred paragraphs of the item: drawn", () => {
+  it("L3: a table in a list item under five hundred paragraphs of the item: proven", () => {
     const paras = Array.from({ length: 500 }, (_, i) => `  para ${i}\n`).join("\n");
     const doc = "- x\n\n" + paras + "\n  " + T.trimEnd().split("\n").join("\n  ") + "\n";
     const line = doc.split("\n").findIndex((l) => l === "  | x | y |");
-    expect(drawnAsMarkdown(doc, line)).toMatchObject({ drawn: 1, markdown: 1 });
+    expect(provenAsMarkdown(doc, line)).toMatchObject({ proven: 1, markdown: 1 });
   });
 });
 
 describe("forms the mutants of round 2 left without a test (F4)", () => {
-  it("S25: an empty item under indented code-like text, the rows indented by a tab: drawn only as Markdown reads it", () => {
-    const got = drawnAsMarkdown("     `` x\n-\n\t| x | y |\n\t| - | - |\n", 2);
-    expect(got.drawn === null || got.drawn === got.markdown).toBe(true);
+  it("S25: an empty item under indented code-like text, the rows indented by a tab: proven only as Markdown reads it", () => {
+    const got = provenAsMarkdown("     `` x\n-\n\t| x | y |\n\t| - | - |\n", 2);
+    expect(got.proven === null || got.proven === got.markdown).toBe(true);
   });
   it("X1: a byte order mark in front of the open `---` is read as the note's start", () => {
     // Without the mark seen, the quote below would count as one to Markdown.
-    expect(drawnAsMarkdown("﻿---\nfoo\n> " + T.trimEnd().split("\n").join("\n> ") + "\n", 2)).toMatchObject({ drawn: null, markdown: null });
-    expect(drawnAsMarkdown("﻿---\n---\n\n> " + T.trimEnd().split("\n").join("\n> ") + "\n", 3)).toMatchObject({ drawn: 1, markdown: 1 });
+    expect(provenAsMarkdown("﻿---\nfoo\n> " + T.trimEnd().split("\n").join("\n> ") + "\n", 2)).toMatchObject({ proven: null, markdown: null });
+    expect(provenAsMarkdown("﻿---\n---\n\n> " + T.trimEnd().split("\n").join("\n> ") + "\n", 3)).toMatchObject({ proven: 1, markdown: 1 });
   });
 });
 
@@ -237,5 +245,185 @@ describe("the readings carried over edits equal a reading of the whole note (rou
       }
     }
     expect(wrong).toBe(0);
+  });
+});
+
+describe("the cut of round 3: drawn only where main draws and the proof holds", () => {
+  // H1: a start the proof took for granted (a blank line above it) reads
+  // otherwise than the whole note: `2. a` / `3. next` is an item to the
+  // whole note (an item stood above), a paragraph the table interrupts to the
+  // stretch. main draws no table there; nothing is drawn, nothing written.
+  // H2: tables main draws none of, where main's cell model writes falsely
+  // (a byte order mark at a body row's start, a row that starts with `\|`):
+  // not drawn, nothing written (the model itself: tabellenzelle-bom-und-escape).
+  const FORMS: [string, string, number][] = [
+    ["H1, the shrunk form", "x|\n-|\n2.\n\n    >\n2. a\nx|\n-|\n", 6],
+    ["H1, the readable form", "| a | b |\n| - | - |\n2.\n\n    code\n3. next\n| x | y |\n| - | - |\n", 6],
+    ["H2, a byte order mark at a body row's start", ">     e\nx|y\n-|-\n﻿-\n", 1],
+    ["H2, a body row that starts with `\\|`", ">```\n>x\nx||\n-|-\n\\|\n", 2],
+  ];
+  for (const [name, doc, line] of FORMS) {
+    it(`${name}: main draws none, none is drawn, nothing written`, () => {
+      const got = readAt(doc, line);
+      expect(got.main).toBeNull();
+      expect(got.drawn).toBeNull();
+    });
+  }
+  it("for generated notes, nothing is drawn where main's decision says no", () => {
+    const PIECES = ["", "foo", "```", "<div>", "<!--", "-->", "---", "- x", "1. x", "2. y", "2) y", "> q", "[^1]: n", "    code", "\tcode", "<search>", "-", "===", T.trimEnd(), "> | a | b |\n> | - | - |", "  | a | b |\n  | - | - |", "a | b\n--|--"];
+    let seed = 31;
+    const next = (n: number) => { seed = (seed * 1664525 + 1013904223) >>> 0; return Math.floor((seed / 4294967296) * n); };
+    let tables = 0, mainNo = 0, proofNo = 0;
+    for (let n = 0; n < 400; n++) {
+      const doc = Array.from({ length: 2 + next(8) }, () => PIECES[next(PIECES.length)]).join(next(2) ? "\n" : "\n\n") + "\n";
+      const state = forceFullParse(EditorState.create({ doc, extensions: [lang] }));
+      for (let l = 1; l <= state.doc.lines; l++) {
+        const from = state.doc.line(l).from;
+        const range = tableStartingAt(state, from);
+        if (!range || range.from !== from) continue;
+        tables++;
+        // tableGates holds drawn to main and the proof together, and that nothing is written where not drawn.
+        const gates = tableGates(state, range.from, range.to);
+        if (!gates.main) mainNo++;
+        else if (!gates.proven) proofNo++;
+      }
+    }
+    // Both gates say no somewhere among them, so each is asked.
+    expect(tables).toBeGreaterThan(200);
+    expect(mainNo).toBeGreaterThan(0);
+    expect(proofNo).toBeGreaterThan(0);
+  });
+});
+
+describe("the readings asked table by table, as the editor asks, read as the whole note (round 3, the mutants Y23, Y24, Y30)", () => {
+  type R = { tableAt(head: number, lastLine: number): { end: number; kinds: readonly string[] } | undefined; starts: number[]; leftOpen(): boolean };
+  const wholeOf = (state: EditorState): Map<number, string> => {
+    const out = new Map<number, string>();
+    const walk = (n: MdNode, path: string[]) => {
+      if (n.type === "table") { out.set(state.doc.line(n.position!.start.line).from, `${state.doc.line(n.position!.end.line).from}|${path.join(",")}`); return; }
+      const kind = n.type === "blockquote" ? "quote" : n.type === "listItem" || n.type === "footnoteDefinition" ? "indent" : null;
+      if (kind || n.type === "list" || n.type === "root") for (const c of n.children ?? []) walk(c, kind ? [...path, kind] : path);
+    };
+    walk(parseMarkdownTree(state.doc.toString()) as unknown as MdNode, []);
+    return out;
+  };
+  // The blocks from line `min` on, as a signature: path, first and last line.
+  const blocksFrom = (tree: MdNode, shift: number, min: number): string[] => {
+    const out: string[] = [];
+    const walk = (n: MdNode, path: string) => {
+      for (const c of n.children ?? []) {
+        const s = ((c.position as { start: { line: number } } | undefined)?.start.line ?? 0) + shift;
+        const e = ((c.position as { end: { line: number } } | undefined)?.end.line ?? 0) + shift;
+        const p = c.type === "list" ? path : path + "/" + c.type;
+        if (c.type !== "list" && s >= min) out.push(`${p}@${s}-${e}`);
+        walk(c, p);
+      }
+    };
+    walk(tree, "");
+    return out;
+  };
+  /** Every line asked as a head, reading `ahead` lines past it, in a fresh state: each answer and each start found against the whole note. */
+  function asked(doc: string, ahead: number): string[] {
+    const state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    const readings = state.field(tableReadingsField) as unknown as R;
+    const whole = wholeOf(state);
+    const wrong: string[] = [];
+    for (let l = 1; l <= state.doc.lines; l++) {
+      const head = state.doc.line(l).from;
+      const got = readings.tableAt(head, Math.min(state.doc.lines, l + ahead));
+      const gs = got ? `${got.end}|${got.kinds.join(",")}` : undefined;
+      if (gs !== undefined && gs !== whole.get(head)) wrong.push(`line ${l}: answered ${gs}, the whole note ${whole.get(head)}`);
+    }
+    const tree = parseMarkdownBlocks(doc) as unknown as MdNode;
+    for (const s of readings.starts) {
+      if (s === 0) continue;
+      const line = state.doc.lineAt(s).number;
+      const prefix = readings.leftOpen() ? state.doc.line(1).text + "\n" : "\n";
+      const part = parseMarkdownBlocks(prefix + doc.slice(s)) as unknown as MdNode;
+      const a = blocksFrom(tree, 0, line).join(" "), b = blocksFrom(part, line - 2, line).join(" ");
+      if (a !== b) wrong.push(`start on line ${line}: reads ${b}, the whole note ${a}`);
+    }
+    return wrong;
+  }
+  const FORMS: [string, string][] = [
+    // Y23: the first stretch reaches past the closing line of the properties block (rule 6).
+    ["a closed properties block, a list item right below it", "---\nk: v\n---1. foo\n1. ---\n  > foo\n---\n| x | y |\n| - | - |\n| 3 | 4 |\n-->\n"],
+    ["a closed properties block, a quote right below it", "---\nk: v\n---> > | x |\n| :-: |\n+ x\n > | x | y |\n > | - | - |\n > | 3 | 4 |\n---\n"],
+    ["a closed properties block with a byte order mark, a fence below it", "﻿---\nk: v\n---   ```js\n   \n   # in\n   ```\n- - \n\n\n| x | y |\n| - | - |\n| 3 | 4 |\n---\n"],
+    ["a closed properties block, an HTML line below it", "--- \nk: v   </div>\n  > x | y\n  > --|--\n  > 3 | 4\n  > 5 | 6\n \n| x | y |\n| - | - |\nfoo\n===\n1. | x |\n1. | :-: |\n---"],
+    // Y24: a start on a stretch's last line is proven only where the stretch reaches the note's end (rule 1).
+    ["a definition's title over two lines above an item", "   > q\n  > | x |\n  > | :-: |\n  - ```\n  - \n\n   [^1]: note\n\n   x | y\n   --|--\n\n[a]: /u\n\"t\nmore\"\n\n  + x\n| x | y |\n| - | - |\n| 3 | 4 |\n\n\n>-->\n"],
+    ["a definition's title over two lines in a quote", "- \n| x |\n| :-: |\n\t| a | b | c |\n|---|:--|--:|\n>| x |\n>| :-: |\n\n[a]: /u\n\"t\nmore\"\n>[a]: /u\n \n> > ___\n\n\na | b\n\n    | x | y |\n    | - | - |\n    | 3 | 4 |\n[^2]: n"],
+    // Y30: a footnote definition is a container; its indented lines are no start.
+    ["a footnote definition with an indented table in it", "   ?>\n\n  [^x]: a\n  \n      | a | b |\n      | - | - |\n| x | y |\n| - | - |\n| 3 | 4 |\n\n"],
+    ["a footnote definition among fences and lists", "<table>\n \n* | x | y |\n| - | - |\n| 3 | 4 |\n \n   ```js\n   \n   # in\n   ```\n| x |\n| :-: |\n>    - x\n   > q\n>\n\n>~~~\n>```\n>~~~\n \n[^x]: a\n\n    | a | b |\n    | - | - |\n   x | y\n   --|--\n   3 | 4\n\n\n2. | x | y |\n2. | - | - |\n2. | 3 | 4 |\nlazy"],
+  ];
+  for (const [name, doc] of FORMS) {
+    it(`${name}: every answer and every start as the whole note reads it`, () => {
+      for (let ahead = 0; ahead < 4; ahead++) expect(asked(doc, ahead), `reading ${ahead} lines ahead`).toEqual([]);
+    });
+  }
+});
+
+describe("the reach of unanswered edits is kept for the next answer (round 3, the mutants Y3, Y5)", () => {
+  // As the editor asks: some edits are answered (`tableReadingsChangedTo`),
+  // others follow before anybody asks. What an unanswered edit changed below
+  // stays within the reach the next answer gives.
+  const doc = "foo\n\n" + T + "\nbar\n\n" + T + "\nbaz\n\n" + T;
+  const lastHead = (state: EditorState) => state.doc.toString().lastIndexOf("| x | y |");
+  it("before anything is read, an unanswered edit that changes a table far below, then an answered one at the top (Y5)", () => {
+    let state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    // The last table's delimiter row goes: no table there any more. Unanswered.
+    const delim = state.doc.toString().lastIndexOf("| - | - |\n");
+    state = state.update({ changes: { from: delim, to: delim + 10 } }).state;
+    state = state.update({ changes: { from: 1, insert: "o" } }).state;
+    const reach = tableReadingsChangedTo(state);
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeGreaterThanOrEqual(state.doc.toString().lastIndexOf("| x | y |"));
+  });
+  it("an unanswered edit whose readings below are not found again yet, then another edit (Y3)", () => {
+    let state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    tablesAsRead(state);
+    // A fence opened at the top: every table below is code now. Unanswered, so
+    // the old readings below wait as an island to be found again.
+    state = state.update({ changes: { from: 0, insert: "```\n" } }).state;
+    state = state.update({ changes: { from: state.doc.length, insert: "x" } }).state;
+    const reach = tableReadingsChangedTo(state);
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeGreaterThanOrEqual(lastHead(state));
+  });
+  it("the same with the second edit in the middle of the note (Y3)", () => {
+    let state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    tablesAsRead(state);
+    state = state.update({ changes: { from: 0, insert: "```\n" } }).state;
+    const mid = state.doc.toString().indexOf("bar");
+    state = state.update({ changes: { from: mid, insert: "x" } }).state;
+    const reach = tableReadingsChangedTo(state);
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeGreaterThanOrEqual(lastHead(state));
+  });
+  it("an edit in the last stretch, no start below it: the reach is the note's end (Y11)", () => {
+    // A table in a quote is no start: nothing below the edit is found again.
+    const d = "foo\n\nbar\n> q\n> | x | y |\n> | - | - |\n> | 1 | 2 |\n";
+    let state = EditorState.create({ doc: d, extensions: [tableReadingsField] });
+    tablesAsRead(state);
+    // `bar` opens a fence: the table below it, in the same stretch, is code now.
+    const at = state.doc.toString().indexOf("bar");
+    state = state.update({ changes: { from: at, to: at + 3, insert: "```" } }).state;
+    const reach = tableReadingsChangedTo(state);
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeGreaterThanOrEqual(lastHead(state));
+  });
+  it("an edit whose readings below are found again further down: the reach covers what lies between (Y38)", () => {
+    const d = "foo\n\nbar\n" + T + "\n\nbaz\n\n" + T;
+    let state = EditorState.create({ doc: d, extensions: [tableReadingsField] });
+    tablesAsRead(state);
+    // `bar` opens an HTML block up to the blank line: the table under it is HTML now; the start below is found again.
+    const at = state.doc.toString().indexOf("bar");
+    state = state.update({ changes: { from: at, to: at + 3, insert: "<div>" } }).state;
+    const reach = tableReadingsChangedTo(state);
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeGreaterThanOrEqual(state.doc.toString().indexOf("| x | y |"));
+    expect(reach!).toBeLessThan(state.doc.length);
   });
 });

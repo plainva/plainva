@@ -3,9 +3,9 @@ import { Decoration, ViewPlugin, EditorView, ViewUpdate, DecorationSet, WidgetTy
 import { Range, StateField, EditorState, Extension, EditorSelection, Facet, type Text } from "@codemirror/state";
 import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
-import { setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
+import { ABOVE_LIMIT, setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
 import { findCellLines, type CellLines, type TableLength } from "./tableCellCarry";
-import { lineBelow, tableContainersAt, tableInRange } from "./tableContainers";
+import { lineBelow, linesAbove, tableContainersAt, tableInRange } from "./tableContainers";
 import { tableProofAt, tableReadingsChangedTo, tableReadingsField } from "./tableProof";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
@@ -1006,7 +1006,7 @@ function tableAt(state: EditorState, node: { from: number; to: number }): BlockE
   // a line that micromark reads as an HTML block, which the reading view
   // shows as text below the table (strand tabelle-im-container).
   const first = state.doc.line(startLine).from;
-  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first), lineBelow(state, state.doc.line(endLine).to), tableProofAt(state, first));
+  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first), lineBelow(state, state.doc.line(endLine).to), linesAbove(state, first), tableProofAt(state, first));
   if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
   return { from: state.doc.line(startLine).from, to: state.doc.line(endLine).to, info: {} };
 }
@@ -1031,23 +1031,39 @@ const tableDiscovery = nodeScopedDiscovery<TableInfo>(
 );
 
 /**
- * A table's drawing also hangs on the note above it: whether Markdown reads
- * it is proven by reading the note from a start proven for the whole of it
- * (`tableProofAt`). An edit can change that reading below the rescanned
- * stretch, up to where the readings from before it hold again
- * (`tableReadingsChangedTo`; a fence or an HTML block left open, or the
- * properties block opened or closed on the first line, change it to the
- * note's end): every table there is found again. Review of
- * tabellenende-wie-markdown-nachzug, round 2, F1.
+ * A table's drawing hangs on what its two gates read (`tableSourceLines`).
+ * Main's decision reads the lines above it, up to the first blank line
+ * (`linesAbove`): a table in a top-level node behind the rescanned stretch,
+ * with no blank line between, is found again, as on main. The proof reads
+ * the note from a start proven for the whole of it (`tableProofAt`); an edit
+ * can change that reading below the rescanned stretch, up to where the
+ * readings from before it hold again (`tableReadingsChangedTo`; a fence or an
+ * HTML block left open, or the properties block opened or closed on the first
+ * line, change it to the note's end): every table there is found again as
+ * well. Review of tabellenende-wie-markdown-nachzug, round 2, F1, and round 3,
+ * the cut.
  */
 function tablesBelowTheRescan(state: EditorState, plan: BlockRescan, blocks: readonly BlockEntry<TableInfo>[]): readonly BlockEntry<TableInfo>[] {
   if (!plan.ranges.length || !blocks.length) return blocks;
+  const reach: Array<{ from: number; to: number }> = [];
+  // Main's decision: the lines above a table, as on main.
+  for (const range of plan.ranges) {
+    if (range.to >= state.doc.length) continue;
+    const first = state.doc.lineAt(range.to).number;
+    let last = first;
+    // The walk above a table reads at most one past ABOVE_LIMIT lines.
+    while (last <= state.doc.lines && last - first <= ABOVE_LIMIT + 1 && state.doc.line(last).text.trim() !== "") last++;
+    reach.push({ from: range.to, to: last <= state.doc.lines ? state.doc.line(last).from : state.doc.length });
+  }
+  // The proof: up to where the readings from before the edit hold again.
   const from = Math.min(...plan.ranges.map((range) => range.from));
-  if (blocks[blocks.length - 1].from < from) return blocks;
-  const to = tableReadingsChangedTo(state);
-  if (to === null) return blocks;
+  if (blocks[blocks.length - 1].from >= from) {
+    const to = tableReadingsChangedTo(state);
+    if (to !== null) reach.push({ from, to });
+  }
+  if (!reach.length) return blocks;
   return blocks.map((block) => {
-    if (block.from < from || block.from > to) return block;
+    if (!reach.some((r) => block.from >= r.from && block.from <= r.to)) return block;
     let found: BlockEntry<TableInfo> | null = null;
     syntaxTree(state).iterate({
       from: block.from,

@@ -6,7 +6,6 @@ vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { parseCommonMarkTree, parseMarkdownTree } from "@plainva/core";
-import { tableInRange } from "@plainva/ui";
 import { frontmatterBlock } from "../../../../packages/ui/src/components/frontmatterBlockParser";
 import { anchorAwareHtmlBlock } from "../../../../packages/ui/src/components/anchorBlockParser";
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
@@ -14,6 +13,7 @@ import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wik
 import { tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
 import { HTML_LINE_CACHE_SIZE, startsHtmlBlockAsMarkdown } from "../../../../packages/ui/src/components/tableModel";
 import { forceFullParse } from "../test-parse";
+import { tableGates } from "../test-table-gates";
 
 /**
  * Where a table starts, read upwards from its head (`startsBelowATableAbove`
@@ -27,14 +27,20 @@ type MdNode = { type: string; children?: MdNode[]; position?: { start: { offset:
 const lang = markdown({ base: markdownLanguage, extensions: [frontmatterBlock, anchorAwareHtmlBlock, boundedInlineSyntax, wikiLinkInlineSyntax] });
 const tablesOf = (n: MdNode, out: MdNode[] = []): MdNode[] => { if (n.type === "table") out.push(n); for (const c of n.children ?? []) tablesOf(c, out); return out; };
 
-/** Whether the editor draws a table whose head is on `line`, and whether Markdown reads one there. */
-function startsAt(doc: string, line: number): { drawn: boolean; markdown: boolean } {
+/**
+ * Whether the proof reads a table whose head is on `line` (`proven`), and
+ * whether Markdown reads one there. What the editor draws is held to main's
+ * decision and the proof together (`tableGates`; round 3, the cut): a form
+ * main draws no table at is proven here, drawn with the follow-up
+ * `tabellenende-neue-tabellen`.
+ */
+function startsAt(doc: string, line: number): { proven: boolean; markdown: boolean } {
   const state = forceFullParse(EditorState.create({ doc, extensions: [lang] }));
   const from = state.doc.line(line + 1).from;
   const range = tableStartingAt(state, from);
-  const drawn = !!range && range.from === from && tableInRange(state, range.from, range.to).model !== null;
+  const proven = !!range && range.from === from && tableGates(state, range.from, range.to).proven !== null;
   const md = tablesOf(parseMarkdownTree(doc) as unknown as MdNode).some((t) => state.doc.lineAt(t.position!.start.offset).number === line + 1);
-  return { drawn, markdown: md };
+  return { proven, markdown: md };
 }
 
 const TABLE = ["| x | y |", "| - | - |", "| 3 | 4 |"];
@@ -55,8 +61,8 @@ describe("a table under lines that only seem to open something (F-A1)", () => {
     ["at 10, in a list item", ["- x", "  10. foo"], "  "],
   ];
   for (const [name, above, cont] of ORDERED) {
-    it(`(b) ${name}: drawn, as Markdown reads it`, () => {
-      expect(startsAt(docOf(above, cont), above.length)).toEqual({ drawn: true, markdown: true });
+    it(`(b) ${name}: proven, as Markdown reads it`, () => {
+      expect(startsAt(docOf(above, cont), above.length)).toEqual({ proven: true, markdown: true });
     });
   }
   // Where the item does open its list (nothing above it, a heading above it,
@@ -71,8 +77,8 @@ describe("a table under lines that only seem to open something (F-A1)", () => {
     ["a blank line above", ["foo", "", "2) bar"], ""],
   ];
   for (const [name, above, cont] of OPENS) {
-    it(`(b) ${name}: the item opens its list, nothing drawn`, () => {
-      expect(startsAt(docOf(above, cont), above.length)).toEqual({ drawn: false, markdown: false });
+    it(`(b) ${name}: the item opens its list, nothing proven`, () => {
+      expect(startsAt(docOf(above, cont), above.length)).toEqual({ proven: false, markdown: false });
     });
   }
 
@@ -92,23 +98,23 @@ describe("a table under lines that only seem to open something (F-A1)", () => {
     ["a row, no underline", ["1 | 2"], false],
   ];
   for (const [name, between, starts] of UNDERLINED) {
-    it(`(a) ${name}: ${starts ? "drawn" : "nothing drawn"}, as Markdown reads it`, () => {
-      expect(startsAt(docOf(["a | b", "- | -", ...between], ""), 2 + between.length)).toEqual({ drawn: starts, markdown: starts });
+    it(`(a) ${name}: ${starts ? "proven" : "nothing proven"}, as Markdown reads it`, () => {
+      expect(startsAt(docOf(["a | b", "- | -", ...between], ""), 2 + between.length)).toEqual({ proven: starts, markdown: starts });
     });
   }
-  it("(a) a head in the item's content under the underline: the table in the item, drawn as Markdown reads it", () => {
-    expect(startsAt(docOf(["a | b", "- | -", "   ="], "  "), 3)).toEqual({ drawn: true, markdown: true });
+  it("(a) a head in the item's content under the underline: the table in the item, proven as Markdown reads it", () => {
+    expect(startsAt(docOf(["a | b", "- | -", "   ="], "  "), 3)).toEqual({ proven: true, markdown: true });
   });
   // The other ends of the item's paragraph directly above the head, in the
   // item (here indented four, two past the item's content, or by a tab).
   for (const under of ["    ***", "    # h", "    ```", "    <div>", "    <!-- c -->", "    >", "    - # h", "\t===", "\t---"]) {
-    it(`(a) ${JSON.stringify(under)} ends the item's paragraph: drawn, as Markdown reads it`, () => {
-      expect(startsAt(docOf(["a | b", "- | -", under], ""), 3)).toEqual({ drawn: true, markdown: true });
+    it(`(a) ${JSON.stringify(under)} ends the item's paragraph: proven, as Markdown reads it`, () => {
+      expect(startsAt(docOf(["a | b", "- | -", under], ""), 3)).toEqual({ proven: true, markdown: true });
     });
   }
   for (const under of ["    > q", "    - x", "        ==="]) {
-    it(`(a) ${JSON.stringify(under)} opens a paragraph or is code in the item: nothing drawn, as Markdown reads it`, () => {
-      expect(startsAt(docOf(["a | b", "- | -", under], ""), 3)).toEqual({ drawn: false, markdown: false });
+    it(`(a) ${JSON.stringify(under)} opens a paragraph or is code in the item: nothing proven, as Markdown reads it`, () => {
+      expect(startsAt(docOf(["a | b", "- | -", under], ""), 3)).toEqual({ proven: false, markdown: false });
     });
   }
 });
@@ -117,29 +123,29 @@ describe("each rule of the reading upwards is held (F-A3, the mutants A3, A7, A8
   // The forms are those the review's oracle S (grid1) reads differently once
   // the rule is taken away; each is a table to Markdown.
   it("A3 a delimiter row above ends the start only under a head as wide as it", () => {
-    expect(startsAt(docOf(["- x", "  |-|-|"], "  "), 2)).toEqual({ drawn: true, markdown: true });
+    expect(startsAt(docOf(["- x", "  |-|-|"], "  "), 2)).toEqual({ proven: true, markdown: true });
   });
   it("A7 a block that starts above (a Setext underline read as a break) ends what a table above would reach down with", () => {
-    for (const under of ["---", " ---", "   ---"]) expect(startsAt(docOf(["Para", under], ""), 2), under).toEqual({ drawn: true, markdown: true });
+    for (const under of ["---", " ---", "   ---"]) expect(startsAt(docOf(["Para", under], ""), 2), under).toEqual({ proven: true, markdown: true });
   });
   it("A8 an HTML block above (a comment) ends the paragraph a list item opened", () => {
-    expect(startsAt(docOf(["- x", "<!-- c -->"], "  "), 2)).toEqual({ drawn: true, markdown: true });
-    expect(startsAt(docOf(["1. x", "<!-- c -->"], "   "), 2)).toEqual({ drawn: true, markdown: true });
+    expect(startsAt(docOf(["- x", "<!-- c -->"], "  "), 2)).toEqual({ proven: true, markdown: true });
+    expect(startsAt(docOf(["1. x", "<!-- c -->"], "   "), 2)).toEqual({ proven: true, markdown: true });
   });
   it("A11 a head that opens its own list item is not read under the lines of the item before it", () => {
     // `- y` and `> q` stand in the first item's content: read in the head's
     // containers (the new item's), they would open a paragraph the head is a
     // lazy line of.
     for (const inner of ["- y", "> q", "2. y"]) {
-      expect(startsAt(docOf(["- x", `  ${inner}`], "  ", "- "), 2), inner).toEqual({ drawn: true, markdown: true });
-      expect(startsAt(docOf(["> - x", `>   ${inner}`], ">   ", "> - "), 2), inner).toEqual({ drawn: true, markdown: true });
+      expect(startsAt(docOf(["- x", `  ${inner}`], "  ", "- "), 2), inner).toEqual({ proven: true, markdown: true });
+      expect(startsAt(docOf(["> - x", `>   ${inner}`], ">   ", "> - "), 2), inner).toEqual({ proven: true, markdown: true });
     }
   });
   it("A14 no limit of lines above: a table in a quote under a thousand quoted lines is read as Markdown reads it", () => {
     // The note is read from its start (`tableProofAt`), not from a stretch above the head (round 2, L3).
     const lines = Array.from({ length: 1002 }, (_, i) => `> Zeile ${i}`);
-    expect(startsAt([...lines, "> | x | y |", "> | - | - |", "> | 3 | 4 |"].join("\n") + "\n", 1002)).toEqual({ drawn: true, markdown: true });
-    expect(startsAt([...lines, ">", "> | x | y |", "> | - | - |", "> | 3 | 4 |"].join("\n") + "\n", 1003)).toEqual({ drawn: true, markdown: true });
+    expect(startsAt([...lines, "> | x | y |", "> | - | - |", "> | 3 | 4 |"].join("\n") + "\n", 1002)).toEqual({ proven: true, markdown: true });
+    expect(startsAt([...lines, ">", "> | x | y |", "> | - | - |", "> | 3 | 4 |"].join("\n") + "\n", 1003)).toEqual({ proven: true, markdown: true });
   });
 });
 
@@ -154,8 +160,8 @@ describe("two forms `main` drew and wrote over wrongly (review of the table stac
     ["a quote in a list item, in a list item", ["- x", "  - > foo"], "    "],
   ];
   for (const [name, above, cont] of LAZY) {
-    it(`a lazy line into ${name}: nothing drawn, as Markdown reads it`, () => {
-      expect(startsAt(docOf(above, cont), above.length)).toEqual({ drawn: false, markdown: false });
+    it(`a lazy line into ${name}: nothing proven, as Markdown reads it`, () => {
+      expect(startsAt(docOf(above, cont), above.length)).toEqual({ proven: false, markdown: false });
     });
   }
   // Where the line opens no more than the table's containers, or opens what
@@ -167,9 +173,9 @@ describe("two forms `main` drew and wrote over wrongly (review of the table stac
     ["an ordered list at 2 innermost (micromark opens none there)", ["- x", "  - 2) foo"], "    "],
   ];
   for (const [name, above, cont] of STARTS) {
-    it(`a line that opens ${name}: drawn as Markdown reads it`, () => {
+    it(`a line that opens ${name}: proven as Markdown reads it`, () => {
       const r = startsAt(docOf(above, cont), above.length);
-      expect(r.drawn).toBe(r.markdown);
+      expect(r.proven).toBe(r.markdown);
     });
   }
   // `<search>` starts an HTML block to Markdown (not to lezer), which runs on
@@ -181,27 +187,27 @@ describe("two forms `main` drew and wrote over wrongly (review of the table stac
     ["in a quote", ["> foo", "> <search>"], "> "],
   ];
   for (const [name, above, cont] of IN_HTML) {
-    it(`\`<search>\` ${name}: nothing drawn, as Markdown reads it`, () => {
-      expect(startsAt(docOf(above, cont), above.length)).toEqual({ drawn: false, markdown: false });
+    it(`\`<search>\` ${name}: nothing proven, as Markdown reads it`, () => {
+      expect(startsAt(docOf(above, cont), above.length)).toEqual({ proven: false, markdown: false });
     });
   }
   it("`</search>` and `<search x>` as well; a `<searchx>` is no block", () => {
-    expect(startsAt(docOf(["foo", "</search>"], ""), 2)).toEqual({ drawn: false, markdown: false });
-    expect(startsAt(docOf(["<search role=\"x\">"], ""), 1)).toEqual({ drawn: false, markdown: false });
+    expect(startsAt(docOf(["foo", "</search>"], ""), 2)).toEqual({ proven: false, markdown: false });
+    expect(startsAt(docOf(["<search role=\"x\">"], ""), 1)).toEqual({ proven: false, markdown: false });
     const r = startsAt(docOf(["foo", "<searchx>"], ""), 2);
-    expect(r.drawn).toBe(r.markdown);
+    expect(r.proven).toBe(r.markdown);
   });
-  it("every other HTML line above reads as before: drawn where Markdown reads a table", () => {
+  it("every other HTML line above reads as before: proven where Markdown reads a table", () => {
     // A lone tag under paragraph text is text (it cannot interrupt one); an
     // open comment in a list item opened above leaves the head below the list.
-    expect(startsAt(docOf(["- x", "  <br>"], "  "), 2)).toEqual({ drawn: true, markdown: true });
-    expect(startsAt(docOf(["a | b", "- | -", "   <!--"], ""), 3)).toEqual({ drawn: true, markdown: true });
+    expect(startsAt(docOf(["- x", "  <br>"], "  "), 2)).toEqual({ proven: true, markdown: true });
+    expect(startsAt(docOf(["a | b", "- | -", "   <!--"], ""), 3)).toEqual({ proven: true, markdown: true });
     for (const html of ["<!-- c -->", "<? x ?>", "<!X y>", "<![CDATA[ x ]]>", "<script>x</script>"]) {
-      expect(startsAt(docOf(["foo", html], ""), 2), html).toEqual({ drawn: true, markdown: true });
+      expect(startsAt(docOf(["foo", html], ""), 2), html).toEqual({ proven: true, markdown: true });
     }
   });
   it("`<source>` above (a named limit): Markdown reads a table, the editor draws none, so nothing is written over it", () => {
-    expect(startsAt(docOf(["foo", "<source>"], ""), 2)).toEqual({ drawn: false, markdown: true });
+    expect(startsAt(docOf(["foo", "<source>"], ""), 2)).toEqual({ proven: false, markdown: true });
   });
 });
 
@@ -256,45 +262,46 @@ describe("a table starts where micromark starts it (tabellenende-wie-markdown-na
   for (const [name, above, md] of FORMS) {
     for (const [where, wrap] of [["free", (s: string) => s], ["in a quote", quoted], ["in a list item", inItem]] as const) {
       const expected = where === "in a quote" && name in QUOTED_OTHERWISE ? QUOTED_OTHERWISE[name] : md;
-      it(`${name}, ${where}: ${expected ? "drawn, as Markdown reads it" : "nothing drawn, no table to Markdown"}`, () => {
+      it(`${name}, ${where}: ${expected ? "proven, as Markdown reads it" : "nothing proven, no table to Markdown"}`, () => {
         const doc = wrap(above + (above.endsWith(TABLE.join("\n  ") + "\n") ? "" : T));
         const head = doc.split("\n").findIndex((l) => l.trim().replace(/^>\s*/, "").trim() === TABLE[0]);
-        expect(startsAt(doc, head)).toEqual({ drawn: expected, markdown: expected });
+        expect(startsAt(doc, head)).toEqual({ proven: expected, markdown: expected });
       });
     }
   }
   it("an indented line under a blank line is read with what stands above the blank line", () => {
     // An indented line under a blank line goes on in the item above it; a line at the margin closes it.
     const doc = "- foo\n\n  bar\n\n  baz\n" + T;
-    expect(startsAt(doc, 5)).toEqual({ drawn: false, markdown: false });
-    expect(startsAt("- foo\n\nbar\n" + T, 3)).toEqual({ drawn: true, markdown: true });
+    expect(startsAt(doc, 5)).toEqual({ proven: false, markdown: false });
+    expect(startsAt("- foo\n\nbar\n" + T, 3)).toEqual({ proven: true, markdown: true });
   });
 });
 
 describe("a table starts and ends where micromark does (tabellenende-wie-markdown-nachzug, round 2)", () => {
   // The rows the editor draws of the table whose head is on line `line`
   // (0-based), and Markdown's; null: no table.
-  function rowsAt(doc: string, line: number): { drawn: number | null; markdown: number | null } {
+  // What the proof reads is asked; what is drawn is held to both gates (`tableGates`).
+  function rowsAt(doc: string, line: number): { proven: number | null; markdown: number | null } {
     const state = forceFullParse(EditorState.create({ doc, extensions: [lang] }));
     const from = state.doc.line(line + 1).from;
     const range = tableStartingAt(state, from);
-    const model = range && range.from === from ? tableInRange(state, range.from, range.to).model : null;
+    const model = range && range.from === from ? tableGates(state, range.from, range.to).proven : null;
     const md = tablesOf(parseMarkdownTree(doc) as unknown as MdNode).find((t) => state.doc.lineAt(t.position!.start.offset).number === line + 1);
-    return { drawn: model ? model.rows.length : null, markdown: md ? (md.children?.length ?? 1) - 1 : null };
+    return { proven: model ? model.rows.length : null, markdown: md ? (md.children?.length ?? 1) - 1 : null };
   }
   const T = TABLE.join("\n") + "\n";
   const quoted = (s: string) => s.split("\n").map((l) => (l === "" ? "" : "> " + l)).join("\n");
   it("below a `---` on the note's first line that no fence closes, Markdown reads no quote: no table in one", () => {
-    expect(rowsAt("---\n" + quoted("foo\n" + T), 2)).toEqual({ drawn: null, markdown: null });
+    expect(rowsAt("---\n" + quoted("foo\n" + T), 2)).toEqual({ proven: null, markdown: null });
     // Also below a blank line, which ends the lines read above the head.
-    expect(rowsAt("---\n\n" + quoted("foo\n" + T), 3)).toEqual({ drawn: null, markdown: null });
-    expect(rowsAt("---\nfoo\n\nbar\n" + quoted("baz\n" + T), 5)).toEqual({ drawn: null, markdown: null });
+    expect(rowsAt("---\n\n" + quoted("foo\n" + T), 3)).toEqual({ proven: null, markdown: null });
+    expect(rowsAt("---\nfoo\n\nbar\n" + quoted("baz\n" + T), 5)).toEqual({ proven: null, markdown: null });
     // A free table there is read as Markdown reads it.
-    expect(rowsAt("---\nfoo\n" + T, 2)).toEqual({ drawn: 1, markdown: 1 });
-    expect(rowsAt("---\nfoo\n\nbar\n" + T, 4)).toEqual({ drawn: 1, markdown: 1 });
+    expect(rowsAt("---\nfoo\n" + T, 2)).toEqual({ proven: 1, markdown: 1 });
+    expect(rowsAt("---\nfoo\n\nbar\n" + T, 4)).toEqual({ proven: 1, markdown: 1 });
     // Closed, it is the note's properties; further down, a rule: the table in the quote is read.
-    expect(rowsAt("---\n---\n\n" + quoted("foo\n" + T), 4)).toEqual({ drawn: 1, markdown: 1 });
-    expect(rowsAt("x\n\n---\n" + quoted("foo\n" + T), 4)).toEqual({ drawn: 1, markdown: 1 });
+    expect(rowsAt("---\n---\n\n" + quoted("foo\n" + T), 4)).toEqual({ proven: 1, markdown: 1 });
+    expect(rowsAt("x\n\n---\n" + quoted("foo\n" + T), 4)).toEqual({ proven: 1, markdown: 1 });
   });
   // lezer reads the rows in another list item than Markdown (one opened by
   // `2.` that cannot interrupt the paragraph above, or closed by a line at
@@ -308,23 +315,23 @@ describe("a table starts and ends where micromark does (tabellenende-wie-markdow
   it("a list item with text at the margin closes everything above it: a long list without a blank line is read from there", () => {
     // A thousand items without a blank line: each table is read as Markdown reads it.
     const items = Array.from({ length: 1000 }, (_, i) => [`- p ${i}`, "  | a | b |", "  | - | - |", `  | ${i} | x |`]).flat();
-    expect(rowsAt(items.join("\n") + "\n", items.length - 3)).toEqual({ drawn: 1, markdown: 1 });
+    expect(rowsAt(items.join("\n") + "\n", items.length - 3)).toEqual({ proven: 1, markdown: 1 });
     // An item at 2 does not interrupt a paragraph: it closes nothing, the lines above it are read.
-    expect(rowsAt("- x\n  # h\n  foo\n2) bar\n" + T, 4)).toEqual({ drawn: null, markdown: null });
+    expect(rowsAt("- x\n  # h\n  foo\n2) bar\n" + T, 4)).toEqual({ proven: null, markdown: null });
     // An empty item closes nothing either; the lines above it are read with it.
-    expect(rowsAt("> foo\n-\n> " + TABLE.join("\n> ") + "\n", 2)).toEqual({ drawn: 1, markdown: 1 });
-    expect(rowsAt("- x\n  foo\n-\n  " + TABLE.join("\n  ") + "\n", 3)).toEqual({ drawn: 1, markdown: 1 });
+    expect(rowsAt("> foo\n-\n> " + TABLE.join("\n> ") + "\n", 2)).toEqual({ proven: 1, markdown: 1 });
+    expect(rowsAt("- x\n  foo\n-\n  " + TABLE.join("\n  ") + "\n", 3)).toEqual({ proven: 1, markdown: 1 });
   });
   it("a heading at the margin closes everything above it: a quote opened below it is read from there", () => {
     // Under eleven hundred lines of a paragraph.
     const text = "a\n".repeat(1100);
-    expect(rowsAt(text + "# h\n> a\n> " + TABLE.join("\n> ") + "\n> next\n", 1102)).toEqual({ drawn: 2, markdown: 2 });
+    expect(rowsAt(text + "# h\n> a\n> " + TABLE.join("\n> ") + "\n> next\n", 1102)).toEqual({ proven: 2, markdown: 2 });
   });
   it("an empty item under a paragraph is its underline: the lines above it are read with it", () => {
     // `-` below `foo` makes a heading of it, and the table indented two is free
     // to Markdown; read alone, `-` would open a list item holding the table.
-    expect(rowsAt("foo\n-\n  " + TABLE.join("\n  ") + "\n  next\n", 2)).toEqual({ drawn: 2, markdown: 2 });
-    expect(rowsAt("foo\n=\n  " + TABLE.join("\n  ") + "\n  next\n", 2)).toEqual({ drawn: 2, markdown: 2 });
+    expect(rowsAt("foo\n-\n  " + TABLE.join("\n  ") + "\n  next\n", 2)).toEqual({ proven: 2, markdown: 2 });
+    expect(rowsAt("foo\n=\n  " + TABLE.join("\n  ") + "\n  next\n", 2)).toEqual({ proven: 2, markdown: 2 });
   });
   // lezer closes a list item that Markdown keeps open (an empty item under an
   // ordered one): the editor reads the table free, or in the quote alone,
@@ -335,9 +342,9 @@ describe("a table starts and ends where micromark does (tabellenende-wie-markdow
     const doc = (s: string) => s.split("\n").map((l) => (l === "" ? "" : mark + l)).join("\n");
     it(`a table in a list item the editor does not see, ${where}: proven by its end`, () => {
       const above = "1. foo\n-\n  x | y\n  --|--\n  3 | 4\n";
-      expect(rowsAt(doc(above), 2)).toEqual({ drawn: 1, markdown: 1 });
-      expect(rowsAt(doc(above + "  next\n"), 2)).toEqual({ drawn: 2, markdown: 2 });
-      expect(rowsAt(doc(above + "next\n"), 2)).toEqual({ drawn: null, markdown: 1 });
+      expect(rowsAt(doc(above), 2)).toEqual({ proven: 1, markdown: 1 });
+      expect(rowsAt(doc(above + "  next\n"), 2)).toEqual({ proven: 2, markdown: 2 });
+      expect(rowsAt(doc(above + "next\n"), 2)).toEqual({ proven: null, markdown: 1 });
     });
   }
   // The line below the last row is read with the rows: here it goes on in
@@ -347,23 +354,23 @@ describe("a table starts and ends where micromark does (tabellenende-wie-markdow
     ["a lazy line below an item at 2", "- x\n\tfoo\n 01. bar\n  2.     bar\n  baz\n  x | y\n  --|--\n  3 | 4\n", "lazy\n", 5],
   ];
   for (const [name, doc, next, head] of BELOW) {
-    it(`${name}: with the line below, nothing drawn`, () => {
-      expect(rowsAt(doc + next, head).drawn).toBeNull();
+    it(`${name}: with the line below, nothing proven`, () => {
+      expect(rowsAt(doc + next, head).proven).toBeNull();
       expect(rowsAt(doc + next, head).markdown).not.toBeNull();
     });
-    it(`${name}, the note ending below it: drawn, as Markdown reads it`, () => {
+    it(`${name}, the note ending below it: proven, as Markdown reads it`, () => {
       const got = rowsAt(doc, head);
-      expect(got.drawn).toBe(got.markdown);
-      expect(got.drawn).not.toBeNull();
+      expect(got.proven).toBe(got.markdown);
+      expect(got.proven).not.toBeNull();
     });
   }
   for (const [name, doc, head] of OTHER_ITEM) {
-    it(`${name}: the line below ends Markdown's table, nothing drawn`, () => {
+    it(`${name}: the line below ends Markdown's table, nothing proven`, () => {
       const next = doc.split("\n")[head].startsWith(">") ? ">   next\n" : "  next\n";
-      expect(rowsAt(doc + next, head)).toEqual({ drawn: null, markdown: 1 });
+      expect(rowsAt(doc + next, head)).toEqual({ proven: null, markdown: 1 });
     });
-    it(`${name}, the note ending below it: drawn, as Markdown reads it`, () => {
-      expect(rowsAt(doc, head)).toEqual({ drawn: 1, markdown: 1 });
+    it(`${name}, the note ending below it: proven, as Markdown reads it`, () => {
+      expect(rowsAt(doc, head)).toEqual({ proven: 1, markdown: 1 });
     });
   }
 });

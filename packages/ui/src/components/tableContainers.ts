@@ -1,6 +1,6 @@
 import type { EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
-import { parseMarkdownTable, serializeTableInPlace, type TableContainer, type TableModel } from "./tableModel";
+import { ABOVE_LIMIT, parseMarkdownTable, serializeTableInPlace, type TableContainer, type TableModel } from "./tableModel";
 import { tableProofAt } from "./tableProof";
 
 const QUOTE_MARK = /^ {0,3}>[ \t]?/;
@@ -77,6 +77,21 @@ export function lineBelow(state: EditorState, at: number): string | null {
 }
 
 /**
+ * The lines above the one `at` stands on, nearest first, up to the first
+ * blank line of the note (not included) and at most one past `ABOVE_LIMIT`:
+ * what proves where a table starts (`tableSourceLines`).
+ */
+export function linesAbove(state: EditorState, at: number): string[] {
+  const out: string[] = [];
+  for (let n = state.doc.lineAt(at).number - 1; n >= 1 && out.length <= ABOVE_LIMIT; n--) {
+    const text = state.doc.line(n).text;
+    if (text.trim() === "") break;
+    out.push(text);
+  }
+  return out;
+}
+
+/**
  * The one reading of a table's source range [from, to] that the widget, both
  * table menus and every writer share: its model, read without what belongs
  * to its containers, and the text that writes a model back in its place.
@@ -88,6 +103,8 @@ export function tableInRange(state: EditorState, from: number, to: number): { mo
   const outer = tableContainersAt(state, from);
   const src = state.sliceDoc(from, to);
   const after = lineBelow(state, to);
+  // Main's decision first (`before`), then the proof; a writer reads the same two gates (`tableSourceLines`).
+  const before = linesAbove(state, from);
   const proof = tableProofAt(state, from);
-  return { model: parseMarkdownTable(src, outer, after, proof), write: (next) => serializeTableInPlace(src, next, outer, after, proof) };
+  return { model: parseMarkdownTable(src, outer, after, before, proof), write: (next) => serializeTableInPlace(src, next, outer, after, before, proof) };
 }
