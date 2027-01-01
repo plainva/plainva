@@ -9,6 +9,7 @@ import { applyMailBulk, JunkMoveError, MailBulkReport, type MailBulkReportItem, 
 import { actionRef, mailRef, otherEpoch, pickOf, pickRows, pickedRow as rowPicked, unifiedId, type RowPick, type RowPicks } from "@plainva/ui/mail";
 import { mailListView, shownSource } from "./mail/mailListView";
 import { useFloatingSelectionSpace } from "../hooks/useFloatingSelectionSpace";
+import { useIsNativeTabBarActive, useNativeFabOverride } from "../services/nativeTabBar";
 import { mailStatus } from "./mail/mailStatus";
 import { forgetMailSearch, keepMailSearch, keptMailSearch } from "../services/mail/mailSearchSession";
 import { undoMoveToTrash } from "./mail/undoMove";
@@ -272,6 +273,7 @@ export function MailListScreen({
   /** Asks for Sent again — after a message was taken back out of the trash. */
   const [sentBump, setSentBump] = useState(0);
   const [selection, setSelection] = useState<Set<string> | null>(null);
+  const useNativeBar = useIsNativeTabBarActive();
   const selectionBarRef = useFloatingSelectionSpace(!!selection);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [bulkReport, setBulkReport] = useState<MailBulkReportItem[]>([]);
@@ -280,6 +282,12 @@ export function MailListScreen({
   const [bulkRunning, setBulkRunning] = useState(false);
 
   const account = useMemo(() => accounts.find((a) => a.id === accountId) ?? null, [accounts, accountId]);
+  useNativeFabOverride(
+    account && !selection
+      ? { id: "mail-compose", label: t("mail.newMessage"), icon: "mail-compose", onPress: () => onCompose(account.id) }
+      : null,
+    Boolean(account && !selection),
+  );
   const vault = mailVaultId();
   const bulkContext = useRef("");
   useLayoutEffect(() => {
@@ -1968,7 +1976,7 @@ export function MailListScreen({
 
       {/* Selection mode owns the bottom of the screen; the compose FAB would
           sit on top of the bulk bar and offer an unrelated action. */}
-      {account && !selection && (
+      {account && !selection && !useNativeBar && (
         <Fab
           /* Above the tab bar, like every other root-level FAB: 26px sits
              INSIDE the bar (device report B2, 2026-07-26). */

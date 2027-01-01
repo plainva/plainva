@@ -38,6 +38,7 @@ import {
 import { listShownPimEvents } from "../../services/pim/pimService";
 import { parseWikiLinkValue, buildPropertyCommentCells, buildSubItemsTree, Button, capitalizeFirst, Chip, dueModelOf, groupRowsByLane, propertyAliasResolver, eventDayKeys, EmptyState, Fab, formatDateValue, ICON, rowDueTone, IconButton, inferType, toPropId, orderBoardGroups, SectionLabel, Segmented, splitMultiValue, splitOverflow, type SubItemNode, UNGROUPED_KEY } from "@plainva/ui";
 import { haptics } from "../../services/haptics";
+import { useIsNativeTabBarActive, useNativeFabOverride } from "../../services/nativeTabBar";
 import { getPlatformServices, hasInlineLinks, InlineTextLinks } from "@plainva/ui";
 import { openLink } from "../../services/openLink";
 import { createTemplateForBase } from "../../services/templateAssignment";
@@ -2660,6 +2661,12 @@ export function BaseScreen({
     );
   };
 
+  const useNativeBar = useIsNativeTabBarActive();
+  useNativeFabOverride(
+    { id: "base-new", label: t("database.newItem", { defaultValue: "+" }), icon: "plus", onPress: () => newItem() },
+    !(missing.lookup || loadFailed),
+  );
+
   if (missing.lookup || loadFailed) {
     // The file is not where the screen says (issue 110, E9), or could not be
     // read: nothing of the database is offered — no "+", no settings.
@@ -2693,12 +2700,14 @@ export function BaseScreen({
 
   return (
     <div className={`m-page${effectiveRender === "graph" ? " m-page--basegraph" : ""}`} ref={ptrRef}>
+      {!useNativeBar && (
       <Fab
         className="m-fab-float m-fab-float--above-tabs m-fab-float--pill"
         icon={<Plus size={ICON.head} />}
         label={t("database.newItem", { defaultValue: "+" })}
         onClick={() => newItem()}
       />
+      )}
       <AppBar
         onBack={onBack}
         title={title}

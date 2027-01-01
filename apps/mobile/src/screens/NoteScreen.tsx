@@ -1,5 +1,6 @@
 import { getConflict, noteConflict, subscribeConflicts } from "../services/conflictState";
 import { useReaderChrome } from "../hooks/useReaderChrome";
+import { useIsNativeTabBarActive, useNativeFabOverride } from "../services/nativeTabBar";
 import { listMobilePublicationFeedback } from "../services/mobileComments";
 import { phoneTemplateVault } from "../services/templateVault";
 import { vaultEntryName } from "../services/vaultEntryName";
@@ -1506,6 +1507,14 @@ export function NoteScreen({
   // is open the bar stands in the flow and the panel directly under it.
   const readerOverlay = !loadFailed && !vanished && !readerConflict && !editing && !suggesting && !draft && !managedIndex && !staleSince && !readAsText && !finding;
   const { chromeRef, away: chromeAway, tucked: chromeTucked, scroll: chromeScroll, pageStyle: chromeStyle, onFocusCapture: focusChrome, onBlurCapture: blurChrome } = useReaderChrome(vault.vaultId, path, readerOverlay, readerBlocked || menu || moving || !!info || commentsOpen || !!decisionReview, editing);
+  const useNativeBar = useIsNativeTabBarActive();
+  const showNotePencil = !editing && workspaceCanWrite && !managedIndex && !loadFailed && !chromeAway;
+  useNativeFabOverride(
+    showNotePencil
+      ? { id: "note-edit", label: t("mobile.editNote"), icon: "pencil", standalone: true, onPress: () => setEditing(true) }
+      : null,
+    showNotePencil,
+  );
   const page = (
     <div className="m-page m-page--note" data-reader-overlay={readerOverlay || undefined} style={chromeStyle}>
       {decisionReview && decisionReview.path === path && decisionReview.vaultId === vault.vaultId && <CommentDecisionReview comment={decisionReview.comment} text={decisionReview.snapshot.text} onDecision={confirmCommentDecision} onClose={() => setDecisionReview(null)} />}
@@ -1741,6 +1750,7 @@ export function NoteScreen({
             // the first keystrokes and replace them at stale source offsets.
             setEditing(true);
           } : undefined}
+          onExitEdit={() => setEditing(false)}
           onAnchorActivate={(commentId) => { setActiveCommentId(commentId); setCommentsOpen(true); }}
           onSuggestionApply={workspaceCanWrite ? (commentId) => { const found = comments.find((c) => c.commentId === commentId); if (found) void applySuggestion(found, "applied"); } : undefined}
           onSuggestionDecline={canComment ? (commentId) => { const found = comments.find((c) => c.commentId === commentId); if (found) void applySuggestion(found, "declined"); } : undefined}
@@ -1847,7 +1857,7 @@ export function NoteScreen({
       )}
       {/* Nothing to edit when the load failed: the pencil only switched the
           bar into editing, with no text under it. */}
-      {!editing && workspaceCanWrite && !managedIndex && !loadFailed && (
+      {!editing && workspaceCanWrite && !managedIndex && !loadFailed && !useNativeBar && (
         <Fab
           aria-label={t("mobile.editNote")}
           className={`m-fab-float m-note-pencil${chromeAway ? " is-away" : ""}`}

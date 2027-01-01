@@ -15,13 +15,22 @@
 type Close = () => void;
 
 const stack: Close[] = [];
+const listeners = new Set<() => void>();
+
+function notify(): void {
+  for (const fn of listeners) fn();
+}
 
 /** Called by a sheet for its whole lifetime. Returns the unregister. */
 export function registerSheet(close: Close): () => void {
   stack.push(close);
+  notify();
   return () => {
     const at = stack.lastIndexOf(close);
-    if (at >= 0) stack.splice(at, 1);
+    if (at >= 0) {
+      stack.splice(at, 1);
+      notify();
+    }
   };
 }
 
@@ -49,4 +58,9 @@ export function closeTopSheet(): boolean {
 
 export function openSheetCount(): number {
   return stack.length;
+}
+
+export function subscribeSheetCount(fn: () => void): () => void {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
 }

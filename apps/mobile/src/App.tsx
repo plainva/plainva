@@ -88,6 +88,13 @@ import { buildMobileCommands } from "./services/mobileCommands";
 import { getWindowClass, isRailClass, subscribeWindowClass } from "./services/windowClass";
 import { useAdaptiveSplit } from "./hooks/useAdaptiveSplit";
 import { FabMenu } from "./components/FabMenu";
+import { useIsNativeTabBarActive } from "./services/nativeTabBar";
+import { useNativeTabBar, type UseNativeTabBarParams } from "./hooks/useNativeTabBar";
+
+function NativeTabBarBridge(props: Omit<UseNativeTabBarParams, "enabled">) {
+  useNativeTabBar({ ...props, enabled: true });
+  return null;
+}
 import { aiShellRoutes, MobileAiShell, ShellProviders, useMobileAiHosted, withoutAiArea } from "./components/MobileAiEntry";
 import { vaultEntryName } from "./services/vaultEntryName";
 import { useNavFollowsDeletions } from "./hooks/useNavFollowsDeletions";
@@ -377,6 +384,7 @@ export default function App() {
 
   useCommentShell(vault, useCallback((entry) => leaveThen(() => setNav((s) => pushEntry(s, entry))), []));
   const [ai, aiHost] = useMobileAiHosted(vault, () => commandNotePath(nav));
+  const useNativeBar = useIsNativeTabBarActive();
   if (!vault) return <VaultBootSurface boot={boot} />;
 
   const top = navTop(nav);
@@ -646,7 +654,24 @@ export default function App() {
   };
 
   const hasFab = onboarded && showsCaptureFab(top, nav.activeTab); // the strip: reservesFabStrip
+  const mark = barMark(nav, slots);
+  const nativeBarVisible = !barHidden && onboarded && !isKeyboardOpen && !areasOpen && !journalCapture && releaseDialog === "none";
   return (
+    <>
+    {useNativeBar && (
+      <NativeTabBarBridge
+        t={t}
+        barVisible={nativeBarVisible}
+        tabs={slots}
+        activeTab={mark.tab}
+        areasActive={mark.areas}
+        globalFabVisible={hasFab}
+        fabLabel={t("mobile.quickCreate")}
+        newHandlers={newHandlers}
+        onPickTab={(id) => void tabTapped(id, setNav)}
+        onOpenAreas={() => setAreasOpen(true)}
+      />
+    )}
     <ShellProviders index={vault.queryService ?? null} embeddings={ai.embeddings} gists={ai.gists}>
     <div className={`m-app${isKeyboardOpen ? " is-keyboard-open" : ""}${onboarded && reservesFabStrip(top, nav.activeTab) ? " has-fab" : ""}`}>
       {runPendingIntents}
@@ -657,7 +682,7 @@ export default function App() {
       <AdaptiveLayout activeTab={nav.activeTab} ctx={routeCtx} nav={nav} top={top} twoColumn={twoColumn} />
 
       {/* Capture floats above the bar on tab roots and folder screens only. */}
-      {hasFab && (
+      {hasFab && !useNativeBar && (
         <AreaBoundary area="shell:fab" placeClassName="m-fab-float m-fab-float--above-tabs" size="icon"><FabMenu
           icon={<Plus size={ICON.touch} />}
           items={newEntries(t, newHandlers).flatMap((g) =>
@@ -669,7 +694,7 @@ export default function App() {
         /></AreaBoundary>
       )}
 
-      {!barHidden && (
+      {!useNativeBar && !barHidden && (
         <AreaBoundary area="shell:navbar" placeClassName="m-tabbar" size="strip"><NavBar
           activeTab={barMark(nav, slots).tab}
           areasActive={barMark(nav, slots).areas}
@@ -736,6 +761,7 @@ export default function App() {
       )}
     </div>
     </ShellProviders>
+    </>
   );
 }
 
