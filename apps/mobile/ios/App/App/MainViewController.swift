@@ -35,6 +35,7 @@ class MainViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(LocalModelPlugin())
         bridge?.registerPluginInstance(PlatformModelPlugin())
         bridge?.registerPluginInstance(WebAuthPlugin())
+        bridge?.registerPluginInstance(NativeTabBarPlugin())
     }
 }
 

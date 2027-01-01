@@ -7,6 +7,7 @@ import { besideContext } from "../services/besideNav";
 import type { NavEntry, NavState, TabScreenId } from "../navigation";
 import { BackNavigation } from "./BackNavigation";
 import { navMotion, type NavMotion } from "../lib/navMotion";
+import { ScreenVisibilityProvider } from "../services/nativeTabBar";
 
 /**
  * How the shell arranges its surfaces for the window it is in (S13).
@@ -58,10 +59,12 @@ export function AdaptiveLayout({
         {twoColumn && !top && activeTab === "notes" ? (
           <SplitPlaceholder onCreateNote={ctx.captureNote} />
         ) : (
-          <AreaBoundary area={`screen:${top ? top.kind : activeTab}`} resetKey={key} exit={top ? { label: t("common.back"), onExit: () => ctx.done(top) } : null}>
-            {/* A screen loads when it is first opened (performance plan L5): the column waits empty for that moment. */}
-            {() => <Suspense fallback={null}>{renderRoute(top, activeTab, ctx)}</Suspense>}
-          </AreaBoundary>
+          <ScreenVisibilityProvider value={!top}>
+            <AreaBoundary area={`screen:${top ? top.kind : activeTab}`} resetKey={key} exit={top ? { label: t("common.back"), onExit: () => ctx.done(top) } : null}>
+              {/* A screen loads when it is first opened (performance plan L5): the column waits empty for that moment. */}
+              {() => <Suspense fallback={null}>{renderRoute(top, activeTab, ctx)}</Suspense>}
+            </AreaBoundary>
+          </ScreenVisibilityProvider>
         )}
       </div>
       <BackNavigation ctx={ctx} nav={nav} />

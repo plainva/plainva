@@ -24,6 +24,7 @@ import { syncSoon } from "../services/syncService";
 import { getMobileSettings } from "../services/mobileSettings";
 import { openLink } from "../services/openLink";
 import { vaultOps, vaultTextFiles, type MobileVault } from "../services/vaultService";
+import { useIsNativeTabBarActive, useNativeFabOverride } from "../services/nativeTabBar";
 
 /**
  * The journal as a screen (plan Journal, J5) — the phone's twin of the desktop
@@ -49,6 +50,11 @@ export function JournalScreen({
   onNewEntry: () => void;
 }) {
   const { t, i18n } = useTranslation();
+  const useNativeBar = useIsNativeTabBarActive();
+  useNativeFabOverride(
+    { id: "journal-new", label: t("journal.newEntry"), icon: "journal", onPress: onNewEntry },
+    true,
+  );
   const todayKey = useJournalDayKey();
   const weekStart = useWeekStartDay();
   const ptrRef = useRef<HTMLDivElement>(null);
@@ -287,6 +293,7 @@ export function JournalScreen({
       {/* The screen's own capture button: the app's "+" menu stays out of the way
           here (`showsCaptureFab`), and the strip under the list is reserved
           (`reservesFabStrip`), so the last row's menu is never under it. */}
+      {!useNativeBar && (
       <Fab
         className="m-fab-float m-fab-float--above-tabs"
         aria-label={t("journal.newEntry")}
@@ -294,6 +301,7 @@ export function JournalScreen({
         onClick={onNewEntry}
         data-testid="journal-new-entry"
       />
+      )}
 
       {sheet && (
         <AreaBoundary area="sheet:rowAction" size="dialog" exit={{ label: t("common.close"), onExit: () => setSheet(null) }}>

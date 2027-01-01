@@ -1,9 +1,11 @@
+import { useEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { SlidersHorizontal } from "lucide-react";
 import { GroupCard, ICON, Row, RowList, SectionLabel, visibleAreas, type AreaOrder } from "@plainva/ui";
 import { useAiBadge } from "../services/ai/mobileAiPorts";
 import { SheetGrip } from "./SheetGrip";
 import { TAB_POOL, type TabScreenId } from "../navigation";
+import { NativeTabBar, useIsNativeTabBarActive } from "../services/nativeTabBar";
 
 /**
  * Areas sheet (plan P5 / E10). With the fixed "More" tab gone, the bar carries
@@ -41,11 +43,80 @@ export function AreasSheet({
   onClose: () => void;
 }) {
   const { t } = useTranslation();
+  const useNative = useIsNativeTabBarActive();
   // What of the AI waits for a decision, beside its row (plan KI-Oberflächen K11).
   const { waiting: aiWaiting, attention: aiAttention } = useAiBadge();
   const known = new Set(TAB_POOL.map((d) => d.id));
   const inBar = (order ? (visibleAreas(order) as TabScreenId[]) : TAB_POOL.slice(0, 4).map((d) => d.id)).filter((id) => known.has(id));
   const outside = (order ? (order.order as TabScreenId[]) : TAB_POOL.map((d) => d.id)).filter((id) => known.has(id) && !inBar.includes(id));
+
+  const cbRef = useRef({ onPick, onArrange, onClose });
+  useEffect(() => {
+    cbRef.current = { onPick, onArrange, onClose };
+  });
+
+  useEffect(() => {
+    if (!useNative) return;
+    let disposed = false;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+
+    const toItem = (id: TabScreenId) => {
+      const def = TAB_POOL.find((d) => d.id === id)!;
+      const badgeText = id !== "ai"
+        ? undefined
+        : aiWaiting > 0
+          ? t("ai.waitingCount", { count: aiWaiting })
+          : aiAttention
+            ? t("ai.waitingSomething")
+            : undefined;
+      return {
+        id,
+        label: t(def.labelKey),
+        icon: id,
+        active: id === active,
+        ...(badgeText ? { badgeText } : {}),
+      };
+    };
+
+    const setup = async () => {
+      const h1 = await NativeTabBar.addListener("areasPicked", ({ id }) => {
+        cbRef.current.onPick(id as TabScreenId);
+      });
+      const h2 = await NativeTabBar.addListener("areasArrange", () => {
+        cbRef.current.onArrange();
+      });
+      const h3 = await NativeTabBar.addListener("areasClosed", () => {
+        cbRef.current.onClose();
+      });
+      if (disposed) {
+        void Promise.all([h1.remove(), h2.remove(), h3.remove()]);
+        return;
+      }
+      handles.push(h1, h2, h3);
+
+      await NativeTabBar.openAreasSheet({
+        title: t("mobile.areas"),
+        outsideTitle: t("mobile.areasOutside"),
+        arrangeLabel: t("mobile.navBarArrange"),
+        doneLabel: t("common.done", { defaultValue: "Fertig" }),
+        inBar: inBar.map(toItem),
+        outside: outside.map(toItem),
+      }).catch(() => {});
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      for (const h of handles) void h.remove();
+      void NativeTabBar.closeAreasSheet().catch(() => {});
+    };
+    // Open once per mount of the sheet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useNative]);
+
+  if (useNative) {
+    return null;
+  }
 
   const group = (ids: readonly TabScreenId[]) => (
     <GroupCard>

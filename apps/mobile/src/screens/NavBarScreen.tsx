@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff, GripVertical, LayoutGrid } from "lucide-react";
 import { TAB_POOL, type TabScreenId } from "../navigation";
@@ -9,6 +9,7 @@ import { InfoTip,
   moveArea,
   Row,
   RowList,
+  sanitizeAreaOrder,
   setAreaVisible,
   setVisibleCount,
   visibleAreas,
@@ -19,6 +20,7 @@ import { InfoTip,
 } from "@plainva/ui";
 import { haptics } from "../services/haptics";
 import { AppBar } from "../components/AppBar";
+import { NativeTabBar, useIsNativeTabBarActive } from "../services/nativeTabBar";
 
 /**
  * Settings → Navigation bar (plan P5). Arranging moved here out of the old
@@ -42,8 +44,75 @@ export function NavBarScreen({
   onBack: () => void;
 }) {
   const { t } = useTranslation();
+  const useNative = useIsNativeTabBarActive();
   const spec = barDef("mobileBar").spec;
   const order = value.order as TabScreenId[];
+  const onChangeRef = useRef(onChange);
+  const onBackRef = useRef(onBack);
+  useEffect(() => {
+    onChangeRef.current = onChange;
+    onBackRef.current = onBack;
+  });
+
+  // On native phones, open the genuine iOS (UIKit insetGrouped + drag + UIStepper)
+  // or Android (Material 3 sheet) editor so icons & controls match the tab bar 1:1.
+  useEffect(() => {
+    if (!useNative) return;
+    let disposed = false;
+    const handles: Array<{ remove: () => Promise<void> }> = [];
+
+    const setup = async () => {
+      const h1 = await NativeTabBar.addListener("navBarChanged", ({ order: nextOrder, visibleCount }) => {
+        onChangeRef.current(
+          sanitizeAreaOrder({ order: nextOrder, visibleCount }, spec),
+        );
+      });
+      const h2 = await NativeTabBar.addListener("navBarEditorClosed", () => {
+        onBackRef.current();
+      });
+      if (disposed) {
+        void Promise.all([h1.remove(), h2.remove()]);
+        return;
+      }
+      handles.push(h1, h2);
+
+      const always = new Set<string>(spec.alwaysVisible ?? []);
+      const items = order
+        .map((id) => {
+          const def = TAB_POOL.find((p) => p.id === id);
+          if (!def) return null;
+          return {
+            id,
+            label: t(def.labelKey),
+            icon: id,
+            pinned: always.has(id),
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      await NativeTabBar.openNavBarEditor({
+        title: t("mobile.navBar", { defaultValue: "Navigationsleiste" }),
+        hint: t("mobile.navBarHintShort"),
+        countLabel: t("mobile.navBarCount", { defaultValue: "Bereiche in der Leiste" }),
+        inBarTitle: t("mobile.moreInBar"),
+        outsideTitle: t("mobile.navBarOutside"),
+        doneLabel: t("common.done", { defaultValue: "Fertig" }),
+        items,
+        visibleCount: value.visibleCount,
+        minVisible: spec.minVisible ?? 1,
+        maxVisible: spec.maxVisible ?? spec.known.length,
+      }).catch(() => {});
+    };
+
+    void setup();
+    return () => {
+      disposed = true;
+      for (const h of handles) void h.remove();
+      void NativeTabBar.closeNavBarEditor().catch(() => {});
+    };
+    // Open once per mount of the screen; subsequent mutations live inside the native sheet.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [useNative]);
   const listRef = useRef<HTMLDivElement>(null);
   // Eight entries plus stepper and preview do not fit one screen, and pointer
   // capture keeps the page from scrolling under the finger — without this a
@@ -153,6 +222,10 @@ export function NavBarScreen({
       />
     );
   };
+
+  if (useNative) {
+    return <div className="m-page" />;
+  }
 
   return (
     <div className="m-page">
