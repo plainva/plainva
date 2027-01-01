@@ -688,6 +688,23 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-12-30",
   },
   {
+    id: "fold-in-reading-view",
+    title: "Folding a heading's section or a list item in the reading view (issue #242)",
+    area: "editor",
+    kind: "gap",
+    desktop: "partial",
+    desktopReason:
+      "The desktop folds headings and lists in the live preview and with the keymap " +
+      "(headingFold.ts, the bullet's tap), the same as the phone in both of its modes. " +
+      "The phone's reading view IS the live preview, read-only, so it folds there too; " +
+      "the desktop's reading view is a renderer of its own (MarkdownReader, react-markdown) " +
+      "and draws neither the heading arrow nor the foldable bullet. Folding there needs a " +
+      "section reading of the rendered blocks; named for the maintainer's open-items plan " +
+      "with the branch heading-fold-arrows (2026-12-28).",
+    mobile: "yes",
+    verified: "2026-12-28",
+  },
+  {
     id: "image-editor",
     title: "Crop, rotate and draw on an attached image",
     area: "editor",

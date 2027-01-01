@@ -5,11 +5,12 @@ import { ensureSyntaxTree, language, syntaxTree } from "@codemirror/language";
 import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, calloutLineClass } from "./callouts";
 import { ABOVE_LIMIT, setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
 import { findCellLines, type CellLines, type TableLength } from "./tableCellCarry";
-import { lineBelow, linesAbove, tableContainersAt, tableInRange } from "./tableContainers";
+import { lineBelow, linesAbove, tableContainersAt, tableInRange, type SyntaxTree } from "./tableContainers";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
 import { formatRelativeDate, DATE_TOKEN_RE } from "../services/dynamicDate";
 import { isEditorInteractive } from "./editorInteractive";
+import { openCellFieldsOf, pendingCellCarriesOf } from "./tableCellsOwed";
 import { anchorFramesAt, anchorFramesSignature, decorateAnchorTarget, hasAnchorHighlightChange, type AnchorFrame } from "./anchorHighlight";
 import i18n from "../i18n";
 import { toast } from "../services/toastStore";
@@ -400,9 +401,9 @@ function alignToCss(a: TableAlign): "left" | "center" | "right" | "start" {
 // keeps rendering (a caret inside the range would flip it back to raw markdown).
 // False, and nothing written, where the range is no longer a table that can be
 // written in place (`serializeTableInPlace` refuses, F3).
-function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel): boolean {
+function replaceTableRange(view: EditorView, from: number, to: number, model: TableModel, tree?: SyntaxTree): boolean {
   const safeTo = Math.min(to, view.state.doc.length);
-  const text = tableInRange(view.state, from, safeTo).write(model);
+  const text = tableInRange(view.state, from, safeTo, tree).write(model);
   if (text === null) return false;
   view.dispatch({ changes: { from, to: safeTo, insert: text }, userEvent: "input" });
   return true;
@@ -437,10 +438,76 @@ const openCellFields = new WeakMap<HTMLElement, () => void>();
  */
 const currentUpdate = new WeakMap<EditorView, { before: Text; state: EditorState }>();
 const generations = new WeakMap<EditorView, number>();
+/**
+ * The carrying over that waits for the tree to reach its table, one per
+ * editor: it runs again after the editor's next update (the tree moving on is
+ * one), or after a short while where none comes (the editor stops parsing
+ * ahead of the view). A field carried over later replaces it: the waiting one
+ * then writes nothing and holds what was typed, so no cell gets two texts
+ * and none is lost unseen.
+ */
+const waitingCarry = new WeakMap<EditorView, { run: () => void; giveUp: () => void }>();
+/**
+ * How long a carrying over waits for the tree, in all (real time, not the
+ * clock a parse slice reads): past it, what was typed is held in the notice,
+ * never kept unseen (review of the table stack, 25.12., H1).
+ */
+const CARRY_WAIT_MS = 10_000;
+/** The parse work one attempt of a carrying over may take, per state: the first, then each one waiting. */
+const CARRY_TREE_BUDGET_MS = 200;
+const CARRY_WAIT_TREE_BUDGET_MS = 100;
+/** The parse work a carrying over may take when the note is left and it cannot wait (`leaveTableCells`). */
+const CARRY_SETTLE_TREE_BUDGET_MS = 3_000;
 const currentUpdateTracker = ViewPlugin.define((view) => {
   generations.set(view, (generations.get(view) ?? 0) + 1);
-  return { update(update: ViewUpdate) { currentUpdate.set(update.view, { before: update.startState.doc, state: update.state }); } };
+  return {
+    update(update: ViewUpdate) {
+      currentUpdate.set(update.view, { before: update.startState.doc, state: update.state });
+      const waiting = waitingCarry.get(update.view);
+      // Not inside the update: a carrying over may write.
+      if (waiting) queueMicrotask(waiting.run);
+    },
+    // The editor is taken down, or given another note (`setState` builds the
+    // plugins anew): a carrying over still waiting holds what was typed.
+    destroy() {
+      replaceWaitingCarry(view);
+    },
+  };
 });
+
+/**
+ * Runs `attempt` again once the editor moved on (`waitingCarry`); `giveUp`
+ * where a later one replaces it. One waits per editor: the attempt has
+ * already replaced one waiting before it (two carried over in one round,
+ * review of 25.12., F-B1).
+ */
+function waitForTheTree(view: EditorView, attempt: () => void, giveUp: () => void) {
+  logDiagnostic("editor", "table cell carrying over waits for the tree");
+  let done = false;
+  const entry = {
+    run: () => {
+      if (done || waitingCarry.get(view) !== entry) return;
+      done = true;
+      waitingCarry.delete(view);
+      attempt();
+    },
+    giveUp: () => {
+      if (done) return;
+      done = true;
+      giveUp();
+    },
+  };
+  waitingCarry.set(view, entry);
+  setTimeout(entry.run, 50);
+}
+
+/** The waiting carrying over of `view`, if any, replaced by a later one: it writes nothing and holds its text. */
+function replaceWaitingCarry(view: EditorView) {
+  const older = waitingCarry.get(view);
+  if (!older) return;
+  waitingCarry.delete(view);
+  older.giveUp();
+}
 
 /** What an open cell field holds when its table is drawn anew. */
 interface CarriedCell {
@@ -468,13 +535,46 @@ interface CarriedCell {
 interface OpenedCell {
   input: HTMLTextAreaElement;
   finish: (save: boolean) => void;
+  /** Whether the field went with its table drawn anew: a carrying over of its own has what it holds. */
+  handedOver: () => boolean;
 }
 
 /** The way into a cell of a drawn table, by the table's DOM. */
-const tableOpeners = new WeakMap<HTMLElement, { from: number; open: (kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) => OpenedCell | undefined }>();
+const tableOpeners = new WeakMap<HTMLElement, {
+  from: number;
+  open: (kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) => OpenedCell | undefined;
+  /** Whether a field is open on that cell now. */
+  editing: (kind: "header" | "body", rowIndex: number, colIndex: number) => boolean;
+}>();
 
 /** How a field that went with its table was carried over (the diagnostics log names it). */
-export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "gone";
+/**
+ * How a carrying over ended. Of those that hold what was typed in the notice,
+ * each says only what is known (review of 28.12., round 3, N3):
+ *
+ * | where (`carryOver` and the field)                         | outcome          | notice                       |
+ * |-----------------------------------------------------------|------------------|------------------------------|
+ * | taken down outside an update                              | `not-added`      | `tableCellNotAdded`          |
+ * | another note given or the editor gone before the attempt  | `not-added`      | `tableCellNotAdded`          |
+ * | the note no longer edited (read mode)                     | `not-added`      | `tableCellNotAdded`          |
+ * | the note left while the tree is unfinished                | `not-added`      | `tableCellNotAdded`          |
+ * | the wait for the tree past `CARRY_WAIT_MS`                | `not-added`      | `tableCellNotAdded`          |
+ * | a waiting one given up (editor taken down, a later one)   | `not-added`      | `tableCellNotAdded`          |
+ * | read again three times, something wrote at each opening   | `not-added`      | `tableCellNotAdded`          |
+ * | the cell not found in the text now (`carriedCellNow`)     | `not-found`      | `tableCellNotAdded`          |
+ * | the table's lines not proven (`replaceTableRange`)        | `not-a-table`    | `tableCellNotAdded`          |
+ * | the cell changed elsewhere                                | `kept-elsewhere` | `tableCellChangedNotAdded`   |
+ * | the same cell opened again by the person, not changed     | `kept-reopened`  | `tableCellReopenedNotAdded`  |
+ *
+ * The log names each way (`not-found`, `not-a-table`), so a report shows
+ * which it was; the notice says only that the text could not be added. It
+ * never says the cell is gone: no place proves that. `carriedCellNow` finds
+ * nothing also where the cell is there but not to be told apart (more than
+ * one changed line, two finds, a twin with the same head, a tie), and
+ * `replaceTableRange` refuses where the table's lines are not proven, not
+ * where the table is proven absent (decision of 30.12., variant A).
+ */
+export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "written" | "kept-elsewhere" | "kept-reopened" | "not-added" | "not-found" | "not-a-table";
 
 /**
  * A cell field whose table is drawn anew while it is open — the same note
@@ -505,10 +605,18 @@ export type CarryOverOutcome = "reopened" | "reopened-changed-elsewhere" | "writ
  *    the opening, so a cell changed elsewhere is never overwritten.
  *  - Where the cell is not proven (gone, moved, not certain), nothing is
  *    written and the person is told what was typed.
- * When the editor was given another document meanwhile (a note switched with
- * `setState`), nothing happens at all. When the note is no longer being edited
- * (read mode), nothing is opened or written; what was typed is held as where
- * the cell is gone.
+ * When the editor was given another document in the same tick (a note
+ * switched with `setState`), nothing happens at all. Where the tree has not
+ * reached the table yet, the carrying over waits for it, at most
+ * `CARRY_WAIT_MS`; what ends the waiting otherwise — the editor taken down or
+ * given another note, a later carrying over — holds what was typed in the
+ * notice, never silently (review of 25.12., H1). Another cell field open when it
+ * comes back keeps the focus; what was typed is written into its cell as
+ * where the field cannot have the focus, or held where that cell is open
+ * again; nothing is ever written from the note read before something else
+ * wrote (review of 28.12., H2). When the note is no longer being edited
+ * (read mode), nothing is opened or written; what was typed is held in the
+ * notice (`CarryOverOutcome` names which notice says what).
  */
 /**
  * Where an open cell stands in the text now (`findCellLines`), with its
@@ -522,66 +630,222 @@ export function carriedCellNow(
   at: CellLines,
   kind: "header" | "body",
   colIndex: number,
-): { table: { from: number; to: number }; model: TableModel; row: number; current: string } | null {
+  reading: CarryReading = { before: null, budget: CARRY_TREE_BUDGET_MS },
+): { table: { from: number; to: number }; model: TableModel; row: number; current: string; tree: SyntaxTree } | "unfinished" | null {
   // Each table's end as the widget reads it, in the text before as well: a
   // row without a pipe is one of its rows (strand tabellenende-wie-markdown).
   // The text before gets a state of its own, with the same parser, only when
-  // a table there is asked about.
-  let stateBefore: EditorState | null = null;
+  // a table there is asked about, and keeps it across the attempts of one
+  // carrying over (`reading`): its parse goes on where the last attempt left
+  // it, never from the start again (review of 25.12., H1). Each length is
+  // found and read in one tree, read far enough (`tableReadIn`); where it is
+  // not yet, nothing is proven.
+  const { budget } = reading;
+  const unfinished = new Error("the tree has not reached the table");
   const lengthIn = (of: () => EditorState): TableLength => (head) => {
     const s = of();
     if (head + 1 > s.doc.lines) return null;
-    const table = tableStartingAt(s, s.doc.line(head + 1).from);
-    return table ? s.doc.lineAt(table.to).number - head : null;
+    const read = tableReadIn(s, head, head + 1, budget);
+    if (read === "unfinished") throw unfinished;
+    return read ? s.doc.lineAt(read.table.to).number - head : null;
   };
   const lengths = {
     before: lengthIn(() => {
-      if (!stateBefore) {
+      if (!reading.before) {
         const lang = state.facet(language);
-        stateBefore = EditorState.create({ doc: before, extensions: lang ? lang.extension : [] });
+        reading.before = EditorState.create({ doc: before, extensions: lang ? lang.extension : [] });
       }
-      return stateBefore;
+      return reading.before;
     }),
     after: lengthIn(() => state),
   };
-  const lines = findCellLines(before.toJSON(), state.doc.toJSON(), at, lengths);
+  let lines: CellLines | null;
+  try {
+    lines = findCellLines(before.toJSON(), state.doc.toJSON(), at, lengths);
+  } catch (error) {
+    if (error === unfinished) return "unfinished";
+    throw error;
+  }
   if (!lines) return null;
-  const table = tableStartingAt(state, state.doc.line(lines.table + 1).from);
-  const model = table ? tableInRange(state, table.from, table.to).model : null;
+  // The cell is gone only where the tree is read to the line below its row
+  // and holds no table there (strand wackler-tabelle-im-container).
+  const read = tableReadIn(state, lines.table, Math.max(lines.row, lines.table + 1), budget);
+  if (read === "unfinished") return "unfinished";
+  const table = read?.table ?? null;
+  const tree = read?.tree;
+  const model = table ? tableInRange(state, table.from, table.to, tree).model : null;
   const row = lines.row - lines.table - 2;
   const current = model ? (kind === "header" ? model.headers[colIndex] : model.rows[row]?.[colIndex]) : undefined;
-  if (!table || !model || current === undefined) return null;
-  return { table, model, row, current };
+  if (!table || !model || !tree || current === undefined) return null;
+  return { table, model, row, current, tree };
+}
+
+/**
+ * The table whose head is line `head` (0-based) of `state`, found and read in
+ * one tree: the tree read to the line below `last` and, where a table is
+ * found, to the line below its end (what ends it is read there). Null where
+ * that tree holds no table at the head; "unfinished" where the tree is not
+ * read that far yet.
+ */
+function tableReadIn(state: EditorState, head: number, last: number, budget: number): { table: { from: number; to: number }; tree: SyntaxTree } | "unfinished" | null {
+  const lineAfter = (line: number) => (line + 2 <= state.doc.lines ? state.doc.line(line + 2).to : state.doc.length);
+  const at = state.doc.line(head + 1).from;
+  let tree = treeUpTo(state, lineAfter(last), budget);
+  if (!tree) return "unfinished";
+  let table = tableStartingAt(state, at, tree);
+  while (table) {
+    const need = lineAfter(state.doc.lineAt(table.to).number - 1);
+    if (tree.length >= need) return { table, tree };
+    tree = treeUpTo(state, need, budget);
+    if (!tree) return "unfinished";
+    table = tableStartingAt(state, at, tree);
+  }
+  return null;
+}
+
+/**
+ * The text before an update as one carrying over reads it, kept across its
+ * attempts (`before`, built when first asked), and the parse work an attempt
+ * may take per state.
+ */
+export interface CarryReading {
+  before: EditorState | null;
+  budget: number;
+}
+
+/**
+ * The state's tree parsed at least to `pos`, as far as `budget` ms take, or
+ * null where it is not read that far yet: then nothing about a table there is
+ * proven, neither that it is there nor that it is gone. The parse goes on in
+ * the state: a later call on the same state takes up where this one stopped.
+ */
+export function treeUpTo(state: EditorState, pos: number, budget = CARRY_TREE_BUDGET_MS): SyntaxTree | null {
+  const upto = Math.min(state.doc.length, pos);
+  const tree = ensureSyntaxTree(state, upto, budget);
+  return tree && tree.length >= upto ? tree : null;
 }
 
 function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", rowIndex: number, colIndex: number, carried: CarriedCell) {
+  const typed = carried.text !== tableCellToEditText(carried.shown);
   const update = currentUpdate.get(view);
-  if (!update || update.state !== view.state) return;
+  // Taken down outside an update the editor is applying: nothing tells where
+  // its cell went. What was typed is held, never dropped unseen.
+  if (!update || update.state !== view.state) {
+    if (typed) tellCarryOver("not-added", carried.text);
+    return;
+  }
   const before = update.before;
   const generation = generations.get(view);
-  const typed = carried.text !== tableCellToEditText(carried.shown);
   const headLine = before.lineAt(oldFrom).number - 1;
   const at = { table: headLine, row: kind === "header" ? headLine : headLine + 2 + rowIndex };
-  queueMicrotask(() => {
-    // Every update since — one or several — is in the text now.
-    if (generations.get(view) !== generation || !view.dom.isConnected) return;
+  replaceWaitingCarry(view);
+  // What was typed is held; the log names the way.
+  const hold = (outcome: "not-added" | "not-found" = "not-added") => {
+    if (typed) tellCarryOver(outcome, carried.text);
+  };
+  // The text before, read across the attempts; when the waiting began.
+  const reading: CarryReading = { before: null, budget: CARRY_TREE_BUDGET_MS };
+  let waitingSince: number | null = null;
+  // How often the note was read again because something wrote meanwhile.
+  let readAgain = 0;
+  // Owed until an attempt ends it (`pendingCellCarriesOf`, tableCellsOwed.ts); one that waits for the
+  // tree is owed again. Settling is the note being left: no waiting then.
+  let owed = true;
+  let settling = false;
+  const pending = pendingCellCarriesOf(view);
+  const settle = () => {
+    if (!owed) return;
+    settling = true;
+    attempt();
+  };
+  pending.add(settle);
+  const giveUp = () => {
+    if (!owed) return;
+    owed = false;
+    pending.delete(settle);
+    hold();
+  };
+  const attempt = () => {
+    if (!owed) return;
+    owed = false;
+    pending.delete(settle);
+    const waited = waitingSince !== null;
+    // Every update since — one or several — is in the text now. Another note
+    // given to the editor, or the editor gone, before this ran: what was typed
+    // is held, never dropped unseen (strand zelle-offen-beim-zerstoeren; before,
+    // one that had not waited ended silently, review of 21.12., question 4).
+    if (generations.get(view) !== generation || !view.dom.isConnected) {
+      hold();
+      return;
+    }
+    // One carried over in the same round before this one, and waiting: this
+    // later one replaces it (review of 25.12., F-B1).
+    if (!waited) replaceWaitingCarry(view);
     const state = view.state;
     // A note that is no longer being edited (read mode came in the same tick,
     // review of 07.12., F6) gets no field and no write: what was typed is held.
     if (!isEditorInteractive(state)) {
-      if (typed) tellCarryOver("gone", carried.text);
+      hold();
       return;
     }
-    const now = carriedCellNow(before, state, at, kind, colIndex);
+    reading.budget = settling ? CARRY_SETTLE_TREE_BUDGET_MS : waited ? CARRY_WAIT_TREE_BUDGET_MS : CARRY_TREE_BUDGET_MS;
+    const now = carriedCellNow(before, state, at, kind, colIndex, reading);
+    // The tree has not reached the table yet: nothing is proven, the
+    // carrying over waits for it (never `not-found` for a table not yet read) —
+    // up to a bound, then what was typed is held.
+    if (now === "unfinished") {
+      // The note is being left: it cannot wait.
+      if (settling) {
+        hold();
+        return;
+      }
+      const t = performance.now();
+      waitingSince ??= t;
+      if (t - waitingSince > CARRY_WAIT_MS) {
+        logDiagnostic("editor", "table cell carrying over stopped waiting for the tree");
+        hold();
+        return;
+      }
+      owed = true;
+      pending.add(settle);
+      waitForTheTree(view, attempt, giveUp);
+      return;
+    }
     if (!now) {
-      if (typed) tellCarryOver("gone", carried.text);
+      hold("not-found");
       return;
     }
-    const { table, model, row, current } = now;
+    const { table, model, row, current, tree } = now;
     const changedElsewhere = current !== carried.opening;
     let wrap: HTMLElement | null = null;
     for (const candidate of view.contentDOM.querySelectorAll<HTMLElement>(".cm-md-table-wrap")) {
       if (tableOpeners.get(candidate)?.from === table.from) { wrap = candidate; break; }
+    }
+    // Another cell field is open in the note: the person opened it while
+    // this one waited (its field had gone), or one carried over before this
+    // one in the same round has it. It keeps the focus and what it holds;
+    // this one is not opened (review of 28.12., H2: opening it took the focus,
+    // the other field wrote on leaving, and this one then wrote with the table
+    // read before that). Its cell opened again on its own is the person
+    // writing it anew: what waited is held (F2). Otherwise what was typed is
+    // written as where the field cannot have the focus, and the open field
+    // goes with its table drawn anew, as with any change from elsewhere.
+    // The note being left gets no field: what was typed is written now.
+    if (settling || view.contentDOM.querySelector("textarea.cm-md-table-input")) {
+      if (!typed) return;
+      // Changed elsewhere and opened again at once: the change from
+      // elsewhere is what the person needs to know of.
+      if (changedElsewhere) {
+        tellCarryOver("kept-elsewhere", carried.text);
+        return;
+      }
+      if (wrap && tableOpeners.get(wrap)?.editing(kind, row, colIndex)) {
+        tellCarryOver("kept-reopened", carried.text);
+        return;
+      }
+      const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
+      tellCarryOver(written ? "written" : "not-a-table", carried.text);
+      return;
     }
     // Nothing typed: the field opens on the cell as it is now, a new opening.
     const fresh = tableCellToEditText(current);
@@ -594,6 +858,20 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
       shown: current,
     };
     const opened = wrap ? tableOpeners.get(wrap)?.open(kind, row, colIndex, again) : undefined;
+    // Opening moved the focus, and what lost it may have written (a field
+    // the check above did not see, the editor's own focus handling): the
+    // note read above no longer holds. Nothing is written from it; the field
+    // that went with its table drawn anew is carried over on its own, one
+    // left standing is closed, and the note is read again (review of 28.12.,
+    // H2, the class: nothing dispatches between reading and writing).
+    if (view.state !== state) {
+      if (opened?.handedOver()) return;
+      opened?.finish(false);
+      if (++readAgain > 3) { hold(); return; }
+      owed = true;
+      attempt();
+      return;
+    }
     if (opened && opened.input.ownerDocument.activeElement === opened.input) {
       // The field opens with the focus but without scrolling (`preventScroll`,
       // the note must not jump where the cell stayed in view). Where the change
@@ -626,9 +904,10 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
     opened?.finish(false);
     if (!typed) return;
     if (changedElsewhere) { tellCarryOver("kept-elsewhere", carried.text); return; }
-    const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)));
-    tellCarryOver(written ? "written" : "gone", carried.text);
-  });
+    const written = replaceTableRange(view, table.from, table.to, setCell(model, kind, row, colIndex, editTextToTableCell(carried.text)), tree);
+    tellCarryOver(written ? "written" : "not-a-table", carried.text);
+  };
+  queueMicrotask(attempt);
 }
 
 /**
@@ -640,13 +919,21 @@ function carryOver(view: EditorView, oldFrom: number, kind: "header" | "body", r
  * notices with the info symbol). "Copy" closes the notice only once the text
  * is copied; otherwise the notice stays, and its text can be selected.
  */
+const HELD_NOTICE: Record<"kept-elsewhere" | "kept-reopened" | "not-added" | "not-found" | "not-a-table", string> = {
+  "kept-elsewhere": "editor.tableCellChangedNotAdded",
+  "kept-reopened": "editor.tableCellReopenedNotAdded",
+  "not-added": "editor.tableCellNotAdded",
+  "not-found": "editor.tableCellNotAdded",
+  "not-a-table": "editor.tableCellNotAdded",
+};
+
 export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
   logDiagnostic("editor", `table cell carried over: ${outcome}`);
   if (outcome === "reopened-changed-elsewhere") {
     toast.info(i18n.t("editor.tableCellChangedKept"));
     return;
   }
-  if (outcome !== "kept-elsewhere" && outcome !== "gone") return;
+  if (outcome === "reopened" || outcome === "written") return;
   const copy = {
     label: i18n.t("contextMenu.copy"),
     closesOnSuccess: true,
@@ -661,14 +948,14 @@ export function tellCarryOver(outcome: CarryOverOutcome, text: string) {
       }
     },
   };
-  toast.heldText(i18n.t(outcome === "gone" ? "editor.tableCellGoneNotAdded" : "editor.tableCellChangedNotAdded", { text }), copy);
+  toast.heldText(i18n.t(HELD_NOTICE[outcome], { text }), copy);
 }
 
 /** The table whose first line holds `at`, as the table field finds it, or null. */
-export function tableStartingAt(state: EditorState, at: number): { from: number; to: number } | null {
+export function tableStartingAt(state: EditorState, at: number, given?: SyntaxTree): { from: number; to: number } | null {
   if (at > state.doc.length) return null;
   const line = state.doc.lineAt(at);
-  const tree = ensureSyntaxTree(state, Math.min(state.doc.length, line.to + 1), 200) ?? syntaxTree(state);
+  const tree = given ?? ensureSyntaxTree(state, Math.min(state.doc.length, line.to + 1), 200) ?? syntaxTree(state);
   let found: { from: number; to: number } | null = null;
   tree.iterate({
     from: line.from,
@@ -676,7 +963,7 @@ export function tableStartingAt(state: EditorState, at: number): { from: number;
     enter: (node) => {
       if (found) return false;
       if (node.name !== "Table") return;
-      const block = tableAt(state, node);
+      const block = tableAt(state, node, tree);
       if (block.from === line.from) found = { from: block.from, to: block.to };
       return false;
     },
@@ -765,10 +1052,17 @@ class TableWidget extends WidgetType {
       cell.style.minWidth = `${cell.getBoundingClientRect().width}px`;
       setCellContent(cell, input);
       fitFieldHeight(input);
-      input.focus({ preventScroll: !!carried });
-      if (carried) input.setSelectionRange(carried.start, carried.end, carried.direction);
-      else input.select();
       let finished = false;
+      let handedOver = false;
+      // A table holds one open field at a time, but for a moment two: one
+      // opened while another still has the focus. The one leaving takes only
+      // its own entry, never the take-down of the one just opened (review of
+      // 28.12., H2: the field opened then went with its table unseen).
+      const leave = () => finish(true);
+      const leaveOpenCellFields = () => {
+        if (openCellFields.get(wrap) === takeDown) openCellFields.delete(wrap);
+        openCellFieldsOf(view).delete(leave);
+      };
       // The field goes with its table when the table is drawn anew — the same
       // note changed from outside, a comment frame came or went (issue 118
       // follow-up `zelle-neuzeichnen`, 07.12.2026). The field is then carried
@@ -777,7 +1071,8 @@ class TableWidget extends WidgetType {
       const takeDown = () => {
         if (finished) return;
         finished = true;
-        openCellFields.delete(wrap);
+        handedOver = true;
+        leaveOpenCellFields();
         carryOver(view, this.from, kind, rowIndex, colIndex, {
           text: input.value,
           start: input.selectionStart,
@@ -789,6 +1084,16 @@ class TableWidget extends WidgetType {
         });
       };
       openCellFields.set(wrap, takeDown);
+      openCellFieldsOf(view).add(leave);
+      // The focus only once the field is entered as open: taking it, the field
+      // left before writes on its blur and its table is drawn anew, and this
+      // field must then be carried over to the table drawn now. Focused first,
+      // it stayed in the table that went, and the cell clicked never opened
+      // (review of 28.12., O2, O3, D4; both engines, strand
+      // zelle-offen-beim-zerstoeren).
+      input.focus({ preventScroll: !!carried });
+      if (carried) input.setSelectionRange(carried.start, carried.end, carried.direction);
+      else input.select();
       const finish = (save: boolean) => {
         if (finished) return;
         // Chromium sends the blur of a field it is taking down with its table:
@@ -796,7 +1101,7 @@ class TableWidget extends WidgetType {
         // progress" and lost the text).
         if (save && !cell.isConnected) { takeDown(); return; }
         finished = true;
-        openCellFields.delete(wrap);
+        leaveOpenCellFields();
         // The field is measured against the value it stands over: the cell's
         // value when this field opened, which every carrying over sets anew.
         // After notice (a) — the cell changed elsewhere, the field still holds
@@ -811,7 +1116,7 @@ class TableWidget extends WidgetType {
         renderCell(cell, value); // remove the field, restore the rendered cell
         cell.style.minWidth = heldWidth;
         if (changed && !replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value))) {
-          tellCarryOver("gone", input.value);
+          tellCarryOver("not-a-table", input.value);
         }
       };
       input.addEventListener("input", () => fitFieldHeight(input));
@@ -825,7 +1130,7 @@ class TableWidget extends WidgetType {
         if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); finish(true); }
         else if (e.key === "Escape") { e.preventDefault(); finish(false); }
       });
-      return { input, finish };
+      return { input, finish, handedOver: () => handedOver };
     };
 
     const wireCell = (cell: HTMLTableCellElement, kind: "header" | "body", rowIndex: number, colIndex: number) => {
@@ -970,6 +1275,7 @@ class TableWidget extends WidgetType {
         const cell = cells[kind === "header" ? 0 : rowIndex + 1]?.[colIndex];
         return cell ? openCellEditor(cell, kind, rowIndex, colIndex, carried) : undefined;
       },
+      editing: (kind, rowIndex, colIndex) => !!cells[kind === "header" ? 0 : rowIndex + 1]?.[colIndex]?.querySelector("textarea"),
     });
     return wrap;
   }
@@ -995,7 +1301,7 @@ interface TableInfo {
  * The table a `Table` node stands for: from the start of its first line to the
  * end of its last row, or nothing.
  */
-function tableAt(state: EditorState, node: { from: number; to: number }): BlockEntry<TableInfo> {
+function tableAt(state: EditorState, node: { from: number; to: number }, tree?: SyntaxTree): BlockEntry<TableInfo> {
   const startLine = state.doc.lineAt(node.from).number;
   let endLine = state.doc.lineAt(Math.min(node.to, state.doc.length)).number;
   // The table ends where Markdown ends it (`tableSourceLines`), never further
@@ -1005,7 +1311,7 @@ function tableAt(state: EditorState, node: { from: number; to: number }): BlockE
   // a line that micromark reads as an HTML block, which the reading view
   // shows as text below the table (strand tabelle-im-container).
   const first = state.doc.line(startLine).from;
-  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first), lineBelow(state, state.doc.line(endLine).to), linesAbove(state, first));
+  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first, tree), lineBelow(state, state.doc.line(endLine).to), linesAbove(state, first));
   if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
   return { from: state.doc.line(startLine).from, to: state.doc.line(endLine).to, info: {} };
 }

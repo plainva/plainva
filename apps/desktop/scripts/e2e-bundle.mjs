@@ -41,6 +41,7 @@ export const PROBE_SPECS = [
   "baseRealCellWidths.spec.ts",
   "dateTimeJoint.spec.ts",
   "floatingLayer.spec.ts",
+  "headingFold.spec.ts",
   "listGeometry.spec.ts",
   "mailFieldsOrder.spec.ts",
   "mailFrameEquality.spec.ts",

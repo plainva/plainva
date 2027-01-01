@@ -647,6 +647,27 @@ describe("PimWorker: who is asked again (E7)", () => {
       }
     });
 
+    // anker-wanduhr-je-geraet: the shells' mark for the calendar's write-back falls back to waiting at a return, before
+    // the cycle that follows it runs; a tick in time and a screen opening are none.
+    it("says a return before its cycle runs, and nothing else", async () => {
+      const { worker, release } = await startedWithStoredRefusal();
+      const said: string[] = [];
+      (worker as unknown as { opts: { onResume?: () => void } }).opts.onResume = () => said.push(`resume after ${cycles.length}`);
+      try {
+        release();
+        clock += INTERVAL;
+        await (worker as unknown as Ticking).tick();
+        await worker.triggerImmediate({ automatic: true });
+        expect(said).toEqual([]);
+        clock += (PIM_RESUME_GAP_INTERVALS + 1) * INTERVAL;
+        await (worker as unknown as Ticking).tick();
+        await worker.recheck();
+        expect(said).toEqual(["resume after 3", "resume after 4"]);
+      } finally {
+        worker.stop();
+      }
+    });
+
     it("holds stored failures back until the account was asked again, and asks it", async () => {
       const { worker, release } = await startedWithStoredRefusal();
       try {

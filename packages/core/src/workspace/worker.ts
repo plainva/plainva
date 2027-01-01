@@ -266,6 +266,9 @@ export class EncryptedWorkspaceWorker {
    * the app reached the workspace queue only at the next start.
    */
   public onFirstCycleComplete?: () => void;
+  /** Every cycle that begins, and every one that ended, ok or failed (`SyncWorker.onCycleStart`, `onCycleEnd`). */
+  public onCycleStart?: () => number;
+  public onCycleEnd?: (info: { started: number | undefined }) => void;
   private firstCycleSaid = false;
   /**
    * Notes whose remarks changed in this cycle (K6): a queued remark published,
@@ -374,9 +377,16 @@ export class EncryptedWorkspaceWorker {
    */
   private acceptedPolicies = new Map<string, WorkspacePolicyPayload>();
 
+  /** Started once and stopped since: no cycle of it will come (`SyncWorker.halted`). */
+  get halted(): boolean {
+    return this.everStarted && !this.running;
+  }
+  private everStarted = false;
+
   start(): void {
     if (this.running) return;
     this.running = true;
+    this.everStarted = true;
     this.resetRetry();
     this.scheduleImmediate();
   }
@@ -721,6 +731,12 @@ export class EncryptedWorkspaceWorker {
   private async runScheduled(): Promise<void> {
     this.abort = new AbortController();
     const signal = this.abort.signal;
+    let started: number | undefined;
+    try {
+      started = this.onCycleStart?.();
+    } catch (error) {
+      console.warn("[EncryptedWorkspaceWorker] onCycleStart failed", error);
+    }
     this.onStatusChange?.("syncing");
     this.syncing = this.runCycle(signal).then(
       () => {
@@ -740,6 +756,11 @@ export class EncryptedWorkspaceWorker {
       }
     ).finally(() => {
       this.onProgress?.(null);
+      try {
+        this.onCycleEnd?.({ started });
+      } catch (error) {
+        console.warn("[EncryptedWorkspaceWorker] onCycleEnd failed", error);
+      }
       this.syncing = null;
       this.abort = null;
       this.scheduleNext();

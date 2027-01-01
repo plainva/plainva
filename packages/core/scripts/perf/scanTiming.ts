@@ -58,8 +58,18 @@ export function timed(run: () => void): number {
   return performance.now() - started;
 }
 
+/**
+ * Whether a scan `ratio` times as large takes no more than twice that times the time, and 200 ms besides: twice the
+ * time a character, whatever the ratio (the note search's two sizes, `scanIsLinear` in note-budget.ts, are as far
+ * apart as their lengths, a little more than eight times).
+ */
+export const growsLinearlyBy =
+  (ratio: number) =>
+  (small: number, large: number): boolean =>
+    large <= 2 * ratio * small + 200;
+
 /** Whether a scan eight times as large takes no more than sixteen times the time, and 200 ms besides. */
-export const growsLinearly = (small: number, large: number): boolean => large <= 16 * small + 200;
+export const growsLinearly = growsLinearlyBy(8);
 
 /**
  * What the block stage did for one reading of a note (`noteBlockStageStats`): the lines it read, counted again for

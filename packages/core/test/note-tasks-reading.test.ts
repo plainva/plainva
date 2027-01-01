@@ -28,6 +28,12 @@ const READINGS: Record<number, string> = {
   // block at the end of the line, with a valid date and alone in its field, else words. (Never
   // released and never in a build; the number was not raised for the changes on the branch.)
   2: "b9d8d770a693145ceecf7ae989e9c2dc96989742677097a53e1d4a2b9f7e0906",
+  // A second sign is a field only where the plugin's loop takes it off as a date field: a sign
+  // that a tag running on over a tab swallowed (`#work\t🗓\t2026-01-06`) is words (review 3, F5).
+  3: "6bfdb6e1827e77e2289a3ecfeff6c60e49af313fd4bf2987a42a9a6362006be3",
+  // A box line in the properties block is YAML, not a task (`aufgaben-im-eigenschaftenblock`). The corpus gained
+  // the notes that carry one, so the hashes above no longer come out of it; they stay as the record they are.
+  4: "676fe06fd6d15c9cdf544dda4b0ddb501c80d1b92614314cb679c4f42463b787",
 };
 
 const EVERY_FIELD: Record<keyof ScannedTask, true> = {
@@ -60,6 +66,10 @@ export const EVERY_FORM = [
   "- [ ] 🗓 Wochenplanung 🔁 every week",
   "- [ ] Frist 🗓 2026-01-10 beachten",
   "- [ ] Two 📅 2026-01-05 📆 2026-01-06",
+  "- [ ] 📆 2026-01-08",
+  "- [ ] Puffer #work/home\t🗓\t2026-01-06\t#ärger",
+  "- [ ] Puffer #work\u00a0🗓\u00a02026-01-06",
+  "- [ ]  Report 📆 2026-01-08",
   "- [ ] repeats and waits ⛔ abc 🔁 every month",
   "- [ ] repeats and ends 🏁 delete 🔁 every year",
   "- [ ] twin 🆔 same 🔁 every week",
@@ -86,6 +96,10 @@ function corpus(): string[] {
     "---\nplainva:\n  repeat: weekly\n---\n",
     "---\nplainva:\n  pim:\n    uid: abc\n---\n",
     "---\nplainva:\n  tasks: false\n  repeat: daily\n---\n",
+    // Box lines in the properties block: a block scalar, a list entry of a property, a block that is no mapping.
+    "---\nnotes: |\n  - [ ] in a block scalar 📅 2026-03-01\n  - [x] done there 🆔 in-block\n---\n",
+    "---\ntodo:\n  - [ ] a list entry\n  - [ ]\n---\n",
+    "---\n- [ ] no mapping\n---\n",
   ];
   for (const front of fronts) for (const body of bodies) notes.push(front + body);
   for (const front of FRONTMATTERS) for (const line of TASK_LINES) notes.push(`${front}${line}\n${line}\n  - [ ] under it\n`);

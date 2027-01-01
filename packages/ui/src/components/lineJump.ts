@@ -1,4 +1,5 @@
 import { EditorView } from "@codemirror/view";
+import { revealEffects } from "./headingFold";
 
 /** The gap the read view leaves above a note's first line (--space-3). */
 const JUMP_GAP_PX = 12;
@@ -15,7 +16,12 @@ export function jumpToLineTop(view: EditorView, line: number, options: { focus?:
   const doc = view.state.doc;
   const at = doc.line(Math.min(Math.max(Math.trunc(line) || 1, 1), doc.lines)).from;
   // With that gap a heading's own padding stays in view, below a bar too.
-  view.dispatch({ selection: { anchor: at }, effects: EditorView.scrollIntoView(at, { y: "start", yMargin: JUMP_GAP_PX }) });
+  // A folded section the line lies in opens, and so does the line's own: a
+  // heading picked in the outline is where reading continues (#242).
+  view.dispatch({
+    selection: { anchor: at },
+    effects: [...revealEffects(view.state, at, at, { ownLine: true }), EditorView.scrollIntoView(at, { y: "start", yMargin: JUMP_GAP_PX })],
+  });
   if (options.focus) view.focus();
 }
 
@@ -40,5 +46,18 @@ export const coveredTopMargins = EditorView.scrollMargins.of((view) => {
  * true` and left them on the bottom edge; the desktop centred them.
  */
 export function selectAndCenter(view: EditorView, anchor: number, head: number = anchor): void {
-  view.dispatch({ selection: { anchor, head }, effects: EditorView.scrollIntoView(Math.min(anchor, head), { y: "center" }) });
+  // A place inside a folded section is shown, not selected out of sight (#242).
+  view.dispatch({
+    selection: { anchor, head },
+    effects: [...revealEffects(view.state, anchor, head), EditorView.scrollIntoView(Math.min(anchor, head), { y: "center" })],
+  });
+}
+
+/**
+ * Bring a place into the MIDDLE of the view without selecting it: a comment's
+ * passage picked in the side column (the desktop; the phone selects it with
+ * `selectAndCenter`). A folded section around it opens first (#242).
+ */
+export function showAndCenter(view: EditorView, from: number, to: number = from): void {
+  view.dispatch({ effects: [...revealEffects(view.state, from, to), EditorView.scrollIntoView(Math.min(from, to), { y: "center" })] });
 }
