@@ -1,11 +1,12 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { analyzeNoteOutline, readNoteOutline } from "../src/noteSource.ts";
+import { analyzeNoteOutline, bracketsOnlyInWikiLinks, readNoteOutline } from "../src/noteSource.ts";
 import { renameNoteLinks } from "../src/linkRewrite.ts";
 import { insertJournalEntry, parseJournal, removeJournalEntry, replaceJournalEntry, restoreJournalEntry, setJournalEntryTask, toggleJournalTask } from "../src/journal.ts";
 import { DESKTOP_NOTE_BUDGET, INLINE_PARSE_BUDGET, NOTE_BUDGET, readAsTextParts, setNoteBudget } from "../src/inlineParseBudget.ts";
 import { rng } from "../scripts/perf/blockStageNotes.ts";
 import { journalNote } from "./journalNotes.ts";
+import { within } from "./helpers/timeBudget.ts";
 
 /**
  * The size of a note alone never keeps the journal from what it did before the note's budget (finding
@@ -549,5 +550,45 @@ describe("the journal of a note over its budget", () => {
       expect(outline.nodes.filter((node) => node.type === "heading").map((node) => node.text)).toEqual(["Tag", "Journal"]);
       expect(outline.nodes.every((node) => node.to <= stop)).toBe(true);
     }, 120_000);
+  });
+
+  describe("whether every `[` of a heading stands in a wiki link", () => {
+    type Heading = Parameters<typeof bracketsOnlyInWikiLinks>[1];
+    // A heading's tree with a wiki link at each `[[…]]` of `source`, in the order given (`order`), placed `lead` on.
+    const headingOf = (source: string, lead = 0, order = (links: Heading[]) => links): Heading => {
+      const links: Heading[] = [];
+      for (const match of source.matchAll(/\[\[[^\]]*\]\]/g)) {
+        links.push({ type: "wikiLink", position: { start: { offset: match.index + lead }, end: { offset: match.index + match[0].length + lead } } });
+      }
+      return { type: "heading", children: order(links) };
+    };
+
+    it("finds each `[` its link, or none, wherever the links stand in the tree", () => {
+      expect.hasAssertions();
+      const cases: [string, boolean][] = [
+        ["[[a]]", true],
+        ["[[a]] b [[c]]", true],
+        ["[x] [[a]]", false],
+        ["[[a]] [x] [[b]]", false],
+        ["[[a]] [x]", false],
+        ["[[a]][x]", false],
+        ["x [[a]]", true],
+      ];
+      for (const [source, only] of cases) {
+        expect([source, bracketsOnlyInWikiLinks(source, headingOf(source), 0)]).toEqual([source, only]);
+        expect([source, bracketsOnlyInWikiLinks(source, headingOf(source, 5), 5)]).toEqual([source, only]);
+        expect([source, bracketsOnlyInWikiLinks(source, headingOf(source, 0, (links) => links.reverse()), 0)]).toEqual([source, only]);
+      }
+    });
+
+    it("is linear in the wiki links of a heading", () => {
+      expect.hasAssertions();
+      // T4 of the first review of journal-verweigerung-enger: a search through every link for each `[` took a time that
+      // grew with the square of a heading's links — 60 000 of them took seconds; one pass takes milliseconds.
+      const source = "[[a]] ".repeat(60_000);
+      const heading = headingOf(source);
+      // The search through every link took 19.6 s here, far beyond the budget on any core (`within` grows it at most 16 times).
+      expect(within(500, () => bracketsOnlyInWikiLinks(source, heading, 0))).toBe(true);
+    });
   });
 });
