@@ -18,9 +18,9 @@ interface SourceNode {
 /**
  * Whether `text` holds a `]:` that may end the label of a definition, a reference's or a footnote's. A label ends at its
  * first `]` not behind a backslash and holds no other one (CommonMark, "link label"; GFM's footnote label: a `]` ends
- * it, a `[` refuses it): so the `]:` of a `]]:` whose first `]` stands behind no backslash ends none — `[[Note]]:`,
- * a wiki link followed by a colon, defines nothing (`journal-verweigerung-enger`, F1 of the third review of
- * journal-eintrag-sehr-gross). Behind an odd number of backslashes the first `]` is a character of the label, and the
+ * it, a `[` refuses it): so the `]:` of a `]]:` whose first `]` stands behind no odd number of backslashes ends none —
+ * `[[Note]]:`, a wiki link followed by a colon, defines nothing (`journal-verweigerung-enger`, F1 of the third review
+ * of journal-eintrag-sehr-gross). Behind an odd number of backslashes the first `]` is a character of the label, and the
  * `]:` may end it.
  */
 function mayEndADefinitionLabel(text: string): boolean {
@@ -40,17 +40,23 @@ function mayEndADefinitionLabel(text: string): boolean {
  * definition of the note changes that. A `[` outside one may open a label that a definition makes a link or a
  * footnote's call, and the heading reads otherwise in the note than alone; one inside one opens nothing. So a heading
  * whose every `[` stands in a wiki link reads in the note as alone, whatever the note defines (F1 of the third review
- * of journal-eintrag-sehr-gross).
+ * of journal-eintrag-sehr-gross). Exported for its test only.
  */
-function bracketsOnlyInWikiLinks(source: string, heading: SourceNode, lead: number): boolean {
+export function bracketsOnlyInWikiLinks(source: string, heading: SourceNode, lead: number): boolean {
   const links: Array<readonly [number, number]> = [];
   const collect = (node: SourceNode) => {
     if (node.type === "wikiLink" && node.position) links.push([node.position.start.offset - lead, node.position.end.offset - lead]);
     for (const child of node.children ?? []) collect(child);
   };
   collect(heading);
+  // The `[`s come in the order they stand, so one pointer over the links, in the order theirs stand, finds each its
+  // link: linear in the heading, where a search through every link for each `[` was quadratic in its links (T4 of the
+  // first review of journal-verweigerung-enger: 10 000 wiki links in one heading took 962 ms against 560 ms).
+  links.sort((a, b) => a[0] - b[0]);
+  let link = 0;
   for (let at = source.indexOf("["); at >= 0; at = source.indexOf("[", at + 1)) {
-    if (!links.some(([from, to]) => at >= from && at < to)) return false;
+    while (link < links.length && links[link][1] <= at) link++;
+    if (link === links.length || at < links[link][0]) return false;
   }
   return true;
 }
