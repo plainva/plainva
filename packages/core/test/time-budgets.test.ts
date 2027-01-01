@@ -47,6 +47,10 @@ const ALLOWED = new Map<string, string>([
     "packages/core/test/pim-fetch-cost.test.ts",
     "times each calendar cycle only to print it with PIM_COST_PRINT for the measurement; it asserts request counts, nothing on the clock",
   ],
+  [
+    "apps/desktop/src/components/headingFoldWait.test.ts",
+    "times the gaps between two heartbeats while a fold waits in slices (W6 of the fold arrows' second review); its bound is scaled with coreSlowdown()",
+  ],
   ["apps/desktop/src/composedLocaleKeys.test.ts", "times its one checker run only to print a line past 15 s (F53 of release 0.9.0); it asserts nothing on the clock"],
 ]);
 

@@ -95,22 +95,42 @@ describe("Markdown is parsed in one place, which counts in the text it was given
  * never hangs on whether a part that loads later is there yet). Whoever wants
  * micromark out of the start files meets this list.
  */
-const SYNCHRONOUS_READING_SITES = new Map<string, { parse: string; calls: number; why: string }>([
-  ["packages/ui/src/components/tableModel.ts", { parse: "parseCommonMarkTree", calls: 1, why: "synchronous, decides what a table draws and writes (an HTML block ends a table as micromark reads it, `readsAsHtmlBlock`); stays a static import" }],
+const SYNCHRONOUS_READING_SITES = new Map<string, { parses: Record<string, number>; why: string }>([
+  ["packages/ui/src/components/tableModel.ts", { parses: { parseCommonMarkTree: 1 }, why: "synchronous, decides what a table draws and writes (an HTML block ends a table as micromark reads it, `readsAsHtmlBlock`); stays a static import" }],
+  // Review of tabellenende-wie-markdown-nachzug, round 2, F3.
+  ["packages/ui/src/components/tableProof.ts", { parses: { parseMarkdownBlocks: 1 }, why: "synchronous, proves where Markdown starts and ends a table, reading the note from a start proven for the whole of it; stays a static import" }],
 ]);
 
+/** The parses `@plainva/core` hands out: a site names each kind it calls. */
+const PARSES = ["parseMarkdownTree", "parseCommonMarkTree", "parseMarkdownBlocks", "parseMarkdownAst"];
+const callsOf = (text: string, parse: string) => text.match(new RegExp(String.raw`\b${parse}\(`, "g"))?.length ?? 0;
+
 describe("the synchronous reading sites take their parse with a static import", () => {
-  for (const [rel, { parse, calls, why }] of SYNCHRONOUS_READING_SITES) {
+  for (const [rel, { parses, why }] of SYNCHRONOUS_READING_SITES) {
     it(`${rel}: ${why}`, () => {
       const text = sourceFile(rel);
-      const statically = new RegExp(String.raw`^import\s*\{[^}]*\b${parse}\b[^}]*\}\s*from\s*["']@plainva/core["'];`, "m");
-      expect(statically.test(text), `${rel} imports ${parse} from @plainva/core statically`).toBe(true);
       expect(/\bimport\s*\(/.test(text), `${rel} loads nothing later`).toBe(false);
-      // Every call is a site: a new one in a file already here is named here too
-      // (review of tabellenende-wie-markdown, round 1, F3).
-      expect(text.match(new RegExp(String.raw`\b${parse}\(`, "g"))?.length ?? 0, `${rel} calls ${parse} at the sites named here`).toBe(calls);
+      for (const parse of PARSES) {
+        const calls = parses[parse] ?? 0;
+        if (calls) {
+          const statically = new RegExp(String.raw`^import\s*\{[^}]*\b${parse}\b[^}]*\}\s*from\s*["']@plainva/core["'];`, "m");
+          expect(statically.test(text), `${rel} imports ${parse} from @plainva/core statically`).toBe(true);
+        }
+        // Every call is a site, of every kind: a new one in a file already
+        // here is named here too (review of tabellenende-wie-markdown, round 1,
+        // F3; of the follow-up, round 2, F3: a second kind of reading).
+        expect(callsOf(text, parse), `${rel} calls ${parse} at the sites named here`).toBe(calls);
+      }
     });
   }
+  it("the block reading is taken at a site named here only", () => {
+    // `parseMarkdownBlocks` reads no text inside a block: only a site that
+    // proves where blocks start and end may take it.
+    const offenders = shippedSources()
+      .filter(({ rel, text }) => rel !== "packages/core/src/markdown-parser.ts" && !SYNCHRONOUS_READING_SITES.get(rel)?.parses.parseMarkdownBlocks && callsOf(text, "parseMarkdownBlocks") > 0)
+      .map(({ rel }) => rel);
+    expect(offenders).toEqual([]);
+  });
 });
 
 describe("the reading view's own parse never meets a mark", () => {

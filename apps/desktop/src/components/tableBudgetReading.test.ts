@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { budgetReadingFailed, forgetNoteBlocks } from "@plainva/core";
-import { buildMarkdownTable, parseMarkdownTable, planTableInsertion, startsHtmlBlockAsMarkdown } from "@plainva/ui";
+import { buildMarkdownTable, parseMarkdownTable, planTableInsertion, setCell, startsHtmlBlockAsMarkdown, tableInRange } from "@plainva/ui";
+import { EditorState } from "@codemirror/state";
+import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
+import { tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { tableReadingsField } from "../../../../packages/ui/src/components/tableProof";
+import { forceFullParse } from "../test-parse";
 
 /**
  * A table never stands on a line reading that failed (`writesFromBudgetReadings.test.ts`).
@@ -60,6 +65,31 @@ describe("a table whose end hangs on a line whose reading failed", () => {
     const head = `<!${MARK} ${HEAVY} | b`;
     expect(parseMarkdownTable(`${head}\n--- | ---\n1 | 2`)).toBeNull();
     expect(budgetReadingFailed(head)).toBe(true);
+  });
+
+  it("draws and writes no table the readings of the note could not read (`tableProofAt`), also after a cell edit", () => {
+    const table = "| a | b |\n| - | - |\n| 1 | 2 |\n| 3 | 4 |\n";
+    const at = (state: EditorState) => {
+      const from = state.doc.toString().indexOf("| a | b |");
+      const range = tableStartingAt(state, from);
+      return range ? tableInRange(state, range.from, range.to) : null;
+    };
+    const create = (doc: string) => forceFullParse(EditorState.create({ doc, extensions: [markdown({ base: markdownLanguage }), tableReadingsField] }));
+    // A stretch above the table whose reading fails: nothing below it is a table.
+    let state = create(`<x-${MARK} a="${HEAVY}">\n\n${table}`);
+    const failed = at(state);
+    expect(failed?.model ?? null).toBeNull();
+    // Read, the same table is drawn and written.
+    state = create(`x\n\n${table}`);
+    const read = at(state);
+    expect(read?.model?.rows.length).toBe(2);
+    expect(read?.write(setCell(read.model!, "header", 0, 0, "q"))).not.toBeNull();
+    // A cell typed so that the table's reading fails: not carried, read again, and no table.
+    const cell = state.doc.toString().indexOf("| 3") + 2;
+    state = forceFullParse(state.update({ changes: { from: cell, insert: `${MARK} ${HEAVY}` } }).state);
+    const typed = at(state);
+    expect(typed?.model ?? null).toBeNull();
+    expect(typed ? typed.write(setCell(read!.model!, "header", 0, 0, "q")) : null).toBeNull();
   });
 
   it("plans a new table from its size and the lines around the caret alone, whatever a reading met", () => {

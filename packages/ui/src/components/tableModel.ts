@@ -1,4 +1,5 @@
 import { budgetReadingFailed, parseCommonMarkTree } from "@plainva/core";
+import type { TableProof } from "./tableProof";
 
 // Pure helpers for GFM markdown tables. Kept free of DOM/React so the table
 // logic stays unit-testable. (Parser/serializer for the live table widget will
@@ -111,11 +112,38 @@ export function startsHtmlBlockAsMarkdown(text: string): boolean | null {
   const tag = text.match(TAG_OPENING);
   // Kinds 2 to 5 start with `<!` or `<?`; kinds 1, 6 and 7 with a tag name.
   if (!tag) return /^<[!?]/.test(text) ? readsAsHtmlBlock(text) : false;
-  // A tag alone (kind 7) is followed only by blanks: such a line ends with `>`.
-  if (/>[ \t]*$/.test(text)) return readsAsHtmlBlock(text);
+  // A tag alone (kind 7) is followed only by blanks: such a line ends with
+  // `>`, and its first tag ends there. Where the first tag ends before (the
+  // first `>` outside its quoted values, which no tag can go on past) and
+  // text follows, it is no tag alone, and the short opening below decides:
+  // a table whose every row is `<b>…</b> | <i>…</i>` asks micromark once per
+  // tag name, not once per row (review of the table stack, 25.12., F-A2: past
+  // what the cache holds, 34 ms at every keystroke anywhere in the note).
+  if (/>[ \t]*$/.test(text)) {
+    const end = firstTagEnd(text);
+    if (end === -1 || text.slice(end + 1).trim() === "") return readsAsHtmlBlock(text);
+  }
   const [, slash, name, first, second] = tag;
   const next = first === "" || first === "\t" ? " " : first;
   return readsAsHtmlBlock(`<${slash}${name.toLowerCase()}${next}${next === "/" ? second : ""} x`);
+}
+
+
+/**
+ * Where the first tag of a line that starts with one ends: its first `>`
+ * outside a quoted value (an unquoted value holds no `>`); -1 where a quote
+ * stays open. Not a proof that the tag is well formed: only that none goes on
+ * past this `>`.
+ */
+function firstTagEnd(text: string): number {
+  let quote = "";
+  for (let i = 1; i < text.length; i++) {
+    const c = text[i];
+    if (quote) { if (c === quote) quote = ""; continue; }
+    if (c === '"' || c === "'") quote = c;
+    else if (c === ">") return i;
+  }
+  return -1;
 }
 
 /** A tag's opening: `<` or `</`, its name, and the two characters after it. */
@@ -179,6 +207,14 @@ function columns(ws: string, from = 0): number {
  *    text at four to seven: the first ends the table, the second gives no
  *    table (G4, F4, measured; all rows indented eight are a named limit, no
  *    table either).
+ *
+ * Two gates decide whether a table is drawn and written, in this order, and
+ * both must let it through (review of tabellenende-wie-markdown-nachzug,
+ * round 3, the cut: drawn only where main draws AND the proof holds; H1: a
+ * start the proof took for granted drew a table Markdown does not read,
+ * where main drew none).
+ *
+ * Gate 1, main's decision, word for word as on main (`2fa77bd67`):
  *  - The table starts where Markdown starts it: `before` holds the lines
  *    above its head, nearest first, up to the first blank line of the note
  *    (`linesAbove`; undefined: not asked). A table above may run down to the
@@ -190,8 +226,19 @@ function columns(ws: string, from = 0): number {
  *    of that table to Markdown and there is no table here (review of
  *    tabellenende-wie-markdown, round 1, H1; free tables alike, B1). More
  *    than `ABOVE_LIMIT` such lines: not proven, no table.
+ *
+ * Gate 2, the proof:
+ *  - The table is the one Markdown reads: `proof` (`tableProofAt`, from the
+ *    note; undefined: not asked) answers whether micromark, reading the note
+ *    from a start proven for the whole of it, begins a table at the head,
+ *    ends it on the editor's last row and reads it in the same containers;
+ *    otherwise no table. Asked of every table, a free one as well. Review of
+ *    tabellenende-wie-markdown, round 1 (H1, B1) and of its follow-up,
+ *    round 1 (H1 to H7: rules read from the lines next to the head drew
+ *    tables Markdown does not read) and round 2 (HA: a free table was not
+ *    proven by its end; HB: what was read began inside an HTML block).
  */
-export function tableSourceLines(src: string, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[]): TableSourceLine[] | null {
+export function tableSourceLines(src: string, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[], proof?: TableProof): TableSourceLine[] | null {
   const lines = src.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
   if (lines.length < 2) return null;
   // Known containers (`outer`, from the editor's tree): every line is read
@@ -273,8 +320,9 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
     break;
   }
   const leadOf = (line: string) => line.match(/^[ \t]*/)![0];
-  // The start (see above). Containers that open on the head line are not the
-  // lines' above: a table above ends where such a container starts.
+  // Gate 1, main's decision (see above): the start, read from the lines above
+  // the head. Containers that open on the head line are not the lines' above:
+  // a table above ends where such a container starts.
   if (before && exact && containers.length === outer!.length && !startsBelowATableAbove(before, (line) => take(line, containers.length), leadOf, (at, lead) => Math.max(0, at.col + columns(lead, at.col) - at.inside))) return null;
   // How far a line's text stands in beyond its innermost container.
   const indentOf = (at: { col: number; inside: number }, lead: string) => Math.max(0, at.col + columns(lead, at.col) - at.inside);
@@ -330,6 +378,9 @@ export function tableSourceLines(src: string, outer?: readonly TableContainer[],
   const delimCells = splitCells(out[1].text);
   if (delimCells.length === 0 || !delimCells.every((c) => DELIM_CELL.test(c))) return null;
   if (splitCells(out[0].text).length !== delimCells.length) return null;
+  // Gate 2, asked only where gate 1 lets the table through: the table Markdown
+  // reads (see above), in all its containers, those that open on the head's line as well.
+  if (proof && exact && !proof(out.length, containers)) return null;
   return out;
 }
 
@@ -406,8 +457,8 @@ function startsBelowATableAbove(
  * its first line) into a model, or null if Markdown reads no table there.
  * What belongs to the table's containers is not read (`tableSourceLines`).
  */
-export function parseMarkdownTable(src: string, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[]): TableModel | null {
-  const lines = tableSourceLines(src, outer, after, before);
+export function parseMarkdownTable(src: string, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[], proof?: TableProof): TableModel | null {
+  const lines = tableSourceLines(src, outer, after, before, proof);
   if (!lines) return null;
   const delimCells = splitCells(lines[1].text);
   const headers = splitCells(lines[0].text);
@@ -460,9 +511,9 @@ const sameCells = <T>(a: readonly T[], b: readonly T[]) => a.length === b.length
  *
  * Every writer of a whole table uses this.
  */
-export function serializeTableInPlace(old: string, m: TableModel, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[]): string | null {
+export function serializeTableInPlace(old: string, m: TableModel, outer?: readonly TableContainer[], after?: string | null, before?: readonly string[], proof?: TableProof): string | null {
   const fresh = serializeTable(m).split("\n");
-  const was = tableSourceLines(old, outer, after, before);
+  const was = tableSourceLines(old, outer, after, before, proof);
   const oldLines = old.split("\n").map((l) => l.replace(/\r$/, "")).filter((l) => l.trim() !== "");
   if (!was) return null;
   const tail = oldLines.slice(was.length);
