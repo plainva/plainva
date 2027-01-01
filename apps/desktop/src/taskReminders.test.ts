@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { scanTasks, type TaskRecord } from "@plainva/core";
+import { scanTasks, TASK_READING, type TaskRecord } from "@plainva/core";
 import { checkboxReminderKey, checkboxReminderSubjects, dueTaskRows, parseTaskRemind, planReminders, readTaskSnoozes, relocateReminderLine, snoozeMoment, snoozeTask, taskReminderSubjects, taskSnoozeKey, type ReminderRule } from "@plainva/ui";
 
 /**
@@ -166,7 +166,7 @@ describe("checkbox reminders", () => {
   });
 
   it("finds the line again after its note was renamed, and only where it is unambiguous", () => {
-    const line = { path: "Alt.md", ordinal: 0, text: "Bob anrufen 📅 2026-09-21 14:30" };
+    const line = { path: "Alt.md", ordinal: 0, text: "Bob anrufen 📅 2026-09-21 14:30", reading: TASK_READING };
     expect(relocateReminderLine(notesOf({ "Alt.md": "- [ ] x\n- [ ] Bob anrufen 📅 2026-09-21 14:30" }), line)).toEqual({ ...line, ordinal: 1 });
     expect(relocateReminderLine(notesOf({ "Ordner/Neu.md": "- [ ] Bob anrufen 📅 2026-09-21 14:30" }), line)).toEqual({ ...line, path: "Ordner/Neu.md" });
     expect(relocateReminderLine(notesOf({ "B.md": "- [ ] Bob anrufen 📅 2026-09-21 14:30", "C.md": "- [ ] Bob anrufen 📅 2026-09-21 14:30" }), line)).toBeNull();

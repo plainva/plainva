@@ -69,9 +69,9 @@ export interface ReminderIntent {
 /** A line as the notification carried it back, or nothing when it is not one. */
 function lineOf(raw: unknown): ReminderLine | undefined {
   if (!raw || typeof raw !== "object") return undefined;
-  const { path, ordinal, text, taskId } = raw as Record<string, unknown>;
+  const { path, ordinal, text, taskId, reading } = raw as Record<string, unknown>;
   if (typeof path !== "string" || typeof ordinal !== "number" || typeof text !== "string") return undefined;
-  return { path, ordinal, text, ...(typeof taskId === "string" ? { taskId } : {}) };
+  return { path, ordinal, text, ...(typeof taskId === "string" ? { taskId } : {}), ...(typeof reading === "number" ? { reading } : {}) };
 }
 
 let pendingIntent: ReminderIntent | null = null;

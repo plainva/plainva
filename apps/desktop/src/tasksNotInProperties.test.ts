@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { frontmatterSpan, resolveTaskOrdinal, scanTasks, setChecklistTaskDone, sourceLinesOf, type TaskRecord } from "@plainva/core";
+import { frontmatterSpan, resolveTaskOrdinal, scanTasks, setChecklistTaskDone, sourceLinesOf, TASK_READING, type TaskRecord } from "@plainva/core";
 import {
-  appendTaskLine, CARD_TEXT_LIMIT, checkboxReminderSources, parsedPinboardCard, PinboardCache, dueTaskRows, listTaskLines, noteTaskTick, parseNoteCard, promoteTask, relocateReminderLine,
+  appendTaskLine, CARD_TEXT_LIMIT, checkboxReminderSources, parsedPinboardCard, PinboardCache, taskOrdinalsBeforeCut, dueTaskRows, listTaskLines, noteTaskTick, parseNoteCard, promoteTask, relocateReminderLine,
   replaceCheckboxWithLink, taskLineChange, type PromoteTaskOptions,
 } from "@plainva/ui";
 import { buildTaskDbFile } from "./services/taskDatabase";
@@ -280,8 +280,29 @@ describe("a reminder whose note exists stays in its note", () => {
   it("a note that is gone is still found again where it was moved", () => {
     expect.hasAssertions();
     const records = recordsOf({ [OTHER]: other });
-    expect(relocateReminderLine(records, line, false)).toEqual({ ...line, path: OTHER });
-    expect(relocateReminderLine(records, line)).toEqual({ ...line, path: OTHER });
+    const current = { ...line, reading: TASK_READING };
+    expect(relocateReminderLine(records, current, false)).toEqual({ ...current, path: OTHER });
+    expect(relocateReminderLine(records, current)).toEqual({ ...current, path: OTHER });
+  });
+
+  // Third review round, F1': a reminder from before the update whose note was
+  // renamed since. Its line may be a box line of the block; the one other note
+  // holding its words is not where it went.
+  it("a line of an older reading is never looked for in another note", () => {
+    expect.hasAssertions();
+    const records = recordsOf({ [OTHER]: other });
+    expect(relocateReminderLine(records, line, false)).toBeNull();
+    expect(relocateReminderLine(records, { ...line, reading: TASK_READING - 1 }, false)).toBeNull();
+    // In its own note it is still found by its words, and keeps the current reading from then on.
+    const own = recordsOf({ [PATH]: "- [ ] x\n- [ ] Beta 📅 2026-01-05 10:00\n", [OTHER]: other });
+    expect(relocateReminderLine(own, line, true)).toEqual({ ...line, ordinal: 1, reading: TASK_READING });
+  });
+
+  it("a reminder is planned with the current reading", () => {
+    expect.hasAssertions();
+    const notes = recordsOf({ [OTHER]: other });
+    const [source] = checkboxReminderSources(dueTaskRows({ notes }));
+    expect(source.reminderLine).toMatchObject({ path: OTHER, ordinal: 0, reading: TASK_READING });
   });
 });
 
@@ -337,6 +358,73 @@ describe("a card cut by the pinboard ticks the line it shows", () => {
     const through = `${head}- [ ] ${"w".repeat(40)}\n`;
     const cutThrough = boxesOf((await cardFor(through)).card);
     expect(cutThrough.map((b) => b.ordinal)).toEqual([0, null]);
+  });
+
+  it("a whole box line the cut ends behind ticks its line, before its line end too (F10)", async () => {
+    for (const eol of ["\n", "\r\n"]) {
+      const head = `- [ ] Z${eol}`;
+      const box = "- [ ] Alpha";
+      const full = head + "y".repeat(CUT - head.length - eol.length - box.length) + eol + box + eol + `- [ ] Alpha${eol}`;
+      const { shown, card } = await cardFor(full);
+      expect(shown.endsWith(box)).toBe(true);
+      const boxes = boxesOf(card);
+      expect(boxes.map((b) => [b.text, b.ordinal])).toEqual([["Z", 0], ["Alpha", 1]]);
+      expect(changedLine(full, noteTaskTick({ ordinal: 1, text: "Alpha" }, true)(full))).toBe(2);
+    }
+    // One or two characters short of the line's end, the line is cut through: no number.
+    for (const short of [1, 2]) {
+      const head = "- [ ] Z\n";
+      const box = "- [ ] Alpha";
+      const full = head + "y".repeat(CUT - head.length - 1 - box.length + short) + "\n" + box + "\n- [ ] Beta\n";
+      const { shown, card } = await cardFor(full);
+      expect(shown.endsWith(box.slice(0, -short))).toBe(true);
+      expect(boxesOf(card).map((b) => [b.text, b.ordinal])).toEqual([["Z", 0], [`Alpha`.slice(0, -short), null]]);
+    }
+  });
+
+  it("a cut behind X\\r\\r of an \\r\\r\\n numbers no line behind the cut (F11)", () => {
+    const head = "- [ ] Z\r\r\n";
+    const filler = "y".repeat(CUT - head.length - 2);
+    const full = `${head}${filler}\r\r\n- [ ] B\r\r\n`;
+    const cut = full.slice(0, CUT);
+    expect(cut.endsWith("\r\r")).toBe(true);
+    // Line 2 of the cut is an empty line the cut makes up; in the note it is "- [ ] B".
+    expect([...taskOrdinalsBeforeCut(full, cut)]).toEqual([[0, 0]]);
+  });
+
+  it("numbers by the cut's own scan only where the block ends alike in the cut and in the note (F12)", () => {
+    // The cut ends in `---` of a `----` line: a closing fence to the cut, none to
+    // the note, whose first `---` nothing closes (no block there).
+    const head = "---\n- [ ] A\n";
+    const full = `${head}${"y".repeat(CUT - head.length - 4)}\n----\n- [ ] B\n`;
+    const cut = full.slice(0, CUT);
+    expect(cut.endsWith("\n---")).toBe(true);
+    expect([...taskOrdinalsBeforeCut(full, cut)]).toEqual([[1, 0]]);
+    // A block of the note that closes behind the cut: every line of the cut is in it.
+    const inBlock = `---\n- [ ] A\nlong: ${"y".repeat(CUT)}\n---\n- [ ] A\n`;
+    expect([...taskOrdinalsBeforeCut(inBlock, inBlock.slice(0, CUT))]).toEqual([]);
+    // A block closed before the cut: the cut's scan, the same ordinals as the note's.
+    const closed = `---\n- [ ] A\n---\n- [ ] B\n- [x] C\n${"y".repeat(CUT)}\n- [ ] D\n`;
+    expect([...taskOrdinalsBeforeCut(closed, closed.slice(0, CUT))]).toEqual([[3, 0], [4, 1]]);
+  });
+
+  it("a card as long as the cut that did not come from cardOf ticks nothing; one of exactly that length from the cache does (F9)", async () => {
+    const full = `- [ ] A\n${"y".repeat(CUT)}\n- [ ] B\n`;
+    const cache = new PinboardCache();
+    const row = { "file.path": "Long.md", "file.revision": "1" };
+    await cache.load({ getCardData: async () => ({ "Long.md": { content: full, tags: [], ctime: null } }) }, [row]);
+    // A copy of the cut card: the cache's numbers do not go with it.
+    expect(boxesOf(parsedPinboardCard(cache.get(row)!)).map((b) => b.ordinal)).toEqual([0]);
+    const copy = { ...cache.get(row)! };
+    expect(boxesOf(parsedPinboardCard(copy)).map((b) => b.ordinal)).toEqual([null]);
+    // The same for a card cut by hand somewhere else.
+    const cutByHand = { content: `- [ ] A\n${"y".repeat(CUT)}`.slice(0, CUT), tags: [], ctime: null };
+    expect(boxesOf(parsedPinboardCard(cutByHand)).map((b) => b.ordinal)).toEqual([null]);
+    // A note of exactly the limit is not cut, and its boxes tick.
+    const exact = `- [ ] A\n${"y".repeat(CUT - 16)}\n- [ ] B`;
+    expect(exact.length).toBe(CUT);
+    const { card } = await cardFor(exact);
+    expect(boxesOf(card).map((b) => b.ordinal)).toEqual([0, 1]);
   });
 
   /**
