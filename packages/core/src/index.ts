@@ -141,6 +141,8 @@ export * from "./db/Schema.js";
 export { FULL_TEXT_DAMAGED_MARK, fullTextDamageNoted, noteFullTextDamage, noteFullTextDamageFound, readFullTextDamage, watchFullTextDamage, type FullTextDamage, type FullTextDamageReading } from "./db/fullTextDamage.js";
 export { migratePathIdentity, PATH_IDENTITY_VERSION, type PathIdentityReport } from "./db/pathIdentityMigration.js";
 export * from "./db/batch.js";
+/** The reading the task scan names its ordinals by (`db/noteTasks.ts`); reminders carry it. */
+export { TASK_READING } from "./db/noteTasks.js";
 export * from "./pim/types.js";
 export * from "./pim/confirmedAccess.js";
 export * from "./pim/eventSubstance.js";
