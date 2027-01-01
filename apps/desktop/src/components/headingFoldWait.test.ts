@@ -9,6 +9,7 @@ import { ensureSyntaxTree, foldable, foldedRanges } from "@codemirror/language";
 import { markdownFolding } from "@plainva/ui";
 import { foldWithWait, headingFoldExtension } from "../../../../packages/ui/src/components/headingFold";
 import { toast } from "../../../../packages/ui/src/services/toastStore";
+import { coreSlowdown } from "../../../../packages/core/test/helpers/timeBudget";
 
 /**
  * The waiting fold in a very large, freshly opened note (#242, second review
@@ -79,23 +80,26 @@ describe("a section longer than the first slice (64 000 characters)", () => {
     }, 90_000);
   }
 
-  it("answers between two slices: at most one gap in the main thread over 100 ms", async () => {
+  it("answers between two slices: at most one gap in the main thread over 100 ms on the reference core", async () => {
     vi.spyOn(toast, "info").mockImplementation(() => 0);
     const note = noteWithLongSection(300_000, 6_000_000);
     const view = viewOf(note.text);
     view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(note.longLine).from) });
     expect(foldWithWait(view)).toBe(true);
+    const gaps: number[] = [];
     let last = performance.now();
-    const long: number[] = [];
-    const beat = setInterval(() => { const now = performance.now(); if (now - last > 100) long.push(Math.round(now - last)); last = now; }, 2);
+    const beat = setInterval(() => { const now = performance.now(); gaps.push(now - last); last = now; }, 2);
     try {
       await vi.waitFor(() => expect(folds(view)).toHaveLength(1), { timeout: 60_000, interval: 20 });
     } finally {
       clearInterval(beat);
     }
     // A slice reads for 20 ms: the widest gap measured was 53 ms. With 400 ms slices (review round 2, W6) five
-    // gaps of 179 to 403 ms. One gap over 100 ms is allowed for a machine that stalls once.
-    expect(long.length, `gaps over 100 ms: ${JSON.stringify(long)}`).toBeLessThanOrEqual(1);
+    // gaps of 179 to 403 ms. The bound is 100 ms on the reference core, scaled to the core the test runs on
+    // (helpers/timeBudget.ts); one gap over it is allowed for a machine that stalls once.
+    const bound = 100 * coreSlowdown();
+    const long = gaps.filter((gap) => gap > bound).map(Math.round);
+    expect(long.length, `gaps over ${Math.round(bound)} ms: ${JSON.stringify(long)}`).toBeLessThanOrEqual(1);
   }, 90_000);
 });
 
