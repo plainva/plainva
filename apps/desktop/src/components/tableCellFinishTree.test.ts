@@ -128,14 +128,11 @@ describe("a typed cell left while the state's tree stops short of its table (rou
     try {
       treeGate.calls = 0;
       treeGate.parsed = 0;
-      const t0 = performance.now();
       enter(f!);
-      const ms = performance.now() - t0;
       await flush();
       expect(s.view.state.doc.toString()).toContain("| TYPEDQX | 3 |");
       expect(treeGate.calls).toBeGreaterThan(0);
       expect(treeGate.parsed).toBe(0);
-      console.log(`finish in an ordinary note: ${ms.toFixed(2)} ms, ensureSyntaxTree ${treeGate.calls}x, parsed further ${treeGate.parsed}x`);
     } finally { s.view.destroy(); }
   });
 });
