@@ -55,7 +55,7 @@ import { askHeldWork, holdsUnsavedWork } from "../services/windowCloseGuard";
 import { LoadStarts } from "../services/loadStarts";
 import { currentWindowParams } from "../services/windowContext";
 import { createContentRefResolver, tauriSyncUploader } from "../services/syncUpload";
-import { createIndexNotices, indexFailureSaid, createLimiter, entryEventWindow, runEntryEventSync, formatListingReport, formatTaskSync, logDiagnostic, logIndexDiagnostics, noteLargeFileTrimmed, plainvaProducer, profileDefault, sayLineEndsConverted, setExtraTextExtensions, sayDriveRootBound, toast, useStableHandler } from "@plainva/ui";
+import { createIndexNotices, indexFailureSaid, createFilesFreshness, underFilesFreshness, createLimiter, entryEventWindow, runEntryEventSync, formatListingReport, formatTaskSync, logDiagnostic, logIndexDiagnostics, noteLargeFileTrimmed, plainvaProducer, profileDefault, sayLineEndsConverted, setExtraTextExtensions, sayDriveRootBound, toast, useStableHandler } from "@plainva/ui";
 import { appConfirm, appPrompt } from "../services/appDialogs";
 import { askMassDeletion as askMassDeletionWith, askSuspendedDeletions as askSuspendedDeletionsWith, type MassDeletionAnswers, type SuspendedDeletionAnswers, type SuspendedDeletionInfo } from "@plainva/ui";
 
@@ -1281,6 +1281,12 @@ export const VaultProvider: React.FC<{
       // back as a new note, which is the duplicate this all exists to prevent.
       // A vault without a sync target has nothing to wait for.
       let firstSyncSettled = true;
+      // Whether the notes here are as fresh as the file sync can make them, for this vault in this window from its
+      // opening on (`createFilesFreshness`): the write-back of calendar entries waits for a file cycle that began
+      // after the open or after a wake from sleep (`onResume` below) to end, failed or not. Set waiting by each file
+      // worker this load builds, settled to "none" once the sync setup below ran without one; a new load (another
+      // vault, a reload, a step) makes a new one. A held-back write-back runs again the moment it may.
+      const filesFresh = createFilesFreshness({ onReady: () => void runTaskSyncNow() });
       let taskSyncRunning = false;
       let taskSyncQueued = false;
       // Deletion journal (feedback round 2026-09-01, P1): the deletions a person
@@ -1360,14 +1366,19 @@ export const VaultProvider: React.FC<{
           // The writing connection (S19): entries that were put in the calendar
           // follow their appointment. Runs on the same hook and independently of
           // the task database — an entry needs no task database to be scheduled.
-          const ev = await runEntryEventSync({
-            adapter: vaultAdapter,
-            db: queryService.db,
-            cache: pimRuntime.cache,
-            // The same window the worker fills the cache for — outside it an
-            // absent appointment means "not looked at", not "deleted".
-            window: entryEventWindow(),
-          });
+          // Under the mark: not before a file cycle has ended since the open or the return, and a held-back run
+          // runs again once it may (`underFilesFreshness`).
+          const ev = await underFilesFreshness(filesFresh, (mayWrite) =>
+            runEntryEventSync({
+              adapter: vaultAdapter,
+              db: queryService.db,
+              cache: pimRuntime.cache,
+              // The same window the worker fills the cache for — outside it an
+              // absent appointment means "not looked at", not "deleted".
+              window: entryEventWindow(),
+              mayWrite,
+            })
+          );
           if (ev.changedNotes.length > 0) {
             indexQueue.enqueue(ev.changedNotes, { source: "tasks" });
             window.dispatchEvent(new CustomEvent("plainva-pim-changed"));
@@ -1412,7 +1423,7 @@ export const VaultProvider: React.FC<{
       );
       // The calendars, mailboxes and task lists load with the first vault, not with the start (performance plan L5).
       const { createPimRuntime } = await loadPart(() => import("../services/pim/pimRuntime"));
-      const pimRuntime = createPimRuntime({ db: dbAdapter, vaultPath: path, onCycleEnd: () => void runTaskSyncNow() });
+      const pimRuntime = createPimRuntime({ db: dbAdapter, vaultPath: path, onCycleEnd: () => void runTaskSyncNow(), onResume: () => filesFresh.lapse() });
       try {
         if ((await pimRuntime.cache.listAccounts()).length > 0) loadStarts.start(pimRuntime, () => pimRuntime.worker.start());
       } catch (e) {
@@ -1701,6 +1712,7 @@ export const VaultProvider: React.FC<{
               // the warm full-index pass right above. A COLD open still blocks with
               // a determinate splash bar so the encrypted setup shows progress.
               const startEncryptedWorkspace = async (signal: AbortSignal = currentAbortSignal): Promise<EncryptedWorkspaceWorker | null> => {
+                filesFresh.expectFiles();
                 const { perfMeasure } = await loadPart(() => import("../services/perfMetrics"));
                 await perfMeasure("encrypted workspace reconcile (open)", () =>
                   workspace.initializePersonalWorkspaceMigration({
@@ -1763,6 +1775,7 @@ export const VaultProvider: React.FC<{
                 worker.onChangesRefused = (paths, restorePending) => { const text = refusedChangesText(paths, restorePending); if (text) toast.info(text); };
                 // The first cycle has looked: what the index found and an ended
                 // app never queued goes into the workspace's queue (R22).
+                filesFresh.fileWorker(worker);
                 worker.onFirstCycleComplete = () => {
                   syncStatusStore.set(path, { firstPullDone: true });
                   sweepOwedToRemote("workspace");
@@ -1789,6 +1802,9 @@ export const VaultProvider: React.FC<{
               // The reconcile writes to the folder at the provider: it waits for the gate, in the background where
               // the folder is not free now or a step holds the sync — the vault opens meanwhile.
               if (deferWorkspaceReconcile || !syncGate.freeNow() || vaultSyncTaken(path)) {
+                // Announced now, not once the gate lets it start: the load settles the mark meanwhile, and a
+                // write-back of entries would otherwise write before the first cycle (second review, N12).
+                filesFresh.expectFiles();
                 // A step that begins while it runs stops it within its deadline, and it runs again after the step.
                 void syncGate.stoppable((signal) => startEncryptedWorkspace(signal))
                   .then((worker) => {
@@ -1810,6 +1826,7 @@ export const VaultProvider: React.FC<{
             }
           } else if (branch === "plain" || branch === "held") {
             const startPlainWorker = async (): Promise<SyncWorker | null> => {
+            filesFresh.expectFiles();
             // The queue and the per-file records belong to the folder they were
             // made with: kept for the same one, dropped for another - before the
             // worker below can push or compare anything (third review, finding 1).
@@ -1839,6 +1856,7 @@ export const VaultProvider: React.FC<{
             // the queueing/conflict-aware one): it does its own merge and manages
             // sync_state, so routing through the queue would re-enqueue every pull.
             const fileWorker = new sync.SyncWorker(engine, target, syncRepo, backupVaultAdapter, syncQueue, intervalMs, { settingsSync, deletionJournal, ownDeletions, workspaceListed });
+            filesFresh.fileWorker(fileWorker);
             // Bound to this folder now (no file confirmed with it yet): where the
             // folder already holds notes, the starter content nobody changed stays
             // here - the one rule the phone's copy follows too (third review 2026-10-27).
@@ -1963,6 +1981,9 @@ export const VaultProvider: React.FC<{
               // Held: asked in the background once the load has settled; a
               // verdict that allows it starts the sync step, nothing else.
               const fact = remoteFact!;
+              // A file sync is about to run once the folder is confirmed: the write-back of entries waits for it
+              // (to the cap at most), and for nothing once the folder is held for good (second review, N12).
+              filesFresh.expectFiles();
               // The look at the folder reads the provider: through the gate as well.
               heldStart = () => void syncGate.once(async () => {
                 encryptedRemoteRetryRef.current?.cancel();
@@ -1974,7 +1995,10 @@ export const VaultProvider: React.FC<{
                     return decideHeldFolder({ ports: remotePorts, binding, fact: now ?? fact, provider: syncProvider!, readGenesis: (path) => target!.download(path) });
                   },
                   onWaiting: (verdict, retryAt) => syncStatusStore.set(path, { status: "retrying", message: i18n.t(heldFolderMessageKey(verdict)), provider: syncProvider, reason: "encrypted-workspace", retryAt }),
-                  onHeld: (verdict) => syncStatusStore.set(path, { status: "error", message: i18n.t(heldFolderMessageKey(verdict)), provider: syncProvider, reason: "encrypted-workspace" }),
+                  onHeld: (verdict) => {
+                    filesFresh.noFiles();
+                    syncStatusStore.set(path, { status: "error", message: i18n.t(heldFolderMessageKey(verdict)), provider: syncProvider, reason: "encrypted-workspace" });
+                  },
                   onStart: () => {
                     void startPlainWorker().then((worker) => {
                       if (!worker || currentAbortSignal.aborted) { if (worker) loadStarts.late(worker); return; }
@@ -1997,6 +2021,10 @@ export const VaultProvider: React.FC<{
           syncStatusStore.set(path, { status: "error", message, provider: syncProvider });
         }
       }
+
+      // The sync is set up: a load that built no file worker (no target, files off, a locked workspace) has none to
+      // wait for; one started in the background or a held folder has said so already.
+      filesFresh.settle();
 
       if (currentAbortSignal.aborted) {
         void loadStarts.abandon();
@@ -3096,6 +3124,10 @@ export const VaultProvider: React.FC<{
     return underActivationOverlay(vaultPath, "activate", onProgress, (report) => withSyncStopped(stepPorts(vaultPath), async (on) => {
       // Every handle from the runtime on screen now (`workspaceSteps.ts`).
       if (!on.db || !on.belowChain || !on.target) throw new Error("workspace-no-connection");
+      // The sync's modules came with the open of the vault this step runs on;
+      // none loads here (`syncModules`).
+      const sync = syncModulesLoaded;
+      if (!sync) throw new Error("workspace-no-connection");
       const workspaceState = new workspace.SqlWorkspaceStateStore(on.db);
       workspaceStateRef.current = workspaceState;
       const result = await (await workspaceLifecycle()).activatePreparedPersonalWorkspace({
@@ -3109,8 +3141,11 @@ export const VaultProvider: React.FC<{
       });
       // Keep the legacy queue intact until encrypted initialization succeeds. It
       // is ignored from now on, but clearing it earlier could lose pending work if
-      // the selected remote turns out to contain another workspace.
-      await on.db.execute("DELETE FROM offline_queue");
+      // the selected remote turns out to contain another workspace. Cleared
+      // with what the queue keeps beside it (owed_rows, moved_over, the marks
+      // on the rows): left behind, they spoke for deletions that no longer
+      // exist (review B9).
+      await new sync.SyncQueue(on.db).clearAll();
       await reopenAfterStep(vaultPath);
       return { queued: result.queued, total: result.total };
     }));

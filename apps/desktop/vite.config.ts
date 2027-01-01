@@ -76,7 +76,9 @@ export default defineConfig(async ({ mode }) => {
   // The script worker (packages/ui/src/ai/scripts) is a module worker that loads its engine on demand: that needs
   // code splitting, which only the `es` format has. A package's `worker` export where it has one: a worker has no
   // document (scripts/vite/workerConditions.mjs).
-  worker: { format: "es" as const, plugins: () => [workerConditions()] },
+  // A worker's named imports of a package entry go to the defining module, as in the page: without it a worker
+  // carried the whole entry (the CalDAV expansion worker 607 KB, of it ical.js 268 KB; 2026-12-28).
+  worker: { format: "es" as const, plugins: () => [packageBarrels(), workerConditions()] },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

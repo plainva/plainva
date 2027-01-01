@@ -602,6 +602,14 @@ export class SyncWorker {
    * already holds notes never makes them silently (review 2026-10-27).
    */
   public onFirstCycleComplete?: (outcome: { skipped: string[]; conflictCopies: string[] }) => void;
+  /**
+   * Every cycle that begins, and every one that ended, whether it got through or failed or was abandoned: what a
+   * shell's `FilesFreshness` waits for before the calendar's write-back writes (anker-wanduhr-je-geraet). What
+   * `onCycleStart` gives back comes back to `onCycleEnd` for the same cycle (a cycle the watchdog abandoned may end
+   * after the next one began). Never thrown out of: a hook that throws is logged.
+   */
+  public onCycleStart?: () => number;
+  public onCycleEnd?: (info: { started: number | undefined }) => void;
   private firstCycleComplete = false;
   /** The conflict copies the sync kept before its first complete cycle. */
   private firstCycleCopies: string[] = [];
@@ -916,9 +924,16 @@ export class SyncWorker {
     }
   }
 
+  /** Started once and stopped since (paused, ended after an error it does not retry): no cycle of it will come. */
+  public get halted(): boolean {
+    return this.everStarted && !this.isRunning;
+  }
+  private everStarted = false;
+
   public start() {
     if (this.isRunning) return;
     this.isRunning = true;
+    this.everStarted = true;
     console.log(`[SyncWorker] started (poll interval ${this.intervalMs}ms)`);
     // Recover operations that got stuck (manual-intervention / backoff) in a
     // previous session before running the first cycle, then sync.
@@ -1125,10 +1140,22 @@ export class SyncWorker {
     this.isSyncing = true;
     const gen = ++this.activeCycleGen;
     this.armWatchdog(gen);
+    let started: number | undefined;
+    try {
+      started = this.onCycleStart?.();
+    } catch (e) {
+      console.error("[SyncWorker] onCycleStart failed:", e);
+    }
     const cycle = (async () => {
       try {
         await this.runCycle(gen);
       } finally {
+        // Said for a cycle the watchdog abandoned too, once it settles, with what its own start was given.
+        try {
+          this.onCycleEnd?.({ started });
+        } catch (e) {
+          console.error("[SyncWorker] onCycleEnd failed:", e);
+        }
         // A watchdog abandon bumped the generation and already freed the
         // worker — a zombie cycle settling later must not clear the fresh
         // cycle's state or double-schedule.
@@ -1389,6 +1416,24 @@ export class SyncWorker {
    * time the file was text, or from a version that kept the lossy decode, is
    * not the ancestor of anything any more.
    */
+  /**
+   * Whether the remote's version at `path`, with marker `remoteEtag`, is the
+   * one this device deleted there before it moved another file onto the name
+   * (`SyncQueue.movedOver`): that file then replaces it, and nothing of it
+   * is lost. Proven by the marker alone, at this listing: the deletion may
+   * have arrived without its answer, and another device written the name
+   * since. Any other version there ends the record, and the file is compared
+   * with it as with any other device's file — kept as a conflict copy where
+   * they differ (review 3, N2).
+   */
+  private async replacesOwnDeletedVersion(path: string, remoteEtag: string): Promise<boolean> {
+    const over = await this.queue.movedOver(path);
+    if (!over?.base_etag) return false;
+    if (over.base_etag === remoteEtag) return true;
+    await this.queue.forgetMovedOver(path);
+    return false;
+  }
+
   private async reconcileBinaryFile(
     path: string,
     contentBytes: Uint8Array,
@@ -1464,6 +1509,12 @@ export class SyncWorker {
             await this.keepByteCopy(path, bytes, localSha, changedPaths);
           }
         }
+      } else if (!state?.base_sha256 && await this.replacesOwnDeletedVersion(path, remoteEtag)) {
+        // As for text (`reconcileDownloadedFile`): the remote holds the
+        // version this device deleted before it moved this file onto the name.
+        await this.lookedAt(path, state);
+        await this.queue.queueWrite(path, { supersedeRefused: false });
+        return;
       } else {
         // Diverged (both changed, or no reliable base): keep local as .CONFLICT, adopt remote.
         console.warn(`[SyncWorker] CONFLICT (binary): ${path} diverged (localSha=${localSha.slice(0, 8)}, remoteSha=${remoteSha.slice(0, 8)}, base=${state?.base_sha256?.slice(0, 8) ?? "none"})`);
@@ -2279,6 +2330,15 @@ export class SyncWorker {
         } else {
           mergedContent = await this.reconcileWithoutBase(path, localContent, remoteContent, state, gate, changedPaths, null);
         }
+      } else if (await this.replacesOwnDeletedVersion(path, remoteEtag)) {
+        // The remote holds exactly the version this device deleted at the
+        // name before it moved this file there: the file stays, and its
+        // upload replaces that version on its marker. No base is recorded:
+        // the deleted version is no ancestor of the moved file.
+        console.log(`[SyncWorker] ${path}: the remote holds the version deleted here before a file was moved onto the name -> keeping the local file`);
+        await this.lookedAt(path, state);
+        await this.queue.queueWrite(path, { supersedeRefused: false });
+        return;
       } else {
         // No reliable base (e.g. first connect) and content diverges. Never
         // silently overwrite the working copy: preserve it as .CONFLICT and

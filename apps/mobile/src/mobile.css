@@ -569,7 +569,8 @@ textarea {
   animation: m-evt-sending var(--dur-progress) ease-in-out infinite;
 }
 @keyframes m-evt-sending { 0%, 100% { opacity: 0.85; } 50% { opacity: 0.5; } }
-@media (prefers-reduced-motion: reduce) { .m-evt--sending { animation: none; opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .m-evt--sending { animation: none; opacity: 0.6; } }
+:root[data-motion="off"] .m-evt--sending { animation: none; opacity: 0.6; }
 .m-evt-state {
   flex: 0 0 auto;
   font-size: var(--text-xs);
@@ -641,6 +642,24 @@ textarea {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Its surroundings (issue 239): the line before and after on one line each,
+   quieter; the link's own line wraps up to three lines, the link that leads
+   here in the link colour — the desktop panel's excerpt. */
+.m-backlink-line--around {
+  font-size: var(--text-sm);
+  color: var(--text-faint);
+}
+.m-backlink-line--own {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+}
+.m-backlink-mark {
+  color: var(--wiki-link-color, var(--accent-color));
+  font-weight: 500;
 }
 .m-badge-muted {
   font-size: var(--text-xs);
@@ -1615,9 +1634,12 @@ textarea {
   animation: m-ptr-rotate var(--m-spin-dur) linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .m-ptr-circle.is-spin {
+  :root:not([data-motion="on"]) .m-ptr-circle.is-spin {
     animation: none;
   }
+}
+:root[data-motion="off"] .m-ptr-circle.is-spin {
+  animation: none;
 }
 @keyframes m-ptr-rotate {
   to {
@@ -1631,9 +1653,12 @@ textarea {
   animation: m-ptr-rotate var(--m-spin-dur) linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  .m-spin {
+  :root:not([data-motion="on"]) .m-spin {
     animation: none;
   }
+}
+:root[data-motion="off"] .m-spin {
+  animation: none;
 }
 /* Scroll region filling the remaining screen height (PIM agenda/time grid).
    Referenced from TSX, previously undefined (P0). */
@@ -2058,8 +2083,10 @@ textarea {
 }
 .m-basetable th,
 .m-basetable td {
+  /* One cell padding, which a column head's button takes over (below). */
+  --m-cell-pad: 10px 10px;
   text-align: left;
-  padding: 10px 10px;
+  padding: var(--m-cell-pad);
   border-bottom: 1px solid var(--border-color-light);
   white-space: nowrap;
   max-width: 40vw;
@@ -2070,11 +2097,38 @@ textarea {
   color: var(--text-muted);
   font-weight: 600;
 }
+/* A column's head is a button that opens the column's sheet, where its
+   width is set (maintainer 2026-12-29). It draws as the head did: the head's
+   text, colour and weight, cut with an ellipsis inside the head's width. The
+   head's padding lies inside the button, so the whole head cell is hit, its
+   corners too (review 2026-12-30, F1); the cell keeps its size (border-box). */
+.m-basetable th.m-th-head {
+  padding: 0;
+}
+.m-basetable th .m-th-button {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  padding: var(--m-cell-pad);
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: inherit;
+  white-space: inherit;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
 /* A tappable e-mail, phone or URL value - the cell's whole value - stays
-   whole inside its column: it ellipsizes in its own box instead of running
-   past the cell's edge, where the cell cut it off (review 2026-12-29, F6: an
-   address 322 px wide in a stored width of 60). Only that value: a link
-   inside a text value (InlineTextLinks) stays inline in its line, as before. */
+   inside its column in its own box. In a column with a width it wraps like
+   the rest of the row (cappedCellStyle), as on the desktop, so the whole
+   address stands there and is hit (review 2026-12-29, F7; it ellipsized
+   there before). In a column without a width the row stays one line and the
+   value ellipsizes instead of running past the cell's edge (review
+   2026-12-29, F6). Only that value: a link inside a text value
+   (InlineTextLinks) stays inline in its line. */
 .m-basetable td .m-cell-contact {
   display: inline-block;
   max-width: 100%;
@@ -2595,9 +2649,8 @@ textarea {
   0% { transform: translateX(-100%); }
   100% { transform: translateX(333%); }
 }
-@media (prefers-reduced-motion: reduce) {
-  .m-progress-bar[data-indeterminate="true"] { animation: none; width: 100%; opacity: 0.5; }
-}
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .m-progress-bar[data-indeterminate="true"] { animation: none; width: 100%; opacity: 0.5; } }
+:root[data-motion="off"] .m-progress-bar[data-indeterminate="true"] { animation: none; width: 100%; opacity: 0.5; }
 
 /* Package F — Security & Sharing: readable pairing, feedback, on-ramp. */
 /* Stacked info cell: short code / instruction / fingerprint each on their own
@@ -2613,7 +2666,8 @@ textarea {
   border-top-color: var(--accent-color);
   animation: m-ptr-rotate var(--m-spin-dur) linear infinite;
 }
-@media (prefers-reduced-motion: reduce) { .m-actionspin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .m-actionspin { animation: none; } }
+:root[data-motion="off"] .m-actionspin { animation: none; }
 
 /* On-ramp for the join state (Punkt 12): status + 2 steps + desktop note. */
 .m-onramp { display: flex; flex-direction: column; gap: var(--space-3); margin-bottom: var(--space-3); }
@@ -5330,9 +5384,12 @@ textarea {
   transition: transform var(--dur-2) var(--ease-1);
 }
 @media (prefers-reduced-motion: reduce) {
-  .m-pager.is-settling {
+  :root:not([data-motion="on"]) .m-pager.is-settling {
     transition: none;
   }
+}
+:root[data-motion="off"] .m-pager.is-settling {
+  transition: none;
 }
 
 /* Focused setup and a stationary comparison context share the sheet rhythm. */

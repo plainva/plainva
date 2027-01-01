@@ -160,7 +160,6 @@ export function GraphContextSection({ activePath, onOpenPath, onOpenPathInSplit 
   // pattern) — written in a layout effect, never during render (hooks lint).
   useLayoutEffect(() => {
     depsRef.current = {
-      reducedMotion: () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches,
       onNodeClick: (id, ev) => {
         const target = scenePathOf(id);
         if (!target) return;

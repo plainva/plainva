@@ -3,7 +3,7 @@ import { isDevicePimSupported, onDevicePimChanged } from "../../platform/deviceP
 
 let stopCreatedEventWatch: (() => void) | null = null;
 let clearCreatedEvents: (() => void) | null = null;
-import { startTaskSyncRuntime, stopTaskSyncRuntime, runMobileTaskSync, runMobileEntryEventSync, markPimDataChanged } from "./taskSyncRuntime";
+import { startTaskSyncRuntime, stopTaskSyncRuntime, runMobileTaskSync, runMobileEntryEventSync, markPimDataChanged, filesLapsed } from "./taskSyncRuntime";
 import type { MobileVault } from "../vaultService";
 import { loadPart } from "@plainva/ui/partLoad";
 
@@ -131,6 +131,9 @@ export async function startPimRuntime(vault: MobileVault, wiring: PimRuntimeWiri
     // Why each cycle ran and how long it took — the desktop's pimRuntime writes
     // the same line (finding 2026-09-20: a second pull nobody could explain).
     onCycle: (info) => wiring.onCycle(info),
+    // Back from the background (`recheck`) or a timer long after the last: the notes may be behind the other
+    // devices again until a file cycle has ended (`filesFreshness.ts`).
+    onResume: () => filesLapsed(vault.vaultId),
     onDataChanged: () => {
       // The reconcile after this cycle is news for the task views (F21).
       markPimDataChanged(cache);

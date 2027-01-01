@@ -1,9 +1,10 @@
 import { PimConflictError } from "./types.js";
 import type {
-  IPimTarget, PimCalendar, PimEvent, PimEventCreate, PimEventDraft, PimEventRef, PimTask, PimTaskCreate, PimTaskDraft, PimTaskList, PimTaskRef,
+  EventLookupResult, IPimTarget, PimCalendar, PimEvent, PimEventCreate, PimEventDraft, PimEventRef, PimTask, PimTaskCreate, PimTaskDraft, PimTaskList, PimTaskRef,
   PimTaskUpdateResult, PimWriteResult, PullEventsResult, PullTasksResult,
 } from "./types.js";
 import { recurrenceToRRule } from "./recurrence.js";
+import { deviceZone } from "./deviceZone.js";
 
 /**
  * The device's own calendars and reminder lists as the fourth PIM provider
@@ -61,6 +62,12 @@ export interface DeviceEventRecord {
   startTs: number;
   endTs: number;
   allDay: boolean;
+  /**
+   * A timed event without a zone of its own (EventKit: `timeZone == nil`): the platform reads its wall clock in the
+   * device's zone, so its instants move with a change of zone. Android has no such event: every timed event there
+   * carries `EVENT_TIMEZONE`, and the port never says it.
+   */
+  floating?: boolean;
   location?: string;
   notes?: string;
   url?: string;
@@ -249,6 +256,9 @@ function toPimEvent(calendarId: string, r: DeviceEventRecord, at: DeviceAllDayAn
     start: r.allDay ? { ts: r.startTs, date: dayKey(dayNumber(r.startTs, at)) } : { ts: r.startTs },
     end: r.allDay ? { ts: r.endTs, date: dayKey(dayNumber(r.endTs, at)) } : { ts: r.endTs },
     allDay: r.allDay,
+    // A floating time is read in the device's zone, as a CalDAV one is (anker-wanduhr-je-geraet, first review, N8):
+    // the row records the zone, so the entry reconcile judges it by the wall clock and never writes `at` for it.
+    ...(r.floating && !r.allDay ? { wallZone: deviceZone() } : {}),
     location: r.location,
     description: r.notes,
     meetingUrl: r.url,
@@ -338,6 +348,33 @@ export class DevicePimTarget implements IPimTarget {
       }
     }
     return { events: [...events, ...masters.values()] };
+  }
+
+  /**
+   * Asks the platform for each event by its handle. The platform's "none" proves a deletion only for what it names
+   * by its id alone, a single event or a whole series, and only while the calendar is still listed: EventKit also
+   * answers "none" when it may not read the calendar. An occurrence's uid carries its start, so an occurrence that
+   * moved is "none" at its old start while it exists: for it "none" is no proof, only its series' "none" is.
+   */
+  async lookUpEvents(calendarId: string, uids: readonly string[]): Promise<EventLookupResult> {
+    const out: EventLookupResult = { found: [], gone: [] };
+    const listed = (await this.port.listCollections()).some((c) => c.id === calendarId && c.kind === "event");
+    if (!listed) return out;
+    for (const uid of uids) {
+      const handle = deviceHandleOf(uid);
+      const record = await this.port.event(handle);
+      if (record) {
+        const ev = toPimEvent(calendarId, record, this.allDayAt);
+        if (ev.uid === uid) out.found.push({ uid, events: [ev] });
+        continue;
+      }
+      if (handle.occurrenceStartTs === undefined) {
+        out.gone.push(uid);
+        continue;
+      }
+      if (!(await this.port.event({ id: handle.id }))) out.gone.push(uid);
+    }
+    return out;
   }
 
   async listTaskLists(collections?: PimCalendar[]): Promise<PimTaskList[]> {

@@ -52,4 +52,17 @@ describe("event cursor (S18)", () => {
     const c = { token: "tok", fullAt: 5_000_000 };
     expect(needsFullRefresh(c, 1_000, true)).toBe(true);
   });
+
+  it("goes full when the device's zone is not the one of the last full refresh (anker-nach-zonenwechsel)", () => {
+    const c = { token: "tok", fullAt: 1_000_000, zone: "Europe/Berlin" };
+    expect(decodeEventCursor(encodeEventCursor(c))).toEqual(c);
+    expect(needsFullRefresh(c, 1_000_001, true, FULL_REFRESH_MAX_AGE_MS, "Europe/Berlin")).toBe(false);
+    expect(needsFullRefresh(c, 1_000_001, true, FULL_REFRESH_MAX_AGE_MS, "Asia/Tokyo")).toBe(true);
+    // A cursor from before the zone was recorded: "not known", once.
+    const old = decodeEventCursor('{"t":"tok","f":1000000}');
+    expect(old).toEqual({ token: "tok", fullAt: 1_000_000 });
+    expect(needsFullRefresh(old, 1_000_001, true, FULL_REFRESH_MAX_AGE_MS, "Europe/Berlin")).toBe(true);
+    // A caller that names no zone judges as before.
+    expect(needsFullRefresh(c, 1_000_001, true)).toBe(false);
+  });
 });

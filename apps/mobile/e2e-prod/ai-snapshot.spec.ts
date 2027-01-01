@@ -1,6 +1,7 @@
 import { test, expect, type BrowserContext, type Page } from "./clockedTest";
 import { installSqlBridge } from "../scripts/screenshot-fixture.mjs";
 import { seedExampleNote, waitForVaultDirectory } from "./exampleVault";
+import { runOver } from "./aiRun";
 
 /**
  * A run's snapshot and "Ask another model…" on the phone (AI harness P9-2),
@@ -102,6 +103,7 @@ test("AI snapshot: the phone keeps the version of what an answer read, says what
     await conversation.getByTestId("ai-input").fill("What day rate does the example name?");
     await conversation.getByTestId("ai-send").click();
     await expect(conversation.getByText("The note names 1,800 euros a day.")).toBeVisible({ timeout: 20_000 });
+    await runOver(conversation);
 
     // 2. Its line, opened in the conversation: the version of what the tool read, unchanged.
     // "Details" in the answer's "More" opens it, and closes it again (plan KI-Gespräch, package 1).

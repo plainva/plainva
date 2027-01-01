@@ -30,6 +30,7 @@ const NOT_JOURNALED: Record<string, string> = {
   workspace_local_probe: "the encrypted workspace's cache of what it hashed; no change of the file",
   workspace_revision: "the history of an object; the object's place is `workspace_object`",
   workspace_local_fork: "a fork is written as a file of its own, and its original's change is journaled by `workspace_object`",
+  moved_over: "what a deletion expected of the remote's version at a name; no change of a file here, whose own row is `sync_state`",
 };
 
 const journal = async () => (await db.query<{ path: string }>(`SELECT path FROM ${INDEX_CHANGES_TABLE} ORDER BY seq`)).map((row) => row.path);
