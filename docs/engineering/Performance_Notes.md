@@ -1820,7 +1820,7 @@ Which definitions a note holds, the block stage does not work out by hand: each 
 matched otherwise than the parser (round one, H1: a definition in a container; round two, G1 to G3: escapes, case
 folding as micromark folds, a label over two lines of a quote, a label `^a b` that is no footnote's). So where the
 note holds a `]:` that may end a label — every definition has one behind its label; the `]:` of a `]]:` whose first
-`]` stands behind no backslash ends none, as a label holds no unescaped `]` —, a heading with a `[` is not known,
+`]` stands behind no odd number of backslashes ends none, as a label holds no unescaped `]` —, a heading with a `[` is not known,
 unless its every `[` stands in a wiki link of its tree read alone (a wiki link is read from its characters alone,
 before anything opens a label there, so no definition changes it), and the
 journal is not known where the letters of its journal's heading stand in that heading's lines as written in their
