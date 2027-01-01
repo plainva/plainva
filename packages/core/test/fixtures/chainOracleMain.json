@@ -1,0 +1,375 @@
+{
+  "marks": {
+    "drive:1": [
+      "dup-server S6"
+    ],
+    "drive:2": [
+      "own-lost-protected S3"
+    ],
+    "drive:3": [
+      "resurrected-server S8",
+      "foreign-moved U/r3.md -> S/r4.md"
+    ],
+    "drive:5": [
+      "resurrected-server S3"
+    ],
+    "drive:6": [
+      "resurrected-server S2",
+      "foreign-moved S/r1.md -> S/R1.md"
+    ],
+    "drive:7": [
+      "own-lost-protected S2"
+    ],
+    "drive:9": [
+      "dup-device S2"
+    ],
+    "drive:11": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "drive:14": [
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "drive:19": [
+      "foreign-lost-server r1.md (seen)",
+      "foreign-lost-server U/r2.md"
+    ],
+    "drive:483": [
+      "own-lost-protected S1",
+      "dup-server S7",
+      "dup-device S7"
+    ],
+    "drive:548": [
+      "resurrected-server S3"
+    ],
+    "drive:1910": [
+      "resurrected-server S2"
+    ],
+    "dropbox:1": [
+      "dup-server S6"
+    ],
+    "dropbox:2": [
+      "own-lost-protected S3"
+    ],
+    "dropbox:3": [
+      "resurrected-server S8",
+      "foreign-moved U/r3.md -> S/r4.md"
+    ],
+    "dropbox:5": [
+      "resurrected-server S3"
+    ],
+    "dropbox:6": [
+      "resurrected-server S2",
+      "foreign-moved S/r1.md -> S/R1.md"
+    ],
+    "dropbox:7": [
+      "own-lost-protected S2"
+    ],
+    "dropbox:9": [
+      "dup-device S2"
+    ],
+    "dropbox:11": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "dropbox:14": [
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "dropbox:19": [
+      "foreign-lost-server r1.md (seen)",
+      "foreign-lost-server U/r2.md"
+    ],
+    "dropbox:483": [
+      "own-lost-protected S1",
+      "dup-server S7",
+      "dup-device S7"
+    ],
+    "dropbox:548": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "dropbox:1910": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "s3:2": [
+      "own-lost-protected S3"
+    ],
+    "s3:3": [
+      "resurrected-server S8",
+      "foreign-moved U/r3.md -> S/r4.md"
+    ],
+    "s3:5": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "s3:6": [
+      "resurrected-server S2",
+      "resurrected-device S2",
+      "foreign-moved S/r1.md -> S/R1.md"
+    ],
+    "s3:7": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "s3:9": [
+      "dup-device S2",
+      "foreign-lost-server r2.md"
+    ],
+    "s3:11": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "s3:14": [
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "s3:19": [
+      "foreign-lost-server r1.md (seen)",
+      "foreign-lost-server U/r2.md"
+    ],
+    "s3:483": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "s3:548": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "webdav:1": [
+      "dup-server S6"
+    ],
+    "webdav:2": [
+      "own-lost-protected S3"
+    ],
+    "webdav:3": [
+      "resurrected-server S8",
+      "resurrected-device S8",
+      "foreign-moved U/r3.md -> S/r4.md"
+    ],
+    "webdav:5": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "webdav:6": [
+      "resurrected-server S2",
+      "resurrected-device S2",
+      "foreign-moved S/r1.md -> S/R1.md"
+    ],
+    "webdav:7": [
+      "own-lost-protected S2"
+    ],
+    "webdav:9": [
+      "dup-device S2"
+    ],
+    "webdav:11": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "webdav:14": [
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "webdav:19": [
+      "foreign-lost-server r1.md (seen)",
+      "foreign-lost-server U/r2.md"
+    ],
+    "webdav:483": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "webdav:548": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ]
+  },
+  "outside": {
+    "drive:1": [
+      "dup-server S6"
+    ],
+    "drive:3": [
+      "resurrected-server S8",
+      "foreign-moved U/r3.md -> S/r4.md"
+    ],
+    "drive:6": [
+      "resurrected-server S2",
+      "foreign-moved S/r1.md -> S/R1.md"
+    ],
+    "drive:11": [
+      "resurrected-server S3"
+    ],
+    "drive:14": [
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "drive:19": [
+      "foreign-lost-server r1.md (seen)",
+      "foreign-lost-server U/r2.md"
+    ],
+    "drive:326": [
+      "own-lost-device S8"
+    ],
+    "drive:496": [
+      "resurrected-server S3",
+      "foreign-moved S/r8.md -> S/R8.md"
+    ],
+    "drive:554": [
+      "resurrected-server S6"
+    ],
+    "drive:1705": [
+      "resurrected-server S1"
+    ],
+    "drive:1896": [
+      "resurrected-server S6",
+      "resurrected-device S6",
+      "resurrected-server S8",
+      "resurrected-device S8"
+    ],
+    "drive:2038": [
+      "dup-server S4",
+      "dup-device S4",
+      "stale-version-server S4"
+    ],
+    "dropbox:1": [
+      "dup-server S6"
+    ],
+    "dropbox:3": [
+      "resurrected-server S8",
+      "foreign-moved U/r3.md -> S/r4.md"
+    ],
+    "dropbox:6": [
+      "resurrected-server S2",
+      "foreign-moved S/r1.md -> S/R1.md"
+    ],
+    "dropbox:11": [
+      "resurrected-server S3"
+    ],
+    "dropbox:14": [
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "dropbox:19": [
+      "foreign-lost-server r1.md (seen)",
+      "foreign-lost-server U/r2.md"
+    ],
+    "dropbox:326": [],
+    "dropbox:496": [
+      "resurrected-server S3",
+      "foreign-moved S/r8.md -> S/R8.md"
+    ],
+    "dropbox:554": [
+      "resurrected-server S6"
+    ],
+    "dropbox:1705": [
+      "resurrected-server S1"
+    ],
+    "dropbox:1896": [
+      "resurrected-server S6",
+      "resurrected-device S6",
+      "resurrected-server S8",
+      "resurrected-device S8"
+    ],
+    "dropbox:2038": [
+      "stale-version-server S4",
+      "foreign-moved S/r1.md -> N1.md"
+    ],
+    "dropbox:2168": [
+      "foreign-lost-server R2.md"
+    ],
+    "webdav:1": [
+      "dup-server S6"
+    ],
+    "webdav:3": [
+      "resurrected-server S8",
+      "resurrected-device S8",
+      "foreign-moved U/r3.md -> S/r4.md"
+    ],
+    "webdav:6": [
+      "resurrected-server S2",
+      "resurrected-device S2",
+      "foreign-moved S/r1.md -> S/R1.md"
+    ],
+    "webdav:11": [
+      "resurrected-server S3"
+    ],
+    "webdav:14": [
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "webdav:19": [
+      "foreign-lost-server r1.md (seen)",
+      "foreign-lost-server U/r2.md"
+    ],
+    "webdav:326": [
+      "own-lost-device S8",
+      "own-lost S8"
+    ],
+    "webdav:496": [
+      "foreign-moved S/r8.md -> S/R8.md"
+    ],
+    "webdav:1896": [
+      "resurrected-server S6",
+      "resurrected-device S6",
+      "resurrected-server S8",
+      "resurrected-device S8"
+    ],
+    "webdav:2038": [
+      "stale-version-server S4",
+      "foreign-moved S/r1.md -> N1.md"
+    ],
+    "s3:3": [
+      "resurrected-server S8",
+      "foreign-moved U/r3.md -> S/r4.md"
+    ],
+    "s3:6": [
+      "resurrected-server S2",
+      "resurrected-device S2",
+      "foreign-moved S/r1.md -> S/R1.md"
+    ],
+    "s3:7": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "s3:9": [
+      "foreign-lost-server r2.md"
+    ],
+    "s3:11": [
+      "resurrected-server S3"
+    ],
+    "s3:14": [
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "s3:19": [
+      "foreign-lost-server r1.md (seen)",
+      "foreign-lost-server U/r2.md"
+    ],
+    "s3:181": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "foreign-lost-server r1.md"
+    ],
+    "s3:326": [
+      "own-lost-device S8"
+    ],
+    "s3:496": [
+      "resurrected-server S3",
+      "resurrected-device S3",
+      "foreign-moved S/r8.md -> S/R8.md"
+    ],
+    "s3:518": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "s3:554": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "s3:1705": [
+      "resurrected-server S1"
+    ],
+    "s3:2038": [
+      "stale-version-server S4",
+      "foreign-moved S/r1.md -> N1.md"
+    ],
+    "s3:2168": [
+      "resurrected-server S7",
+      "resurrected-device S7",
+      "foreign-lost-server R2.md"
+    ]
+  }
+}

@@ -1,5 +1,5 @@
 import type { NoteCardData } from "@plainva/core";
-import { parseNoteCard } from "../lib/noteCardModel";
+import { parseNoteCard, taskOrdinalsBeforeCut } from "../lib/noteCardModel";
 
 export type CardSource = { getCardData(paths: string[]): Promise<Record<string, NoteCardData>> };
 export type CardRow = Record<string, any>;
@@ -14,9 +14,26 @@ export interface PinboardSession {
 }
 const caches = new WeakMap<object, PinboardCache>();
 const parsed = new WeakMap<NoteCardData, ReturnType<typeof parseNoteCard>>();
+/** The most of a note a card keeps. */
+export const CARD_TEXT_LIMIT = 200000;
+/** Task ordinals of a cut card, read from its whole note before the cut (`cardOf`). */
+const cutOrdinals = new WeakMap<NoteCardData, Map<number, number>>();
+/**
+ * The card kept for a note: its text cut to `CARD_TEXT_LIMIT`. A cut card keeps
+ * the task ordinals of the WHOLE note: a tick reads the whole note, and what a
+ * line before the cut is can hang on text behind it (a properties block, fence
+ * or comment that closes there) - a box in the block then took the number of
+ * its twin behind it (second review round of `aufgaben-im-eigenschaftenblock`).
+ */
+export function cardOf(incoming: NoteCardData): NoteCardData {
+  if (incoming.content.length <= CARD_TEXT_LIMIT) return incoming;
+  const card = { ...incoming, content: incoming.content.slice(0, CARD_TEXT_LIMIT) };
+  cutOrdinals.set(card, taskOrdinalsBeforeCut(incoming.content, card.content));
+  return card;
+}
 export function parsedPinboardCard(data: NoteCardData) {
   let value = parsed.get(data);
-  if (!value) { value = parseNoteCard(data.content, { dropLeadingH1: true }); parsed.set(data, value); }
+  if (!value) { value = parseNoteCard(data.content, { dropLeadingH1: true, taskOrdinals: cutOrdinals.get(data) }); parsed.set(data, value); }
   return value;
 }
 export const cardRevision = (row: CardRow) => String(row["file.revision"] ?? `${row["file.mtime"]}:${row["file.size"]}`);
@@ -96,7 +113,7 @@ export class PinboardCache {
           const revision = cardRevision(row);
           if (this.pending.get(path)?.revision !== revision) continue;
           const incoming = data[path];
-          const card = incoming && incoming.content.length > 200000 ? { ...incoming, content: incoming.content.slice(0, 200000) } : incoming;
+          const card = incoming && cardOf(incoming);
           // Missing FTS rows are not empty notes and must remain retryable.
           if (!card || card.indexStatus === "missing") continue;
           const old = this.cards.get(path);

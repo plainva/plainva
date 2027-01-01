@@ -1,3 +1,4 @@
+import { parseRetryAfterMs } from "../sync/httpRetry.js";
 import { replaceDelimited } from "../textScan.js";
 
 /**
@@ -65,4 +66,14 @@ export async function pimRequestError(label: string, res: { status: number; stat
   const parts = [detail.code, detail.message].filter(Boolean).join(": ");
   const statusText = res.statusText ? ` ${res.statusText}` : "";
   return new PimRequestError(`${label}: ${res.status}${statusText}${parts ? ` — ${parts}` : ""}`, res.status, detail.code);
+}
+
+/**
+ * A failed read of an event lookup (`IPimTarget.lookUpEvents`), with what it says about pausing: whether the provider
+ * throttled it (`throttled`, the target's own reading) and the pause it asked for (`retryAfterMs`). The worker rests
+ * the account's questions by them (`answerLookups`).
+ */
+export async function pimLookupError(label: string, res: Response, throttled: boolean): Promise<PimRequestError & { throttled: boolean; retryAfterMs: number | null }> {
+  const retryAfterMs = parseRetryAfterMs(res.headers?.get?.("Retry-After") ?? null);
+  return Object.assign(await pimRequestError(label, res), { throttled, retryAfterMs });
 }

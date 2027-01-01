@@ -34,7 +34,8 @@ async function touchDrag(page: Page, x: number, y: number, dx: number, steps = 1
   await cdp.detach();
 }
 
-test("a touch drag moves a timeline bar's edge", async ({ page }) => {
+test("a touch drag moves a timeline bar's edge", async ({ page, browserName }) => {
+  test.skip(browserName !== "chromium", "touch is driven through the Chrome DevTools protocol");
   await page.addInitScript(() => {
     globalThis.localStorage.setItem(
       "CapacitorStorage.mobile-settings",

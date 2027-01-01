@@ -1,0 +1,585 @@
+{
+  "orc": {
+    "drive:107": [
+      "stale-version-server S2"
+    ],
+    "drive:392": [
+      "resurrected-server S6",
+      "foreign-lost-server U/r5.md"
+    ],
+    "drive:600": [
+      "stale-version-server S4"
+    ],
+    "drive:41003": [
+      "foreign-moved S1/keepS.md -> S14/keepS.md",
+      "foreign-moved S1/k4.md -> S1/K4.md",
+      "foreign-moved U7/r6.md -> U79/r8.md"
+    ],
+    "drive:41065": [
+      "stale-version-server S7",
+      "foreign-moved n2.md -> r4.md"
+    ],
+    "dropbox:107": [
+      "stale-version-server S2"
+    ],
+    "dropbox:392": [
+      "resurrected-server S6",
+      "foreign-lost-server U/r5.md"
+    ],
+    "dropbox:600": [
+      "stale-version-server S4"
+    ],
+    "dropbox:41003": [
+      "dup-server S2",
+      "dup-device S2",
+      "foreign-moved S1/keepS.md -> S14/keepS.md",
+      "foreign-lost-server U/r6.md",
+      "foreign-moved S1/k4.md -> S1/K4.md"
+    ],
+    "dropbox:41065": [
+      "stale-version-server S7",
+      "foreign-moved n2.md -> r4.md"
+    ],
+    "s3:107": [
+      "stale-version-server S2"
+    ],
+    "s3:392": [
+      "resurrected-server S6"
+    ],
+    "s3:600": [
+      "stale-version-server S4"
+    ],
+    "s3:41003": [
+      "crash VaultFileNotFoundError: File or directory not found: S14/k4.md"
+    ],
+    "s3:41065": [
+      "stale-version-server S7",
+      "foreign-moved n2.md -> r4.md"
+    ],
+    "webdav:107": [],
+    "webdav:392": [
+      "resurrected-server S6",
+      "foreign-lost-server U/r5.md"
+    ],
+    "webdav:600": [
+      "stale-version-server S4"
+    ],
+    "webdav:41003": [
+      "crash VaultFileNotFoundError: File or directory not found: S14/k4.md"
+    ],
+    "webdav:41065": [
+      "stale-version-server S7",
+      "foreign-moved n2.md -> r4.md"
+    ]
+  },
+  "ore": {
+    "drive:208": [
+      "dup-server S3",
+      "dup-device S3",
+      "stale-version-server S3"
+    ],
+    "drive:600": [
+      "resurrected-server S3"
+    ],
+    "drive:810": [
+      "stale-version-server S1",
+      "dup-device S8",
+      "stale-version-server S8"
+    ],
+    "drive:1121": [
+      "resurrected-server S7",
+      "resurrected-device S7"
+    ],
+    "drive:1148": [
+      "stale-version-server S1"
+    ],
+    "drive:40024": [],
+    "drive:40143": [
+      "resurrected-server S1",
+      "stale-version-server S3",
+      "resurrected-server S8"
+    ],
+    "drive:40633": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "drive:41063": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "foreign-moved r2.md -> r3.md"
+    ],
+    "dropbox:208": [
+      "stale-version-server S3",
+      "foreign-moved r3.md -> N1.md"
+    ],
+    "dropbox:600": [
+      "dup-device S9",
+      "stale-version-server S9",
+      "foreign-lost-server N1.md"
+    ],
+    "dropbox:810": [
+      "dup-device S8",
+      "stale-version-server S8"
+    ],
+    "dropbox:1121": [
+      "resurrected-server S7",
+      "resurrected-device S7"
+    ],
+    "dropbox:1148": [
+      "stale-version-server S1"
+    ],
+    "dropbox:40024": [],
+    "dropbox:40143": [
+      "resurrected-server S1",
+      "resurrected-server S8",
+      "resurrected-device S8",
+      "own-lost-device S9",
+      "own-lost S9"
+    ],
+    "dropbox:40633": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "dropbox:41063": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "foreign-moved r2.md -> r3.md"
+    ],
+    "s3:208": [
+      "stale-version-server S3",
+      "foreign-moved r3.md -> N1.md"
+    ],
+    "s3:600": [],
+    "s3:810": [],
+    "s3:1121": [
+      "resurrected-server S7",
+      "resurrected-device S7"
+    ],
+    "s3:1148": [
+      "dup-device S1",
+      "stale-version-server S1"
+    ],
+    "s3:40024": [
+      "stale-version-server S2",
+      "foreign-moved r1.md -> R1.md"
+    ],
+    "s3:40143": [
+      "resurrected-server S1",
+      "foreign-lost-server r7.md"
+    ],
+    "s3:40633": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "s3:41063": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "foreign-moved r2.md -> r3.md"
+    ],
+    "webdav:208": [
+      "stale-version-server S3",
+      "foreign-moved r3.md -> N1.md"
+    ],
+    "webdav:600": [
+      "stale-version-server S9"
+    ],
+    "webdav:810": [
+      "stale-version-server S8"
+    ],
+    "webdav:1121": [
+      "resurrected-server S7",
+      "resurrected-device S7"
+    ],
+    "webdav:1148": [],
+    "webdav:40024": [],
+    "webdav:40143": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "webdav:40633": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "webdav:41063": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "foreign-moved r2.md -> r3.md"
+    ]
+  },
+  "orr": {
+    "drive:50039": [],
+    "drive:51178": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "drive:51187": [
+      "resurrected-server S3",
+      "resurrected-server S7",
+      "resurrected-device S7"
+    ],
+    "drive:51774": [],
+    "drive:51988": [
+      "stale-version-server S7",
+      "foreign-lost-server U/r1.md"
+    ],
+    "drive:52034": [],
+    "drive:52093": [
+      "dup-server S3",
+      "dup-device S3"
+    ],
+    "dropbox:50039": [],
+    "dropbox:51178": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "dropbox:51187": [
+      "resurrected-server S3",
+      "resurrected-server S7",
+      "resurrected-device S7"
+    ],
+    "dropbox:51774": [],
+    "dropbox:51988": [
+      "stale-version-server S7",
+      "foreign-lost-server U/r1.md"
+    ],
+    "dropbox:52034": [],
+    "dropbox:52093": [
+      "foreign-moved T/n2.md -> T/n1.md"
+    ],
+    "s3:50039": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "s3:51178": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "s3:51187": [
+      "resurrected-server S3",
+      "resurrected-device S3",
+      "resurrected-server S7",
+      "resurrected-device S7"
+    ],
+    "s3:51774": [],
+    "s3:51988": [
+      "stale-version-server S7",
+      "foreign-lost-server U/r1.md"
+    ],
+    "s3:52034": [],
+    "s3:52093": [
+      "foreign-moved T/n2.md -> T/n1.md"
+    ],
+    "webdav:50039": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "webdav:51178": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "webdav:51187": [
+      "resurrected-server S3",
+      "resurrected-device S3",
+      "resurrected-server S7",
+      "resurrected-device S7"
+    ],
+    "webdav:51774": [],
+    "webdav:51988": [
+      "foreign-lost-server U/r1.md"
+    ],
+    "webdav:52034": [],
+    "webdav:52093": [
+      "foreign-moved T/n2.md -> T/n1.md"
+    ]
+  },
+  "orx": {
+    "drive:392": [
+      "own-lost-device S8"
+    ],
+    "drive:449": [
+      "dup-server S6",
+      "foreign-lost-server S/k3.md"
+    ],
+    "drive:508": [
+      "resurrected-server S3",
+      "resurrected-device S3",
+      "foreign-moved S4/k2.md -> S45/k2.md"
+    ],
+    "drive:856": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "drive:1140": [
+      "foreign-moved r2.md -> r5.md"
+    ],
+    "drive:40109": [
+      "resurrected-server S4",
+      "resurrected-device S4"
+    ],
+    "drive:40286": [
+      "resurrected-server S6",
+      "resurrected-device S6"
+    ],
+    "drive:40545": [
+      "foreign-moved S/r4.md -> S/r6.md"
+    ],
+    "drive:41248": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "drive:41299": [
+      "dup-server S1",
+      "dup-device S1"
+    ],
+    "drive:41482": [
+      "dup-device S2",
+      "resurrected-server S8",
+      "resurrected-device S8",
+      "own-lost-device S9",
+      "own-lost S9",
+      "foreign-moved r2.md -> R2.md"
+    ],
+    "drive:41570": [],
+    "drive:41932": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "dup-server S2",
+      "dup-device S2"
+    ],
+    "drive:42486": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "drive:42811": [
+      "dup-server S1",
+      "dup-device S1"
+    ],
+    "drive:42962": [
+      "dup-server S2",
+      "dup-device S2"
+    ],
+    "dropbox:392": [
+      "own-lost-device S8"
+    ],
+    "dropbox:449": [
+      "dup-server S6",
+      "dup-device S6",
+      "foreign-lost-server S/k3.md"
+    ],
+    "dropbox:508": [
+      "resurrected-server S3",
+      "resurrected-device S3",
+      "dup-device S5",
+      "foreign-moved S4/k2.md -> S45/k2.md"
+    ],
+    "dropbox:856": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "dropbox:1140": [
+      "foreign-moved r2.md -> r5.md"
+    ],
+    "dropbox:40109": [
+      "resurrected-server S4",
+      "resurrected-device S4"
+    ],
+    "dropbox:40286": [
+      "resurrected-server S6",
+      "resurrected-device S6"
+    ],
+    "dropbox:40545": [
+      "foreign-moved S/r4.md -> S/r6.md"
+    ],
+    "dropbox:41248": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "dropbox:41299": [
+      "foreign-moved k1.md -> r3.md"
+    ],
+    "dropbox:41482": [
+      "resurrected-server S8",
+      "resurrected-device S8",
+      "own-lost-device S9",
+      "own-lost S9"
+    ],
+    "dropbox:41570": [],
+    "dropbox:41932": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "foreign-moved S6/r5.md -> S/r1.md"
+    ],
+    "dropbox:42486": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "dropbox:42811": [
+      "dup-device S1",
+      "foreign-moved r1.md -> N1.md"
+    ],
+    "dropbox:42962": [
+      "foreign-moved S/r2.md -> r1.md"
+    ],
+    "s3:392": [],
+    "s3:449": [
+      "foreign-lost-server S/k3.md"
+    ],
+    "s3:508": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "s3:856": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "s3:1140": [
+      "own-lost-device S1",
+      "foreign-moved r2.md -> r5.md"
+    ],
+    "s3:40109": [
+      "resurrected-server S4",
+      "resurrected-device S4"
+    ],
+    "s3:40286": [
+      "resurrected-server S6",
+      "resurrected-device S6"
+    ],
+    "s3:40545": [
+      "own-lost-device S6",
+      "foreign-moved S/r4.md -> S/r6.md"
+    ],
+    "s3:41248": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "s3:41299": [
+      "foreign-moved k1.md -> r3.md"
+    ],
+    "s3:41482": [
+      "resurrected-server S8",
+      "resurrected-device S8",
+      "own-lost-device S9",
+      "own-lost S9"
+    ],
+    "s3:41570": [],
+    "s3:41932": [
+      "resurrected-server S1",
+      "resurrected-device S1"
+    ],
+    "s3:42486": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "s3:42811": [
+      "foreign-moved r1.md -> N1.md"
+    ],
+    "s3:42962": [
+      "foreign-moved S/r2.md -> r1.md"
+    ],
+    "webdav:392": [
+      "own-lost-device S8",
+      "own-lost S8"
+    ],
+    "webdav:449": [
+      "dup-server S6",
+      "dup-device S6",
+      "foreign-lost-server S/k3.md"
+    ],
+    "webdav:508": [
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "webdav:856": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "resurrected-server S3",
+      "resurrected-device S3"
+    ],
+    "webdav:1140": [
+      "foreign-moved r2.md -> r5.md"
+    ],
+    "webdav:40109": [
+      "resurrected-server S4",
+      "resurrected-device S4"
+    ],
+    "webdav:40286": [
+      "resurrected-server S6",
+      "resurrected-device S6"
+    ],
+    "webdav:40545": [
+      "foreign-moved S/r4.md -> S/r6.md"
+    ],
+    "webdav:41248": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "webdav:41299": [
+      "foreign-moved k1.md -> r3.md"
+    ],
+    "webdav:41482": [
+      "resurrected-server S8",
+      "resurrected-device S8",
+      "own-lost-device S9",
+      "own-lost S9"
+    ],
+    "webdav:41570": [],
+    "webdav:41932": [
+      "resurrected-server S1",
+      "resurrected-device S1",
+      "foreign-moved S6/r5.md -> S/r1.md"
+    ],
+    "webdav:42486": [
+      "resurrected-server S2",
+      "resurrected-device S2"
+    ],
+    "webdav:42811": [
+      "foreign-moved r1.md -> N1.md"
+    ],
+    "webdav:42962": [
+      "foreign-moved S/r2.md -> r1.md"
+    ]
+  },
+  "ory": {
+    "drive:40002": [
+      "resurrected-server S6",
+      "resurrected-device S6",
+      "foreign-moved U/r2.md -> S/k3.md",
+      "foreign-lost-server r3.md"
+    ],
+    "drive:40043": [
+      "foreign-moved r1.md -> r3.md"
+    ],
+    "drive:40221": [],
+    "dropbox:40002": [
+      "resurrected-server S6",
+      "resurrected-device S6",
+      "foreign-moved U/r2.md -> S/k3.md",
+      "foreign-lost-server r3.md"
+    ],
+    "dropbox:40043": [
+      "foreign-moved r1.md -> r3.md"
+    ],
+    "dropbox:40221": [],
+    "s3:40002": [],
+    "s3:40043": [
+      "foreign-moved r1.md -> r3.md"
+    ],
+    "s3:40221": [],
+    "webdav:40002": [
+      "resurrected-server S6",
+      "resurrected-device S6",
+      "foreign-moved U/r2.md -> S/k3.md",
+      "foreign-lost-server r3.md"
+    ],
+    "webdav:40043": [
+      "foreign-moved r1.md -> r3.md"
+    ],
+    "webdav:40221": []
+  }
+}

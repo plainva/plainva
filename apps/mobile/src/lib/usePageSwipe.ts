@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type PointerEvent as ReactPointerEvent }
 import { haptics } from "../services/haptics";
 import { SWIPE_SLOP } from "./gestureConstants";
 import { BACK_EDGE_PX, startsInBackEdge } from "./gestureConstants";
+import { motionReduced } from "@plainva/ui";
 
 /**
  * A horizontal drag on a calendar page means PAGING (plan Kalender,
@@ -59,8 +60,8 @@ export interface PageSwipeHandlers {
   onPointerCancel: (e: ReactPointerEvent<HTMLElement>) => void;
 }
 
-const reducedMotion = () =>
-  typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** The motion setting first, the system under "system" (lib/motion.ts). */
+const reducedMotion = motionReduced;
 
 export function usePageSwipe(onCommit: (dir: -1 | 1) => void): [PageSwipeState, PageSwipeHandlers] {
   const [state, setState] = useState<PageSwipeState>({ offset: 0, settling: false });

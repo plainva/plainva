@@ -3,3 +3,5 @@
 export { CalDavPimTarget, DevicePimTarget, GooglePimTarget, GraphPimTarget } from "@plainva/core";
 // The expansion a pull uses, for drawing a new series by its occurrences (issue 119) - it reads ICS too.
 export { expandEventDraft } from "@plainva/core";
+// The session's one expansion worker: a pull's objects are expanded off the WebView's main thread.
+export { sharedCalDavExpander } from "@plainva/ui/caldavExpander";

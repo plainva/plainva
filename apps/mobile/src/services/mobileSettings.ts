@@ -4,6 +4,9 @@ import {
   applyAppFonts,
   applyTagColors,
   applyLinkStyle,
+  applyMotionPref,
+  readMotionPref,
+  type MotionPref,
   readNoteLinkStyle,
   readWebLinkStyle,
   type NoteLinkStyle,
@@ -67,7 +70,8 @@ import {
 
 export type ThemeMode = "system" | "light" | "dark";
 export type DefaultView = "read" | "edit";
-export type MotionPref = "system" | "on" | "off";
+/** The shared choice (packages/ui lib/motion.ts); re-exported for the screens. */
+export type { MotionPref };
 
 /**
  * Extends the per-vault slice rather than restating it: every field of
@@ -134,7 +138,8 @@ export interface MobileSettings extends VaultScopedSettings {
   /** Code font: code blocks, inline code, the code mode (`--font-mono`). */
   codeFontFamily: ContentFontFamily;
   codeFontCustom: string;
-  /** Chrome motion: follow the OS, force on (OS says reduce), or force off. */
+  /** Chrome motion: follow the OS, force on (OS says reduce), or force off.
+   *  Device-local, like the desktop's (lib/motion.ts). */
   motion: MotionPref;
   /**
    * Keep the note's context surface docked as a third column (finding
@@ -336,8 +341,8 @@ function applyTheme(): void {
   applyLinkStyle(readNoteLinkStyle(live().noteLinkStyle), readWebLinkStyle(live().webLinkStyle));
   // D6: chrome motion — the shared tokens.css collapses on data-motion="off"
   // and skips the OS reduce-collapse on "on"; absent = follow the system.
-  if (live().motion === "system") root.removeAttribute("data-motion");
-  else root.setAttribute("data-motion", live().motion);
+  // The same applier as the desktop's (issue 245).
+  applyMotionPref(readMotionPref(live().motion));
 }
 
 // Drive the native status bar from the RESOLVED theme (mode pinning and

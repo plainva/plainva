@@ -28,6 +28,7 @@ const LABELS: WidgetLabels = {
   pending: "wird beim Öffnen übernommen",
   newTask: "Aufgabe",
   newJournal: "Journal",
+  tick: "Abhaken",
 };
 
 const NOW = new Date(2026, 8, 23, 10, 0); // 2026-09-23
@@ -159,12 +160,20 @@ describe("the order someone glancing at a home screen wants", () => {
 });
 
 describe("what a device may withhold", () => {
+  it("says whether titles leave the app: the lock screen's box hangs on it (issue 248)", () => {
+    expect(build({ tasks: [task({ due: "2026-09-23", title: "Miete" })] }).titles).toBe(true);
+    expect(build({ tasks: [task({ due: "2026-09-23", title: "Miete" })], showTitles: true }).titles).toBe(true);
+    expect(build({ tasks: [task({ due: "2026-09-23", title: "Miete" })], showTitles: false }).titles).toBe(false);
+  });
+
   it("drops every title when the device asked for counters only", () => {
     const snapshot = build({
       tasks: [task({ due: "2026-09-23", title: "Arzttermin vorbereiten" })],
       showTitles: false,
     });
     expect(snapshot.rows[0].title).toBe("");
+    // Said outright, so the lock screen offers no box to tick off blind (issue 248).
+    expect(snapshot.titles).toBe(false);
     expect(serializeWidgetSnapshot(snapshot)).not.toContain("Arzttermin");
     // The row itself stays, so the widget can still say how many there are.
     expect(snapshot.rows).toHaveLength(1);
@@ -187,6 +196,7 @@ describe("what a device may withhold", () => {
       events: [{ title: "Auch geheim", day: "2026-09-23", minutes: 600 }],
     });
     expect(snapshot.locked).toBe(true);
+    expect(snapshot.titles).toBe(false);
     expect(snapshot.rows).toEqual([]);
     expect(snapshot.overdue).toBe(0);
     // A file that never held the titles cannot leak them.

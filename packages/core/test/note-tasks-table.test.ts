@@ -162,7 +162,7 @@ describe("the task table answers as the scan of every note did", () => {
     expect(tasks.map((t) => [t.path, t.text])).toEqual([["A.md", "a"], ["C.md", "c"]]);
   });
 
-  it("over an index of the reading before (reading 1): a rule up to a field it did not know reads anew at once, and the next full pass fills it in without reading a file", async () => {
+  it("over an index of the reading before this one: a rule up to a field it did not know reads anew at once, and the next full pass fills it in without reading a file", async () => {
     const files = new MemoryVaultAdapter(1_000);
     await files.writeTextFile("Chores.md", "- [ ] Bins 🔁 every week ⏰ 2026-01-05 07:00 📅 2026-01-05\n- [ ] Plain\n");
     await writeRandomNotes(files, 31, 20);
@@ -171,11 +171,11 @@ describe("the task table answers as the scan of every note did", () => {
     const row = (await db.queryOne<{ tasks: string }>(`SELECT t.tasks FROM note_tasks t JOIN files f ON f.rowid = t.file_rowid WHERE f.path = 'Chores.md'`))!;
     const before = row.tasks.replace('"recurrence":"every week"', '"recurrence":"every week ⏰ 2026-01-05 07:00"').replace('"recurrenceSupported":true', '"recurrenceSupported":false');
     expect(before).not.toBe(row.tasks);
-    await db.execute(`UPDATE note_tasks SET reading = 1`);
+    await db.execute(`UPDATE note_tasks SET reading = ?`, [TASK_READING - 1]);
     await db.execute(`UPDATE note_tasks SET tasks = ? WHERE file_rowid = (SELECT rowid FROM files WHERE path = 'Chores.md')`, [before]);
-    expect(TASK_READING).toBe(2);
+    expect(TASK_READING).toBeGreaterThan(1);
     expect(await notesWithoutRow(db)).toBeGreaterThan(10);
-    // At once: a row of reading 1 does not count, the list scans the text and reads the rule.
+    // At once: a row of a reading before does not count, the list scans the text and reads the rule.
     const listed = await expectSameAsScan(db);
     expect(listed.find((t) => t.path === "Chores.md" && t.text.startsWith("Bins"))).toMatchObject({ recurrence: "every week", recurrenceSupported: true });
 

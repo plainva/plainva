@@ -1340,6 +1340,24 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
     verified: "2026-09-20",
   },
   {
+    id: "lock-screen-widgets",
+    title: "Lock-screen widgets: the due count and the next task, ticked off from there",
+    area: "platform",
+    kind: "decision",
+    desktop: null,
+    desktopReason:
+      "A computer's lock screen takes no app content: neither Windows, macOS nor " +
+      "the Linux desktops let an app place a widget there. The desktop's answer to " +
+      "a glance without opening Plainva is the tray, as for the home-screen widgets.",
+    mobile: "partial",
+    mobileReason:
+      "iPhone only (LockScreenWidgets.swift; the box since issue 248, iOS 17 and up, " +
+      "while titles are on). Android has had no lock-screen widgets since Android 5 " +
+      "took them out of the system, so the phone app there has the home-screen " +
+      "widget alone, which carries the same box (plan Widgets, E9).",
+    verified: "2026-12-28",
+  },
+  {
     id: "multi-vault",
     title: "Work in two vaults at the same time, one per window",
     area: "platform",

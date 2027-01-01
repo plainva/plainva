@@ -1,6 +1,7 @@
 import type { FetchFn } from "../sync/WebDavSyncTarget.js";
-import { pimRequestError } from "./requestError.js";
+import { pimLookupError, pimRequestError } from "./requestError.js";
 import type {
+  EventLookupResult,
   IPimTarget,
   PimAttendee,
   PimAttendeeStatus,
@@ -409,6 +410,31 @@ export class GraphPimTarget implements IPimTarget {
     if (res.status === 404 || res.status === 410) return false;
     if (!res.ok) throw await pimRequestError("graph read event", res);
     return true;
+  }
+
+  /**
+   * One read at each event's address in its calendar (an occurrence's too). Only 404 and 410 say deleted: a cancelled
+   * Outlook event is still there, and a delta's `@removed` also names an event that only left the view.
+   */
+  async lookUpEvents(calendarId: string, uids: readonly string[]): Promise<EventLookupResult> {
+    const out: EventLookupResult = { found: [], gone: [] };
+    for (const uid of uids) {
+      const res = await this.request(
+        `${GRAPH_BASE}/me/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(uid)}?${GRAPH_BLOCK_EXPAND}`,
+        { headers: { Prefer: 'outlook.timezone="UTC"' } }
+      );
+      if (res.status === 404 || res.status === 410) {
+        out.gone.push(uid);
+        continue;
+      }
+      if (!res.ok) throw await pimLookupError("graph read event", res, await graphThrottled(res));
+      const item = (await res.json()) as GraphEventItem;
+      const mapped = mapGraphEvent(item, calendarId);
+      if (!mapped || mapped.uid !== uid) continue;
+      if (item.recurrence) mapped.recurrence = item.recurrence.pattern?.type ?? "recurring";
+      out.found.push({ uid, events: [mapped] });
+    }
+    return out;
   }
 
   async deleteEvent(ref: PimEventRef): Promise<void> {

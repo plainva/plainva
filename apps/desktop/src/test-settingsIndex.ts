@@ -51,6 +51,7 @@ export const SETTINGS_SOURCES: readonly SettingsSource[] = [
   // ---------- desktop: APP ----------
   { file: `${D}/settings/AppPages.tsx`, shell: "desktop", component: "AppearancePage", area: "appearance" },
   { file: `${D}/settings/LinkStyleSettings.tsx`, shell: "desktop", area: "appearance", card: "settings.groupLinksTags" },
+  { file: `${D}/settings/MotionSettings.tsx`, shell: "desktop", area: "appearance", card: "settings.groupDisplay" },
   { file: `${D}/settings/AppPages.tsx`, shell: "desktop", component: "EditorPage", area: "editor" },
   { file: `${D}/settings/AppPages.tsx`, shell: "desktop", component: "BehaviorPage", area: "behavior" },
   { file: `${D}/settings/BackgroundSettings.tsx`, shell: "desktop", component: "BackgroundSettings", area: "behavior" },

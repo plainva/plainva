@@ -41,7 +41,9 @@ export default defineConfig(({ mode }) => {
   // The script worker (packages/ui/src/ai/scripts) is a module worker that loads its engine on demand: that needs
   // code splitting, which only the `es` format has. A package's `worker` export where it has one: a worker has no
   // document (scripts/vite/workerConditions.mjs).
-  worker: { format: "es", plugins: () => [workerConditions()] },
+  // A worker's named imports of a package entry go to the defining module, as in the page: without it a worker
+  // carried the whole entry (the CalDAV expansion worker 607 KB, of it ical.js 268 KB; 2026-12-28).
+  worker: { format: "es", plugins: () => [packageBarrels(), workerConditions()] },
   test: {
     // Scoped to src on purpose: `e2e-prod` holds a PLAYWRIGHT spec, and an
     // unrestricted vitest run would try to execute it and fail on the import.

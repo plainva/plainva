@@ -251,9 +251,58 @@ describe("the second signs of the Tasks plugin: `📆` and `🗓` for due, `⌛`
       const field = line.includes("⏳") ? "scheduled" : "due";
       expect(setTasksField(line, field, null), line).toBe(line);
     }
-    expect(setChecklistTaskDue("- [ ] Two 📅 2026-01-05 📆 2026-01-06\n", 0, null)).toEqual({ content: "- [ ] Two 📅 2026-01-05 📆 2026-01-06\n", changed: false });
+    expect(setChecklistTaskDue("- [ ] Two 📅 2026-01-05 📆 2026-01-06\n", 0, null)).toEqual({ content: "- [ ] Two 📅 2026-01-05 📆 2026-01-06\n", changed: false, kept: true });
+    // A line that is left alone for another reason is not one that was kept: setting the day it has,
+    expect(setChecklistTaskDue("- [ ] Report 📅 2026-01-05\n", 0, "2026-01-05")).toEqual({ content: "- [ ] Report 📅 2026-01-05\n", changed: false });
+    // a line without a date, a task that is not there.
+    expect(setChecklistTaskDue("- [ ] Report\n", 0, null)).toEqual({ content: "- [ ] Report\n", changed: false });
+    expect(setChecklistTaskDue("- [ ] Two 📅 2026-01-05 📆 2026-01-06\n", 3, null).kept).toBeUndefined();
     // A first sign alone is taken away as before.
     expect(setTasksField("Report 📅 2026-01-05 📅 2026-02-30", "due", null)).toBe("Report 📅 2026-02-30");
+  });
+  it("a line of fields only that starts with a second sign: the sign is the field (review 3, F9)", () => {
+    expect.hasAssertions();
+    // The block starts where the sign stands (index 0), and the plugin reads the due date there.
+    expect(readTasksMetadata("📆 2026-01-08").due).toBe("2026-01-08");
+    expect(readTasksMetadata("⌛ 2026-01-08 #work").scheduled).toBe("2026-01-08");
+    expect(scanTasks("- [ ] 📆 2026-01-08\n")[0].due).toBe("2026-01-08");
+    // And taking it away leaves the box and nothing that reads a date.
+    const removed = setChecklistTaskDue("- [ ] 📆 2026-01-08\n", 0, null);
+    expect(removed.changed).toBe(true);
+    expect(scanTasks(removed.content)[0].due).toBeNull();
+  });
+  it("a sign that another field of the plugin swallowed is words, not a field (review 3, F5)", () => {
+    expect.hasAssertions();
+    // The plugin's tag pattern runs on over a tab, so the tag takes `🗓` and its date with it.
+    expect(readTasksMetadata("Puffer #work/home\t🗓\t2026-01-06\t#ärger").due).toBeNull();
+    expect(readTasksMetadata("Puffer #work\t⌛\t2026-01-06").scheduled).toBeNull();
+    // With a blank the tag ends there, and the sign is taken off as a date field again.
+    expect(readTasksMetadata("Puffer #work/home 🗓 2026-01-06 #ärger").due).toBe("2026-01-06");
+    expect(readTasksMetadata("Puffer #work ⌛ 2026-01-06").scheduled).toBe("2026-01-06");
+    // The first sign is read as before.
+    expect(readTasksMetadata("Puffer #work/home\t📅\t2026-01-06\t#ärger").due).toBe("2026-01-06");
+    // A tag runs on over any blank but the ASCII space: a no-break or an em space swallows the sign as well.
+    expect(readTasksMetadata("Puffer #work\u00a0🗓\u00a02026-01-06").due).toBeNull();
+    // With an ASCII space before the date, the date field at the end is taken off before the tag.
+    expect(readTasksMetadata("Puffer #work\u00a0🗓 2026-01-06").due).toBe("2026-01-06");
+    expect(readTasksMetadata("Puffer #work\u2003📆\u20032026-01-06").due).toBeNull();
+    // Blanks before the description (two spaces after the box) do not move where the fields are.
+    expect(readTasksMetadata("  Report 📆 2026-01-08").due).toBe("2026-01-08");
+    expect(setTasksDue("  Report 📆 2026-01-08", null)).toBe("  Report");
+    // A date field taken off before it does not make the swallowed sign a field.
+    expect(readTasksMetadata("Puffer ⌛ 2026-01-04 #work\t🗓\t2026-01-06")).toMatchObject({ due: null, scheduled: "2026-01-04" });
+  });
+  it("taking a due date away may bring a sign of ANOTHER field into the block: that goes through (review 3, S2)", () => {
+    expect.hasAssertions();
+    // The block link in the middle of the line: once 📅 is gone, `^x` ends the line and ⌛ is in the block.
+    const line = "Warte ⌛ 2026-01-10 ^x 📅 2026-01-08";
+    expect(readTasksMetadata(line).scheduled).toBeNull();
+    const removed = setTasksField(line, "due", null);
+    expect(removed).toBe("Warte ⌛ 2026-01-10 ^x");
+    // Read as the Tasks plugin reads it then; no byte of the words was written over.
+    expect(readTasksMetadata(removed)).toMatchObject({ due: null, scheduled: "2026-01-10" });
+    const result = setChecklistTaskDue(`- [ ] ${line}\n`, 0, null);
+    expect(result).toEqual({ content: "- [ ] Warte ⌛ 2026-01-10 ^x\n", changed: true });
   });
   it("a changed value keeps the sign it was written with; nothing else on the line moves", () => {
     expect.hasAssertions();

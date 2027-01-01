@@ -356,6 +356,8 @@ export async function activatePreparedMobileWorkspace(input: {
   store: WorkspaceObjectStore;
   vault: IVaultAdapter;
   state: WorkspaceStateStore;
+  /** The vault's plaintext sync queue, cleared once the workspace stands (`SyncQueue.clearAll`). */
+  queue: { clearAll(): Promise<void> };
   onProgress?: (done: number, total: number) => void;
 }): Promise<{ runtime: PersonalWorkspaceRuntime; queued: number; total: number }> {
   const draft = drafts.get(input.draftId);
@@ -373,6 +375,14 @@ export async function activatePreparedMobileWorkspace(input: {
       recoveryConfirmedAt: draft.recoveryConfirmedAt,
       onProgress: input.onProgress,
     });
+    // As on the desktop (`activateWorkspace`): the plaintext queue stays until
+    // the workspace stands, since a remote holding another workspace would
+    // otherwise cost its pending work; from then on the workspace's worker
+    // runs and the queue is ignored. Cleared with what it keeps beside it
+    // (owed_rows, moved_over, the marks on the rows), which would otherwise
+    // speak for deletions that no longer exist once a decommission brings the
+    // plaintext sync back (review B9 of abgleich-eigene-notiz-verloren).
+    await input.queue.clearAll();
     drafts.delete(input.draftId);
     return { runtime: draft.runtime, queued: migration.queued, total: migration.total };
   } catch (error) {

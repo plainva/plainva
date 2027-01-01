@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createGraphScene, docIconValue, type GraphEngineDeps, type GraphScene } from "@plainva/ui";
+import { applyMotionPref, createGraphScene, docIconValue, type GraphEngineDeps, type GraphScene } from "@plainva/ui";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import type { SceneEdge, SceneNode } from "@plainva/ui";
 
 /**
@@ -585,5 +587,64 @@ describe("graphEngine containers", () => {
     const svg = scene.toSVG();
     expect(svg).toContain('fill="none"');
     expect(svg).toContain(">P<"); // container label serialized
+  });
+});
+
+describe("graphEngine follows the motion setting by itself (review bewegung-desktop-1, F1)", () => {
+  // Until 0.9.6 every view had to pass `reducedMotion`; the three phone views
+  // never did, so their graphs moved under "Off" and under a system that asks
+  // to reduce motion. The engine now asks the device's setting unless a view
+  // overrides it, so no view of either shell can forget it.
+  const START: SceneNode[] = [{ id: "a.md", label: "a", shape: "note", size: 10, x: 100, y: 100 }];
+  const MOVED: SceneNode[] = [{ id: "a.md", label: "a", shape: "note", size: 10, x: 400, y: 400 }];
+
+  let canvas: HTMLCanvasElement;
+  let scene: GraphScene | null = null;
+
+  beforeEach(() => {
+    shimEnvironment();
+    canvas = makeCanvas();
+  });
+
+  afterEach(() => {
+    scene?.destroy();
+    scene = null;
+    canvas.remove();
+    applyMotionPref("system");
+  });
+
+  /** Where the node is hit right after an animated move, before any animation frame ran. */
+  function hitRightAfterMove(): { old: string | null; moved: string | null } {
+    scene = createGraphScene(canvas, { current: {} });
+    scene.setData(START, []);
+    scene.setData(MOVED, [], { animate: true });
+    return { old: scene.nodeAtClient(100, 100), moved: scene.nodeAtClient(400, 400) };
+  }
+
+  it("jumps to the new place under Off, without a view passing anything", () => {
+    applyMotionPref("off");
+    expect(hitRightAfterMove()).toEqual({ old: null, moved: "a.md" });
+  });
+
+  it("still animates under On", () => {
+    applyMotionPref("on");
+    expect(hitRightAfterMove().moved).toBeNull();
+  });
+
+  it("is not overridden by any graph view of either shell", () => {
+    const repo = resolve(__dirname, "..", "..", "..", "..", "..");
+    const views = [
+      "apps/desktop/src/components/base/BaseGraphView.tsx",
+      "apps/desktop/src/components/graph/VaultGraphView.tsx",
+      "apps/desktop/src/components/graph/GraphContextSection.tsx",
+      "apps/mobile/src/components/ContextGraph.tsx",
+      "apps/mobile/src/screens/GraphScreen.tsx",
+      "apps/mobile/src/screens/base/MobileBaseGraph.tsx",
+    ];
+    for (const view of views) {
+      const source = readFileSync(resolve(repo, view), "utf8");
+      expect(source, view).toMatch(/depsRef/);
+      expect(source, view).not.toMatch(/reducedMotion\s*:/);
+    }
   });
 });

@@ -62,7 +62,8 @@ const VAULT_CHANGE_QUIET_MS = 3_000;
 export interface ReminderSchedulerDeps {
   vaultPath: string;
   cache: PimCacheRepository | null;
-  vaultAdapter: DueTaskDeps["vaultAdapter"];
+  /** `exists` tells a renamed note from one still in place (`relocateReminderLine`). */
+  vaultAdapter: DueTaskDeps["vaultAdapter"] & { exists?(path: string): Promise<boolean> };
   queryService: DueTaskDeps["queryService"] | null;
   /** Brings a note to the front (the toast action). */
   openNote: (path: string) => void;
@@ -150,7 +151,10 @@ async function openTask(subject: ReminderSubject, deps: ReminderSchedulerDeps): 
   let line = planned;
   try {
     const notes = await deps.queryService?.listTasks?.();
-    if (notes) line = relocateReminderLine(notes, planned) ?? planned;
+    if (notes) {
+      const ownNoteExists = deps.vaultAdapter.exists ? await deps.vaultAdapter.exists(planned.path).catch(() => true) : undefined;
+      line = relocateReminderLine(notes, planned, ownNoteExists) ?? planned;
+    }
   } catch {
     /* The index could not answer: the note where the line was planned. */
   }

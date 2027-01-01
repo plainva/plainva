@@ -1354,7 +1354,8 @@ button.pv-searchfield--button {
 .pv-placestamp { display: inline-flex; align-items: center; gap: var(--space-1); }
 .pv-placestamp-problem { color: var(--warning-text); font-size: var(--text-xs); }
 @keyframes pv-voicememo-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .pv-voicememo-dot { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .pv-voicememo-dot { animation: none; } }
+:root[data-motion="off"] .pv-voicememo-dot { animation: none; }
 
 /* ------------------------------------------------- UI 2.0 (M3 Expressive) */
 /* Emphasis title in empty states (headline type role). */
@@ -1652,7 +1653,8 @@ button.pv-searchfield--button {
   cursor: progress;
 }
 @keyframes pv-evt-sending { 0%, 100% { opacity: 0.85; } 50% { opacity: 0.5; } }
-@media (prefers-reduced-motion: reduce) { .pv-evt--sending { animation: none; opacity: 0.6; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .pv-evt--sending { animation: none; opacity: 0.6; } }
+:root[data-motion="off"] .pv-evt--sending { animation: none; opacity: 0.6; }
 /* A tinted chip (the agenda's all-day pills): the soft fill instead of the
    solid one, so the state modifiers below can still take it away. */
 .pv-evt--soft {
@@ -4613,9 +4615,8 @@ ol.pv-wizsteps { margin: 0; padding: 0; list-style: none; }
 thead .pv-selcol .pv-check { opacity: 1; }
 tr.is-selected { background: var(--accent-container); }
 tr.is-selected > td { color: var(--on-accent-container); }
-@media (prefers-reduced-motion: reduce) {
-  .pv-selcol .pv-check { transition: none; }
-}
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .pv-selcol .pv-check { transition: none; } }
+:root[data-motion="off"] .pv-selcol .pv-check { transition: none; }
 
 /* Bulk-set popover (plan Mehrfachauswahl, P5): column, value, apply. Narrow on
    purpose — it is three controls, not a form. It does NOT inherit the 300px
@@ -4813,7 +4814,8 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 .pv-comment-card.is-active .pv-comment-card__actions--quiet,
 .pv-comment-card:focus-within .pv-comment-card__actions--quiet { opacity: 1; }
 @media (hover: none) { .pv-comment-card__actions--quiet { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .pv-comment-card__actions--quiet { transition: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .pv-comment-card__actions--quiet { transition: none; } }
+:root[data-motion="off"] .pv-comment-card__actions--quiet { transition: none; }
 .pv-comment-card__body { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* An @mention inside a comment body (D8). Tinted rather than boxed: it sits in
    running text, and a chip per name would turn a sentence into a row of pills. */
@@ -5729,7 +5731,8 @@ pre.pv-comment-card__quote { white-space: pre-wrap; }
 .pv-ai-working { display: flex; align-items: center; gap: var(--space-2); margin: 0; font-size: var(--text-sm); color: var(--text-muted); }
 .pv-ai-spin { animation: pv-ai-spin 1s linear infinite; }
 @keyframes pv-ai-spin { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .pv-ai-spin { animation: none; } }
+@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .pv-ai-spin { animation: none; } }
+:root[data-motion="off"] .pv-ai-spin { animation: none; }
 .pv-ai-composer {
   display: flex;
   flex-direction: column;

@@ -1,6 +1,7 @@
 import { test, expect, type BrowserContext, type Page } from "./clockedTest";
 import { installSqlBridge } from "../scripts/screenshot-fixture.mjs";
 import { seedExampleNote, waitForVaultDirectory, type MobileTestGlobals, openSettings } from "./exampleVault";
+import { runOver } from "./aiRun";
 
 /**
  * What the phone's AI costs (AI harness P9-6), in the production bundle: the
@@ -103,6 +104,7 @@ test("AI usage on the phone: the cache share under the answer and in the month, 
     await conversation.getByTestId("ai-input").fill("Where do you run?");
     await conversation.getByTestId("ai-send").click();
     await expect(conversation.getByText(ANSWER)).toBeVisible({ timeout: 20_000 });
+    await runOver(conversation);
     // The full line stands in the details, an entry of the answer's "More" (plan KI-Gespräch, package 1).
     await conversation.getByTestId("ai-run-more").first().click();
     await page.getByTestId("ai-run-details").click();

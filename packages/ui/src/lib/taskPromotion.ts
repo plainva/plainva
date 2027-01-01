@@ -1,4 +1,4 @@
-import { createFenceTracker, joinSourceLines, withoutTasksDueDate, scanTasks, taskNameText, sourceLinesOf, trimEndChars, updateVaultText, wikiTargetForPath, type TextUpdateFiles } from "@plainva/core";
+import { joinSourceLines, withoutTasksDueDate, scanTasks, taskNameText, sourceLinesOf, trimEndChars, updateVaultText, wikiTargetForPath, type TextUpdateFiles } from "@plainva/core";
 import { TASK_LINE_RE } from "./taskToggle";
 import { parseBaseConfig } from "../base/baseFormat";
 import { resolveNewItemTarget } from "../base/baseRelations";
@@ -19,9 +19,8 @@ import type { TaskPriority } from "./taskPlanner";
  * note's frontmatter tags, a `📅` due date lands in the database's date column
  * and the note links back to its source via a `source` wiki link.
  *
- * Ordinal counting MUST stay in lock-step with `scanTasks`/`toggleTaskAtIndex`
- * (shared `TASK_LINE_RE`, one fence rule `createFenceTracker`), otherwise a promotion would rewrite the
- * wrong line.
+ * The line a promotion replaces is the one `scanTasks` names by the ordinal: a count of its own would
+ * drift from it (the properties block, a fence rule) and rewrite the wrong line.
  */
 
 const TITLE_TAG = /(^|\s)#[\p{L}\p{N}][\p{L}\p{N}_/-]*/gu;
@@ -81,7 +80,7 @@ export interface CheckboxReplaceResult {
 /**
  * Replaces the `ordinal`-th (0-based, document order) task checkbox with a wiki
  * link, preserving indentation, blockquote markers and the list bullet. Fence-
- * aware, in lock-step with `scanTasks`/`toggleTaskAtIndex`. The alias is
+ * aware, the box `scanTasks` and `toggleTaskAtIndex` name by that ordinal. The alias is
  * appended only when it differs from the link target.
  *
  * The lines are the ones `scanTasks` counts — the file's, split where an
@@ -97,27 +96,21 @@ export function replaceCheckboxWithLink(
   linkTarget: string,
   alias?: string
 ): CheckboxReplaceResult {
-  // The scan's lines (`sourceLines.ts`), each with its own line end: a
-  // carriage return of its own ends a line here as it does for the scan.
+  // The line is the one `scanTasks` gives for the ordinal, not one counted
+  // here a second time: a count of its own also counted the box lines of the
+  // properties block, which are no tasks (`aufgaben-im-eigenschaftenblock`),
+  // and replaced a line that many boxes further up.
+  const task = scanTasks(content)[ordinal];
+  if (!task) return { content, changed: false };
   const lines = sourceLinesOf(content);
-  const fence = createFenceTracker();
-  let seen = 0;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].text;
-    if (fence.step(line) !== null) continue;
-    const m = line.match(TASK_LINE_RE);
-    if (!m) continue;
-    if (seen === ordinal) {
-      // m[1] ends with the checkbox "[": keep everything before it (indent +
-      // blockquote markers + bullet + spacing), drop the "[x] text" rest.
-      const prefix = line.slice(0, m[1].length - 1);
-      const link = alias && alias !== linkTarget ? `[[${linkTarget}|${alias}]]` : `[[${linkTarget}]]`;
-      lines[i] = { text: `${prefix}${link}`, eol: lines[i].eol };
-      return { content: joinSourceLines(lines), changed: true };
-    }
-    seen++;
-  }
-  return { content, changed: false };
+  const line = lines[task.line].text;
+  const m = line.match(TASK_LINE_RE)!;
+  // m[1] ends with the checkbox "[": keep everything before it (indent +
+  // blockquote markers + bullet + spacing), drop the "[x] text" rest.
+  const prefix = line.slice(0, m[1].length - 1);
+  const link = alias && alias !== linkTarget ? `[[${linkTarget}|${alias}]]` : `[[${linkTarget}]]`;
+  lines[task.line] = { text: `${prefix}${link}`, eol: lines[task.line].eol };
+  return { content: joinSourceLines(lines), changed: true };
 }
 
 /** First column key of the parsed base config matching the predicate. Shared

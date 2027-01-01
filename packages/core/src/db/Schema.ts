@@ -140,7 +140,8 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       delete_confirmed_at INTEGER,
       delete_journaled INTEGER NOT NULL DEFAULT 0,
       remote_known INTEGER,
-      own_uploads TEXT
+      own_uploads TEXT,
+      owed_delete_id INTEGER
     );`,
 
     `CREATE TABLE IF NOT EXISTS audit_log (
@@ -165,7 +166,39 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       recheck INTEGER,
       pulled_sha256 TEXT,
       pulled_mtime INTEGER,
-      not_text_sha256 TEXT
+      not_text_sha256 TEXT,
+      owed_delete_id INTEGER
+    );`,
+
+    // What a deletion still waiting expects of the copy it means, where that
+    // copy's row gave way at its path to the row of another file moved there
+    // (abgleich-eigene-notiz-verloren; `SyncQueue.giveWay`). By the
+    // deletion's id; gone with the deletion. `moved_onto`: 1, the row gave way
+    // to a file this device moved onto the name; 2, the version is the one an
+    // upload of the file written at the name since put there
+    // (`SyncQueue.uploadWentForDeletion`).
+    `CREATE TABLE IF NOT EXISTS owed_rows (
+      delete_id INTEGER PRIMARY KEY,
+      base_etag TEXT,
+      base_sha256 TEXT,
+      pending_push_sha TEXT,
+      moved_onto INTEGER NOT NULL DEFAULT 0
+    );`,
+
+    // The version of the remote at a name that this device deleted while it
+    // moved another file onto that name: the deletion settled as "the name
+    // is still here" (the moved file holds it), and what it expected of the
+    // copy it meant stays for that move and for a later deletion at the name
+    // (`SyncQueue.markSynced`), until a push changes the remote there. Never
+    // a base of the moved file: it counts only while the remote shows its
+    // marker (`SyncWorker.replacesOwnDeletedVersion`, the upload's
+    // expectation in `SyncEngine`); the deletion may have arrived without
+    // its answer.
+    `CREATE TABLE IF NOT EXISTS moved_over (
+      path TEXT PRIMARY KEY COLLATE BINARY,
+      base_etag TEXT,
+      base_sha256 TEXT,
+      pending_push_sha TEXT
     );`,
 
     `CREATE TABLE IF NOT EXISTS meta (
@@ -366,6 +399,22 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       read_only  INTEGER DEFAULT 0,
       PRIMARY KEY (account_id, cal_id)
     );`,
+    // An anchor whose event has no row asks here whether it is deleted (anker-loeschurteil-ohne-beleg): `verdict`
+    // NULL is a question the worker has still to ask the provider, 'gone' its proof that the event is deleted.
+    // `asked_at`: when the question was first put down; `wanted_at`: when an anchor last needed it; `attempts` and
+    // `next_at`: how often it went unanswered, and from when it may be asked again (`lookupPauseMs` in PimWorker).
+    `CREATE TABLE IF NOT EXISTS pim_event_lookups (
+      account_id TEXT NOT NULL,
+      cal_id     TEXT NOT NULL,
+      uid        TEXT NOT NULL,
+      verdict    TEXT,
+      asked_at   INTEGER NOT NULL,
+      tried_at   INTEGER,
+      wanted_at  INTEGER,
+      attempts   INTEGER NOT NULL DEFAULT 0,
+      next_at    INTEGER,
+      PRIMARY KEY (account_id, cal_id, uid)
+    );`,
     `CREATE TABLE IF NOT EXISTS pim_events (
       account_id    TEXT NOT NULL,
       cal_id        TEXT NOT NULL,
@@ -394,6 +443,7 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
       categories    TEXT,
       status_kind   TEXT,
       working_loc   TEXT,
+      wall_zone     TEXT,
       PRIMARY KEY (account_id, cal_id, uid)
     );`,
     `CREATE TABLE IF NOT EXISTS pim_tasklists (
@@ -715,7 +765,9 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   // reminders, busy/free, the online-meeting link and categories. All four are
   // cache-only and fully rebuildable from the provider, so an ALTER with no
   // backfill is enough — the next pull fills them.
-  for (const column of ["reminders TEXT", "busy TEXT", "meeting_url TEXT", "categories TEXT", "status_kind TEXT", "working_loc TEXT"]) {
+  // `wall_zone` (anker-nach-zonenwechsel, 2026-12-30): the device zone a floating time was read in; a row stored
+  // before it stays NULL, "not known", until a pull writes it again.
+  for (const column of ["reminders TEXT", "busy TEXT", "meeting_url TEXT", "categories TEXT", "status_kind TEXT", "working_loc TEXT", "wall_zone TEXT"]) {
     try {
       await db.execute(`ALTER TABLE pim_events ADD COLUMN ${column};`);
     } catch {
@@ -744,6 +796,21 @@ async function bringSchemaUp(db: IDatabaseAdapter): Promise<void> {
   if (!queueColumns.has("own_uploads")) {
     await db.execute(`ALTER TABLE offline_queue ADD COLUMN own_uploads TEXT`);
   }
+  // The row a deletion meant when it was queued, and a move or a later
+  // deletion that carries such a row: that deletion's id
+  // (abgleich-eigene-notiz-verloren). Whether the row still describes a copy
+  // at the remote is known only once the deletion went or was dropped.
+  // Additive: a row from before carries none and goes as it did.
+  if (!queueColumns.has("owed_delete_id")) {
+    await db.execute(`ALTER TABLE offline_queue ADD COLUMN owed_delete_id INTEGER`);
+  }
+  const stateColumns = new Set((await db.query<{ name: string }>(`PRAGMA table_info(sync_state)`)).map((row) => row.name));
+  if (!stateColumns.has("owed_delete_id")) {
+    await db.execute(`ALTER TABLE sync_state ADD COLUMN owed_delete_id INTEGER`);
+  }
+  // Each deletion settles its marks by id (`resolveOwedIn`); only marked rows are indexed.
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_sync_state_owed_delete ON sync_state(owed_delete_id) WHERE owed_delete_id IS NOT NULL`);
+  await db.execute(`CREATE INDEX IF NOT EXISTS idx_offline_queue_owed_delete ON offline_queue(owed_delete_id) WHERE owed_delete_id IS NOT NULL`);
   // The encrypted workspace's queue the same (release 0.9.0 A4): a deletion
   // the person confirmed in the app carries when. A row from before has none
   // and counts as unconfirmed — the guard may ask about it, never the reverse.

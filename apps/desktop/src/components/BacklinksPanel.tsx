@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { useVault } from "../contexts/VaultContext";
 import { ArrowUpDown, Link as LinkIcon, FileText } from "lucide-react";
 import { useTranslation } from "react-i18next";
-import { backlinkContexts, contextChain, groupBacklinks, type BacklinkContext } from "./backlinksModel";
+import { backlinkPlaces, contextChain, excerptSegments, groupBacklinks, type BacklinkContext, type BacklinkPlace, type BacklinkTarget } from "./backlinksModel";
 import { BACKLINK_SORT_KEYS, Button, EmptyState, backlinkTitle, errorText, ICON, listSortLabelKey, nextBacklinkSort, readStoredBacklinkSort, setPendingSearchJump, sortBacklinks, writeStoredBacklinkSort, type BacklinkSort, type BacklinkSortKey } from "@plainva/ui";
 import { DropdownMenu } from "./DropdownMenu";
 
@@ -36,7 +36,9 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
   // the parent list items and the line — read from the source once its
   // lines are known. A panel that showed only the file name made the reader
   // open every note to learn why it linked here.
-  const [contexts, setContexts] = useState<Map<string, BacklinkContext[]>>(new Map());
+  // Since #239 each place also carries its surroundings — the line before and
+  // after — with the link marked where the index says it stands.
+  const [contexts, setContexts] = useState<Map<string, BacklinkPlace[]>>(new Map());
 
   // One row per linking file — repeated links inside the same note collapse
   // into a single entry with an occurrence badge (maintainer request 2026-07-04).
@@ -62,6 +64,19 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
     return m;
   }, [backlinks]);
 
+  // What the index lists on each line of a linking note: the targets its excerpt marks (#239).
+  const targetsAt = useMemo(() => {
+    const m = new Map<string, BacklinkTarget[]>();
+    for (const b of backlinks) {
+      if (!b.line_number) continue;
+      const key = `${b.source_path}:${b.line_number}`;
+      const list = m.get(key) ?? [];
+      list.push({ target: b.target_path, type: b.link_type });
+      m.set(key, list);
+    }
+    return m;
+  }, [backlinks]);
+
   useEffect(() => { onCountChange?.(grouped.length); }, [grouped, onCountChange]);
 
   useEffect(() => {
@@ -71,11 +86,12 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
       return;
     }
     void (async () => {
-      const next = new Map<string, BacklinkContext[]>();
+      const next = new Map<string, BacklinkPlace[]>();
       for (const g of grouped) {
         if (g.lines.length === 0) continue;
         try {
-          next.set(g.source_path, backlinkContexts(await vaultAdapter.readTextFile(g.source_path), g.lines));
+          const source = await vaultAdapter.readTextFile(g.source_path);
+          next.set(g.source_path, backlinkPlaces(source, g.lines, (line) => targetsAt.get(`${g.source_path}:${line}`) ?? []));
         } catch {
           /* the file row stays; only its places are missing */
         }
@@ -83,7 +99,7 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
       if (active) setContexts(next);
     })();
     return () => { active = false; };
-  }, [grouped, vaultAdapter]);
+  }, [grouped, targetsAt, vaultAdapter]);
 
   const openAt = (path: string, ctx: BacklinkContext, newTab: boolean) => {
     setPendingSearchJump({ path, line: ctx.line, term: ctx.lineText });
@@ -197,7 +213,17 @@ export function BacklinksPanel({ activePath, onOpenPath, embedded, onCountChange
                 {chain && (
                   <div style={{ fontSize: 'var(--text-xs)', color: 'var(--text-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{chain}</div>
                 )}
-                <div style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ctx.lineText}</div>
+                <div className="pv-backlink-excerpt">
+                  {ctx.excerpt.map((excerptLine, i) => (
+                    <div key={i} data-testid="backlink-excerpt-line" data-own={excerptLine.own ? "true" : undefined} className={excerptLine.own ? "pv-backlink-excerpt-line pv-backlink-excerpt-line--own" : "pv-backlink-excerpt-line"}>
+                      {excerptLine.cutStart && "…"}
+                      {excerptSegments(excerptLine).map((seg, j) => seg.mark
+                        ? <span key={j} className="pv-backlink-mark" data-testid="backlink-mark">{seg.text}</span>
+                        : <span key={j}>{seg.text}</span>)}
+                      {excerptLine.cutEnd && "…"}
+                    </div>
+                  ))}
+                </div>
                 {anchorAt.get(`${link.source_path}:${ctx.line}`) && (
                   <div data-testid="backlink-anchor" style={{ fontSize: 'var(--text-xs)', color: 'var(--text-faint)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>→ {anchorAt.get(`${link.source_path}:${ctx.line}`)}</div>
                 )}
