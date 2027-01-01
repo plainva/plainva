@@ -118,7 +118,16 @@ export function TodayScreen({
   const [dailyExists, setDailyExists] = useState(false);
   const [dailyDays, setDailyDays] = useState<Set<string>>(new Set());
   const [edited, setEdited] = useState<Array<{ path: string; title: string; editedAt: number }>>([]);
-  const [dayEventItems, setDayEventItems] = useState<Parameters<typeof buildDayAgenda>[1]>([]);
+  const [dayEventItems, setDayEventItems] = useState<Parameters<typeof buildDayAgenda>[1]>(() => {
+    try {
+      const raw = localStorage.getItem(`plainva:mobile:todayEvents:${vault.vaultId}:${selectedIso}`);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
   // The tasks of the vault, both sources — loaded once per change, not per
   // selected day: a tap on the strip only chooses among them (`buildDayAgenda`).
   // Kept with the vault they were read in: after a switch the old vault's rows
@@ -318,12 +327,27 @@ export function TodayScreen({
 
   const stripRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
     // Land on today (the strip starts four weeks back). Runs before paint so the
-    // strip is already centered when the enter animation plays — a post-paint
-    // scroll fought the animation and read as a bounce (maintainer).
-    stripRef.current
-      ?.querySelector(".is-selected")
-      ?.scrollIntoView({ inline: "center", block: "nearest" });
+    // strip is already centered when visible; if pre-mounted hidden (`display: none`),
+    // wait via ResizeObserver until the tab gets layout width.
+    const center = () => {
+      el.querySelector(".is-selected")?.scrollIntoView({ inline: "center", block: "nearest" });
+    };
+    if (el.clientWidth > 0) {
+      center();
+      return;
+    }
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => {
+      if (el.clientWidth > 0) {
+        center();
+        ro.disconnect();
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
   }, [jumpCount]);
 
   // The strip's dots: the expected path per day, asked of the disk — the
@@ -399,6 +423,11 @@ export function TodayScreen({
       if (!stale) {
         setDayEventItems(events);
         setEventRows(rowByUid);
+        try {
+          localStorage.setItem(`plainva:mobile:todayEvents:${vault.vaultId}:${selectedIso}`, JSON.stringify(events));
+        } catch {
+          // Ignore storage quota errors; cache is best-effort.
+        }
       }
     })();
     return () => {
