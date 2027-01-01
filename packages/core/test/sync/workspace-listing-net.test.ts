@@ -37,7 +37,7 @@ function plainWorld(opts: { denyDot?: boolean } = {}) {
   };
   const vault = { exists: vi.fn().mockResolvedValue(true), readTextFile: vi.fn().mockResolvedValue("hello"), readBinaryFile: vi.fn().mockResolvedValue(new TextEncoder().encode("hello")), writeTextFile: vi.fn(), deleteItem: vi.fn() };
   const queue = {
-    queueWrite: vi.fn(), resetStuckOperations: vi.fn(), hasPendingOperation: vi.fn().mockResolvedValue(false), hasPendingStructuralOp: vi.fn().mockResolvedValue(false),
+    queueWrite: vi.fn(), resetStuckOperations: vi.fn(), hasPendingOperation: vi.fn().mockResolvedValue(false), hasPendingStructuralOp: vi.fn().mockResolvedValue(false), movedOver: vi.fn().mockResolvedValue(null), forgetMovedOver: vi.fn().mockResolvedValue(undefined),
     getPendingStructuralPaths: vi.fn().mockResolvedValue([]), getPendingDeletePaths: vi.fn().mockResolvedValue([]), getPendingDeleteOperations: vi.fn().mockResolvedValue([]),
     markDeletesJournaled: vi.fn(), discardPendingDeletes: vi.fn().mockResolvedValue([]),
   };
