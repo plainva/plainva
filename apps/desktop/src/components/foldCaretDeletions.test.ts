@@ -7,7 +7,7 @@ import { ensureSyntaxTree, foldable, foldedRanges, foldEffect } from "@codemirro
 import {
   cursorLineBoundaryForward, defaultKeymap, deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteGroupForward,
   deleteLine, deleteLineBoundaryBackward, deleteLineBoundaryForward, deleteToLineEnd, deleteToLineStart, history, historyKeymap,
-  moveLineUp, redo, redoDepth, selectLineBoundaryForward, undo, undoDepth,
+  moveLineDown, moveLineUp, redo, redoDepth, selectLineBoundaryForward, transposeChars, undo, undoDepth,
 } from "@codemirror/commands";
 import { listKeymap, markdownFolding } from "@plainva/ui";
 import { foldCaret } from "../../../../packages/ui/src/components/foldCaret";
@@ -86,6 +86,20 @@ const cut = (view: EditorView) => {
   view.dispatch({ changes: ranges, scrollIntoView: true, userEvent: "delete.cut" });
   return true;
 };
+/**
+ * A native deletion the browser makes at a DOM caret next to a fold's placeholder (WebKit on an iPhone, Chromium
+ * with touch; measured in the third review, F2): CodeMirror reads it as "input.type" over the fold's whole range.
+ * Elsewhere one character before the caret, as the browser's Backspace.
+ */
+const nativeDeletion = (view: EditorView) => {
+  const { head } = view.state.selection.main;
+  const found: Range[] = [];
+  foldedRanges(view.state).between(head, head, (from, to) => { if (from === head || to === head) found.push([from, to]); });
+  const [from, to] = found[0] ?? [Math.max(0, head - 1), head];
+  if (from === to) return false;
+  view.dispatch({ changes: { from, to }, selection: EditorSelection.cursor(from), userEvent: "input.type" });
+  return true;
+};
 const DELETIONS: Record<string, (view: EditorView) => unknown> = {
   "Ctrl-K on a Mac (deleteToLineEnd)": deleteToLineEnd,
   "Cmd-Delete on a Mac (deleteLineBoundaryForward)": deleteLineBoundaryForward,
@@ -97,6 +111,13 @@ const DELETIONS: Record<string, (view: EditorView) => unknown> = {
   "Ctrl-Backspace": deleteGroupBackward,
   "Mod-Shift-K (deleteLine)": deleteLine,
   "a cut without a selection": cut,
+  // moved, not deleted: text goes over the fold's edge (follow-up, F1)
+  "Ctrl-T on a Mac (transposeChars)": transposeChars,
+  "Alt-Down (moveLineDown)": moveLineDown,
+  "Alt-Up (moveLineUp)": moveLineUp,
+  // what the browser makes of a deletion at a DOM caret behind the placeholder (follow-up, F2): the placeholder
+  // goes as a whole, as "input.type", and the caret comes along to where it stood
+  "a native deletion behind the placeholder": nativeDeletion,
 };
 
 const FORMS: Record<string, { doc: string; at: string }> = {
@@ -111,7 +132,7 @@ const PATHS: Record<string, (view: EditorView, line: number, fold: Range) => voi
   "a click right of the line": (view, _line, [, to]) => { view.dispatch({ selection: EditorSelection.cursor(to, -1), userEvent: "select.pointer" }); },
 };
 
-describe("a deletion from the end of a folded line deletes nothing hidden (H1)", () => {
+describe("an edit from the end of a folded line deletes or moves nothing hidden (H1, follow-up F1, F2)", () => {
   for (const [form, { doc, at }] of Object.entries(FORMS)) for (const [path, place] of Object.entries(PATHS)) for (const [name, command] of Object.entries(DELETIONS)) {
     it(`${form}, ${path}, ${name}`, () => {
       const view = viewOf(doc);
@@ -211,6 +232,80 @@ describe("a deletion from the end of a folded line deletes nothing hidden (H1)",
       });
     }
   }
+
+  it("Alt-Up at a second caret inside the hidden text moves nothing into it: the fold opens", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from, to] = foldAtLine(view, lineOf(doc, at))!;
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(from), EditorSelection.cursor(to - 2)], 0) });
+    expect(foldsOf(view.state)).toHaveLength(1);
+    moveLineUp(view);
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(foldsOf(view.state)).toEqual([]);
+  });
+
+  it("a deletion from an empty caret into the fold is held back also where it meets a selection inside the hidden text", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from, to] = foldAtLine(view, lineOf(doc, at))!;
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(from), EditorSelection.range(to - 2, to - 6)], 0) });
+    expect(foldsOf(view.state)).toHaveLength(1);
+    expect(measured(view, () => deleteLineBoundaryForward(view))).toBe(0);
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(foldsOf(view.state)).toEqual([]);
+  });
+
+  it("Alt-Up with a caret at the fold's start and one in its first hidden line sets nothing into the hidden text: the fold opens", () => {
+    // what moves up takes a line break from before the fold and sets the moved line in inside it (third review, zzD "endPlusCaretHidden")
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from] = foldAtLine(view, lineOf(doc, at))!;
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(from), EditorSelection.cursor(from + 4)], 0) });
+    expect(foldsOf(view.state)).toHaveLength(1);
+    moveLineUp(view);
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(foldsOf(view.state)).toEqual([]);
+  });
+
+  it("a native deletion whose caret the editor has not read yet is held back too: the caret it brings along stands in it", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from, to] = foldAtLine(view, lineOf(doc, at))!;
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    view.dispatch({ changes: { from, to }, selection: EditorSelection.cursor(from), userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(foldsOf(view.state)).toEqual([]);
+  });
+
+  it("Enter behind a fold whose last hidden line Markdown's Enter would rewrite changes nothing hidden: the fold opens", () => {
+    // a list item of markup and a no-break space: Markdown's Enter ends the list there, the markup-only check does not see it
+    const doc = "## A\nfirst\n- \u00a0\n\n## B\nb\n";
+    const view = viewOf(doc);
+    const [from] = foldAtLine(view, 1)!;
+    view.dispatch({ selection: EditorSelection.cursor(from) });
+    runScopeHandlers(view, new KeyboardEvent("keydown", { key: "Enter" }), "editor");
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(foldsOf(view.state)).toEqual([]);
+  });
+
+  it("a native deletion away from every caret is not the user's at the caret: not held back", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from, to] = foldAtLine(view, lineOf(doc, at))!;
+    view.dispatch({ selection: EditorSelection.cursor(0) });
+    view.dispatch({ changes: { from: from + 1, to }, userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(doc.slice(0, from + 1) + doc.slice(to));
+  });
+
+  it("an input method's composition is never held back, so it cannot break off: over the fold, the fold opens", () => {
+    const { doc, at } = FORMS.heading;
+    const view = viewOf(doc);
+    const [from] = foldAtLine(view, lineOf(doc, at))!;
+    view.dispatch({ selection: EditorSelection.cursor(from) });
+    view.dispatch({ changes: { from, to: from + 1, insert: "日" }, selection: EditorSelection.cursor(from + 1), userEvent: "input.type.compose" });
+    expect(view.state.doc.toString()).toBe(doc.slice(0, from) + "日" + doc.slice(from + 1));
+    expect(foldsOf(view.state)).toEqual([]);
+  });
 
   it("a command's deletion at a place it computed (a block's delete) is not held back", () => {
     const { doc, at } = FORMS.heading;
@@ -330,22 +425,70 @@ describe("the net opens what an edit of the user's own changes out of sight (N10
     expect(view.state.doc.toString()).toBe(doc.slice(0, from) + "X" + doc.slice(from + 6));
     expect(foldsOf(view.state)).toEqual([]);
   });
-  it("a command that is not an edit at the caret (Alt-Up from the line under the fold) leaves the folds as the twin does (D15)", () => {
-    const results = [true, false].map((caret) => {
-      const view = viewOf(doc, caret);
-      const [, to] = foldAtLine(view, lineOf(doc, at))!;
-      view.dispatch({ selection: EditorSelection.cursor(to + 1) });
-      moveLineUp(view);
-      return { text: view.state.doc.toString(), folds: foldsOf(view.state) };
-    });
-    expect(results[0]).toEqual(results[1]);
-    expect(results[0]!.folds).toHaveLength(1);
+  it("Alt-Up from the line under the fold moves nothing into the hidden text: the fold opens, and the next Alt-Up moves the line in sight (D15, follow-up F1)", () => {
+    const twin = viewOf(doc, false);
+    const [, end] = foldAtLine(twin, lineOf(doc, at))!;
+    twin.dispatch({ selection: EditorSelection.cursor(end + 1) });
+    expect(measured(twin, () => moveLineUp(twin))).toBeGreaterThan(0);
+    const { view, fold: [, to] } = shutView();
+    view.dispatch({ selection: EditorSelection.cursor(to + 1) });
+    expect(measured(view, () => moveLineUp(view))).toBe(0);
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(foldsOf(view.state)).toEqual([]);
+    moveLineUp(view);
+    expect(view.state.doc.toString()).toBe(twin.state.doc.toString());
   });
   it("a change that moves the text under the caret keeps the caret where the filter put it, in the new document (D20)", () => {
     const { view, fold: [from, to] } = shutView();
     view.dispatch({ changes: { from: 0, insert: "abc" }, selection: EditorSelection.cursor(to + 3), userEvent: "input.type" });
     expect(foldsOf(view.state)).toEqual([[from + 3, to + 3]]);
     expect(view.state.selection.main.head).toBe(from + 3);
+  });
+});
+
+describe("folds that meet on one line are one fold for the caret and the keys (follow-up, F9)", () => {
+  // A list item folded with its folded child: the item's fold ends where the child's starts (the child's lazy line).
+  const doc = "intro\n\n- [ ] todo\n  - [x] done\ntrailing   \n\nafter\n";
+  const chained = () => {
+    const view = viewOf(doc);
+    const child = foldAtLine(view, lineOf(doc, "  - [x] done"))!;
+    const item = foldAtLine(view, lineOf(doc, "- [ ] todo"))!;
+    expect(item[1]).toBe(child[0]);
+    return { view, item, child };
+  };
+  const line = lineOf(doc, "- [ ] todo");
+  it("End and a click right of the line put the caret at the start of the chain; what is typed lands on the item's line", () => {
+    for (const place of Object.values(PATHS)) {
+      const { view, item, child } = chained();
+      place(view, line, [item[0], child[1]]);
+      expect(view.state.selection.main.head).toBe(item[0]);
+      view.dispatch(view.state.replaceSelection("Y"), { userEvent: "input.type" });
+      expect(view.state.doc.toString()).toBe(doc.replace("- [ ] todo", "- [ ] todoY"));
+      expect(foldsOf(view.state)).toHaveLength(2);
+    }
+  });
+  it("Right from the start of the chain goes to the line behind it, not into the child's hidden text", () => {
+    const { view, item, child } = chained();
+    view.dispatch({ selection: EditorSelection.cursor(item[0]) });
+    runScopeHandlers(view, new KeyboardEvent("keydown", { key: "ArrowRight" }), "editor");
+    expect(view.state.selection.main.head).toBe(child[1] + 1);
+    expect(foldsOf(view.state)).toHaveLength(2);
+  });
+  it("Enter at the start of the chain starts a new line behind it", () => {
+    const { view, item, child } = chained();
+    view.dispatch({ selection: EditorSelection.cursor(item[0]) });
+    runScopeHandlers(view, new KeyboardEvent("keydown", { key: "Enter" }), "editor");
+    const text = view.state.doc.toString();
+    expect(text.slice(0, child[1])).toBe(doc.slice(0, child[1]));
+    expect(view.state.selection.main.head).toBeGreaterThan(child[1]);
+    expect(foldsOf(view.state)).toHaveLength(2);
+  });
+  it("Shift-End from the item's line start selects its own text only", () => {
+    const { view, item } = chained();
+    view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(line).from) });
+    runScopeHandlers(view, new KeyboardEvent("keydown", { key: "End", shiftKey: true }), "editor");
+    expect(view.state.selection.main.from).toBe(view.state.doc.line(line).from);
+    expect(view.state.selection.main.to).toBe(item[0]);
   });
 });
 

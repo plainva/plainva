@@ -31,11 +31,21 @@ import { EditorView, keymap } from "@codemirror/view";
  * changes out of sight: Backspace or Delete joining the line under a fold
  * onto the hidden text; Enter behind a fold whose last line is an empty list
  * item or quote line starts a plain line instead of rewriting that one.
- * Nothing hidden is ever deleted from a caret (third review, H1): a deletion
- * from the end of a folded line's text that would reach into the fold —
- * Delete, Ctrl-K or Cmd-Delete on a Mac, which run to the fold's end, a cut
- * of the whole line — deletes nothing and opens the fold; the next press
- * acts on what is then in sight.
+ * Nothing hidden is deleted or moved from a caret (third review, H1; its
+ * follow-up, F1 and F2): an edit of the user's own from an empty caret that
+ * would take hidden text away or move it — Delete, Ctrl-K or Cmd-Delete on a
+ * Mac, which run to the fold's end, a cut of the whole line, Ctrl-T on a Mac
+ * and Alt-Up or Alt-Down, which move text over the fold's edge, a native
+ * deletion the browser makes at a caret behind the placeholder — changes
+ * nothing and opens the fold; the next press acts on what is then in sight.
+ * A selection is edited as selected, an input method's composition is never
+ * held back (it would break off), and a change from outside or at a place a
+ * command computed is not the user's edit at the caret.
+ *
+ * Folds may meet on one line: a list item folded with a folded child item
+ * ends where the child's fold starts. Such a chain is one fold for the caret
+ * and the keys: the caret goes to the start of the chain, Right and Enter go
+ * behind its end (review of the follow-up, 2027-01-01).
  */
 
 /** A caret of our own that rests on a fold's end: Enter's step behind the fold. */
@@ -64,13 +74,22 @@ function foldStartingAt(state: EditorState, pos: number): Fold | null {
   return found;
 }
 
+/** The end of the chain of folds that starts with `fold`: folds that meet on one line, each starting where the one before ends. */
+function chainEnd(state: EditorState, fold: Fold): number {
+  let end = fold.to;
+  for (let next = foldStartingAt(state, end); next; next = foldStartingAt(state, end)) end = next.to;
+  return end;
+}
+
 /** The selection with every empty caret on a fold's end moved to the fold's start, or null if none is; a selection that is not empty stays as it is. */
 function caretsOffFoldEnds(state: EditorState, selection: EditorSelection, opened: ReadonlySet<number>): EditorSelection | null {
   let moved = false;
   const ranges = selection.ranges.map((range): SelectionRange => {
     if (!range.empty) return range;
-    const fold = foldEndingAt(state, range.head, opened);
+    let fold = foldEndingAt(state, range.head, opened);
     if (!fold) return range;
+    // A fold that ends where the one before it on the line starts: on to the start of the chain.
+    for (let before = foldEndingAt(state, fold.from, opened); before; before = foldEndingAt(state, fold.from, opened)) fold = before;
     moved = true;
     return EditorSelection.cursor(fold.from, -1);
   });
@@ -105,24 +124,62 @@ function foldsChangedOutOfSight(tr: Transaction): Fold[] {
   return changed.map((fold) => ({ from: tr.changes.mapPos(fold.from, 1), to: tr.changes.mapPos(fold.to, -1) }));
 }
 
-/** A key's deletion at the caret: Backspace, Delete and their word and line forms, Mod-Shift-K, a cut without a selection. Never a command's at a place it computed (a block's "delete", a marker's cleanup). */
-const DELETIONS_AT_CARET: ReadonlySet<string> = new Set(["delete.backward", "delete.forward", "delete.line", "delete.cut"]);
+/**
+ * The user's own edits at the caret that may take text away or move it: a
+ * key's deletion (Backspace, Delete and their word and line forms,
+ * Mod-Shift-K, a cut without a selection), typing and what the browser makes
+ * of a key at the caret (a native deletion arrives as "input.type"), a paste,
+ * a completion, Enter's own changes, and moving a character or a line. Never
+ * a composition, which would break off, and never a command's change at a
+ * place it computed (a block's "delete", a replacement, a task's due day).
+ */
+const HELD_AT_CARET: ReadonlySet<string> = new Set([
+  "delete.backward", "delete.forward", "delete.line", "delete.cut",
+  "input", "input.type", "input.paste", "input.complete",
+  "move.line", "move.character",
+]);
+
+/** Moving a line or a character: the command always acts at the caret, and its changes lie beside it (Alt-Down takes the next line away and sets it in above). */
+const MOVES: ReadonlySet<string> = new Set(["move.line", "move.character"]);
 
 /**
- * Folds a deletion from empty carets would take hidden text from (third
- * review, H1): the caret stands at the end of the folded line's text, and
- * from there the line runs on to the fold's end — Ctrl-K and Cmd-Delete on a
- * Mac delete to that end, the whole hidden section, with nothing of it in
- * sight and nothing left to show. Any character of a shut fold's range
- * counts, the line break at its start too. As they stand before the edit.
+ * Folds an edit of the user's own from an empty caret would take hidden text
+ * from or move it in or out of (third review, H1; follow-up F1, F2): the
+ * caret stands at the end of the folded line's text, and from there the line
+ * runs on to the fold's end — Ctrl-K and Cmd-Delete on a Mac delete to that
+ * end, Ctrl-T swaps the last character with the line break the fold starts
+ * with, Alt-Down moves the line behind the first hidden one, and a native
+ * deletion behind the placeholder takes the whole fold. Any character of a
+ * shut fold's range counts, the line break at its start too. A change counts
+ * where it takes something away and an empty caret stood in it before the
+ * edit, or stands in it after the edit where no selection was edited (the
+ * browser's own deletion brings its caret along; a selection is edited as
+ * selected, and deleting it leaves a caret there too). A move
+ * counts wherever it changes a shut fold: it never means to. As they stand
+ * before the edit.
  */
-function foldsADeletionEmpties(tr: Transaction): Fold[] {
+function foldsAnEditTakesFrom(tr: Transaction): Fold[] {
   const event = tr.annotation(Transaction.userEvent);
-  if (!tr.docChanged || event === undefined || !DELETIONS_AT_CARET.has(event)) return [];
-  const carets = tr.startState.selection.ranges.filter((range) => range.empty);
+  if (!tr.docChanged || event === undefined || !HELD_AT_CARET.has(event)) return [];
+  const start = tr.startState.selection.ranges;
+  const before = start.filter((range) => range.empty);
+  const after = tr.selection ? tr.selection.ranges.filter((range) => range.empty) : [];
   const hit: Fold[] = [];
-  tr.changes.iterChangedRanges((fromA, toA) => {
-    if (toA <= fromA || !carets.some((caret) => fromA <= caret.head && caret.head <= toA)) return;
+  const moves = MOVES.has(event);
+  tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+    if (moves) {
+      // what it sets in counts too: a line moved into the hidden text at a second caret there
+      foldedRanges(tr.startState).between(fromA, toA, (from, to) => {
+        const touches = toA > fromA ? fromA < to && toA > from : from < fromA && fromA < to;
+        if (touches && !hit.some((fold) => fold.from === from)) hit.push({ from, to });
+      });
+      return;
+    }
+    if (toA <= fromA) return;
+    const fromACaret = before.some((caret) => fromA <= caret.head && caret.head <= toA);
+    // A caret the edit brings along counts only where no selection was edited: deleting a selection leaves one there too.
+    const broughtAlong = !start.some((range) => !range.empty && fromA < range.to && toA > range.from) && after.some((caret) => fromB <= caret.head && caret.head <= toB);
+    if (!fromACaret && !broughtAlong) return;
     foldedRanges(tr.startState).between(fromA, toA, (from, to) => {
       if (fromA < to && toA > from && !hit.some((fold) => fold.from === from)) hit.push({ from, to });
     });
@@ -133,11 +190,11 @@ function foldsADeletionEmpties(tr: Transaction): Fold[] {
 const keepOffFoldEnds = EditorState.transactionFilter.of((tr): Transaction | readonly TransactionSpec[] => {
   if (tr.annotation(behindFold)) return tr;
   if (!tr.selection && !tr.docChanged && foldedRanges(tr.startState) === foldedRanges(tr.state)) return tr;
-  // Such a deletion deletes nothing: the fold opens instead, and the caret stays. The next press acts on what is in sight.
-  const emptied = foldsADeletionEmpties(tr);
-  if (emptied.length > 0) {
+  // Such an edit changes nothing: the fold opens instead, and the caret stays. The next press acts on what is in sight.
+  const held = foldsAnEditTakesFrom(tr);
+  if (held.length > 0) {
     return [{
-      effects: [...tr.effects, ...emptied.map((fold): StateEffect<unknown> => unfoldEffect.of(fold))],
+      effects: [...tr.effects, ...held.map((fold): StateEffect<unknown> => unfoldEffect.of(fold))],
       annotations: Transaction.userEvent.of(tr.annotation(Transaction.userEvent)!),
       scrollIntoView: tr.scrollIntoView,
     }];
@@ -180,8 +237,9 @@ function stepOverFold(extend: boolean) {
     if (!extend && !main.empty) return false;
     const fold = foldStartingAt(state, main.head);
     if (!fold) return false;
-    const to = Math.min(state.doc.length, fold.to + 1);
-    if (to === fold.to) return true; // the fold runs to the end of the note: nothing visible behind it
+    const end = chainEnd(state, fold);
+    const to = Math.min(state.doc.length, end + 1);
+    if (to === end) return true; // the fold runs to the end of the note: nothing visible behind it
     view.dispatch({
       selection: extend ? EditorSelection.range(main.anchor, to) : EditorSelection.cursor(to),
       scrollIntoView: true,
@@ -200,7 +258,8 @@ function stepOverFold(extend: boolean) {
 function selectToFoldedLineEnd(view: EditorView): boolean {
   const { state } = view;
   const main = state.selection.main;
-  const fold = foldEndingAt(state, view.moveToLineBoundary(main, true).head);
+  let fold = foldEndingAt(state, view.moveToLineBoundary(main, true).head);
+  for (let before = fold && foldEndingAt(state, fold.from); fold && before; before = foldEndingAt(state, fold.from)) fold = before;
   if (!fold || main.head > fold.from) return false;
   view.dispatch({ selection: EditorSelection.range(main.anchor, fold.from), scrollIntoView: true, userEvent: "select" });
   return true;
@@ -224,11 +283,12 @@ function enterBehindFold(view: EditorView): boolean {
   if (!main.empty || state.selection.ranges.length > 1 || completionStatus(state) === "active") return false;
   const fold = foldStartingAt(state, main.head);
   if (!fold) return false;
-  if (MARKUP_ONLY_LINE.test(state.doc.lineAt(fold.to).text)) {
-    view.dispatch({ changes: { from: fold.to, insert: "\n" }, selection: EditorSelection.cursor(fold.to + 1), annotations: behindFold.of(true), scrollIntoView: true, userEvent: "input" });
+  const end = chainEnd(state, fold);
+  if (MARKUP_ONLY_LINE.test(state.doc.lineAt(end).text)) {
+    view.dispatch({ changes: { from: end, insert: "\n" }, selection: EditorSelection.cursor(end + 1), annotations: behindFold.of(true), scrollIntoView: true, userEvent: "input" });
     return true;
   }
-  view.dispatch({ selection: EditorSelection.cursor(fold.to, 1), annotations: behindFold.of(true) });
+  view.dispatch({ selection: EditorSelection.cursor(end, 1), annotations: behindFold.of(true) });
   return false;
 }
 
