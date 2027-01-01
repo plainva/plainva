@@ -41,7 +41,8 @@ vi.mock("./services/vaultService", () => ({
   vaultOps: { read: async () => taskDb.base },
 }));
 
-import { getReminderState, rescheduleReminders } from "./services/reminderScheduler";
+import { TASK_READING } from "@plainva/core";
+import { consumeReminderIntent, getReminderState, initReminderScheduler, rescheduleReminders } from "./services/reminderScheduler";
 
 const NOW = Date.now();
 
@@ -332,10 +333,30 @@ describe("rescheduleReminders: checkbox tasks", () => {
     expect(sent[0].schedule.at.getTime()).toBe(new Date(y, m - 1, d, 10, 30).getTime());
     expect(sent[0].actionTypeId).toBe("plainva-task");
     expect(sent[0].smallIcon).toBe("ic_stat_task");
-    expect(sent[0].extra).toMatchObject({ kind: "task", uid: `checkbox:Haushalt.md#${text}`, line: { path: "Haushalt.md", ordinal: 1, text } });
+    expect(sent[0].extra).toMatchObject({ kind: "task", uid: `checkbox:Haushalt.md#${text}`, line: { path: "Haushalt.md", ordinal: 1, text, reading: TASK_READING } });
     // The task database's switch is off, and nothing about it is "off" here:
     // the task count is the checkboxes'.
     expect(getReminderState()).toMatchObject({ tasks: 1, events: 0, reason: "ok" });
+  });
+
+  // F1' of `aufgaben-im-eigenschaftenblock`: the line comes back from the tray
+  // with the reading it was planned by; one from an older version has none.
+  it("reads the line's reading back from the notification, and none where it carried none", async () => {
+    // The scheduler listens on the window (this file runs without a DOM).
+    vi.stubGlobal("window", new EventTarget());
+    initReminderScheduler();
+    vi.unstubAllGlobals();
+    const call = notifications.addListener.mock.calls.find((c: unknown[]) => c[0] === "localNotificationActionPerformed") as unknown as [string, (event: unknown) => void];
+    expect(call).toBeDefined();
+    const tap = (line: Record<string, unknown>) => {
+      vi.stubGlobal("window", new EventTarget());
+      call[1]({ actionId: "done", notification: { extra: { kind: "task", uid: `checkbox:Haushalt.md#${text}`, line } } });
+      vi.unstubAllGlobals();
+      return consumeReminderIntent()?.line;
+    };
+    expect(tap({ path: "Haushalt.md", ordinal: 1, text, reading: TASK_READING })).toEqual({ path: "Haushalt.md", ordinal: 1, text, reading: TASK_READING });
+    expect(tap({ path: "Haushalt.md", ordinal: 1, text })).toEqual({ path: "Haushalt.md", ordinal: 1, text });
+    expect(tap({ path: "Haushalt.md", ordinal: 1, text, reading: "4" })).toEqual({ path: "Haushalt.md", ordinal: 1, text });
   });
 
   it("drops a box that is ticked, or has lost its time, on the next run", async () => {

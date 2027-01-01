@@ -1,4 +1,4 @@
-import type { TaskRecord } from "@plainva/core";
+import { TASK_READING, type TaskRecord } from "@plainva/core";
 import type { ReminderLine, ReminderSubject } from "./reminderPlan";
 import { dueTaskRows } from "../lib/dueTasks";
 import { isOpenState, type PlannerRow } from "../lib/taskPlanner";
@@ -117,7 +117,7 @@ export function checkboxReminderSources(rows: readonly PlannerRow[]): TaskRemind
       due: row.due,
       dueMinutes: row.dueMinutes,
       done: !isOpenState(row.state),
-      reminderLine: { path: row.path, ordinal: row.line.ordinal, text: row.line.text, ...(row.line.taskId ? { taskId: row.line.taskId } : {}) },
+      reminderLine: { path: row.path, ordinal: row.line.ordinal, text: row.line.text, ...(row.line.taskId ? { taskId: row.line.taskId } : {}), reading: TASK_READING },
     });
   }
   return out;
@@ -156,6 +156,14 @@ export function checkboxReminderKey(path: string, line: Pick<ReminderLine, "text
  * Without `ownNoteExists` only the rows decide, and a note without a task row
  * counts as gone.
  *
+ * Nor is a line of an older reading (`ReminderLine.reading` other than
+ * `TASK_READING`, or none) looked for elsewhere: its words may be those of a
+ * box line in the properties block that is no task now, and in a note renamed
+ * since it would tick the task of the same words in another note (third review
+ * round of `aufgaben-im-eigenschaftenblock`, F1'). Such a line opens and ticks
+ * in its own note only; once, after the update, a reminder of a renamed note
+ * that already lay in the tray does not follow it.
+ *
  * A named limit: among several tasks of the same words in its note, the one
  * at the reminder's old number wins, and that number can be stale. Found is
  * always a task of the reminder's words (with a 🆔 the one that carries it),
@@ -178,11 +186,11 @@ export function relocateReminderLine(notes: readonly TaskRecord[], line: Reminde
   const pick =
     here.length > 0
       ? here.find((task) => task.ordinal === line.ordinal) ?? here[0]
-      : !ownNote && new Set(found.map((task) => task.path)).size === 1
+      : !ownNote && line.reading === TASK_READING && new Set(found.map((task) => task.path)).size === 1
         ? found[0]
         : null;
   if (!pick) return null;
-  return { path: pick.path, ordinal: pick.ordinal, text: pick.text, ...(pick.taskId ? { taskId: pick.taskId } : {}) };
+  return { path: pick.path, ordinal: pick.ordinal, text: pick.text, ...(pick.taskId ? { taskId: pick.taskId } : {}), reading: TASK_READING };
 }
 
 /* ------------------------------------------------------------------ "later" */
