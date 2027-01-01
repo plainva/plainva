@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
 import { EditorSelection, EditorState, Prec, Transaction, type Extension } from "@codemirror/state";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView, keymap, runScopeHandlers } from "@codemirror/view";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree, foldable, foldedRanges, foldEffect } from "@codemirror/language";
 import {
   cursorLineBoundaryForward, defaultKeymap, deleteCharBackward, deleteCharForward, deleteGroupBackward, deleteGroupForward,
   deleteLine, deleteLineBoundaryBackward, deleteLineBoundaryForward, deleteToLineEnd, deleteToLineStart, history, historyKeymap,
-  moveLineUp, redo, redoDepth, undo, undoDepth,
+  moveLineUp, redo, redoDepth, selectLineBoundaryForward, undo, undoDepth,
 } from "@codemirror/commands";
 import { listKeymap, markdownFolding } from "@plainva/ui";
 import { foldCaret } from "../../../../packages/ui/src/components/foldCaret";
@@ -184,6 +184,34 @@ describe("a deletion from the end of a folded line deletes nothing hidden (H1)",
     expect(view.state.doc.toString()).toBe(doc.slice(0, from + 1) + doc.slice(to));
   });
 
+  // Only an empty caret is held back: a selection is deleted as selected, also where it reaches into the fold.
+  const FROM_A_SELECTION: Record<string, (view: EditorView) => unknown> = { "Mod-Shift-K (deleteLine)": deleteLine, "a cut": cut };
+  for (const [name, command] of Object.entries(FROM_A_SELECTION)) {
+    for (const [how, select] of Object.entries({
+      "Shift-End (to the end of the line's text)": (view: EditorView) => { runScopeHandlers(view, new KeyboardEvent("keydown", { key: "End", shiftKey: true }), "editor"); },
+      "selectLineBoundaryForward (over the placeholder, to the fold's end)": (view: EditorView) => { selectLineBoundaryForward(view); },
+    })) {
+      it(`${name} with a selection made by ${how} is not held back: it deletes what the twin deletes from the same selection`, () => {
+        const { doc, at } = FORMS.heading;
+        const line = lineOf(doc, at);
+        const view = viewOf(doc);
+        foldAtLine(view, line);
+        view.dispatch({ selection: EditorSelection.cursor(view.state.doc.line(line).from) });
+        select(view);
+        const selection = view.state.selection;
+        expect(selection.main.empty).toBe(false);
+        // the same selection in the twin, which holds nothing back
+        const twin = viewOf(doc, false);
+        foldAtLine(twin, line);
+        twin.dispatch({ selection });
+        command(view);
+        command(twin);
+        expect(view.state.doc.toString()).not.toBe(doc);
+        expect(view.state.doc.toString()).toBe(twin.state.doc.toString());
+      });
+    }
+  }
+
   it("a command's deletion at a place it computed (a block's delete) is not held back", () => {
     const { doc, at } = FORMS.heading;
     const view = viewOf(doc);
@@ -283,6 +311,17 @@ describe("the net opens what an edit of the user's own changes out of sight (N10
     expect(view.state.doc.toString()).toBe(doc.slice(0, from - 2) + doc.slice(from + 6));
     expect(foldsOf(view.state)).toEqual([]);
   });
+  // D09 is not the same as CodeMirror's own clearing of folds a deletion touches: from the fold's end on, that
+  // clearing does not reach the fold, and without the net the fold would stay shut (third review, D09). Nothing
+  // hidden changes either way; the line under the fold is joined on in sight.
+  it("Backspace over a selection from the fold's end into the line under it opens the fold (D09)", () => {
+    const { view, fold: [, to] } = shutView();
+    view.dispatch({ selection: EditorSelection.range(to, to + 3) });
+    expect(foldsOf(view.state)).toHaveLength(1);
+    deleteCharBackward(view);
+    expect(view.state.doc.toString()).toBe(doc.slice(0, to) + doc.slice(to + 3));
+    expect(foldsOf(view.state)).toEqual([]);
+  });
   it("typed over a selection from the fold's start into it, the fold opens (D33)", () => {
     const { view, fold: [from] } = shutView();
     view.dispatch({ selection: EditorSelection.range(from + 6, from) });
@@ -327,6 +366,32 @@ describe("Undo and Redo leave no caret on a fold's end (N1)", () => {
     if (foldsOf(view.state).some(([a]) => a === from)) expect(view.state.selection.main.head).toBe(from);
     expect(redoDepth(view.state)).toBe(0);
     expect(undoDepth(view.state)).toBe(1);
+  });
+
+  it("every other update listener sees the Undo step while it is still the view's state, and before the caret's own step", () => {
+    const { doc, at } = FORMS.headingEnd;
+    const seen: string[] = [];
+    const parent = document.body.appendChild(document.createElement("div"));
+    const view = new EditorView({
+      state: EditorState.create({
+        doc,
+        extensions: [markdown({ base: markdownLanguage }), ...(markdownFolding() as Extension[]), history(), EditorView.updateListener.of((update) => {
+          for (const tr of update.transactions) seen.push(`${tr.annotation(Transaction.userEvent) ?? "none"}${update.view.state === update.state ? "" : " (stale)"}`);
+        })],
+      }),
+      parent,
+    });
+    views.push(view);
+    const line = lineOf(doc, at);
+    ensureSyntaxTree(view.state, view.state.doc.length, 5000);
+    const range = foldable(view.state, view.state.doc.line(line).from, view.state.doc.line(line).to)!;
+    view.dispatch({ selection: EditorSelection.cursor(range.to), userEvent: "select.pointer" });
+    view.dispatch({ changes: { from: range.to, insert: "x" }, selection: EditorSelection.cursor(range.to + 1), userEvent: "input.type" });
+    const [from] = foldAtLine(view, line)!;
+    seen.length = 0;
+    undo(view);
+    expect(view.state.selection.main.head).toBe(from);
+    expect(seen).toEqual(["undo", "none"]);
   });
 
   for (const [form, { doc, at }] of Object.entries(FORMS)) {
