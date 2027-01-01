@@ -48,6 +48,11 @@ import { fullTextRowOf } from "./fullTextRows.js";
  * over (`fts_notes.content`). Rows of another reading no longer count; the
  * next full pass reads them anew from the index's own text. A test holds the
  * output for a fixed corpus against this number (`note-tasks-reading.test.ts`).
+ *
+ * Reminder lines carry this number too (`ReminderLine.reading` in
+ * `packages/ui/src/pim/taskReminders.ts`): only a line of the current reading is
+ * looked for in another note. Raising it leaves every waiting and delivered
+ * reminder unable to follow a renamed note until it is planned again.
  */
 export const TASK_READING = 4;
 

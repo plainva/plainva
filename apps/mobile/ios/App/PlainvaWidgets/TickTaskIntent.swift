@@ -36,20 +36,28 @@ struct TickTaskIntent: AppIntent {
     @Parameter(title: "Snapshot", default: 0)
     var snapshotAt: Int
 
+    /// The row's key (`WidgetSnapshot.Row.key`): what lets the app find the row once it has
+    /// replaced the snapshot the index belongs to. Empty by default, for an intent archived before
+    /// keys travelled; such an order is then taken only while its snapshot is the one on disk.
+    @Parameter(title: "Row key", default: "")
+    var key: String
+
     init() {}
 
-    init(index: Int, snapshotAt: Int64) {
+    init(index: Int, snapshotAt: Int64, key: String) {
         self.index = index
         self.snapshotAt = Int(snapshotAt)
+        self.key = key
     }
 
     func perform() async throws -> some IntentResult {
-        // The order names the snapshot the row was drawn from, and `enqueue`
-        // records it only while that is still the one on disk: a tap against a
-        // snapshot the app has already replaced is refused where it is made,
-        // and the redraw below shows the rows as they are now.
+        // The order names the snapshot the row was drawn from and the row's
+        // key. `enqueue` takes it while that snapshot is the one on disk, or
+        // when the key can find the row in whatever the app writes next; a
+        // tap against a replaced snapshot without a key is refused where it
+        // is made, and the redraw below shows the rows as they are now.
         if let store = try? WidgetStore() {
-            store.enqueue(index: index, snapshotAt: Int64(snapshotAt), at: Int64(Date().timeIntervalSince1970 * 1000))
+            store.enqueue(index: index, snapshotAt: Int64(snapshotAt), key: key, at: Int64(Date().timeIntervalSince1970 * 1000))
         }
         WidgetCenter.shared.reloadAllTimelines()
         return .result()

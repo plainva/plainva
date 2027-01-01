@@ -70,6 +70,7 @@ public class WidgetBridgePlugin extends Plugin {
             entry.put("index", action.optInt("index", -1));
             entry.put("snapshotAt", action.optLong("snapshotAt"));
             entry.put("at", action.optLong("at"));
+            entry.put("key", action.optString("key", ""));
             out.put(entry);
         }
         JSObject result = new JSObject();

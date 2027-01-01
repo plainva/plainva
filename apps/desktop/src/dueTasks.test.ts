@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TaskRecord } from "@plainva/core";
-import { buildWidgetSnapshot, checkboxJumpTerm, dueRowsByDay, dueTaskRows, dueTasksForDay, noteTaskTick, serializeWidgetSnapshot, tickCompletes, type PlannerRow, type TaskDbRow } from "@plainva/ui";
+import { buildWidgetSnapshot, checkboxJumpTerm, dueRowsByDay, dueTaskRows, dueTasksForDay, noteTaskTick, serializeWidgetSnapshot, tickCompletes, widgetDigest, type PlannerRow, type TaskDbRow } from "@plainva/ui";
 
 /**
  * What is due on a day (TestFlight, build 136, Sammelplan § 3.145 Nr. 1): a
@@ -166,7 +166,10 @@ describe("the widget: a checkbox row's line stays in the app", () => {
       labels: { today: "Heute", overdue: "Überfällig", empty: "", locked: "", pending: "", newTask: "", newJournal: "", tick: "" },
       now: new Date(2026, 8, 20, 10, 0),
     });
-    expect(refs).toEqual([{ path: "Haushalt.md", ordinal: 2, text: "Drucker einrichten 🆔 p1 📅 2026-09-20", taskId: "p1" }]);
+    // The line as a digest only: the table goes into the device backup
+    // (review widget-stempel-nachzug-1, FP2).
+    expect(refs).toEqual([{ path: "Haushalt.md", ordinal: 2, textHash: widgetDigest("Drucker einrichten 🆔 p1 📅 2026-09-20"), taskId: "p1", key: snapshot.rows[0]!.key, shown: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+    expect(JSON.stringify(refs)).not.toContain("Drucker");
     const file = serializeWidgetSnapshot(snapshot);
     expect(file).not.toContain("Haushalt.md");
     expect(file).not.toContain("📅");

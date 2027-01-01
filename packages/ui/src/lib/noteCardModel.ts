@@ -28,7 +28,7 @@ import { embedKindOf } from "./imageTarget";
 
 import * as yaml from "yaml";
 import { parseInlineMarkdown, type InlineNode } from "./inlineMarkdown";
-import { createFenceTracker, readQuoteDepth, scanTasks, sourceLinesOf, stripQuoteMarkers } from "@plainva/core";
+import { createFenceTracker, propertiesLineCount, readQuoteDepth, scanTasks, sourceLinesOf, stripQuoteMarkers } from "@plainva/core";
 import { TASK_LINE_RE } from "./taskToggle";
 
 export type NoteCardBlock =
@@ -120,14 +120,36 @@ function splitFrontmatter(content: string): { fm: Record<string, unknown> | null
 
 /**
  * The ordinal of each task line of `whole` that lies wholly in `cut`, a prefix
- * of it, as `scanTasks(whole)` names it. The last line of a shorter cut may be
- * cut through, so it gets none: its text is not the line's text.
+ * of it, as `scanTasks(whole)` names it.
+ *
+ * A line of the cut counts when its text is the text of the same line of the
+ * whole note: a line the cut goes through does not, nor the empty line a cut
+ * behind `X\r\r` of an `\r\r\n` makes up; a whole line the cut ends behind
+ * does, even before its line end. Whether a line is a task, and its ordinal,
+ * hang only on the lines before it and on where the properties block ends
+ * (`taskScan.ts`): where the block ends alike in the cut and in the whole, the
+ * scan of the cut names the same ordinals, so the whole note is not scanned
+ * (6 MB took 116 ms a card). Where the block of the whole closes behind the
+ * cut, every line of the cut is in it: no task.
  */
 export function taskOrdinalsBeforeCut(whole: string, cut: string): Map<number, number> {
   const out = new Map<number, number>();
-  const lines = sourceLinesOf(cut).length;
-  const before = cut.length < whole.length ? lines - 1 : lines;
-  for (const task of scanTasks(whole)) if (task.line < before) out.set(task.line, task.ordinal);
+  if (cut.length >= whole.length) {
+    for (const task of scanTasks(whole)) out.set(task.line, task.ordinal);
+    return out;
+  }
+  const cutLines = sourceLinesOf(cut);
+  // A line end is at most three characters: behind them the lines of the cut are settled.
+  const head = whole.slice(0, cut.length + 3);
+  const headLines = sourceLinesOf(head);
+  const settled = (i: number) =>
+    headLines[i] !== undefined && headLines[i].text === cutLines[i].text && (i < headLines.length - 1 || head.length === whole.length);
+  const block = propertiesLineCount(whole);
+  if (block >= cutLines.length) return out;
+  const source = propertiesLineCount(cut) === block ? cut : whole;
+  for (const task of scanTasks(source)) {
+    if (task.line < cutLines.length && settled(task.line)) out.set(task.line, task.ordinal);
+  }
   return out;
 }
 

@@ -33,6 +33,7 @@ vi.mock("@plainva/ui/i18n", () => ({
   default: { t: (key: string, params?: Record<string, unknown>) => (params ? `${key} ${JSON.stringify(params)}` : key) },
 }));
 
+import { TASK_READING } from "@plainva/core";
 import { runReminderIntent } from "./services/reminderActions";
 
 const host = { openNote: vi.fn(), openCalendar: vi.fn() };
@@ -111,7 +112,8 @@ describe("runReminderIntent", () => {
  * note renamed since the reminder was planned is still found.
  */
 describe("runReminderIntent: a checkbox task", () => {
-  const line = { path: "Haushalt.md", ordinal: 1, text: "Bob anrufen 📅 2026-08-12 14:30" };
+  const planned = { path: "Haushalt.md", ordinal: 1, text: "Bob anrufen 📅 2026-08-12 14:30" };
+  const line = planned;
   const NOTE = "# Haushalt\n\n- [ ] Müll\n- [ ] Bob anrufen 📅 2026-08-12 14:30\n";
   const box = (path: string, ordinal: number, text: string) => ({ path, title: path, excluded: false, line: ordinal + 2, ordinal, done: false, state: "open", text, tags: [], due: "2026-08-12", dueTime: "14:30" });
 
@@ -144,6 +146,8 @@ describe("runReminderIntent: a checkbox task", () => {
   });
 
   it("follows the note it was renamed to since the reminder was planned", async () => {
+    // A reminder planned by this version carries its reading; one from before does not follow (F1').
+    const line = { ...planned, reading: TASK_READING };
     vault.queryService.listTasks.mockResolvedValue([box("Archiv/Haushalt 2026.md", 0, line.text)]);
     // The planned note is gone: only then is the line looked for in another one.
     vault.adapter.exists.mockImplementation(async (path: string) => path !== "Haushalt.md");
@@ -165,6 +169,17 @@ describe("runReminderIntent: a checkbox task", () => {
     await runReminderIntent(intent({ kind: "task", uid: "checkbox:Haushalt.md#" + line.text, action: "done", line }), host);
     expect(update).toHaveBeenCalledWith(vault, "Haushalt.md", expect.any(Function));
     expect(update).not.toHaveBeenCalledWith(vault, "Archiv/Haushalt 2026.md", expect.any(Function));
+  });
+
+  // F1': a reminder from before this version (no reading) whose note was renamed since.
+  it("does not follow a renamed note with a line from an older reading", async () => {
+    vault.queryService.listTasks.mockResolvedValue([box("Archiv/Haushalt 2026.md", 0, line.text)]);
+    vault.adapter.exists.mockImplementation(async (path: string) => path !== "Haushalt.md");
+    update.mockResolvedValue({ changed: false });
+    await runReminderIntent(intent({ kind: "task", uid: "checkbox:Haushalt.md#" + line.text, action: "done", line }), host);
+    expect(update).toHaveBeenCalledWith(vault, "Haushalt.md", expect.any(Function));
+    expect(update).not.toHaveBeenCalledWith(vault, "Archiv/Haushalt 2026.md", expect.any(Function));
+    vault.adapter.exists.mockImplementation(async () => true);
   });
 
   // F7: a question the vault cannot answer counts as "the note exists".
