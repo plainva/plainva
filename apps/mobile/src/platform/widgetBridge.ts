@@ -24,6 +24,8 @@ export interface NativeWidgetAction {
   snapshotAt: number;
   /** When the tap happened, ms since the epoch. */
   at: number;
+  /** The tapped row's key (`WidgetRow.key`); empty or absent for an order without one. */
+  key?: string;
 }
 
 interface WidgetBridgeNative {

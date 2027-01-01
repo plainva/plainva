@@ -1334,10 +1334,15 @@ export const PARITY_FEATURES: ParityFeatureDef[] = [
       "a glance without opening Plainva is the tray, as for the home-screen widgets.",
     mobile: "partial",
     mobileReason:
-      "iPhone only (LockScreenWidgets.swift; the box since issue 248, iOS 17 and up, " +
-      "while titles are on). Android has had no lock-screen widgets since Android 5 " +
-      "took them out of the system, so the phone app there has the home-screen " +
-      "widget alone, which carries the same box (plan Widgets, E9).",
+      "Own lock-screen widgets on the iPhone only (LockScreenWidgets.swift; the box " +
+      "since issue 248, iOS 17 and up, while titles are on). Android took lock-screen " +
+      "widgets out in Android 5 and brought them back with Android 16 QPR1 (tablets) " +
+      "and QPR2 (phones, the lock screen's widget page): there the system offers every " +
+      "home-screen widget unless it opts out (widgetCategory not_keyguard, Google's " +
+      "lock-screen widget FAQ, March 2025). Plainva does not opt out, so its Today " +
+      "widget can be placed there with the same box; Android has no small lock-screen " +
+      "families like the iPhone's, and a tick is taken only while the device is " +
+      "unlocked (WidgetTapReceiver.tick; plan Widgets, E9).",
     verified: "2026-12-28",
   },
   {

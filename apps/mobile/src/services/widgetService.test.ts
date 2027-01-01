@@ -18,7 +18,7 @@ import { parseWidgetSnapshot, type WidgetSnapshot } from "@plainva/ui";
 const written: string[] = [];
 let cleared = 0;
 let native = true;
-let queue: { id: number; index: number; snapshotAt: number; at: number }[] = [];
+let queue: { id: number; index: number; snapshotAt: number; at: number; key?: string }[] = [];
 const clearedIds: number[] = [];
 
 vi.mock("../platform/widgetBridge", () => ({
@@ -251,7 +251,35 @@ describe("where a tapped row leads", () => {
     expect(table.writtenAt).toBe(last().writtenAt);
     // Same order and same length as the rows: the appointment resolves to
     // nothing, the task to its note.
-    expect(table.refs).toEqual([null, { path: "Aufgaben/Miete.md" }]);
+    expect(table.refs).toEqual([null, { path: "Aufgaben/Miete.md", key: last().rows[1]!.key, shown: expect.any(String) }]);
+    // The key travels in both: the widget's file names the row by it, and nothing else.
+    expect(last().rows[1]!.key).toMatch(/^[0-9a-f]{16}$/);
+    expect(table.vault).toBe("v1");
+  });
+
+  it("keeps a row's key from one snapshot to the next while its ref is unchanged", async () => {
+    tasks = [task({ id: "a", title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" })];
+    await refreshWidgets();
+    const key = last().rows[0]!.key;
+    vi.setSystemTime(new Date(2026, 8, 23, 11, 0));
+    tasks = [task({ id: "b", title: "Neu", due: "2026-09-23", priority: 3, path: "Aufgaben/Neu.md" }), ...tasks];
+    await refreshWidgets();
+    expect(last().rows.find((r) => r.title === "Miete")!.key).toBe(key);
+    expect(last().rows.find((r) => r.title === "Neu")!.key).not.toBe(key);
+  });
+
+  it("hands no key from one vault to another", async () => {
+    tasks = [task({ title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" })];
+    await refreshWidgets();
+    const key = last().rows[0]!.key;
+    // The same path in another vault: a key of the first must not find it.
+    prefs.set("widget-refs-v1", JSON.stringify({ ...(await readWidgetRefs())!, vault: "other" }));
+    const floor = (await readWidgetRefs())!.writtenAt;
+    vi.setSystemTime(new Date(2026, 8, 23, 9, 0));
+    await refreshWidgets();
+    expect(last().rows[0]!.key).not.toBe(key);
+    // ...but its stamp is a floor all the same.
+    expect(last().writtenAt).toBe(floor + 1);
   });
 
   it("stamps the table with the snapshot it belongs to, so a stale index resolves to nothing", async () => {
@@ -268,8 +296,14 @@ describe("where a tapped row leads", () => {
   it("empties the table when the vault is cleared", async () => {
     tasks = [task({ due: "2026-09-23" })];
     await refreshWidgets();
+    const at = (await readWidgetRefs())!.writtenAt;
     await clearWidgets();
-    expect(await readWidgetRefs()).toEqual({ writtenAt: 0, refs: [] });
+    // Empty, but with a floor: the next snapshot is stamped above every one
+    // before, so no order of those can name it (F7 of the stamp round).
+    expect(await readWidgetRefs()).toEqual({ writtenAt: 0, refs: [], floor: at });
+    vi.setSystemTime(new Date(NOW.getTime() - 3_600_000));
+    await refreshWidgets();
+    expect(last().writtenAt).toBe(at + 1);
   });
 });
 
@@ -324,6 +358,50 @@ describe("a tapped row finds its note", () => {
   it("opens the day when there is no table at all", async () => {
     await routeWidgetOpen("com.plainva.app://widget/open/0?at=1");
     expect(shortcuts).toEqual(["today"]);
+  });
+
+  it("opens the day for a link that names no snapshot (review widget-action-stamp-1, F1)", async () => {
+    // No widget ever built one: the first widget of each shell carried `?at=`
+    // already (September 2026). Only a link made elsewhere looks like this, and
+    // it must not open whatever the index names on disk.
+    const at = await place();
+    const key = (await readWidgetRefs())!.refs[0]!.key!;
+    for (const url of [
+      "com.plainva.app://widget/open/0",
+      "com.plainva.app://widget/open/0?at=",
+      "com.plainva.app://widget/open/0?at=0",
+      "com.plainva.app://widget/open/0?at=-5",
+      `com.plainva.app://widget/open/0?at=-${at}`,
+      `com.plainva.app://widget/open/0?at=${at}.0`,
+      `com.plainva.app://widget/open/0?at=${at}abc`,
+      `com.plainva.app://widget/open/0?at=${at}&k=${key}x`,
+      `com.plainva.app://widget/open/0?x=1&at=${at}`,
+      `com.plainva.app://widget/open/0?at=1e3`,
+      `com.plainva.app://widget/open/0?k=${key}`,
+    ]) {
+      await routeWidgetOpen(url);
+      expect(consumeWidgetOpen(), url).toBeNull();
+    }
+    expect(shortcuts).toHaveLength(11);
+    expect(shortcuts.every((which) => which === "today")).toBe(true);
+  });
+
+  it("finds the tapped row by its key after the app has written a newer snapshot", async () => {
+    const drawn = await place();
+    const key = (await readWidgetRefs())!.refs[0]!.key!;
+    // A new task sorts above: index 0 now names "Neu".
+    vi.setSystemTime(new Date(2026, 8, 23, 10, 1));
+    tasks = [task({ id: "n", title: "Neu", due: "2026-09-23", priority: 3, path: "Aufgaben/Neu.md" }), ...tasks];
+    await refreshWidgets();
+    await routeWidgetOpen(`com.plainva.app://widget/open/0?at=${drawn}&k=${key}`);
+    expect(consumeWidgetOpen()).toEqual({ path: "Aufgaben/Miete.md" });
+    // Without the key the same stale link opens the day, as before.
+    await routeWidgetOpen(`com.plainva.app://widget/open/0?at=${drawn}`);
+    expect(consumeWidgetOpen()).toBeNull();
+    // And a key that is not the row's at its own stamp opens nothing.
+    const now = (await readWidgetRefs())!.writtenAt;
+    await routeWidgetOpen(`com.plainva.app://widget/open/0?at=${now}&k=${key}`);
+    expect(consumeWidgetOpen()).toBeNull();
   });
 });
 
@@ -518,6 +596,39 @@ describe("a tick made on the home screen", () => {
     queue = [{ id: 2, index: 0, snapshotAt: onDisk, at: onDisk + 6 }];
     expect(await redeemWidgetActions()).toBe(1);
     expect(ticked).toEqual([{ path: "Aufgaben/Arzt.md", done: true }]);
+  });
+
+  it("ticks the row a tap on a replaced snapshot names by its key, and only that row", async () => {
+    // The 24.5 % of review widget-abhaken-2: a tap whose unlock succeeds after
+    // the app has written again. Same snapshot A/B as above, but the order
+    // carries the key of the row that was drawn.
+    const drawn = await place({ id: "t1", title: "Miete", due: "2026-09-23", path: "Aufgaben/Miete.md" }, { id: "t2", title: "Arzt", due: "2026-09-24", path: "Aufgaben/Arzt.md" });
+    const keys = (await readWidgetRefs())!.refs.map((ref) => ref!.key!);
+    vi.setSystemTime(new Date(2026, 8, 23, 10, 1));
+    const onDisk = await place({ id: "t2", title: "Arzt", due: "2026-09-24", path: "Aufgaben/Arzt.md" });
+    expect(onDisk).not.toBe(drawn);
+    // "Arzt" kept its key; "Miete" is gone, and its key finds nothing.
+    expect((await readWidgetRefs())!.refs[0]!.key).toBe(keys[1]);
+    queue = [
+      { id: 1, index: 1, snapshotAt: drawn, at: onDisk + 5, key: keys[1] },
+      { id: 2, index: 0, snapshotAt: drawn, at: onDisk + 6, key: keys[0] },
+    ] as typeof queue;
+    expect(await redeemWidgetActions()).toBe(1);
+    expect(ticked).toEqual([{ path: "Aufgaben/Arzt.md", done: true }]);
+    expect(clearedIds).toEqual([1, 2]);
+  });
+
+  it("ticks nothing when the key's row has changed its line since", async () => {
+    // A key stays only with an unchanged ref: a checkbox whose line was edited
+    // is a new row, and the tap on the old one falls out.
+    noteText = "- [ ] Kasten";
+    const drawn = await place({ id: "c", source: "note", title: "Kasten", due: "2026-09-23", path: "Haushalt.md", ordinal: 0, line: { ordinal: 0, text: "- [ ] Kasten" } });
+    const key = (await readWidgetRefs())!.refs[0]!.key!;
+    vi.setSystemTime(new Date(2026, 8, 23, 10, 1));
+    await place({ id: "c", source: "note", title: "Kasten", due: "2026-09-23", path: "Haushalt.md", ordinal: 0, line: { ordinal: 0, text: "- [ ] Kasten neu" } });
+    queue = [{ id: 1, index: 0, snapshotAt: drawn, at: drawn + 5, key }] as typeof queue;
+    expect(await redeemWidgetActions()).toBe(0);
+    expect(noteWrites).toEqual([]);
   });
 
   it("asks the queue nothing where there is no home screen", async () => {

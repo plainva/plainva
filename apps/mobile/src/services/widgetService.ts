@@ -1,7 +1,7 @@
 import { Preferences } from "@capacitor/preferences";
-import { addLocalDays, buildWidgetSnapshot, calendarDay, noteTaskTick, parseWidgetSnapshot, serializeWidgetSnapshot, toast, usableWidgetActions, WIDGET_SNAPSHOT_DAYS, type PlannerRow, type WidgetEventInput, type WidgetLabels, type WidgetRowRef } from "@plainva/ui";
+import { addLocalDays, buildWidgetSnapshot, calendarDay, noteTaskTick, serializeWidgetSnapshot, toast, usableWidgetActions, widgetRefFor, WIDGET_SNAPSHOT_DAYS, type PlannerRow, type WidgetEventInput, type WidgetLabels, type WidgetRefTable, type WidgetRowRef } from "@plainva/ui";
 import i18n from "@plainva/ui/i18n";
-import { clearWidgetActions, clearWidgetSnapshot, readWidgetActions, readWidgetSnapshot, widgetsAvailable, writeWidgetSnapshot } from "../platform/widgetBridge";
+import { clearWidgetActions, clearWidgetSnapshot, readWidgetActions, widgetsAvailable, writeWidgetSnapshot } from "../platform/widgetBridge";
 import { getMobileSettings } from "./mobileSettings";
 import { isMobileWorkspaceLocked } from "./mobileWorkspaceLock";
 import { getActiveVaultEntry } from "./vaultRegistry";
@@ -43,10 +43,16 @@ const DEBOUNCE_MS = 400;
  */
 const REFS_KEY = "widget-refs-v1";
 
-export interface WidgetRefTable {
-  writtenAt: number;
-  refs: (WidgetRowRef | null)[];
+/**
+ * The table as stored: the shared shape plus the vault it was written for. A
+ * key is inherited only within one vault — two vaults can hold the same path,
+ * and an order made on one must never find a row of the other.
+ */
+interface StoredRefTable extends WidgetRefTable {
+  vault?: string;
 }
+
+export type { WidgetRefTable };
 
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
@@ -102,7 +108,7 @@ async function eventRows(now: Date): Promise<WidgetEventInput[]> {
   }
 }
 
-async function saveRefs(table: WidgetRefTable): Promise<void> {
+async function saveRefs(table: StoredRefTable): Promise<void> {
   try {
     await Preferences.set({ key: REFS_KEY, value: JSON.stringify(table) });
   } catch {
@@ -111,11 +117,11 @@ async function saveRefs(table: WidgetRefTable): Promise<void> {
 }
 
 /** Where the rows of the snapshot on disk lead. Null when there is none. */
-export async function readWidgetRefs(): Promise<WidgetRefTable | null> {
+export async function readWidgetRefs(): Promise<StoredRefTable | null> {
   try {
     const stored = await Preferences.get({ key: REFS_KEY });
     if (!stored.value) return null;
-    const table = JSON.parse(stored.value) as WidgetRefTable;
+    const table = JSON.parse(stored.value) as StoredRefTable;
     return Array.isArray(table?.refs) && typeof table.writtenAt === "number" ? table : null;
   } catch {
     return null;
@@ -159,6 +165,11 @@ async function writeOnce(): Promise<void> {
     const [tasks, events] = locked
       ? [[], []]
       : await Promise.all([taskRows(), settings.widgetShowEvents ? eventRows(now) : Promise.resolve([])]);
+    // The table before this one: its keys stay with the rows whose ref is
+    // unchanged, and its stamp is the floor of the new one. Another vault's
+    // table hands on its floor and nothing else.
+    const before = await readWidgetRefs();
+    const previous = before === null ? null : before.vault === entry.id ? before : { writtenAt: 0, refs: [], floor: Math.max(before.writtenAt, before.floor ?? 0) };
     const { snapshot, refs } = buildWidgetSnapshot({
       vaultName,
       locked,
@@ -168,11 +179,12 @@ async function writeOnce(): Promise<void> {
       showEvents: settings.widgetShowEvents,
       labels: labels(),
       now,
+      previous,
     });
     // Refs first, snapshot second. A process killed in between leaves a table
-    // nothing points at, which costs nothing; the other order would leave rows
-    // on the home screen that no tap could resolve.
-    await saveRefs({ writtenAt: snapshot.writtenAt, refs });
+    // nothing points at but the keys, which find their rows in it; the other
+    // order would leave rows on the home screen that no tap could resolve.
+    await saveRefs({ writtenAt: snapshot.writtenAt, refs, vault: entry.id });
     await writeWidgetSnapshot(serializeWidgetSnapshot(snapshot));
   } catch {
     /* a stale widget, never a failed caller */
@@ -201,13 +213,10 @@ export async function redeemWidgetActions(): Promise<number> {
   const actions = await readWidgetActions();
   if (actions.length === 0) return 0;
 
-  const raw = await readWidgetSnapshot();
-  const usable = usableWidgetActions(actions, raw ? parseWidgetSnapshot(raw) : null);
-  const table = await readWidgetRefs();
-
-  const refs = usable
-    .map((action) => ({ ref: table && table.writtenAt === action.snapshotAt ? table.refs[action.index] : null }))
-    .filter((entry): entry is { ref: WidgetRowRef } => Boolean(entry.ref?.path));
+  // Resolved against the table the app wrote last: an order of that snapshot
+  // by its index, one of a snapshot replaced since by its row's key, which
+  // stays only with a ref that has not changed (`widgetRefFor`).
+  const refs: { ref: WidgetRowRef }[] = usableWidgetActions(actions, await readWidgetRefs()).map(({ ref }) => ({ ref }));
   // Checkboxes of one note from the bottom up: ticking a repeating one writes
   // its successor ABOVE it, and every box below would then sit one ordinal
   // further down than its ref says — found by its text no more, and dropped.
@@ -275,7 +284,7 @@ export function consumeWidgetOpen(): WidgetOpenTarget | null {
 }
 
 /**
- * A tap on a widget row: `com.plainva.app://widget/open/<index>?at=<writtenAt>`.
+ * A tap on a widget row: `com.plainva.app://widget/open/<index>?at=<writtenAt>&k=<key>`.
  *
  * The URL carries a POSITION, never a title and never a path — an intent is
  * readable by the launcher, and a home screen is a place other people look at.
@@ -284,12 +293,17 @@ export function consumeWidgetOpen(): WidgetOpenTarget | null {
  *
  * `at` is what makes that safe. An index only means a row within ONE snapshot;
  * if the app has written a newer one since the widget was drawn, the same
- * index now names a different row. Then nothing is opened by guess — the
- * Today screen is, which is where someone tapping a widget was heading anyway.
+ * index now names a different row. Then only the row's key `k` can find it,
+ * and only while its ref is unchanged; otherwise nothing is opened by guess —
+ * the Today screen is, which is where someone tapping a widget was heading.
  */
 export async function routeWidgetOpen(url: string): Promise<void> {
-  const parsed = /widget\/open\/(\d+)(?:\?at=(\d+))?/.exec(url);
-  const target = parsed ? await resolveWidgetRow(Number(parsed[1]), parsed[2] ? Number(parsed[2]) : null) : null;
+  // The whole tail, or nothing: a link without a stamp, or with anything
+  // after it but a key, names no snapshot and opens Today. Every link a
+  // widget has built carried `?at=` since the first widget (September 2026),
+  // so this turns away only links somebody else made.
+  const parsed = /widget\/open\/(\d{1,9})\?at=(\d{1,16})(?:&k=([0-9a-f]{16}))?$/.exec(url);
+  const target = parsed ? await resolveWidgetRow(Number(parsed[1]), Number(parsed[2]), parsed[3] ?? null) : null;
   if (!target) {
     if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("m-shortcut", { detail: { which: "today" } }));
     return;
@@ -300,14 +314,14 @@ export async function routeWidgetOpen(url: string): Promise<void> {
   if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent("m-widget-open"));
 }
 
-/** The note behind a row, or null when the index can no longer be trusted. */
-export async function resolveWidgetRow(index: number, snapshotAt: number | null): Promise<WidgetOpenTarget | null> {
-  if (!Number.isInteger(index) || index < 0) return null;
-  const table = await readWidgetRefs();
-  if (!table || table.writtenAt === 0) return null;
-  if (snapshotAt !== null && snapshotAt !== table.writtenAt) return null;
-  const ref = table.refs[index];
-  return ref && ref.path ? ref : null;
+/**
+ * The note behind a row, or null when nothing can be trusted to be the row
+ * that was tapped: the same answer a tick gets (`widgetRefFor`), so opening
+ * and ticking never disagree about which row a tap meant.
+ */
+export async function resolveWidgetRow(index: number, snapshotAt: number | null, key: string | null = null): Promise<WidgetOpenTarget | null> {
+  const ref = widgetRefFor({ index, snapshotAt, key }, await readWidgetRefs());
+  return ref ? { path: ref.path, ...(ref.ordinal !== undefined ? { ordinal: ref.ordinal } : {}) } : null;
 }
 
 /** Coalesces a burst of triggers into one write. */
@@ -330,9 +344,13 @@ export async function clearWidgets(): Promise<void> {
     clearTimeout(timer);
     timer = null;
   }
+  // The floor first, before the table goes: the next snapshot is stamped
+  // above every one written before, so no order of those can name it.
+  const before = await readWidgetRefs();
   await clearWidgetSnapshot();
-  // The table outlives nothing: an index without a snapshot means no row.
-  await saveRefs({ writtenAt: 0, refs: [] });
+  // The table outlives nothing: an index without a snapshot means no row,
+  // and a key without a table finds none.
+  await saveRefs({ writtenAt: 0, refs: [], floor: before ? Math.max(before.writtenAt, before.floor ?? 0) : 0 });
 }
 
 /**

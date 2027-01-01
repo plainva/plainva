@@ -30,7 +30,9 @@ struct PlainvaProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<PlainvaEntry>) -> Void) {
         let store = try? WidgetStore()
         let snapshot = WidgetSnapshot.parse(store?.readSnapshot())
-        let pending = store?.pendingIndexes() ?? []
+        // The ticks of THIS snapshot's rows, by its stamp and its keys: a second look at the disk
+        // would mark the rows of a newer one over these (F6 of the stamp round).
+        let pending = snapshot.map { store?.pendingIndexes(drawn: $0.writtenAtMs, keys: $0.rowKeys) ?? [] } ?? []
         let calendar = Calendar.current
         let now = Date()
 
@@ -50,11 +52,12 @@ struct PlainvaProvider: TimelineProvider {
     private func current() -> PlainvaEntry {
         let store = try? WidgetStore()
         let now = Date()
+        let snapshot = WidgetSnapshot.parse(store?.readSnapshot())
         return PlainvaEntry(
             date: now,
             day: WidgetSnapshot.dayKey(now),
-            snapshot: WidgetSnapshot.parse(store?.readSnapshot()),
-            pending: store?.pendingIndexes() ?? []
+            snapshot: snapshot,
+            pending: snapshot.map { store?.pendingIndexes(drawn: $0.writtenAtMs, keys: $0.rowKeys) ?? [] } ?? []
         )
     }
 }
@@ -114,12 +117,13 @@ func widgetAppURL() -> URL {
 
 /**
  * A tap travels as a POSITION on the app's scheme, never as a path, together
- * with the stamp of the snapshot the row was DRAWN from: an index only means a
- * row within that one snapshot, and the app opens the day instead when the
- * stamp is not the one on disk any more.
+ * with the stamp of the snapshot the row was DRAWN from and the row's key: an
+ * index only means a row within that one snapshot, and once the app has
+ * written another, only the key finds the row — or the app opens the day.
  */
 func widgetOpenURL(_ row: WidgetSnapshot.Row, in snapshot: WidgetSnapshot) -> URL? {
-    URL(string: "\(widgetURLScheme)://widget/open/\(row.index)?at=\(snapshot.writtenAtMs)")
+    let key = row.key.isEmpty ? "" : "&k=\(row.key)"
+    return URL(string: "\(widgetURLScheme)://widget/open/\(row.index)?at=\(snapshot.writtenAtMs)\(key)")
 }
 
 func widgetShortcutURL(_ which: String) -> URL? {

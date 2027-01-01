@@ -166,7 +166,7 @@ describe("the widget: a checkbox row's line stays in the app", () => {
       labels: { today: "Heute", overdue: "Überfällig", empty: "", locked: "", pending: "", newTask: "", newJournal: "", tick: "" },
       now: new Date(2026, 8, 20, 10, 0),
     });
-    expect(refs).toEqual([{ path: "Haushalt.md", ordinal: 2, text: "Drucker einrichten 🆔 p1 📅 2026-09-20", taskId: "p1" }]);
+    expect(refs).toEqual([{ path: "Haushalt.md", ordinal: 2, text: "Drucker einrichten 🆔 p1 📅 2026-09-20", taskId: "p1", key: snapshot.rows[0]!.key, shown: expect.any(String) }]);
     const file = serializeWidgetSnapshot(snapshot);
     expect(file).not.toContain("Haushalt.md");
     expect(file).not.toContain("📅");

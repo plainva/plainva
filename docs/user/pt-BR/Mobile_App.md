@@ -1,6 +1,6 @@
 # O app mobile
 
-Última atualização: 2026-12-31
+Última atualização: 2027-01-01
 
 O Plainva também está disponível como aplicativo para Android e iOS. Ele funciona com os mesmos arquivos Markdown, o mesmo formato **OKF** e o mesmo mecanismo de sincronização do app de desktop — seu vault permanece idêntico nos dois mundos.
 
@@ -336,7 +336,7 @@ Um widget não calcula nada sozinho. Com o aplicativo fechado nada do Plainva ro
 
 Marcar uma tarefa no widget é um pedido, não uma alteração. A marca aparece na hora e a linha **será aplicado ao abrir o Plainva** diz o que ainda falta; a nota muda na próxima vez que você abrir o aplicativo, com a recorrência e a sincronização correspondentes. Uma tarefa concluída em outro lugar nesse meio-tempo fica intocada. No iPhone isso exige iOS 17; abaixo disso, um toque na linha abre a tarefa.
 
-A próxima tarefa na tela de bloqueio do iPhone também tem uma caixa, a partir do iOS 17, mas só enquanto **Mostrar títulos no widget** estiver ativado — uma tarefa cujo nome a tela de bloqueio não mostra não é marcada ali. Uma tarefa marcada continua lá, com **será aplicado ao abrir o Plainva**, até o app gravá-la na próxima abertura; só então a seguinte sobe. Com o iPhone bloqueado, tocar na caixa pede primeiro Face ID, Touch ID ou o código; a tarefa só é registrada depois do desbloqueio.
+A próxima tarefa na tela de bloqueio do iPhone também tem uma caixa, a partir do iOS 17, mas só enquanto **Mostrar títulos no widget** estiver ativado — uma tarefa cujo nome a tela de bloqueio não mostra não é marcada ali. Uma tarefa marcada continua lá, com **será aplicado ao abrir o Plainva**, até o app gravá-la na próxima abertura; só então a seguinte sobe. Com o iPhone bloqueado, tocar na caixa pede primeiro Face ID, Touch ID ou o código; a tarefa só é registrada depois do desbloqueio. Se a tarefa tiver mudado até você desbloquear — renomeada, movida ou concluída em outro lugar —, o toque é descartado sem aviso.
 
 Em **Configurações → Inicialização e comportamento → Widgets**, dois botões decidem o que pode sair do aplicativo: **Mostrar títulos no widget** e **Mostrar compromissos no widget**. Valem apenas para este aparelho. Um espaço criptografado bloqueado não mostra nada de qualquer forma — o Plainva esvazia o widget ao bloquear.
 
