@@ -12,7 +12,7 @@ import { anchorAwareHtmlBlock } from "../../../../packages/ui/src/components/anc
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
 import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wikiLinkInline";
 import { tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
-import { ABOVE_LIMIT, HTML_LINE_CACHE_SIZE, startsHtmlBlockAsMarkdown, tableSourceLines } from "../../../../packages/ui/src/components/tableModel";
+import { HTML_LINE_CACHE_SIZE, startsHtmlBlockAsMarkdown } from "../../../../packages/ui/src/components/tableModel";
 import { forceFullParse } from "../test-parse";
 
 /**
@@ -135,11 +135,11 @@ describe("each rule of the reading upwards is held (F-A3, the mutants A3, A7, A8
       expect(startsAt(docOf(["> - x", `>   ${inner}`], ">   ", "> - "), 2), inner).toEqual({ drawn: true, markdown: true });
     }
   });
-  it("A14 past ABOVE_LIMIT lines above without a blank line, the start is not proven: no table", () => {
-    const before = Array.from({ length: ABOVE_LIMIT + 2 }, (_, i) => `> Zeile ${i}`);
-    expect(tableSourceLines("> | x | y |\n> | - | - |", [{ kind: "quote" }], null, before)).toBeNull();
-    // As many as the limit allows: proven, a table.
-    expect(tableSourceLines("> | x | y |\n> | - | - |", [{ kind: "quote" }], null, before.slice(0, ABOVE_LIMIT - 1))).not.toBeNull();
+  it("A14 no limit of lines above: a table in a quote under a thousand quoted lines is read as Markdown reads it", () => {
+    // The note is read from its start (`tableProofAt`), not from a stretch above the head (round 2, L3).
+    const lines = Array.from({ length: 1002 }, (_, i) => `> Zeile ${i}`);
+    expect(startsAt([...lines, "> | x | y |", "> | - | - |", "> | 3 | 4 |"].join("\n") + "\n", 1002)).toEqual({ drawn: true, markdown: true });
+    expect(startsAt([...lines, ">", "> | x | y |", "> | - | - |", "> | 3 | 4 |"].join("\n") + "\n", 1003)).toEqual({ drawn: true, markdown: true });
   });
 });
 
@@ -264,7 +264,7 @@ describe("a table starts where micromark starts it (tabellenende-wie-markdown-na
     }
   }
   it("an indented line under a blank line is read with what stands above the blank line", () => {
-    // `linesAbove` reads past the blank line only there: a line at the margin closes every item above it.
+    // An indented line under a blank line goes on in the item above it; a line at the margin closes it.
     const doc = "- foo\n\n  bar\n\n  baz\n" + T;
     expect(startsAt(doc, 5)).toEqual({ drawn: false, markdown: false });
     expect(startsAt("- foo\n\nbar\n" + T, 3)).toEqual({ drawn: true, markdown: true });
@@ -306,8 +306,8 @@ describe("a table starts and ends where micromark does (tabellenende-wie-markdow
     ["an item in a quote under a lazy line", "> - x\n| - | - |\n2. foo\n>   2. bar\n>      | x | y |\n>      | - | - |\n>      | 3 | 4 |\n", 4],
   ];
   it("a list item with text at the margin closes everything above it: a long list without a blank line is read from there", () => {
-    // Read from the note's start, the last table would stand under more than `ABOVE_LIMIT` lines.
-    const items = Array.from({ length: ABOVE_LIMIT }, (_, i) => [`- p ${i}`, "  | a | b |", "  | - | - |", `  | ${i} | x |`]).flat();
+    // A thousand items without a blank line: each table is read as Markdown reads it.
+    const items = Array.from({ length: 1000 }, (_, i) => [`- p ${i}`, "  | a | b |", "  | - | - |", `  | ${i} | x |`]).flat();
     expect(rowsAt(items.join("\n") + "\n", items.length - 3)).toEqual({ drawn: 1, markdown: 1 });
     // An item at 2 does not interrupt a paragraph: it closes nothing, the lines above it are read.
     expect(rowsAt("- x\n  # h\n  foo\n2) bar\n" + T, 4)).toEqual({ drawn: null, markdown: null });
@@ -316,9 +316,9 @@ describe("a table starts and ends where micromark does (tabellenende-wie-markdow
     expect(rowsAt("- x\n  foo\n-\n  " + TABLE.join("\n  ") + "\n", 3)).toEqual({ drawn: 1, markdown: 1 });
   });
   it("a heading at the margin closes everything above it: a quote opened below it is read from there", () => {
-    // Read from the note's start, the table would stand under more than `ABOVE_LIMIT` lines.
-    const text = "a\n".repeat(ABOVE_LIMIT + 100);
-    expect(rowsAt(text + "# h\n> a\n> " + TABLE.join("\n> ") + "\n> next\n", ABOVE_LIMIT + 102)).toEqual({ drawn: 2, markdown: 2 });
+    // Under eleven hundred lines of a paragraph.
+    const text = "a\n".repeat(1100);
+    expect(rowsAt(text + "# h\n> a\n> " + TABLE.join("\n> ") + "\n> next\n", 1102)).toEqual({ drawn: 2, markdown: 2 });
   });
   it("an empty item under a paragraph is its underline: the lines above it are read with it", () => {
     // `-` below `foo` makes a heading of it, and the table indented two is free

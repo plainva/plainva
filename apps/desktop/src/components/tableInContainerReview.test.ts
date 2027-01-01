@@ -445,10 +445,12 @@ describe("a table starts where Markdown starts it (tabellenende-wie-markdown, ro
         if (!r.target) { wrong.push(`${label}, line ${line}: drawn, no table starts here to Markdown`); continue; }
         const mdEnd = lineOf(starts, r.target.position!.end.offset), end = lineOf(starts, r.range!.to);
         if (mdEnd !== end) {
-          // Named limit: free, lezer ends the table at a line where micromark
-          // reads one more row (`<source>`); it is drawn up to there, as on main.
+          // Once a named limit: free, lezer ends the table at a line where
+          // micromark reads one more row (`<source>`). A free table is proven
+          // by its end as well now (tabellenende-wie-markdown-nachzug,
+          // round 2, HA): not drawn there.
           const next = doc.slice(starts[end + 1] ?? doc.length).split("\n")[0];
-          if (label.startsWith("free ") && mdEnd > end && startsHtmlBlock(next) && !startsHtmlBlockAsMarkdown(next)) { named++; continue; }
+          if (label.startsWith("free ") && mdEnd > end && startsHtmlBlock(next) && !startsHtmlBlockAsMarkdown(next)) named++;
           wrong.push(`${label}, line ${line}: ends on line ${end}, Markdown on ${mdEnd}`);
           continue;
         }
@@ -459,7 +461,7 @@ describe("a table starts where Markdown starts it (tabellenende-wie-markdown, ro
     expect(wrong.slice(0, 20)).toEqual([]);
     expect(wrong.length).toBe(0);
     expect(drawn, "the forms hold tables to draw").toBeGreaterThan(docs.length / 4);
-    expect(named, "the named limit occurs among the forms").toBeGreaterThan(0);
+    expect(named, "the former named limit is not drawn").toBe(0);
     // In a pre-commit beside other suites it took 34 s
     // (21.12.), past vitest's 20 s. The bound only stops a hung run.
   }, 300_000);

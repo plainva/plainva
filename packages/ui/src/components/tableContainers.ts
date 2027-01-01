@@ -1,15 +1,9 @@
 import type { EditorState } from "@codemirror/state";
 import { syntaxTree } from "@codemirror/language";
-import { BYTE_ORDER_MARK, isFence } from "./editorFrontmatter";
-import { ABOVE_LIMIT, parseMarkdownTable, serializeTableInPlace, type TableContainer, type TableModel } from "./tableModel";
+import { parseMarkdownTable, serializeTableInPlace, type TableContainer, type TableModel } from "./tableModel";
+import { tableProofAt } from "./tableProof";
 
 const QUOTE_MARK = /^ {0,3}>[ \t]?/;
-/**
- * A line at the margin that interrupts any paragraph and stands in no
- * container: a list item with text (an ordered one at 1) or an ATX heading.
- * Every list item, footnote and quote above it is closed (`linesAbove`).
- */
-const CLOSES_ALL_ABOVE = /^(?:[-*+][ \t]+\S|1[.)][ \t]+\S|#{1,6}(?:[ \t]|$))/;
 const LIST_ITEM_START = /^((?:[-*+]|\d{1,9}[.)]))([ \t]*)/;
 
 /** Columns of whitespace starting at column `from` (a tab runs to the next multiple of four). */
@@ -83,47 +77,6 @@ export function lineBelow(state: EditorState, at: number): string | null {
 }
 
 /**
- * The lines above the one `at` stands on, nearest first, and at most one
- * past `ABOVE_LIMIT`: what proves where a table starts (`tableSourceLines`).
- * They run up to the first of these, which is the last of them:
- *  - a blank line with a line at the margin below it (read as ""). A line at
- *    the margin under a blank line closes every list item and footnote
- *    above it, and nothing above it reaches into what is below; an indented
- *    line under a blank line may go on in an item opened above it (`- foo`,
- *    a blank line, `  bar`), so there the blank line is read (as "") and so
- *    is what stands above it;
- *  - a line that closes everything above it (`CLOSES_ALL_ABOVE`; review of
- *    tabellenende-wie-markdown-nachzug, round 2: in a list without a blank
- *    line, every table read the whole list);
- *  - the note's first line.
- * Below a `---` on the note's first line that no fence closes, that line is
- * the last of them in any case (round 2: Markdown reads no quote and no list
- * item below it).
- */
-export function linesAbove(state: EditorState, at: number): string[] {
-  const out: string[] = [];
-  let below = state.doc.lineAt(at).text;
-  for (let n = state.doc.lineAt(at).number - 1; n >= 1 && out.length <= ABOVE_LIMIT; n--) {
-    const text = state.doc.line(n).text;
-    if (text.trim() === "") {
-      out.push("");
-      if (!/^[ \t]/.test(below)) break;
-      continue;
-    }
-    out.push(text);
-    below = text;
-    if (n === 1) return out;
-    if (CLOSES_ALL_ABOVE.test(text)) break;
-  }
-  // A `---` on the note's first line that no fence closes is a rule to the
-  // editor, but to Markdown it reads no quote and no list item anywhere in
-  // the note, also below a blank line: the lines are read below it.
-  const first = state.doc.line(1);
-  if (first.number < state.doc.lineAt(at).number && isFence(first.text, first.text.charCodeAt(0) === BYTE_ORDER_MARK ? 1 : 0) && syntaxTree(state).topNode.firstChild?.name !== "FrontMatter") out.push(first.text);
-  return out;
-}
-
-/**
  * The one reading of a table's source range [from, to] that the widget, both
  * table menus and every writer share: its model, read without what belongs
  * to its containers, and the text that writes a model back in its place.
@@ -135,6 +88,6 @@ export function tableInRange(state: EditorState, from: number, to: number): { mo
   const outer = tableContainersAt(state, from);
   const src = state.sliceDoc(from, to);
   const after = lineBelow(state, to);
-  const before = linesAbove(state, from);
-  return { model: parseMarkdownTable(src, outer, after, before), write: (next) => serializeTableInPlace(src, next, outer, after, before) };
+  const proof = tableProofAt(state, from);
+  return { model: parseMarkdownTable(src, outer, after, proof), write: (next) => serializeTableInPlace(src, next, outer, after, proof) };
 }
