@@ -5,7 +5,7 @@ import { buildVaultChain, scanTasks, setChecklistTaskDue, SyncQueue, updateVault
 import { MemoryVaultAdapter } from "../../../packages/core/test/helpers/memoryVault";
 import { realSqlite } from "../../../packages/core/test/helpers/realSqlite";
 import {
-  announceTaskDue, applyTaskDueChanges, buildPlanner, formatPickedDay, overdueToDayChanges, plannerRowsFromDb, plannerRowsFromTasks, taskDueFailureText, taskDueKeptText, taskDueMovedText, taskLineChange, toast, withDueDay, withDueDayAndTime,
+  announceTaskDue, applyTaskDueChanges, buildPlanner, provenTaskOrdinal, taskProofMemo, formatPickedDay, overdueToDayChanges, plannerRowsFromDb, plannerRowsFromTasks, taskDueFailureText, taskDueKeptText, taskDueMovedText, taskLineChange, toast, withDueDay, withDueDayAndTime,
   type PlannerRow, type TaskDueChange, type TaskDueDeps, type TaskDueOutcome,
 } from "@plainva/ui";
 
@@ -785,6 +785,61 @@ describe("what a move of due dates says: one function for every view of both she
       const source = readFileSync(new URL(`../${block}`, import.meta.url), "utf8");
       expect(source, block).toMatch(/const \{ apply, keptText \} = taskLineChange\(/);
       expect(source.match(/toast\.warning\(said\)/g)?.length ?? 0, block).toBe(2);
+    }
+  });
+});
+
+describe("Undo in a note changed since: the two forms of the review's F1 stay unproven (review of wiederholung-rueckgaengig-enger)", () => {
+  const at = (content: string, ordinal: number, day: string | null = null): TaskDueChange & { source: "note" } => ({ source: "note", path: "N.md", task: { ordinal, text: scanTasks(content)[ordinal].text }, day });
+  // Both forms would bring back more, but each also wrote into lines of another task at the
+  // review's generator: a copy of the line put beside it and the line taken away leave the same text.
+  it("the whole note given other line ends since: Undo leaves the note alone and says skipped", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Bins\n- [ ] Report 📅 2026-01-08\n- [ ] Call Anna\n";
+    for (const eol of ["\r\n", "\r"]) {
+      const { deps, store } = vault({ "N.md": start });
+      const removed = await applyTaskDueChanges(deps, [at(start, 1)]);
+      const since = store.get("N.md")!.split("\n").join(eol);
+      store.set("N.md", since);
+      const back = await applyTaskDueChanges(deps, removed.undo);
+      expect(back, JSON.stringify(eol)).toMatchObject({ moved: 0, skipped: 1 });
+      expect(store.get("N.md"), JSON.stringify(eol)).toBe(since);
+    }
+  });
+  it("changed above and below the line: Undo leaves the note alone and says skipped", async () => {
+    expect.hasAssertions();
+    const start = "- [ ] Bins\nSome words\n- [ ] Report 📅 2026-01-08\nMore words\n- [ ] Call Anna\n";
+    const { deps, store } = vault({ "N.md": start });
+    const removed = await applyTaskDueChanges(deps, [at(start, 1)]);
+    const since = store.get("N.md")!.replace("Bins", "Bins x").replace("Call Anna", "Call Anna x");
+    store.set("N.md", since);
+    const back = await applyTaskDueChanges(deps, removed.undo);
+    expect(back).toMatchObject({ moved: 0, skipped: 1 });
+    expect(store.get("N.md")).toBe(since);
+  });
+  it("an Undo of many tasks of one changed note writes what one Undo a task writes (F5: each reading worked out once)", async () => {
+    expect.hasAssertions();
+    const start = Array.from({ length: 30 }, (_, i) => `- [ ] Task ${i} 📅 2026-01-${String((i % 28) + 1).padStart(2, "0")}\nWords ${i}\n`).join("");
+    const picks = [0, 3, 4, 10, 17, 18, 29];
+    for (const [since, restores] of [[(text: string) => `${text}- 10:00 Entry\n`, true], [(text: string) => `# Day\n${text}`, true], [(text: string) => text.replace("Words 12", "Words 12 x"), false]] as const) {
+      const together = vault({ "N.md": start });
+      const moved = await applyTaskDueChanges(together.deps, picks.map((i) => at(start, i, "2026-03-01")));
+      expect(moved.moved).toBe(picks.length);
+      const changed = since(together.store.get("N.md")!);
+      together.store.set("N.md", changed);
+      // Each line as a fresh proof finds it, and as one that shares what it worked out for the reading.
+      const memo = taskProofMemo(changed);
+      for (const undo of moved.undo) {
+        if (undo.source !== "note") continue;
+        expect(provenTaskOrdinal(undo.noteAfter!, changed, changed, undo.task, memo)).toBe(provenTaskOrdinal(undo.noteAfter!, changed, changed, undo.task));
+      }
+      // A memo of another reading is not taken for this one.
+      const other = taskProofMemo(start);
+      for (const undo of moved.undo) if (undo.source === "note") expect(provenTaskOrdinal(undo.noteAfter!, changed, changed, undo.task, other)).toBe(provenTaskOrdinal(undo.noteAfter!, changed, changed, undo.task));
+      const back = await applyTaskDueChanges(together.deps, moved.undo);
+      // Typed between the tasks: those above the edit lie among the leading lines, those below among the trailing ones.
+      if (restores) expect(together.store.get("N.md")).toBe(since(start));
+      else expect(back.moved).toBe(picks.length);
     }
   });
 });

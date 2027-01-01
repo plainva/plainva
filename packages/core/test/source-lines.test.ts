@@ -54,6 +54,10 @@ describe("the task scan in a note of carriage returns", () => {
   it("rewrites, sets the state of and ticks only the box's own line", () => {
     const note = "- [ ] a\r- [ ] b\rtail";
     expect(rewriteChecklistTaskText(note, 1, () => "B").content).toBe("- [ ] a\r- [ ] B\rtail");
+    // A writer of many tasks hands over the scan it has (it has to be the note's): the rewrite
+    // finds the box by it, and does not scan again.
+    expect(rewriteChecklistTaskText(note, 1, () => "B", scanTasks(note)).content).toBe("- [ ] a\r- [ ] B\rtail");
+    expect(rewriteChecklistTaskText(note, 0, () => "B", scanTasks(note).slice(1)).content).toBe("- [ ] a\r- [ ] B\rtail");
     expect(setChecklistTaskState(note, 1, "progress").content).toBe("- [ ] a\r- [/] b\rtail");
     expect(setChecklistTaskDone(note, 1, true, { today: "2026-11-02" }).content).toBe("- [ ] a\r- [x] b\rtail");
     expect(setHtmlCheckboxChecked("a\r<input type=\"checkbox\"> x\rb", 0, true).content).toBe("a\r<input type=\"checkbox\" checked> x\rb");

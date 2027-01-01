@@ -1,4 +1,4 @@
-import { deleteFrontmatterPath, readFrontmatterPath, readTasksMetadata, resolveTaskOrdinal, rewriteChecklistTaskText, scanTasks, setFrontmatterPath, setTasksDue, sourceLinesOf, tasksDayNumber, type ChecklistMutationResult, type TextChange } from "@plainva/core";
+import { deleteFrontmatterPath, readFrontmatterPath, readTasksMetadata, resolveTaskOrdinal, rewriteChecklistTaskText, scanTasks, setFrontmatterPath, setTasksDue, sourceLinesOf, tasksDayNumber, type ChecklistMutationResult, type ScannedTask, type TextChange } from "@plainva/core";
 import i18n from "i18next";
 import { parseDueValue } from "../pim/dueTime";
 import { formatPickedDay } from "./dueLabel";
@@ -165,6 +165,64 @@ function sameDue(a: string, b: string): boolean {
   return x.due === y.due && x.dueTime === y.dueTime;
 }
 
+/** `resolveTaskOrdinal` on a scan already at hand. */
+function ordinalIn(tasks: readonly ScannedTask[], reference: TaskDueLineRef): number {
+  if (reference.taskId) {
+    const matches = tasks.filter((task) => task.taskId === reference.taskId);
+    return matches.length === 1 ? matches[0].ordinal : -1;
+  }
+  return tasks[reference.ordinal]?.text === reference.text ? reference.ordinal : -1;
+}
+
+/**
+ * What one reading of a note is compared by, worked out once for all the tasks
+ * of one write (review of `wiederholung-rueckgaengig-enger`, F5): the lines of
+ * the note read, and for each text the write left its lines, its tasks and the
+ * lines the two have in common. Only the working copy (`content`) changes from
+ * one task to the next; its scan is kept until it does.
+ */
+export interface TaskProofMemo {
+  read: string;
+  readLines: string[];
+  afters: Map<string, AfterProof>;
+  scan: { content: string; tasks: ScannedTask[] } | null;
+}
+interface AfterProof {
+  tasks: ScannedTask[];
+  /** How many tasks carry each text. */
+  count: Map<string, number>;
+  lines: string[];
+  /** Leading lines the same in both, taken after the trailing ones, and the other way round (see `provenTaskOrdinal`). */
+  leadAfterTrail: number;
+  trailAfterLead: number;
+}
+
+export function taskProofMemo(read: string): TaskProofMemo {
+  return { read, readLines: sourceLinesOf(read).map((line) => line.text + line.eol), afters: new Map(), scan: null };
+}
+
+/** `scanTasks(content)`, scanned once while `content` stays the same. */
+export function scannedTasks(memo: TaskProofMemo, content: string): ScannedTask[] {
+  if (memo.scan?.content !== content) memo.scan = { content, tasks: scanTasks(content) };
+  return memo.scan.tasks;
+}
+
+function afterProof(memo: TaskProofMemo, after: string): AfterProof {
+  const known = memo.afters.get(after);
+  if (known) return known;
+  const A = sourceLinesOf(after).map((line) => line.text + line.eol), B = memo.readLines, min = Math.min(A.length, B.length);
+  let leadFirst = 0; while (leadFirst < min && A[leadFirst] === B[leadFirst]) leadFirst++;
+  let trailAfterLead = 0; while (trailAfterLead < min - leadFirst && A[A.length - 1 - trailAfterLead] === B[B.length - 1 - trailAfterLead]) trailAfterLead++;
+  let trailFirst = 0; while (trailFirst < min && A[A.length - 1 - trailFirst] === B[B.length - 1 - trailFirst]) trailFirst++;
+  let leadAfterTrail = 0; while (leadAfterTrail < min - trailFirst && A[leadAfterTrail] === B[leadAfterTrail]) leadAfterTrail++;
+  const tasks = scanTasks(after);
+  const count = new Map<string, number>();
+  for (const task of tasks) count.set(task.text, (count.get(task.text) ?? 0) + 1);
+  const proof: AfterProof = { tasks, count, lines: A, leadAfterTrail, trailAfterLead };
+  memo.afters.set(after, proof);
+  return proof;
+}
+
 /**
  * Where an Undo's line is now, in a note that is none of the texts its write
  * left (`noteAfter`): by the task's `🆔` alone, where it has one; otherwise
@@ -175,11 +233,18 @@ function sameDue(a: string, b: string): boolean {
  * still the same task by count (its ordinal), so that a task of the same words
  * from further down cannot take its place (review 1, Q3c); and the line lies
  * among the leading or the trailing lines that are the same in both, compared
- * as whole lines with their ends. The common lines are taken both ways
- * round (leading first, trailing first), and the line has to lie in them
- * either way, so that two edits apart cannot slide one into the other. A run of
- * equal characters is not enough: it can end inside a line, and the line found
- * then has another's lead, an indent or a quote (review of the follow-up, F-A).
+ * as whole lines with their ends. The common lines are taken both ways round
+ * (leading first, trailing first), and the line has to lie in them either way,
+ * so that two edits apart cannot slide one into the other. A run of equal
+ * characters is not enough: it can end inside a line, and the line found then
+ * has another's lead, an indent or a quote (review of the follow-up, F-A).
+ *
+ * Not proven, though they are common (review of `wiederholung-rueckgaengig-enger`,
+ * F1): a note whose line ends were changed, and one changed above and below the
+ * line. Taken as proven, each brought lines of another task that this rule
+ * does not write into (at the review's generator, 9 and 13 in 65 002 chains):
+ * a copy of the line put beside it and the line then taken away leave there
+ * the same text as a note in which nothing happened to the line.
  *
  * `read` is the note this Undo reads; `content` is that note with this Undo's
  * earlier changes applied, which keep its lines where they are. Every text the
@@ -187,27 +252,26 @@ function sameDue(a: string, b: string): boolean {
  * nothing does not count against it. Two cannot prove different lines: what
  * they prove is always the one task that carries the words now.
  */
-export function provenTaskOrdinal(noteAfter: readonly string[], read: string, content: string, ref: TaskDueLineRef): number {
-  if (ref.taskId) return resolveTaskOrdinal(content, ref);
-  const lines = (text: string) => sourceLinesOf(text).map((line) => line.text + line.eol);
-  const now = scanTasks(content);
-  const nowSame = now.filter((task) => task.text === ref.text);
-  if (nowSame.length !== 1) return -1;
-  const task = nowSame[0];
-  if (task.ordinal !== ref.ordinal) return -1;
-  const B = lines(read);
+export function provenTaskOrdinal(noteAfter: readonly string[], read: string, content: string, ref: TaskDueLineRef, memo: TaskProofMemo = taskProofMemo(read)): number {
+  if (memo.read !== read) memo = taskProofMemo(read);
+  if (ref.taskId) return ordinalIn(scannedTasks(memo, content), ref);
+  const now = scannedTasks(memo, content);
+  let task: ScannedTask | undefined;
+  for (const candidate of now) {
+    if (candidate.text !== ref.text) continue;
+    if (task) return -1;
+    task = candidate;
+  }
+  if (!task || task.ordinal !== ref.ordinal) return -1;
+  const B = memo.readLines;
   for (const after of noteAfter) {
-    const then = scanTasks(after);
-    const was = then[ref.ordinal];
-    if (!was || was.text !== ref.text || then.filter((task) => task.text === ref.text).length !== 1) continue;
-    const A = lines(after), min = Math.min(A.length, B.length);
-    let leadFirst = 0; while (leadFirst < min && A[leadFirst] === B[leadFirst]) leadFirst++;
-    let trailAfterLead = 0; while (trailAfterLead < min - leadFirst && A[A.length - 1 - trailAfterLead] === B[B.length - 1 - trailAfterLead]) trailAfterLead++;
-    let trailFirst = 0; while (trailFirst < min && A[A.length - 1 - trailFirst] === B[B.length - 1 - trailFirst]) trailFirst++;
-    let leadAfterTrail = 0; while (leadAfterTrail < min - trailFirst && A[leadAfterTrail] === B[leadAfterTrail]) leadAfterTrail++;
+    const proof = afterProof(memo, after);
+    const was = proof.tasks[ref.ordinal];
+    if (!was || was.text !== ref.text || proof.count.get(ref.text) !== 1) continue;
+    const A = proof.lines;
     let at: number;
-    if (was.line < leadAfterTrail) at = was.line;
-    else if (was.line >= A.length - trailAfterLead) at = was.line + (B.length - A.length);
+    if (was.line < proof.leadAfterTrail) at = was.line;
+    else if (was.line >= A.length - proof.trailAfterLead) at = was.line + (B.length - A.length);
     else continue;
     // The one task with the words now has to stand on the line the common lines map it to:
     // otherwise it is another line of the same words, one with a quote or an indent (Q6).
@@ -285,11 +349,13 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
         const undo: TaskDueChange[] = [];
         const lines: TaskDueOutcome["lines"] = [];
         let skipped = 0, kept = 0;
+        // What this reading is compared by, once for all its tasks (F5).
+        const memo = taskProofMemo(read);
         for (const change of list) {
           // The ordinal comes from a listing; the note may have changed since. An Undo whose note
           // is no longer the one its write left finds its line only where that is proven.
           const changedSince = change.noteAfter !== undefined && !change.noteAfter.includes(read);
-          const ordinal = changedSince ? provenTaskOrdinal(change.noteAfter!, read, content, change.task) : resolveTaskOrdinal(content, change.task);
+          const ordinal = changedSince ? provenTaskOrdinal(change.noteAfter!, read, content, change.task, memo) : ordinalIn(scannedTasks(memo, content), change.task);
           const time = change.day === null ? undefined : change.time;
           let was = "", written = "", restored = false, movedSince = false;
           const next = ordinal < 0 ? null : rewriteChecklistTaskText(content, ordinal, (body) => {
@@ -302,10 +368,10 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
             restored = change.exact !== undefined && body === change.exact.written;
             written = restored ? change.exact!.was : setTasksDue(body, change.day, time);
             return written;
-          });
+          }, scannedTasks(memo, content));
           if (!next || !next.changed) {
             // A due date that stays because taking it would make a second one the due date is said as such.
-            if (next && !movedSince && change.day === null && readTasksMetadata(scanTasks(content)[ordinal]?.text ?? "").due !== null) kept += 1;
+            if (next && !movedSince && change.day === null && readTasksMetadata(scannedTasks(memo, content)[ordinal]?.text ?? "").due !== null) kept += 1;
             else skipped += 1;
             continue;
           }
@@ -313,7 +379,7 @@ export async function applyTaskDueChanges(deps: TaskDueDeps, changes: readonly T
           // The line as the scan reads it now: what Undo finds it by (a field at the start of the
           // line leaves a blank that the scan does not count, and a text worked out from the listed
           // one would never be found again).
-          const text = scanTasks(content)[ordinal].text;
+          const text = scannedTasks(memo, content)[ordinal].text;
           lines.push({ path, ordinal, text, day: change.day, time: readTasksMetadata(text).dueTime });
           // Back to the day it had — and, where this change named a time or took the date, to the time it had (or none);
           // while the line stays as this write left it, back to the line itself.

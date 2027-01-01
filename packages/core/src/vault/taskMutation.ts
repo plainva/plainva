@@ -90,10 +90,12 @@ export function setChecklistTaskDone(content: string, index: number, checked: bo
 /**
  * Rewrites the TEXT of one checkbox line — everything after the `[ ]` marker.
  * Indent, list marker, box and line ending stay byte for byte; a rewrite that
- * returns the text unchanged writes nothing.
+ * returns the text unchanged writes nothing. A caller that has the note's
+ * scan may hand it over (`scanned`); it has to be `scanTasks(content)`.
  */
-export function rewriteChecklistTaskText(content: string, index: number, rewrite: (text: string) => string): ChecklistMutationResult {
-  const task = scanTasks(content)[index];
+export function rewriteChecklistTaskText(content: string, index: number, rewrite: (text: string) => string, scanned?: readonly ScannedTask[]): ChecklistMutationResult {
+  // `scanned`: `scanTasks(content)`, where the caller has it already (a writer of many tasks of one note).
+  const task = (scanned ?? scanTasks(content))[index];
   if (!task) return { content, changed: false };
   const lines = sourceLinesOf(content), raw = lines[task.line].text;
   const match = GFM_TASK_LINE.exec(raw)!;
