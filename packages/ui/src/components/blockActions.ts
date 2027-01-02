@@ -68,7 +68,8 @@ export function applyBlockAction(view: EditorView, from: number, action: BlockAc
   if (!blk) return false;
   const text = view.state.sliceDoc(blk.from, blk.to);
   if (action.kind === "turn") {
-    view.dispatch({ changes: { from: blk.from, to: blk.to, insert: turnInto(text, action.target) }, userEvent: "input" });
+    // "input.turn": a change at the place the menu computed, not the user's edit at the caret; a caret in the block and a folded item in it must not hold it back (foldCaret.ts).
+    view.dispatch({ changes: { from: blk.from, to: blk.to, insert: turnInto(text, action.target) }, userEvent: "input.turn" });
   } else if (action.kind === "duplicate") {
     // A real, separate block: blank line between original and the copy.
     const insert = `\n\n${text}`;

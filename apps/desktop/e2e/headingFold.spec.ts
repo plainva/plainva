@@ -220,6 +220,43 @@ for (const touchInChromium of [false, true]) {
 }
 
 /**
+ * A native deletion at a DOM caret next to a folded heading's placeholder
+ * (third review of the fold caret, F2): WebKit with an iPhone's screen and
+ * Chromium with a touch screen delete the placeholder as a whole, and
+ * CodeMirror reads that as typing over the fold's range. It deletes nothing
+ * and opens the section, and the page shows what the note holds.
+ */
+test.describe("a native deletion beside the placeholder", () => {
+  test.use({ viewport: { width: 375, height: 812 }, hasTouch: true });
+  for (const [where, command] of [["after", "delete"], ["before", "forwardDelete"]] as const) {
+    test(`${command} with the caret ${where} the placeholder deletes nothing hidden: the section opens`, async ({ page }) => {
+      await loadProbe(page);
+      const probe = (f: string, ...a: unknown[]) => page.evaluate(([f, a]) => ((window as HeadingFoldProbeWindow).headingFoldProbe as never as Record<string, (...x: unknown[]) => unknown>)[f as string]!(...(a as unknown[])), [f, a] as const);
+      await probe("mount", "mobile");
+      const before = (await probe("text")) as string;
+      const editor = page.locator(".cm-content");
+      await editor.locator(".cm-md-heading-fold").nth(1).tap();
+      expect(await probe("folds")).toHaveLength(1);
+      await editor.focus();
+      const ran = await page.evaluate(([where, command]) => {
+        const placeholder = document.querySelector(".cm-foldPlaceholder")!;
+        const range = document.createRange();
+        if (where === "after") range.setStartAfter(placeholder); else range.setStartBefore(placeholder);
+        range.collapse(true);
+        getSelection()!.removeAllRanges();
+        getSelection()!.addRange(range);
+        return document.execCommand(command);
+      }, [where, command] as const);
+      expect(ran).toBe(true);
+      await expect.poll(() => probe("folds")).toEqual([]);
+      expect(await probe("text")).toBe(before);
+      await expect(editor.getByText("Hidden plan line")).toBeVisible();
+      await expect(editor.locator(".cm-foldPlaceholder")).toHaveCount(0);
+    });
+  }
+});
+
+/**
  * The Mac's keys at the end of a folded heading (third review of the fold
  * caret, H1 and D29). CodeMirror reads the platform when it loads, so the
  * page says it is a Mac before the probe loads. Ctrl-K and Cmd-Delete run to
