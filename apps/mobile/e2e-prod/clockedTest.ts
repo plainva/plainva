@@ -11,7 +11,19 @@
  *
  * The one escape: a test that is about the REAL clock says
  * `test.use({ testClock: "real" })` and why.
+ *
+ * `persistentContext`, set by the WebKit project only (`playwright.prod.webkit.config.ts`): each test runs in a
+ * browser context of its own profile, removed after the test. Playwright's short-lived WebKit context on Linux does
+ * not store a Blob in IndexedDB ("Error preparing Blob/File data to be stored in object store"), where the web
+ * shell's file storage keeps bytes; an iPhone writes them natively (measured 2026-12-30: 18 tests red only for that).
+ * The context gets the options a test can set for its own (`test.use`), but `storageState`, which a persistent context
+ * cannot take: a spec that sets it runs in WebKit without it. A profile is removed after its test, also when closing the
+ * context throws; a worker killed mid-test leaves its profile behind, and the next worker to start removes every
+ * profile whose worker is gone (the worker's process id is in the profile's name).
  */
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test as base, type BrowserContext } from "@playwright/test";
 import { TEST_HOUR_CYCLE, TEST_NOW_MS, installPageDate, pinDefaultHourCycle, realDateNow, releasePageDate } from "../../../scripts/test-clock.mjs";
 
@@ -44,8 +56,57 @@ function handOverOnFirstClockCall(context: BrowserContext): void {
   }
 }
 
-export const test = base.extend<{ testClock: "fixed" | "real"; deviceHourCycle: "h12" | "h23"; installTestClock: void }>({
+const PROFILE_PREFIX = "plainva-e2e-profile-";
+
+/** Removes the profiles of workers that no longer run (a worker killed mid-test runs no `finally`). */
+function removeProfilesOfGoneWorkers(): void {
+  for (const name of readdirSync(tmpdir())) {
+    if (!name.startsWith(PROFILE_PREFIX)) continue;
+    const pid = Number(name.slice(PROFILE_PREFIX.length).split("-")[0]);
+    if (!Number.isInteger(pid) || pid <= 0 || pid === process.pid) continue;
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ESRCH") rmSync(join(tmpdir(), name), { recursive: true, force: true });
+    }
+  }
+}
+
+export const test = base.extend<{ testClock: "fixed" | "real"; deviceHourCycle: "h12" | "h23"; persistentContext: boolean; installTestClock: void }>({
   testClock: ["fixed", { option: true }],
+  persistentContext: [false, { option: true }],
+  context: async ({ context, persistentContext, playwright, browserName, baseURL, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, timezoneId, locale, permissions, colorScheme, geolocation, extraHTTPHeaders, offline, javaScriptEnabled, ignoreHTTPSErrors, bypassCSP, acceptDownloads, httpCredentials, serviceWorkers, contextOptions }, use) => {
+    if (!persistentContext) {
+      await use(context);
+      return;
+    }
+    removeProfilesOfGoneWorkers();
+    const profile = mkdtempSync(join(tmpdir(), `${PROFILE_PREFIX}${process.pid}-`));
+    try {
+      const own = await playwright[browserName].launchPersistentContext(profile, {
+        ...contextOptions,
+        baseURL, viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, timezoneId, locale,
+        permissions, colorScheme, geolocation, extraHTTPHeaders, offline, javaScriptEnabled, ignoreHTTPSErrors, bypassCSP, acceptDownloads, httpCredentials, serviceWorkers,
+      });
+      try {
+        await use(own);
+      } finally {
+        await own.close();
+      }
+    } finally {
+      rmSync(profile, { recursive: true, force: true });
+    }
+  },
+  // A persistent context opens with a page of its own; a second one would run behind it, as a tab in the background.
+  page: async ({ page, context, persistentContext }, use) => {
+    if (!persistentContext) {
+      await use(page);
+      return;
+    }
+    const first = context.pages().find((p) => p !== page);
+    await page.close();
+    await use(first ?? (await context.newPage()));
+  },
   // The device's 12/24-hour setting where no native side answers (interface plan O2): 24 hours unless a spec says 12.
   deviceHourCycle: [TEST_HOUR_CYCLE, { option: true }],
   installTestClock: [

@@ -449,6 +449,13 @@ jobs:
         if: always()
         run: pnpm --filter @plainva/core perf:notes -- --edge ${{ matrix.shell == 'phone' && 60 || 20 }} --minutes 30 --shell ${{ matrix.shell }}
 
+      # The scan of fixed forms at eight times their units (`LINEAR_FORMS`, `--linear`): a cost that grows with the
+      # square of a form, found whatever a draw gives the hunt's notes of it. On the phone, in seconds; the stage and its
+      # parsers are the same in both shells.
+      - name: The scan of fixed forms at eight times their size
+        if: always() && matrix.shell == 'phone'
+        run: pnpm --filter @plainva/core perf:notes -- --linear --shell phone
+
   notes-check:
     name: Note budget check (${{ matrix.shell }}, ${{ matrix.group }}/${{ matrix.groups }}, Node ${{ inputs.check_node || matrix.node }})
     needs: note-budget-inputs

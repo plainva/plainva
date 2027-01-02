@@ -5,7 +5,7 @@ vi.mock("../services/CredentialManager", () => ({ credentialManager: {} }));
 
 import { EditorState } from "@codemirror/state";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
-import { syntaxTree } from "@codemirror/language";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { parseCommonMarkTree, parseMarkdownTree } from "@plainva/core";
 import { deleteColumn, deleteRow, insertColumn, insertRow, setCell, setColumnAlign, tableInRange, type TableAlign, type TableModel } from "@plainva/ui";
 import { frontmatterBlock } from "../../../../packages/ui/src/components/frontmatterBlockParser";
@@ -13,7 +13,6 @@ import { anchorAwareHtmlBlock, startsHtmlBlock } from "../../../../packages/ui/s
 import { boundedInlineSyntax } from "../../../../packages/ui/src/lib/boundedMarkdown";
 import { wikiLinkInlineSyntax } from "../../../../packages/ui/src/components/wikiLinkInline";
 import { tableDecorationsFromScratch, tableStartingAt } from "../../../../packages/ui/src/components/LivePreviewPlugin";
-import { forceFullParse } from "../test-parse";
 import { HTML_LINE_CACHE_SIZE, startsHtmlBlockAsMarkdown } from "../../../../packages/ui/src/components/tableModel";
 import CASES from "./fixtures/table-in-container-review-1.json";
 
@@ -102,11 +101,21 @@ type Read = { state: EditorState; doc: string; starts: number[]; tree: MdNode; t
  * Driving the parse alone is not enough: the state's tree stays the one the
  * first parse (a 20 ms slice at creation) left, and under load that one stops
  * early (strand wackler-tabelle-im-container-last, 29.12.: a table in a list
- * item read with no containers, "not drawn"). `forceFullParse` hands back a
- * state that holds the whole tree. What a short first tree draws is a case of
- * its own below.
+ * item read with no containers, "not drawn"). So the parse runs to its end and
+ * the next state takes the tree over. What a short first tree draws is a case
+ * of its own below.
  */
-const parsedState = (docText: string, create = (d: string) => EditorState.create({ doc: d, extensions: [lang] })) => forceFullParse(create(docText));
+function parsedState(docText: string, create = (d: string) => EditorState.create({ doc: d, extensions: [lang] })): EditorState {
+  const created = create(docText);
+  // On no clock: the parse goes on until it is done (each call resumes it), so
+  // a deadline never makes this a measure of the machine's load, and a test
+  // that makes the clock jump (below) reads the same (strand
+  // wackler-tabelle-im-container).
+  while (!ensureSyntaxTree(created, created.doc.length, 1_000));
+  const state = created.update({}).state;
+  expect(syntaxTree(state).length, "the tree is read to the end").toBe(state.doc.length);
+  return state;
+}
 /** A state of `docText` whose first parse had time for one step only: what load leaves. */
 function stateAfterAShortFirstParse(docText: string) {
   let reads = 0;
@@ -116,12 +125,13 @@ function stateAfterAShortFirstParse(docText: string) {
 }
 function readAt(docText: string, line: number, create?: (d: string) => EditorState): Read {
   const state = parsedState(docText, create);
+  const lezer = syntaxTree(state);
   const doc = state.doc.toString();
   const starts = lineStarts(doc);
   const tree = md(doc);
   const target = tablesOf(tree).find((t) => lineOf(starts, t.position!.start.offset) === line);
-  const range = tableStartingAt(state, starts[line]);
-  const read = range ? tableInRange(state, range.from, range.to) : null;
+  const range = tableStartingAt(state, starts[line], lezer);
+  const read = range ? tableInRange(state, range.from, range.to, lezer) : null;
   return { state, doc, starts, tree, target, range, model: read?.model ?? null, write: read?.write };
 }
 const raw = (m: TableModel) => JSON.stringify({ h: m.headers.map((x) => x.trim()), a: m.aligns, r: m.rows.map((r) => r.map((x) => x.trim())) });
@@ -288,6 +298,42 @@ describe("a table in a container is drawn where it ends as Markdown ends it (rou
   }
 });
 
+describe("no reading of a table hangs on the clock (strand wackler-tabelle-im-container)", () => {
+  /** Every look at the clock finds ten seconds gone: each parse slice ends after one step. */
+  function onAJumpingClock<T>(run: () => T): T {
+    let now = Date.now();
+    const spy = vi.spyOn(Date, "now").mockImplementation(() => (now += 10_000));
+    try {
+      return run();
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  it("the review's notes read the same on a clock that jumps at every look", () => {
+    const sameCases = (CASES as Case[]).slice(0, 12);
+    const calm = sameCases.map((c) => readAt(c.doc, c.line).model);
+    const jumping = onAJumpingClock(() => sameCases.map((c) => readAt(c.doc, c.line).model));
+    expect(calm.filter(Boolean).length, "the notes hold drawn tables").toBeGreaterThan(0);
+    expect(jumping).toEqual(calm);
+  });
+
+  it("a table below a long stretch is found and read in one tree, also where the state's own tree stopped short", () => {
+    const prose = Array.from({ length: 400 }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+    const doc = `${prose}\n\n> | a | b |\n> | - | - |\n> | 1 | 2 |\n\nEnde\n`;
+    const at = doc.indexOf("> | a |");
+    // Created on the jumping clock, the state's own tree holds its first slice only.
+    const state = onAJumpingClock(() => EditorState.create({ doc, extensions: [lang] }));
+    expect(syntaxTree(state).length, "the state's own tree stopped short").toBeLessThan(at);
+    while (!ensureSyntaxTree(state, state.doc.length, 1_000));
+    const full = ensureSyntaxTree(state, state.doc.length, 0)!;
+    const range = tableStartingAt(state, at, full);
+    expect(range, "found in the full tree").not.toBeNull();
+    // Read in the tree it was found in: the quote's `>` is no cell.
+    expect(raw(tableInRange(state, range!.from, range!.to, full).model!)).toBe(raw({ headers: ["a", "b"], aligns: [null, null], rows: [["1", "2"]] }));
+  });
+});
+
 /**
  * Strand tabellenende-wie-markdown: a line starting with `<` ends a table
  * where micromark ends it — the reading view's parse decides
@@ -434,6 +480,7 @@ describe("a table starts where Markdown starts it (tabellenende-wie-markdown, ro
     const wrong: string[] = [];
     let drawn = 0, named = 0;
     for (const [label, text] of docs) {
+      // Each line is read in a state of its own, parsed to the end (`readAt`).
       const doc = text;
       const starts = lineStarts(doc);
       for (let line = 0; line < starts.length; line++) {
@@ -445,10 +492,12 @@ describe("a table starts where Markdown starts it (tabellenende-wie-markdown, ro
         if (!r.target) { wrong.push(`${label}, line ${line}: drawn, no table starts here to Markdown`); continue; }
         const mdEnd = lineOf(starts, r.target.position!.end.offset), end = lineOf(starts, r.range!.to);
         if (mdEnd !== end) {
-          // Named limit: free, lezer ends the table at a line where micromark
-          // reads one more row (`<source>`); it is drawn up to there, as on main.
+          // Once a named limit: free, lezer ends the table at a line where
+          // micromark reads one more row (`<source>`). A free table is proven
+          // by its end as well now (tabellenende-wie-markdown-nachzug,
+          // round 2, HA): not drawn there.
           const next = doc.slice(starts[end + 1] ?? doc.length).split("\n")[0];
-          if (label.startsWith("free ") && mdEnd > end && startsHtmlBlock(next) && !startsHtmlBlockAsMarkdown(next)) { named++; continue; }
+          if (label.startsWith("free ") && mdEnd > end && startsHtmlBlock(next) && !startsHtmlBlockAsMarkdown(next)) named++;
           wrong.push(`${label}, line ${line}: ends on line ${end}, Markdown on ${mdEnd}`);
           continue;
         }
@@ -459,7 +508,7 @@ describe("a table starts where Markdown starts it (tabellenende-wie-markdown, ro
     expect(wrong.slice(0, 20)).toEqual([]);
     expect(wrong.length).toBe(0);
     expect(drawn, "the forms hold tables to draw").toBeGreaterThan(docs.length / 4);
-    expect(named, "the named limit occurs among the forms").toBeGreaterThan(0);
+    expect(named, "the former named limit is not drawn").toBe(0);
     // In a pre-commit beside other suites it took 34 s
     // (21.12.), past vitest's 20 s. The bound only stops a hung run.
   }, 300_000);

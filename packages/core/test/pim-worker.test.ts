@@ -770,6 +770,63 @@ describe("PimWorker delta pull (S18)", () => {
     expect((target.pullEvents as ReturnType<typeof vi.fn>).mock.calls.length).toBe(2);
   });
 
+  describe("a change of the device's zone (anker-nach-zonenwechsel, 2026-12-30)", () => {
+    const HOME = process.env.TZ;
+    afterEach(() => {
+      process.env.TZ = HOME;
+    });
+    const fulls = (t: IPimTarget) => (t.pullEvents as ReturnType<typeof vi.fn>).mock.calls.length;
+
+    it("makes the next cycle a full refresh, and records the new zone with it", async () => {
+      process.env.TZ = "Europe/Berlin";
+      const { target } = deltaTarget({ full: [ev("e1", "cal1", "2026-08-02T10:00:00Z")], steps: [{}, {}, {}] });
+      const worker = new PimWorker({ cache, buildTarget: async () => target, now: () => NOW });
+      await worker.triggerImmediate();
+      await worker.triggerImmediate();
+      expect(fulls(target), "the same zone stays on deltas").toBe(1);
+      process.env.TZ = "Asia/Tokyo";
+      await worker.triggerImmediate();
+      expect(fulls(target)).toBe(2);
+      expect(JSON.parse((await cache.getScopeState("a1", "events:cal1"))!.cursor!).z).toBe("Asia/Tokyo");
+      await worker.triggerImmediate();
+      expect(fulls(target), "then deltas again").toBe(2);
+    });
+
+    it("keeps the zone in the cursor through every delta, so no delta costs a full refresh (F2, M9)", async () => {
+      process.env.TZ = "Europe/Berlin";
+      const { target } = deltaTarget({ full: [ev("e1", "cal1", "2026-08-02T10:00:00Z")], steps: [{}, {}, {}, {}] });
+      const worker = new PimWorker({ cache, buildTarget: async () => target, now: () => NOW });
+      for (let i = 0; i < 5; i++) {
+        await worker.triggerImmediate();
+        expect(JSON.parse((await cache.getScopeState("a1", "events:cal1"))!.cursor!).z, `after cycle ${i + 1}`).toBe("Europe/Berlin");
+      }
+      expect(fulls(target)).toBe(1);
+    });
+
+    it("costs a provider of fixed instants no full refresh, and keeps no zone in its cursor (F13)", async () => {
+      process.env.TZ = "Europe/Berlin";
+      await cache.upsertAccount({ id: "a1", provider: "google", label: "G", config: {}, enabled: true });
+      const { target } = deltaTarget({ full: [ev("e1", "cal1", "2026-08-02T10:00:00Z")], steps: [{}, {}, {}] });
+      const worker = new PimWorker({ cache, buildTarget: async () => target, now: () => NOW });
+      await worker.triggerImmediate();
+      process.env.TZ = "Asia/Tokyo";
+      await worker.triggerImmediate();
+      expect(fulls(target)).toBe(1);
+      expect(JSON.parse((await cache.getScopeState("a1", "events:cal1"))!.cursor!).z).toBeUndefined();
+    });
+
+    it("counts a cursor written before the zone was recorded as another zone, once", async () => {
+      process.env.TZ = "Europe/Berlin";
+      const { target } = deltaTarget({ full: [ev("e1", "cal1", "2026-08-02T10:00:00Z")], steps: [{}, {}] });
+      await cache.setScopeState("a1", "events:cal1", { cursor: JSON.stringify({ t: "tok-old", f: NOW - 60_000 }) });
+      const worker = new PimWorker({ cache, buildTarget: async () => target, now: () => NOW });
+      await worker.triggerImmediate();
+      expect(fulls(target)).toBe(1);
+      await worker.triggerImmediate();
+      expect(fulls(target)).toBe(1);
+    });
+  });
+
   it("keeps doing full refreshes for a provider without a change feed", async () => {
     // The optional method is the whole gate: an adapter that does not implement
     // it must be untouched by this step.

@@ -196,6 +196,17 @@ phone 7.56 MB in 60 files (−0.84 MB from what main brought besides). With that
 gate measures is the start chunk whose source map holds `apps/<shell>/src/main.tsx`: desktop 93 KB,
 phone 1 096 KB.
 
+**When the baseline moves (maintainer, 2027-01-01).** The bundle baseline is recorded anew with
+every release commit (`pnpm perf:bundle --update`, then `pnpm perf:bundle --skip-build` as the
+cross-check: green, growth 0), and not in between: between two releases every landing is held to
+the 2 % over the baseline of the last release, so growth builds up in view instead of being reset by
+each branch. The diff of such a commit changes only the numbers under `shells` and the date
+`recorded` in `bundle-baseline.json`; `growth`, `budgets`, `mustNotStart` and `mustStart` stay. The
+release record names the growth per shell since the previous baseline (start, shortly after, their
+sum). A local build may differ from the CI's measurement of the same commit by a few bytes (2 bytes
+of start per shell on 2027-01-01); a larger difference is explained before the baseline is committed.
+The recording of 2027-01-01 on main (`3e3c5a100`) was the one exception outside a release commit.
+
 **Browser report.** `apps/desktop/e2e-perf/browser-perf.spec.ts` (config
 `playwright.perf.config.ts`, port 1462 or `PERF_PORT`) runs the production bundle in Chromium
 with a stand-in for the Tauri side: the 1 000-note fixture in memory (`PERF_BROWSER_COUNT` for
@@ -577,6 +588,82 @@ Idle cycles against the stand-in with Nextcloud's properties and subtree tags, a
 
 At the 15 s default and 10 000 files that is about 0.22 GB an hour instead of 0.86 GB (a listing by name every cycle) or 1.41 GB (`allprop` every cycle). The device's own time per idle cycle falls with the bytes it parses; the server's time is not measured here.
 
+## Expanding CalDAV objects off the main thread: what it costs (measured 2026-12-27)
+
+A measurement for the expansion worker (one CalDAV object expanded per job, with a deadline, so that an object ical.js does not finish holds neither the interface nor the cycle). It sets the deadline and decides how jobs reach the worker. Nothing in the product changed with it.
+
+```bash
+pnpm exec tsx scripts/perf/caldav-expansion-time.ts                     # Node and WebKit
+pnpm exec tsx scripts/perf/caldav-expansion-time.ts --engine webkit --seeds 0
+```
+
+(from `packages/core`). The script builds `scripts/perf/caldavExpansionBench.ts` once, with the shipped `expandIcsEvents` and ical.js, into one bundle (Vite of `apps/desktop`). Node's main thread, a `worker_threads` worker, a page in Playwright's WebKit and its Web Worker all run that bundle. The window is the app's own: 60 days back, 400 ahead.
+
+**One object, under the work budget (`EXPANSION_WORK_LIMIT`).** Each object is expanded three times and the median counts. There are 27 aimed shapes: the forms of the reviews of `caldav-alte-serien`, rounds 2 and 3, and a few of the same kind in St. John's, Kiritimati and Etc/GMT+12. There are also 480 random series: 12 seeds of 40, any frequency, ages back to the year 1, up to 3 000 exceptions and 500 EXDATEs.
+
+| | Node 24 (V8) | WebKit (JavaScriptCore) |
+|---|---|---|
+| Slowest aimed shape | 485 ms (monthly, `BYSETPOS=-1`, Berlin, since 1970) | 111 ms (the same) |
+| Random series, median | 5.5 ms | 3 ms |
+| Random series, 99th percentile | 135 ms | 36 ms |
+| Slowest random series | 837 ms (monthly, `BYSETPOS=2`, since 1901, 903 exceptions; cut by the work budget) | 171 ms (the same) |
+
+The slowest objects are monthly rules with `BYSETPOS` from long ago. The budget counts the instants ical.js returns, not the days it tests in between, so these are not cut early. V8 is three to five times slower than JavaScriptCore on this code. Of the shells, the Windows desktop (WebView2) and Android (WebView) run V8; macOS, Linux (WebKitGTK) and the iPhone run JavaScriptCore.
+
+**A full pull through a worker.** A calendar as a server lists it: 70 % single events, the rest weekly, daily and monthly series with up to three exceptions. That makes about 25 rows per object in the window. The table compares each object on the main thread, as `pullEvents` does today, with the same objects through a worker with one message in flight. The best of three rounds counts, the order turned each round. Two runs on a machine shared with other work; the numbers move by a few percent between runs.
+
+| Objects | Engine | Main thread | 1 per message | 10 per message | 50 per message | 200 per message | 50 per message, answers as JSON text | The copy alone (`structuredClone`, 10 per message) |
+|---|---|---|---|---|---|---|---|---|
+| 2 000 | Node | 2.8–2.9 s | +11 to +25 % | +7 to +14 % | +5 to +12 % | +6 to +12 % | +4 % | +4 to +6 % |
+| 10 000 | Node | 14.4–14.9 s | +18 to +19 % | +12 to +14 % | +11 to +12 % | +11 % | +10 % | +5 to +7 % |
+| 2 000 | WebKit | 0.97–1.10 s | +22 to +43 % | +8 to +30 % | +6 to +21 % | +8 to +20 % | −3 % | −3 to +19 % |
+| 10 000 | WebKit | 5.0 s | +42 to +49 % | +28 to +30 % | +27 % | +27 % | +14 % | +20 % |
+
+What follows from it:
+
+- **Today a full pull holds the main thread for its whole length.** For 10 000 objects that is 5 s in JavaScriptCore and 15 s in V8 on this machine, and longer on a phone. A worker gives that time back to the interface. The pull itself then takes the extra time in the table.
+- **One object per message costs too much** (+18 to +49 % at 10 000). Most of the rest is the copy of the answers: in WebKit, `structuredClone` of the rows alone costs +20 %. **Answers sent back as one JSON text**, with 50 objects per message, cost the least: +4 % and −3 % at 2 000 objects, +10 % and +14 % at 10 000. Above about 10 % stays only WebKit at 10 000. So the worker takes bundles of 50 and answers each object as JSON text as soon as it is done (`workerExpander` in `packages/core/src/pim/caldavExpansion.ts`).
+
+**The deadline is per object, not per bundle.** It counts from the previous answer and is `max(5 s, 10 × the slowest object seen)`, so a calendar of heavy but legitimate series loses no time to it, however large the bundle. A missed deadline says nothing about one object: the worker is stopped, and the object it was on runs alone in a fresh worker with twice the deadline. Only a miss there marks it overdue (its rows are kept, its address and ETag remembered for the hour of a full refresh, and skipped wherever it stands in a later request: a bundle ends before it); the rest of the bundle goes on in that worker. The base deadline does not grow after a miss, so a hanging object costs at most about three deadlines. Time counts only while the page is visible and the heartbeat (every 250 ms) is on time; a gap over 1 s (the app suspended) or a hidden page counts nothing. JSON does not carry `undefined`, `NaN`, `±Infinity`, `-0` or a `Date`; the answer tags them and the reader puts them back, so a row read through the worker is the row read on the main thread, key for key (an oracle in four device zones, `caldav-expansion-worker.test.ts`).
+
+**The worst case of the deadline, measured 2026-12-28** (`caldav-expansion-time.ts --part expander --heavy 500 --ordinary 2000`; the real `workerExpander`, one run each, this machine; Node 24 for V8, Playwright WebKit for JavaScriptCore). The heavy calendar is 500 monthly `BYSETPOS` series from 1960 to 1999, each legitimate (under the work budget) and among the slowest shapes:
+
+| Full pull | V8: main thread | V8: worker | JSC: main thread | JSC: worker | Overdue |
+|---|---|---|---|---|---|
+| 500 heavy series | 154.3 s | 144.1 s (−6.6 %) | 29.8 s | 30.9 s (+4 %) | 0 of 500 in both |
+| 2 000 ordinary objects | 3.5 s | 3.8 s (+6.7 %) | 1.2 s | 1.5 s (+19 %) | 0 |
+
+No deadline was missed and no object was rerun: a calendar of heavy series loses no time to deadlines, and it takes as long through the worker as on the main thread, which it now leaves free. The +19 % at 2 000 ordinary objects in WebKit is 232 ms in one run, including the worker's start; the throughput table above (+4 % / −3 % at 2 000) measured the transport alone. The phone is measured in package 4, below.
+
+**The worker's start, and whether it stays (measured 2026-12-28, package 4).** Both shells hand every CalDAV target of the cycle the one expander of the session (`sharedCalDavExpander`, `packages/ui/src/pim/caldavExpander.ts`). Its worker starts with the first object a pull hands it and stays: it is started once per app session, not per cycle or per account, and again only after a missed deadline or a crash. `caldav-expansion-time.ts --part start --engine node,chromium,webkit --ordinary 2000`, one run each; Chromium is the engine of the Android WebView, WebKit's JavaScriptCore that of the iPhone, on this machine's CPU:
+
+| 2 000 ordinary objects | Worker start alone | Main thread | Cold (fresh expander) | Warm (same expander, four pulls) |
+|---|---|---|---|---|
+| Node (V8) | 36–41 ms | 3 302 ms | 3 665 ms | 3 415–3 442 ms |
+| Chromium (V8) | 16–26 ms | 2 151 ms | 2 352 ms | 2 189–2 207 ms |
+| WebKit (JSC) | 17–21 ms | 1 106 ms | 1 469 ms | 1 252–1 355 ms |
+
+The worker's start alone is about 20 ms. The rest of a cold pull's surcharge is ical.js running for the first time in a fresh thread (its code not yet optimised), which a warm worker does not pay again. That explains most of the +19 % in WebKit of the table above (232 ms there, 363 ms here, cold). Warm, WebKit still costs +13 to +23 %, the copy of the answers in JavaScriptCore; V8 costs +2 to +4 %.
+
+The idle worker's memory, in Chromium through the DevTools protocol after a collection (`Runtime.getHeapUsage` of the worker): 1.4 MB of heap after one pull, 1.4 MB after five, the same 10 s later. It does not grow with pulls. An idle worker runs no timer (the heartbeat runs only while a bundle is out), so it costs no CPU. **So the worker stays for the session**: 1.4 MB against about 100 to 360 ms of every cold pull. What a thread costs beyond its heap (stack, the engine's own structures) is not in this number. JavaScriptCore has no such interface in Playwright; there the memory is not measured.
+
+**The worker's own file.** A worker build used to carry the whole package entry it imported from: Vite's worker build ran without `packageBarrels()`, so `import { serveExpansionRequest } from "@plainva/core"` brought all of the core (zod, parse5, yaml, micromark, HPKE). Both shells now give their worker builds the same plugin as the page (`worker.plugins` in both `vite.config.ts`). Measured with `pnpm perf:bundle`; the files of the start and of shortly after the start are unchanged:
+
+| Worker file | Before | After |
+|---|---|---|
+| `caldavExpansionWorker` (both shells) | 607 KB | 256 KB (ical.js 268 KB of source in it) |
+| `readAsTextWorker` (the editor's scan, both shells) | 493 KB | 216 KB |
+| `kdf.worker` (key derivation, desktop) | 482 KB | 30 KB |
+| `scriptWorker`, `spawnWorker` | 9 KB, 371 KB | unchanged |
+
+**Bundle gate with the wiring:** desktop start 4.08 MB (baseline 4.07 MB), shortly after 1.83 MB (1.81 MB); phone start 4.29 MB (4.27 MB), shortly after 1.03 MB (1.03 MB); within the budget. On the desktop the expander (`caldavExpander.ts`, 1 KB) loads shortly after the start with the calendar runtime; `caldavExpansion.ts` was there already with package 2. On the phone both come with the calendar targets (`pimTargets`, loaded with the first account).
+- **The deadline.** The base is `EXPANSION_DEADLINE_MS` = 5 s, the floor of the build plan; per session the rule is ten times the slowest answer so far. On the desktop the slowest object takes 0.84 s in V8, so a legitimate object can only miss 5 s on a device five or more times slower than this machine. The phone is not measured here: the factor of a phone against this machine has to come from the Android emulator in CI or from a device, and the base moves with it. A bundle's deadline is the base, not 50 times it, because a bundle of ordinary objects takes milliseconds.
+
+**`performance.now()` while the app is suspended.** WebKit's `performance.now()` comes from `MonotonicTime::now()`, which is `mach_absolute_time()` on Darwin (`Source/WTF/wtf/CurrentTime.cpp`, `Source/WebCore/page/Performance.cpp`). Chromium's `TimeTicks::Now()` on Android is `CLOCK_MONOTONIC` (`base/time/time_now_posix.cc`); timers in both run on the same clocks. Both clocks stop while the device sleeps, but not while only the app is suspended and the device is awake. A deadline measured with them, or with a timer, can therefore pass while neither the worker nor the main thread ran. This was read in the sources and not measured on a device. Two consequences:
+
+- The expansion worker counts its deadline only while the page is visible and the main thread kept time. It uses a heartbeat on the main thread, and a gap longer than a second does not count.
+- **A finding in the existing code:** the scan worker of the editor (`noteScanner` in `packages/ui/src/components/readAsTextScan.ts`) reads neither visibility nor such a gap. A scan that runs while the app goes to the background can count as missed on return. That stops the worker and doubles the deadline, and from then on that editor scans nothing on its own thread. Nothing is written by that; what happens is what follows a missed deadline. It is not changed here.
+
 ## Budgets of the performance plan (§ 4), measured 2026-11-10
 
 Core numbers from `pnpm perf:core` (10 000-note fixture, this machine, after L1); bundle numbers
@@ -590,7 +677,7 @@ Tauri stand-in — a lower bound).
 | Re-reading after a save, p95 | ≤ 15 ms | 7.7–18.2 ms, median 5.5–7.0 ms (48.7 / 42.2 ms before L1) | core gate |
 | Full-text search, 50 hits (median of 6 queries) | ≤ 50 ms | 64–77 ms | core gate |
 | List every task | ≤ 100 ms (after L8) | 550–649 ms (32 046 tasks); 60 ms after L8 (2026-11-25, another machine: 484 ms before) | core gate |
-| Start bytes per shell | the state reached (the gate's baseline, growth up to 2 %; maintainer, 2026-11-30) | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB; after B1b (2026-11-30): desktop 3.89 MB (1.18 MB gzip, 7 files), phone 4.09 MB (1.24 MB gzip, 5 files); shortly after the start 1.75 / 1.00 MB; baseline of 2026-12-10 (after B3): desktop 4.00 MB, phone 4.19 MB; shortly after the start 1.77 / 1.02 MB; baseline recorded anew on main of 2026-12-25 (`3f3ad914b`, maintainer: main stood 209 bytes under the desktop limit, and every landing with new code in the start failed the gate): desktop 4.07 MB (1.24 MB gzip), phone 4.27 MB (1.30 MB gzip); shortly after the start 1.81 / 1.03 MB | bundle gate |
+| Start bytes per shell | the state reached (the gate's baseline, growth up to 2 %; maintainer, 2026-11-30) | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB; after B1b (2026-11-30): desktop 3.89 MB (1.18 MB gzip, 7 files), phone 4.09 MB (1.24 MB gzip, 5 files); shortly after the start 1.75 / 1.00 MB; baseline of 2026-12-10 (after B3): desktop 4.00 MB, phone 4.19 MB; shortly after the start 1.77 / 1.02 MB; baseline recorded anew on main of 2026-12-25 (`3f3ad914b`, maintainer: main stood 209 bytes under the desktop limit, and every landing with new code in the start failed the gate): desktop 4.07 MB (1.24 MB gzip), phone 4.27 MB (1.30 MB gzip); shortly after the start 1.81 / 1.03 MB; baseline recorded anew on main of 2027-01-01 (`3e3c5a100`, maintainer: four branches stood at the limit): desktop 4 128 204 bytes (1.26 MB gzip), shortly after 1 865 425, together +1.97 % over 2026-12-25; phone 4 348 254 bytes (1.32 MB gzip), shortly after 1 039 732, together +1.65 %. Since then the baseline is recorded with every release commit and not in between (see "Bundle gate") | bundle gate |
 | Phone entry file | ≤ 400 KB | 1 096 KB (desktop entry 93 KB); after L5: 4 KB (desktop 6 KB) — the start chunk holds the rest | bundle gate |
 | Typing latency p95, ~20 000 lines with tables | ≤ 16 ms | p95 966.2 ms, p50 57.3 ms, max 1275.6 ms over 59 keys (1963 lines, 8 tables) | browser report |
 | Search in the sidebar, typing to first hit (browser) | — | `project` 479 ms, `review meeting` 88 ms, `Müller` 102 ms, `garden` 38 ms | browser report |
@@ -1452,7 +1539,27 @@ stage, run in windows of at most `BLOCK_STAGE_COST` (32 MB of what the stage hol
 times that on the desktop). A window ends at a line nothing open crosses, or behind a replay of what is
 open there — a table's head and delimiter row, a fence's or an HTML block's opening line, a paragraph's
 first line and the line before, the list items and footnotes around — and the parser's reading of the
-replay must agree with the window before it is used. A line of thousands of words
+replay must agree with the window before it is used. A paragraph whose text begins with `[` may begin
+with reference definitions, and a definition over several lines is decided only where it ends (a title
+of ten thousand lines is one definition if it closes, text if not): such a paragraph is cut only where
+the window proves where it stands — between two definitions, the line behind not one that may open a
+title, or in text that no definition and no title may begin — and is replayed with `[x]: y` or `x`
+for that state, never within a definition (2027-01-01, `blockstufe-definition-ueber-schnitt`: before,
+a cut within one read a setext heading the note did not have, and a paragraph of 100 000 definitions
+behind a label over two lines was not read at all). A line that begins with `[` counts as text where
+it fails as a definition on its own line: its label holds a `[` or is not followed by `:`, or behind
+`label]:` a plain destination stands and behind it something that is neither a title's opening nor the
+line's end (`[INFO]: request 1 served`, a log); a footnote's label, a destination in `<…>` or with a
+parenthesis or backslash stay unproven. Where no window proves a paragraph, the stage ends there, and
+every reader says so: the journal's outline takes that end as `unreadFrom` whatever the budget made of
+the rest (first review, H1: the journal wrote an entry at the note's end, behind another heading). What
+that costs (first review, F2, measured again at the fix; phone unless named): a paragraph of a log is
+read whole as before, 10 000 to 200 000 lines at 0.98 to 1.02 times. A paragraph of 10 000 lines of
+prose behind an open title, of prose behind a link text over two lines or of a quote behind
+definitions took 116 to 146 ms against 62 to 72 ms before (1.6 to 2.1 times, 1.6 times its lines read,
+two windows grown), 50 000 on the desktop 499 to 588 against 330 to 360 ms (1.5 to 1.6 times); at
+50 000 lines on the phone and 200 000 on the desktop the stage ends at such a paragraph's start and
+says so, where it read them whole before. A line of thousands of words
 has the blanks behind its start read as `x` by the stage (the table parser makes a token of every word
 while it asks whether a line is a header row: a line of 232 KB of words between paragraphs, found by the
 hunt, ran the phone's stage out of 128 MB); its markers, its start, its pipes and its trailing blanks are
@@ -1497,6 +1604,39 @@ holds a note it finds slow to this rule: it reads the note again, the branch's w
 under 4 GB, a quarter of an hour each, and passes it where the branch takes at most three times
 `main`'s time or `main` does not finish. A note the hunt or the edge search fails is named, with its
 seed, in the run's summary on GitHub.
+
+**The scan's time against the note eight times as long (2026-12-29).** The hunt also times the scan
+of each note against the same note eight times as long (`scanIsLinear` in `note-budget.ts`): the
+note's own blocks, each eight times as large, in the same order and joined alike, judged at the
+ratio of the two lengths — twice the time a character and 200 ms (`growsLinearlyBy`). Until
+2026-12-29 the larger note drew more blocks of the generator instead, up to eight times the lines
+and 80 MB: it was another note, of other forms, and as much longer as the 10 MB cut the note at one
+size and not at the other. The daily run 52507457072 failed `mix:474751:3` so, 8 645 961 characters
+against 79 897 911 (9.24 times; 145 blocks against 1 557), 3 714 ms against 63 062 ms. Measured
+again on both: the scan was as fast on v0.9.4 as on `main` (2 452 ms and 35 683 ms locally, `main`
+2 514 ms and 35 618 ms); the note's own 145 blocks and the 1 412 drawn after them, scanned apart,
+took 2.5 s and 29.5 s, within a ninth of the whole; their profiles have the same shape, and what
+grows besides is the collector's share (12 % of the time to 18 %). The blocks drawn after were
+dearer a character (0.41 µs against 0.29 µs: entities, references with destinations, escapes, quote
+depths, footnotes): the rule that holds two sizes of one note to twice the time a character held
+two notes to it. Each scan here runs in the hunt's own process, without the heap of the readers.
+What the same note eight times as long still finds, measured with the hunt's judgement locally: the
+footnote labels the block stage did not let go before 2026-12-17 (`blockStageParsers.ts`), at that
+state, in `mix:474705:1` (21 908 distinct labels): 3 789 ms and 104 893 ms at 8.22 times the length,
+found; after the fix 2 998 ms and 23 660 ms. A scan made quadratic besides (a look from every line at
+every fourth): `mix:474751:6` 317 ms and 18 070 ms at 8.67 times, found; as it is, 244 ms and
+1 895 ms. Not `mix:822017:0`, the note that found the labels on the desktop's runner (4 422 ms and
+71 590 ms, 16.2 times, by 1 %): with its 1 209 distinct labels the same note eight times as long holds
+9 672, and the old state takes 2 836 ms and 22 061 ms as the fix takes 2 986 ms and 22 077 ms; the note
+drawn on held 38 921, and locally the old state passed the old rule there as well (2 972 ms and
+39 405 ms, the fix 3 120 ms and 35 961 ms). A cost that grows with the square of a rare form is found
+where the note holds enough of it — 27 of the 120 phone notes of seeds 474700 to 474711 hold 8 000 distinct footnote labels
+or more —, not where a longer note drew more of it by chance. The search finds a part of the scan
+that grows with the square of something only where that part carries the time at eight times the
+size; a drawn note holds a form in the amount its draw gives it. The class "many distinct labels"
+therefore hangs on a fixed form: `--linear` times `footnotes` at 10 000 units against 80 000
+(`LINEAR_FORMS`), on the phone in the daily search. At the state before the fix it took 595 ms and
+20 767 ms at 8.39 times the length, twice its bound of 10 186 ms; fixed, 411 ms and 3 162 ms, in 7 s.
 
 **Quotes whose depth changes (2026-11-27).** A paragraph over the inline budget is read as written,
 and keeps the quote and list markers of its lines: the parser opens their quotes and items on every
@@ -1711,7 +1851,7 @@ Which definitions a note holds, the block stage does not work out by hand: each 
 matched otherwise than the parser (round one, H1: a definition in a container; round two, G1 to G3: escapes, case
 folding as micromark folds, a label over two lines of a quote, a label `^a b` that is no footnote's). So where the
 note holds a `]:` that may end a label — every definition has one behind its label; the `]:` of a `]]:` whose first
-`]` stands behind no backslash ends none, as a label holds no unescaped `]` —, a heading with a `[` is not known,
+`]` stands behind no odd number of backslashes ends none, as a label holds no unescaped `]` —, a heading with a `[` is not known,
 unless its every `[` stands in a wiki link of its tree read alone (a wiki link is read from its characters alone,
 before anything opens a label there, so no definition changes it), and the
 journal is not known where the letters of its journal's heading stand in that heading's lines as written in their

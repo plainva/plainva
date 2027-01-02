@@ -1,4 +1,4 @@
-import { flushGraphStates, flushTaskViewStates, releaseHeldFieldBlur } from "@plainva/ui";
+import { flushGraphStates, flushTaskViewStates, leaveAllTableCells, releaseHeldFieldBlur } from "@plainva/ui";
 import { foregroundSync } from "./syncService";
 import { pimForegroundSync } from "./pim/pimService";
 import { loadPart } from "@plainva/ui/partLoad";
@@ -77,6 +77,11 @@ export function onAppBackground(): void {
   // A field whose edit waits behind the system's text menu writes now, as the
   // desktop's does when it leaves (lib/systemMenuFocus.ts).
   releaseHeldFieldBlur();
+  // A table cell's field, or one carried over that waits for the tree, writes
+  // now, before the editor's save is flushed below (strand
+  // zelle-offen-beim-zerstoeren, review of 28.12., F3; the desktop does the
+  // same when it leaves, `beforeLeaving.ts`).
+  leaveAllTableCells();
   flushTaskViewStates();
   // Graph pins a person just placed (written 800 ms later otherwise).
   void flushGraphStates();

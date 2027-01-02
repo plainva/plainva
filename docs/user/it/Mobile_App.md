@@ -1,6 +1,6 @@
 # L'app mobile
 
-Ultimo aggiornamento: 2026-12-29
+Ultimo aggiornamento: 2027-01-01
 
 Plainva è disponibile anche come app per Android e iOS. Funziona con gli stessi file Markdown, lo stesso formato **OKF** e lo stesso motore di sincronizzazione dell'app desktop — il tuo vault resta identico in entrambi i mondi.
 
@@ -334,7 +334,9 @@ Android offre due widget, **Oggi** e **Acquisizione rapida**; sull’iPhone se n
 
 Un widget non calcola nulla da sé. Ad app chiusa non gira nulla di Plainva, quindi mostra ciò che l’app ha scritto durante l’ultima esecuzione — per questo conosce un’intera settimana in anticipo e cambia giorno a mezzanotte senza che tu apra nulla. Quando ciò che mostra è di un giorno precedente, l’intestazione dice quando è stato scritto.
 
-Spuntare un’attività nel widget è una richiesta, non una modifica. La spunta compare subito e la riga **verrà applicato all’apertura di Plainva** dice cosa manca ancora; la nota cambia alla prossima apertura, con la sua ricorrenza e la sua sincronizzazione. Un’attività completata nel frattempo altrove resta intatta. Su iPhone serve iOS 17; al di sotto, un tocco sulla riga apre l’attività.
+Spuntare un’attività nel widget è una richiesta, non una modifica. La spunta compare subito e la riga **verrà applicato all'apertura di Plainva** dice cosa manca ancora; la nota cambia alla prossima apertura, con la sua ricorrenza e la sua sincronizzazione. Un’attività completata nel frattempo altrove resta intatta. Su iPhone serve iOS 17; al di sotto, un tocco sulla riga apre l’attività.
+
+Anche la prossima attività sulla schermata di blocco dell'iPhone ha una casella, da iOS 17, ma solo finché **Mostra i titoli nel widget** è attivo: un'attività di cui la schermata di blocco non mostra il nome non si spunta lì. Un'attività spuntata resta, con **verrà applicato all'apertura di Plainva**, finché l'app non l'ha scritta alla prossima apertura; solo allora sale la successiva. Con l'iPhone bloccato, un tocco sulla casella chiede prima Face ID, Touch ID o il codice; l'attività viene registrata solo dopo lo sblocco. Se prima dello sblocco l'attività o la sua nota sono cambiate — rinominata, spostata, completata altrove o con una riga aggiunta sopra —, il tocco decade senza avviso.
 
 In **Impostazioni → Avvio e comportamento → Widget** due interruttori decidono cosa può lasciare l’app: **Mostra i titoli nel widget** e **Mostra gli appuntamenti nel widget**. Valgono solo per questo dispositivo. Uno spazio cifrato bloccato non mostra nulla in ogni caso: Plainva svuota il widget quando si blocca.
 

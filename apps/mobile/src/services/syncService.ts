@@ -1,4 +1,6 @@
 import { sameStoredValue, SignInLookupError } from "@plainva/core";
+import { filesFreshnessOf, openFilesFreshness } from "./filesFreshness";
+import type { FilesFreshness } from "@plainva/ui/filesFreshness";
 import { clearMobileCommentWorker, setMobileCommentWorker } from "./commentWorker";
 import type { DeletionJournal, DriveSyncTarget, SettingsOnlySync, SyncWorker } from "./syncModules";
 // The sync's engine, the providers' targets and the encrypted workspace load with the first vault that syncs, not
@@ -420,7 +422,12 @@ export function startSyncIfConfigured(v: MobileVault): Promise<void> {
  * and the step's last release starts it.
  */
 export function startSyncAfterBoot(v: MobileVault): Promise<void> {
-  return inStartChain(() => startSyncDecided(v));
+  // Opened before the chain, so a calendar cycle that ends while the start waits in it already waits too.
+  const fresh = openFilesFreshness(v.vaultId);
+  const started = inStartChain(() => startSyncDecided(v));
+  // Decided: a start that built no file worker (no provider, files off, paused, held) has none to wait for.
+  void started.then(() => fresh.settle(), () => fresh.settle());
+  return started;
 }
 
 let startChain: Promise<void> = Promise.resolve();
@@ -984,7 +991,7 @@ if (typeof window !== "undefined") window.addEventListener("online", () => { ask
  * cannot be read is "nothing known" for a vault without a workspace in memory;
  * a runtime with one is held and asked again by itself (review B2, round 12).
  */
-async function holdForEncryptedRemote(v: MobileVault, p: MobileSyncProvider, rawTarget: ISyncTarget, generation: number): Promise<boolean> {
+async function holdForEncryptedRemote(v: MobileVault, p: MobileSyncProvider, rawTarget: ISyncTarget, generation: number, mark: FilesFreshness | null = null): Promise<boolean> {
   try {
     const ports = await mobileEncryptedRemotePorts(v.vaultId);
     // A decommission (or a lift) that passed its gate and stopped (review B2, rounds 8 to 10): never a sync on it —
@@ -1004,6 +1011,8 @@ async function holdForEncryptedRemote(v: MobileVault, p: MobileSyncProvider, raw
         const attempt = held?.vaultId === v.vaultId ? held.attempt : 0;
         held = { vaultId: v.vaultId, attempt: attempt + 1 };
         setState({ status: "error", message: null });
+        // Asked again by itself: a file sync may follow, so the write-back waits for it (to the cap at most).
+        mark?.expectFiles();
         const delay = encryptedRemoteRetryDelay(attempt);
         encryptedRemoteRetry = setTimeout(() => {
           encryptedRemoteRetry = null;
@@ -1013,6 +1022,7 @@ async function holdForEncryptedRemote(v: MobileVault, p: MobileSyncProvider, raw
       }
     } else if (leaving) {
       held = { vaultId: v.vaultId, attempt: 0 };
+      mark?.noFiles();
       setState({ status: "error", message: i18n.t(leaving === "lift" ? "workspaceSecurity.liftUnfinished" : "workspaceSecurity.decommissionUnfinished"), errorKind: "pair-required" });
       return true;
     }
@@ -1023,6 +1033,7 @@ async function holdForEncryptedRemote(v: MobileVault, p: MobileSyncProvider, raw
     if (v.workspaceRuntime && carried === null) {
       // Asked again, it is opened anew (`askHeldAgain`), also where no step retired it (review B2, round 12, H-3).
       held = { vaultId: v.vaultId, attempt: 0, reopen: v };
+      mark?.noFiles();
       setState({ status: "off", message: null });
       return true;
     }
@@ -1038,6 +1049,7 @@ async function holdForEncryptedRemote(v: MobileVault, p: MobileSyncProvider, raw
     if (status) {
       await markEncryptedRemoteJoined(ports);
       held = { vaultId: v.vaultId, attempt: 0 };
+      mark?.noFiles();
       setState({ status: "error", message: i18n.t(status.phase === "locked" ? "workspaceSecurity.lockedMessage" : "workspaceSecurity.keyBundleMissingMessage"), errorKind: "pair-required" });
       return true;
     }
@@ -1055,6 +1067,8 @@ async function holdForEncryptedRemote(v: MobileVault, p: MobileSyncProvider, raw
     const attempt = held?.vaultId === v.vaultId ? held.attempt : 0;
     held = { vaultId: v.vaultId, attempt: attempt + 1 };
     if (verdict.kind === "waiting") {
+      // A file sync runs once the folder is confirmed: the write-back waits for it (to the cap at most).
+      mark?.expectFiles();
       // A calm wait with its reason, never a red error for a retry.
       const delay = encryptedRemoteRetryDelay(attempt);
       setState({ status: "retrying", message: i18n.t(heldFolderMessageKey(verdict)), errorKind: "pair-required", retryAt: Date.now() + delay });
@@ -1063,6 +1077,8 @@ async function holdForEncryptedRemote(v: MobileVault, p: MobileSyncProvider, raw
         if (generation === startGeneration) void restartSyncIfActive(v.vaultId);
       }, delay);
     } else {
+      // Held for good: no file sync to wait for.
+      mark?.noFiles();
       setState({ status: "error", message: i18n.t(heldFolderMessageKey(verdict)), errorKind: "pair-required" });
     }
     return true;
@@ -1842,7 +1858,10 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   if (rawTarget instanceof sync.DriveSyncTarget && !(await readDriveDestination(v.vaultId, p)).id) {
     rawTarget.onRootFolderResolved = (info) => { resolvedDriveRoot = { id: info.id, path: info.path }; };
   }
-  if (await holdForEncryptedRemote(v, p, rawTarget, generation)) return;
+  // The mark of this boot learns what the gate decides: a folder whose verdict is still to come makes the write-back
+  // wait for its file sync (to the cap at most), one held for good for nothing, as the desktop's held branch does
+  // (third review, F3).
+  if (await holdForEncryptedRemote(v, p, rawTarget, generation, filesFreshnessOf(v.vaultId))) return;
   const { target, runner: settingsSync } = await prepareMobileSettingsSync(v, p, rawTarget);
   if (workspace && v.workspaceRuntime && v.workspaceState) {
     const objectStore = workspace.createProviderWorkspaceObjectStore(workspaceProvider(p.provider), rawTarget);
@@ -1858,6 +1877,9 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
       await settleCancelledStart(v);
       return;
     }
+    // The mark of this boot, held by the worker's hooks: a cycle of a worker a later boot replaced ends on its own.
+    const encryptedFresh = filesFreshnessOf(v.vaultId);
+    encryptedFresh?.expectFiles();
     const encrypted = new workspace.EncryptedWorkspaceWorker(objectStore, v.workspaceState, v.belowChain, v.workspaceRuntime, {
       intervalMs: syncIntervalMs(),
       ownDeletions: v.ownDeletions,
@@ -1895,6 +1917,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
     encrypted.onFilesChanged = (paths) => { void v.reindexPaths(paths); notifyPulledFiles(paths); };
     // The first cycle has looked: a file the index finds as new from now on
     // goes into the workspace queue at once, as with the plain worker (3.119).
+    encryptedFresh?.fileWorker(encrypted);
     encrypted.onFirstCycleComplete = () => {
       setFirstPullDone(true);
       v.markFirstSyncComplete();
@@ -1945,6 +1968,9 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   const journal = new sync.DeletionJournal(v.belowChain, await mobileSyncDeviceId());
   if (generation !== startGeneration) return; // stopped meanwhile (finding 4)
   deletionJournal = journal;
+  // The mark of this boot, held by the worker's hooks: a cycle of a worker a later boot replaced ends on its own.
+  const filesFresh = filesFreshnessOf(v.vaultId);
+  filesFresh?.expectFiles();
   const w = new sync.SyncWorker(engine, target, v.syncRepo!, v.belowChain, v.syncQueue!, syncIntervalMs(), {
     // The phone's download window comes from the core (lever A1), next to the desktop's default.
     ...sync.PHONE_DOWNLOAD_WINDOW,
@@ -1996,6 +2022,7 @@ async function startWorker(v: MobileVault, p: MobileSyncProvider, generation: nu
   w.onProgress = (p) => {
     setProgress(p ? { current: p.current, total: p.total } : null);
   };
+  filesFresh?.fileWorker(w);
   w.onFirstCycleComplete = (outcome) => {
     setFirstPullDone(true);
     // From now on a missing cloud folder is an error, never a new one (fifth review, 2).

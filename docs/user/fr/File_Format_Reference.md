@@ -1,6 +1,6 @@
 # Référence du format de fichier
 
-Dernière mise à jour : 2026-11-19
+Dernière mise à jour : 2026-12-31
 
 Cette page est le contrat précis, tel qu'il est stocké sur le disque, pour **chaque fichier d'un vault Plainva**. Elle est écrite pour qu'un outil — un autre programme, un script ou un assistant IA — puisse lire et modifier en toute sécurité les fichiers du vault directement, sans passer par l'interface de Plainva. Si vous utilisez seulement l'application, vous n'avez jamais besoin de cette page ; les [autres pages du guide](README.md) couvrent l'usage normal.
 
@@ -146,6 +146,7 @@ Les extras de note propres à Plainva sont regroupés sous une seule clé `plain
 | `tasks` | `false` | Exclut les cases à cocher de cette note de la [vue Tâches](Tasks.md) |
 | `templateFor` | liste de liens wiki vers des fichiers `.base` | Associe un **modèle** aux bases de données listées (pertinent seulement pour les notes à l'intérieur du dossier de modèles) |
 | `pim` | correspondance (voir plus bas) | Ancre reliant la note à un événement de calendrier, une tâche ou un e-mail externe |
+| `events` | liste de correspondances (voir plus bas) | Relie une entrée de base de données au rendez-vous sous lequel elle a été inscrite au calendrier |
 | `ai` | mapping `{cloud, web}`, chacun `allow` ou `deny` | Règle de confidentialité IA de cette note (voir ci-dessous) |
 
 Toutes sont facultatives. Si vous n'en écrivez aucune, omettez entièrement la clé `plainva:`. Les valeurs invalides sont ignorées à la lecture, jamais traitées comme une erreur.
@@ -166,6 +167,23 @@ plainva:
 **Ce qui décrit l'origine.** Pour une tâche, ce qui compte, ce sont `uid` et `list` — un `uid` est unique chez UN fournisseur, pas à travers deux. `provider` (`google`, `microsoft`, `caldav`) et `identity` (l'identité de compte vérifiée, quand le fournisseur en propose une) le précisent davantage, et les deux survivent à une reconnexion. `account` est l'identifiant de compte LOCAL : Plainva continue de l'écrire pour que les anciennes versions puissent lire l'ancre, mais ne le compare plus — il est frappé à neuf à chaque connexion, ce qui explique précisément pourquoi un compte reconnecté importait autrefois ses tâches une seconde fois. Si vous écrivez vous-même des ancres, définissez `uid` et `list` ; `provider`/`identity` sont recommandés, `account` n'est pas nécessaire. Plainva ajoute `recurring: true` à une ancre de tâche dès qu'il a vu le fournisseur faire revenir la tâche (terminée, puis rouverte sous le même `uid` avec une date ultérieure — ou, lorsque le fournisseur indique lui-même que la tâche se répète, comme le fait un rappel sur l'iPhone, simplement ouverte sous le même `uid` avec une date ultérieure). Cette clé est purement informative, n'est jamais comparée et peut être supprimée.
 
 **Le nom de fichier ne fait pas partie de l'identité.** Une tâche reflétée porte le nom de son titre (`<titre>.md`, à titre égal `<titre> 2.md`, etc.) ; l'association se fait uniquement par l'ancre. Les outils peuvent renommer et déplacer le fichier tant que l'ancre reste. Les noms de la forme `<titre> — <16 ou 64 chiffres hexadécimaux>.md` proviennent des versions de Plainva du 12 au 24 septembre 2026 : les chiffres sont le début d'un SHA-256 sur fournisseur, identité, liste et `uid`. La vue des tâches propose une fois de les renommer d'après leur titre — seulement si les chiffres correspondent à l'ancre du même fichier.
+
+`events` est écrit par **Ajouter au calendrier** (voir [Calendrier & tâches externes](Calendar_and_Tasks.md)) : une correspondance par rendez-vous sous lequel l'entrée a été inscrite au calendrier. Exemple :
+
+```yaml
+plainva:
+  events:
+    - uid: 7f3c9a2e-5b1d-4e8a-9c0f-2d6b8e4a1c37
+      account: 3f9c21ab
+      calendar: personal
+      dateField: due
+      start: 2027-03-11 20:00
+      at: 2027-03-11T19:00:00Z
+```
+
+`uid` est l'identifiant du rendez-vous chez le fournisseur, `account` l'identifiant local du compte et `calendar` le calendrier dans lequel il a été créé. `dateField` nomme la propriété qui porte la date de l'entrée : quand le rendez-vous est déplacé, Plainva y écrit la nouvelle date. `start` est la date (`YYYY-MM-DD`) ou la date et l'heure (`YYYY-MM-DD HH:MM`) écrites là en dernier, à l'heure locale de l'appareil qui les a écrites. `at` est le début du rendez-vous comme instant en UTC, à la minute, exactement sous la forme `YYYY-MM-DDTHH:MM:00Z`. Plainva ne l'écrit que pour un rendez-vous avec heure dont le début est un instant fixe, et jamais pour un rendez-vous sur la journée entière ni pour un rendez-vous sans fuseau horaire propre. Un déplacement se juge à `at` : le même rendez-vous lu dans un autre fuseau horaire n'est donc pas un déplacement. Plainva ne prend `at` que du rendez-vous lui-même, jamais de `start`.
+
+Les outils doivent laisser `at` inchangé. Une entrée sans `at` a été écrite avant que `at` n'existe : Plainva compare `start` à l'heure du rendez-vous et, là où elles concordent, complète `at` à partir du rendez-vous. Une valeur qui n'a pas exactement cette forme compte comme absente. Une valeur de cette forme mais changée pour un autre instant ne se distingue pas d'une vraie : la synchronisation suivante la prend pour un déplacement et écrit la date réelle du rendez-vous, `start` et `at`. La valeur changée ne devient jamais la date. Modifier à la main la propriété de date ou `start` n'écrit rien dans le rendez-vous. Si l'entrée porte `at`, la synchronisation suivante laisse les deux jusqu'à ce que le rendez-vous lui-même soit déplacé. Sans `at` (un rendez-vous sur la journée entière, un rendez-vous sans fuseau horaire propre, une entrée plus ancienne), Plainva compare `start` à l'heure du rendez-vous et, là où elles diffèrent, réécrit la date du rendez-vous. Une entrée sans `uid` ou `dateField` valide est ignorée. Retirer une entrée de `events` détache seulement la note de son rendez-vous ; rien n'est supprimé chez le fournisseur.
 
 `templateFor` est le contrat de champ de l'association de modèle (voir [bases de données](Databases_Base.md)) : sur une note à l'intérieur du dossier de modèles, il liste les bases de données dont le menu **Entrée** affiche le modèle par défaut. Les valeurs sont des liens wiki complets, extension `.base` incluse — nus (`"[[Tasks.base]]"` correspond au fichier de ce nom dans n'importe quel dossier, et survit donc à un simple déplacement de dossier) ou qualifiés par un chemin (`"[[Projekte/Tasks.base]]"` correspond exactement à ce chemin). Plainva écrit des liens nus et ne les qualifie que lorsque deux fichiers `.base` de même nom existent. Un scalaire à la place d'une liste est toléré. Quand un élément est créé à partir du modèle, `templateFor` — contrairement aux autres clés `plainva:` — n'est **pas** copié dans la nouvelle note.
 

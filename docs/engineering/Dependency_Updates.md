@@ -441,6 +441,31 @@ a major update and the maintainer's decision. When the edge is gone,
 delete the folder and the `[patch.crates-io]` entry and check that
 Cargo.lock still has no `zbus` 4.x and no `secret-service`.
 
+## Capacitor: the generated native files move with it
+
+`apps/mobile/ios/App/CapApp-SPM/Package.swift` and
+`apps/mobile/android/capacitor.settings.gradle` are written by `cap sync` from
+what is installed, and committed. The mobile workflows run `cap sync` before
+every native build, so a stale copy never reaches a build, but a reader takes
+it for the truth: before 8.7.2 the committed `Package.swift` still pinned
+`capacitor-swift-pm` 8.5.0 while the app shipped 8.6.3.
+`apps/mobile/src/capacitorNativeFiles.test.ts` compares both files with
+`node_modules`: the iOS runtime pin, the Android runtime, and every plugin by
+name, version and the `@capacitor/core` it was resolved against. An update of
+`@capacitor/*` or a plugin, including a Dependabot PR, turns it red until
+the files follow: run `pnpm --filter mobile sync` and commit the two files
+with the update. This is a deliberate guard, not a flaky test.
+
+Since 8.7 (GHSA-7h4g-wwcm-g79w) the iOS bridge drops a plugin call that
+comes from any frame but the main one: nothing reaches the plugin, and the
+promise in that frame never settles. Plainva calls plugins from the main frame only. The mail body and the
+other `srcDoc` frames run no script (`sandbox` without `allow-scripts`), so
+nothing changes for them. A new frame that needs a plugin must ask the main
+frame through `postMessage`; it cannot call the bridge itself.
+`apps/mobile/src/platform/bridgeMeterContract.test.ts` loads the installed
+`native-bridge.js` of both platforms and checks that the bridge meter still
+wraps `toNative` the way the bridge calls it.
+
 ## Nix inputs: moved by hand before a release
 
 `flake.lock` pins the nixpkgs revision that the flake in `flake.nix` builds

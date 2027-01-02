@@ -1,7 +1,7 @@
 import { useCallback, useMemo, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactElement } from "react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import { resolveTaskOrdinal, setChecklistTaskDone, setChecklistTaskDue } from "@plainva/core";
+import { setChecklistTaskDone, setChecklistTaskDue } from "@plainva/core";
 import { AreaBoundary,
   calendarDay,
   errorText,
@@ -14,6 +14,7 @@ import { AreaBoundary,
   useTasksForQueries,
   useTasksPluginSettings,
   useTodayKey,
+  taskLineChange,
   type InlineLinkHandlers,
   type PlannerRow,
   type TaskRowSheet,
@@ -71,20 +72,23 @@ export function PhoneTasksQuery({ vault, source, notePath, onOpenNote, onEditQue
   /** Every write of a task line: through the editor for this note, else through the vault. */
   const mutateCheckbox = useCallback<MutateCheckbox>(
     async (task, mutate) => {
-      const apply = (text: string): string | null => {
-        const ordinal = resolveTaskOrdinal(text, task);
-        if (ordinal < 0) return null;
-        const next = mutate(text, ordinal);
-        return next.changed ? next.content : null;
-      };
+      // A due date that stays because a second one would become it is said as such, as on the desktop.
+      const { apply, keptText } = taskLineChange(task, mutate);
       if (task.path === notePath) {
-        if (!changeNote(apply)) toast.info(t("tasks.promoteStale"));
+        if (!changeNote(apply)) {
+          const said = keptText();
+          if (said) toast.warning(said);
+          else toast.info(t("tasks.promoteStale"));
+        }
         return;
       }
       try {
         if ((await vaultOps.update(vault, task.path, apply)).changed) {
           syncSoon();
           window.dispatchEvent(new CustomEvent("m-vault-changed"));
+        } else {
+          const said = keptText();
+          if (said) toast.warning(said);
         }
       } catch (e) {
         toast.error(errorText(e));

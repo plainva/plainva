@@ -19,6 +19,9 @@ export interface EventCursor {
   token: string;
   /** When the last FULL refresh ran (epoch ms). */
   fullAt: number;
+  /** The device zone that full refresh read the calendar in (`deviceZone`); absent in a cursor written before it,
+   * which reads as "not known" (anker-nach-zonenwechsel, 2026-12-30). */
+  zone?: string;
 }
 
 /** How long a calendar may run on deltas before a full refresh re-anchors it.
@@ -27,16 +30,16 @@ export interface EventCursor {
 export const FULL_REFRESH_MAX_AGE_MS = 60 * 60 * 1000;
 
 export function encodeEventCursor(c: EventCursor): string {
-  return JSON.stringify({ t: c.token, f: c.fullAt });
+  return JSON.stringify(c.zone === undefined ? { t: c.token, f: c.fullAt } : { t: c.token, f: c.fullAt, z: c.zone });
 }
 
 export function decodeEventCursor(raw: string | null | undefined): EventCursor | null {
   if (!raw) return null;
   try {
-    const o = JSON.parse(raw) as { t?: unknown; f?: unknown };
+    const o = JSON.parse(raw) as { t?: unknown; f?: unknown; z?: unknown };
     if (typeof o?.t !== "string" || !o.t) return null;
     const fullAt = typeof o.f === "number" && Number.isFinite(o.f) ? o.f : 0;
-    return { token: o.t, fullAt };
+    return typeof o.z === "string" && o.z ? { token: o.t, fullAt, zone: o.z } : { token: o.t, fullAt };
   } catch {
     // A cursor written before this format existed, or a truncated write. Not an
     // error — it simply means the next run is a full refresh.
@@ -48,16 +51,23 @@ export function decodeEventCursor(raw: string | null | undefined): EventCursor |
  * Whether this calendar needs a full refresh rather than a delta step.
  *
  * True when there is no usable cursor at all, when the last full refresh has
- * aged out, or when the target cannot do deltas in the first place.
+ * aged out, when the target cannot do deltas in the first place, or when the
+ * device's zone is not the one the last full refresh read the calendar in
+ * (`zone`, anker-nach-zonenwechsel, 2026-12-30): a floating time's instants are
+ * that zone's, and a delta reads only what changed at the provider, so after a
+ * change of zone the rows would keep the old zone's instants until the next
+ * full refresh. A cursor without a zone counts as another zone, once.
  */
 export function needsFullRefresh(
   cursor: EventCursor | null,
   now: number,
   supportsDelta: boolean,
-  maxAgeMs: number = FULL_REFRESH_MAX_AGE_MS
+  maxAgeMs: number = FULL_REFRESH_MAX_AGE_MS,
+  zone?: string
 ): boolean {
   if (!supportsDelta) return true;
   if (!cursor) return true;
+  if (zone !== undefined && cursor.zone !== zone) return true;
   // A stored time in the future means the clock moved backwards (NTP
   // correction, timezone repair, a hand-set device). Reading that as "very
   // fresh" would grant an unbounded delta run until the clock caught up, so

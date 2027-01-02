@@ -165,6 +165,9 @@ describe("the reading the table's rows are made by (`UNREAD_READING`)", () => {
   // read. Change the reading, raise `UNREAD_READING`, record the new hash under it (never change one a release carried).
   const READINGS: Record<number, string> = {
     1: "6342c63903ed5acb84dcb2651735e76e1b2b480800df2a564cd724a0901c15b3",
+    // The block stage proves more cuts in a paragraph that begins with `[`, and gives up at others it read through
+    // before (blockstufe-definition-ueber-schnitt): the corpus reads alike.
+    2: "6342c63903ed5acb84dcb2651735e76e1b2b480800df2a564cd724a0901c15b3",
   };
   it("gives the answer recorded for its number", () => {
     const corpus: string[] = [];

@@ -163,6 +163,8 @@ public class DevicePimPlugin: CAPPlugin, CAPBridgedPlugin {
             "startTs": ms(ev.startDate),
             "endTs": ms(ev.endDate),
             "allDay": ev.isAllDay,
+            // No zone of its own: EventKit reads its wall clock in the device's zone (`DeviceEventRecord.floating`).
+            "floating": !ev.isAllDay && ev.timeZone == nil,
             "version": version(ev),
         ]
         if let loc = ev.location, !loc.isEmpty { o["location"] = loc }

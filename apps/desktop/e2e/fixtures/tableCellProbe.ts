@@ -3,6 +3,8 @@ import { EditorView, drawSelection, keymap } from "@codemirror/view";
 import { defaultKeymap } from "@codemirror/commands";
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { markdownDecorationPlugin, tableField } from "../../../../packages/ui/src/components/LivePreviewPlugin";
+import { leaveAllTableCells } from "../../../../packages/ui/src/components/tableCellsOwed";
+import { getDiagnostics } from "../../../../packages/ui/src/services/diagnosticsLog";
 import { editorTheme, markdownTheme } from "../../../../packages/ui/src/components/MarkdownTheme";
 import { heldFieldBlur, installSystemMenuFocusGuard, releaseHeldFieldBlur } from "../../../../packages/ui/src/lib/systemMenuFocus";
 import "../../../../packages/ui/src/styles/base-colors.css";
@@ -67,6 +69,34 @@ function createProbe() {
     /** What the app does before it goes (beforeLeaving.ts). */
     leave() {
       releaseHeldFieldBlur();
+    },
+    /** What the app does before it goes for the cells of a table, without the blur (beforeLeaving.ts, the phone's appLifecycle.ts). */
+    leaveCells() {
+      leaveAllTableCells();
+    },
+    /**
+     * A long note: `paragraphs` lines of prose, then the table of
+     * `TABLE_DOC` and a line below, scrolled so the table is in view (the
+     * caret stays on the first line, so the table shows as its widget).
+     */
+    showLongNote(paragraphs: number) {
+      const prose = Array.from({ length: paragraphs }, (_, i) => `Zeile ${i} mit etwas Text.`).join("\n\n");
+      this.switchTo(`${prose}\n\n${TABLE_DOC}\n`);
+      const at = view.state.doc.toString().indexOf("| Topic |");
+      view.dispatch({ effects: EditorView.scrollIntoView(at, { y: "center" }) });
+    },
+    /**
+     * The whole note replaced from outside, every line above the table
+     * different, as a sync of a note edited on another device can bring it:
+     * the parse has to read it all again before it reaches the table.
+     */
+    replaceAboveTheTable() {
+      const text = view.state.doc.toString();
+      view.dispatch({ changes: { from: 0, to: text.length, insert: text.replaceAll("Zeile ", "Line ") } });
+    },
+    /** The ways the carrying over of a cell went, as the diagnostics log names them (never the text). */
+    carryLog() {
+      return getDiagnostics().map((d) => d.message).filter((m) => m.startsWith("table cell carr"));
     },
   };
 }

@@ -112,7 +112,11 @@ export function driveApiFake(options: DriveApiFakeOptions = {}) {
       const it = items.get(decodeURIComponent(idm[1]!));
       if (!it) return json(404, { error: { code: 404, message: "File not found" } });
       if (method === "GET") {
-        if (u.searchParams.get("alt") === "media") return new Response(it.content as unknown as BodyInit, { status: 200 });
+        if (u.searchParams.get("alt") === "media") {
+          // As the real API: a folder has no bytes to download.
+          if (it.folder) return json(403, { error: { code: 403, message: "Only files with binary content can be downloaded. Use Export with Docs Editors files.", errors: [{ reason: "fileNotDownloadable" }] } });
+          return new Response(it.content as unknown as BodyInit, { status: 200 });
+        }
         return json(200, view(it));
       }
       if (method === "DELETE") {

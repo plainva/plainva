@@ -704,3 +704,86 @@ describe("hover rules are guarded by @media (hover: hover) (sticky touch hover)"
     expect(unguardedHovers(css)).toEqual([".a:hover", ".b:hover", ".c:not(:hover)", ".d:hover"]);
   });
 });
+
+/**
+ * Reduced motion follows the motion setting (issue 245, lib/motion.ts in
+ * @plainva/ui). "Off" has to take out what the system's "reduce motion" takes
+ * out, and "On" has to keep it: so a rule under
+ * `@media (prefers-reduced-motion: reduce)` is scoped to
+ * `:root:not([data-motion="on"])`, and the same rule stands for
+ * `:root[data-motion="off"]` outside the media query. Before, the phone's
+ * setting reached only the duration tokens and spinners kept turning under
+ * "Off".
+ */
+function reducedMotionRules(css: string): { scoped: string[]; unscoped: string[]; topLevel: Set<string> } {
+  const clean = css
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, (s) => s.replace(/[{};]/g, "_"));
+  const scoped: string[] = [];
+  const unscoped: string[] = [];
+  const top = new Set<string>();
+  const stack: string[] = [];
+  let buf = "";
+  for (const ch of clean) {
+    if (ch === "{") {
+      const head = buf.trim().replace(/\s+/g, " ");
+      if (head && !head.startsWith("@")) {
+        const inReduce = stack.some((ctx) => /^@media\b/i.test(ctx) && /prefers-reduced-motion\s*:\s*reduce/i.test(ctx));
+        for (const selector of topLevel(head, /,/).map((s) => s.trim())) {
+          if (inReduce) (selector.includes(':not([data-motion="on"])') ? scoped : unscoped).push(selector);
+          else if (stack.every((ctx) => !ctx.startsWith("@"))) top.add(selector);
+        }
+      }
+      stack.push(head);
+      buf = "";
+    } else if (ch === ";") {
+      buf = "";
+    } else if (ch === "}") {
+      stack.pop();
+      buf = "";
+    } else {
+      buf += ch;
+    }
+  }
+  return { scoped, unscoped, topLevel: top };
+}
+
+/** What a stylesheet gets wrong about the motion setting, one line per selector. */
+function motionSettingGaps(css: string): string[] {
+  const { scoped, unscoped, topLevel: top } = reducedMotionRules(css);
+  const gaps = unscoped.map((selector) => `not scoped to :not([data-motion="on"]): ${selector}`);
+  for (const selector of scoped) {
+    const off = selector.replace(':not([data-motion="on"])', '[data-motion="off"]');
+    if (!top.has(off)) gaps.push(`no rule for [data-motion="off"]: ${off}`);
+  }
+  return gaps;
+}
+
+describe("reduced motion follows the motion setting (issue 245)", () => {
+  it("pairs every reduced-motion rule with its data-motion=\"off\" twin and lets data-motion=\"on\" keep motion", () => {
+    const sheets = [...Object.values(STYLE_FILES), ...themeFiles().filter((rel) => rel.endsWith(".css"))];
+    expect(sheets.flatMap((rel) => motionSettingGaps(sourceFile(rel)).map((gap) => `${rel}: ${gap}`))).toEqual([]);
+  });
+
+  it("flags an unscoped rule and a scoped rule without its twin", () => {
+    const css = [
+      `@media (prefers-reduced-motion: reduce) { .a { animation: none; } }`,
+      `@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .b { animation: none; } }`,
+      `@media (prefers-reduced-motion: reduce) { :root:not([data-motion="on"]) .c { animation: none; } }`,
+      `:root[data-motion="off"] .c { animation: none; }`,
+      `@media (hover: hover) { .d:hover { color: red; } }`,
+    ].join("\n");
+    expect(motionSettingGaps(css)).toEqual([
+      'not scoped to :not([data-motion="on"]): .a',
+      'no rule for [data-motion="off"]: :root[data-motion="off"] .b',
+    ]);
+  });
+
+  it("asks the motion setting in code, never the media query alone", () => {
+    const offenders = sourceTexts(["apps/desktop/src", "packages/ui/src", "apps/mobile/src"], "shipped")
+      .filter((f) => f.rel !== "packages/ui/src/lib/motion.ts")
+      .filter((f) => /matchMedia\s*\(\s*["'`]\(prefers-reduced-motion/.test(f.text))
+      .map((f) => f.rel);
+    expect(offenders, "use motionReduced() from @plainva/ui (lib/motion.ts)").toEqual([]);
+  });
+});

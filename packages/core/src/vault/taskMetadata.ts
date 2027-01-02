@@ -32,8 +32,9 @@ const symbols: Record<string, Field> = { "➕": "created", "✅": "completed", "
  * Read as the field; a new field is written with the first sign, as the
  * plugin writes it.
  *
- * A second sign is a field only when it stands in the field block at the end
- * of the line (`fieldBlockStart`, where the plugin reads its fields), a valid
+ * A second sign is a field only when the plugin's loop takes it off the end
+ * of the line as a date field (`pluginDateFieldStarts`, where and how the
+ * plugin reads its fields; a sign another field swallowed is words), a valid
  * date follows it, and the line carries no other sign of the same field
  * outside code (neither the first sign nor another second one). Otherwise
  * every second sign of that field is text, as it was before Plainva read
@@ -90,6 +91,11 @@ function outsideCode(text: string, offset: number, ranges: ReturnType<typeof cod
  * Written without the `u` flag, as the plugin writes them. One addition of
  * Plainva's own: a due date with the time of day Plainva writes after it
  * (`📅 2026-01-05 14:30`), so that time does not end the block it is part of.
+ * A named limit that follows from it: `Two 📅 2026-01-05 🗓 2026-01-06 09:15`
+ * reads its `🗓` with that time as a second due date, where the plugin sees
+ * words, so taking the `📅` away is refused there (`setTasksField`) though the
+ * plugin would read no due date afterwards. Refused, nothing is lost; let
+ * through, Plainva itself would read `🗓` as the due date at once.
  */
 const PLUGIN_FIELDS_FROM_END: readonly RegExp[] = [
   /(🔺|⏫|🔼|🔽|⏬)\uFE0F?$/,
@@ -113,15 +119,18 @@ const PLUGIN_FIELDS_FROM_END: readonly RegExp[] = [
 /** The plugin's block link, taken off the body before the fields (`Task.parseTaskSignifiers`). */
 const PLUGIN_BLOCK_LINK = / \^[a-zA-Z0-9-]+$/;
 const isBlank = (char: string) => /\s/.test(char);
+/** The patterns of `PLUGIN_FIELDS_FROM_END` that take a due or a scheduled date off the line. */
+const PLUGIN_DATE_FIELDS: ReadonlySet<RegExp> = new Set(PLUGIN_FIELDS_FROM_END.filter((pattern) => /^\(\?:(?:📅|⏳)/u.test(pattern.source)));
+
 /**
- * Where the field block at the end of the line starts: the plugin's loop,
- * run on offsets of the text instead of on a copy, so a sign can be asked
- * whether it stands in it. The body is trimmed and its block link taken off,
- * then every field pattern is tried in turn and its match cut away (and the
- * rest trimmed), round after round while one matched, at most 21 rounds.
- * What stays is the description; everything after it is the block.
+ * Where the loop of the Tasks plugin took a due or a scheduled date off the
+ * end of the line: the index of each such field's sign. Only these are the
+ * fields the plugin reads; a sign that the block reaches but some other field
+ * swallowed (a tag runs on over a tab: `#work\t🗓\t2026-01-06`) is words to
+ * the plugin, and so to Plainva (review 3, F5).
  */
-function fieldBlockStart(text: string): number {
+function pluginDateFieldStarts(text: string): Set<number> {
+  const starts = new Set<number>();
   let from = 0, to = text.length;
   const trim = () => {
     while (from < to && isBlank(text[from])) from++;
@@ -135,11 +144,16 @@ function fieldBlockStart(text: string): number {
     matched = false;
     for (const pattern of PLUGIN_FIELDS_FROM_END) {
       const match = pattern.exec(text.slice(from, to));
-      if (match) { to = from + match.index; trim(); matched = true; }
+      if (match) {
+        if (PLUGIN_DATE_FIELDS.has(pattern)) starts.add(from + match.index);
+        to = from + match.index;
+        trim();
+        matched = true;
+      }
     }
     runs++;
   } while (matched && runs <= 20);
-  return to;
+  return starts;
 }
 /**
  * The signs of a line that are fields, outside code: every first sign, and a
@@ -152,8 +166,8 @@ function fieldMarks(text: string, ranges: ReturnType<typeof codeSpanRanges>): Re
   if (!marks.some((match) => match[1] in ALIASES)) return marks;
   const signsOf = new Map<Field, number>();
   for (const match of marks) signsOf.set(fieldOf(match[1]), (signsOf.get(fieldOf(match[1])) ?? 0) + 1);
-  const block = fieldBlockStart(text);
-  return marks.filter((match) => !(match[1] in ALIASES) || (match.index >= block && signsOf.get(ALIASES[match[1]]) === 1 && tasksDayNumber(text.slice(match.index + match[0].length).match(/^\S+/)?.[0] ?? "") !== null));
+  const taken = pluginDateFieldStarts(text);
+  return marks.filter((match) => !(match[1] in ALIASES) || (taken.has(match.index) && signsOf.get(ALIASES[match[1]]) === 1 && tasksDayNumber(text.slice(match.index + match[0].length).match(/^\S+/)?.[0] ?? "") !== null));
 }
 function tokens(text: string, ranges = codeSpanRanges(text)): Token[] {
   const out: Token[] = [];
@@ -262,7 +276,12 @@ export function withoutTasksDueDate(text: string): string {
  * second sign of the field would be read once the first is gone
  * (`Two 📅 2026-01-05 📆 2026-01-06`, both in the block at the end), the line
  * stays as it is. The date after it is text the task carries, and writing to
- * it next (Undo, a new date) would overwrite what was typed there.
+ * it next (Undo, a new date) would overwrite what was typed there. This holds
+ * for the same field only, by decision: a removal that brings a sign of
+ * ANOTHER field into the block (`Warte ⌛ 2026-01-10 ^x 📅 2026-01-08` loses
+ * its `📅`, and `⌛` is then scheduled) goes through. Nothing is written over
+ * there, the plugin reads the result the same way, and a refusal would keep a
+ * due date the user took away while saying nothing true of why.
  */
 export function setTasksField(text: string, field: Field, value: string | null): string {
   const found = tokens(text).filter(t => t.field === field);

@@ -30,6 +30,7 @@ import { initTheme } from "./services/theme";
 import { initDensity } from "./services/density";
 import { initTagColors } from "./services/tagColors";
 import { initLinkStyle } from "./services/linkStyle";
+import { initMotionPref } from "./services/motion";
 import { initSpellcheck } from "./services/spellcheck";
 import { initDeviceClock } from "./services/deviceClock";
 import { initDefaultViewMode } from "./services/viewModeDefault";
@@ -55,6 +56,8 @@ initDensity();
 initTagColors();
 // How links look on this device (Appearance -> Links).
 initLinkStyle();
+// Motion on this device: system, on or off (Appearance -> Display, issue 245).
+initMotionPref();
 // The device's spell-checking switch (off until the store says otherwise).
 initSpellcheck();
 initDeviceClock();
