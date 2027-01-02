@@ -137,6 +137,10 @@ describe("a command writes where it computed (H1)", () => {
     const parts = ["## H", "### Sub", "text line", "- item", "  - child", "> quote", "```", "code", "", "| a |", "1. one", "    indented"];
     const events = ["input.type", "input.paste", "input", "input.drop", "input.task", "input.complete", "input.replace", "delete.backward", "delete.forward", "delete", "move.drop", "select", undefined];
     const moved: string[] = [];
+    // An edit of the user's own from an empty caret that would take hidden text is held back whole (third review,
+    // H1, and its follow-up): nothing changes, and the fold opens. That is not a change moved.
+    const heldBack = new Set(["input.type", "input.paste", "input", "input.complete", "delete.backward", "delete.forward"]);
+    let held = 0;
     let tried = 0;
     for (let round = 0; round < 700; round++) {
       const view = viewOf(Array.from({ length: 4 + Math.floor(rnd() * 10) }, () => pick(parts)).join("\n"));
@@ -150,14 +154,19 @@ describe("a command writes where it computed (H1)", () => {
           ? { from: target, insert: pick(["x", "word", "\nline", " ^id", "a\nb"]) }
           : { from: Math.max(0, target - 1 - Math.floor(rnd() * 3)), to: Math.min(len, target + Math.floor(rnd() * 2)) };
         const expected = view.state.changes(changes).apply(view.state.doc).toString();
+        const before = view.state.doc.toString();
+        const shut = fs.length;
         view.dispatch({ changes, ...(ev ? { userEvent: ev } : {}) });
         tried++;
-        if (view.state.doc.toString() !== expected) moved.push(String(ev));
+        if (view.state.doc.toString() === expected) continue;
+        if (ev !== undefined && heldBack.has(ev) && view.state.doc.toString() === before && folds(view).length < shut) held++;
+        else moved.push(String(ev));
       }
       views.pop()!.destroy();
     }
     expect(tried).toBeGreaterThan(1000);
     expect(moved).toEqual([]);
+    expect(held).toBeLessThan(tried / 20);
   }, 120_000);
 });
 

@@ -94,6 +94,8 @@ export class DropboxSyncTarget implements ISyncTarget {
   private readonly brake: RateBrake;
   /** Set once an uploader is injected (issue #48). */
   public acceptsContentRef = false;
+  /** A move of a missing source answers `renameSourceMissing` (`ISyncTarget.movesReportMissingSource`). */
+  public readonly movesReportMissingSource = true;
   private accessToken?: string;
 
   /** Fired after a successful token refresh (persistence hook, rotation-safe). */

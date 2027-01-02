@@ -846,7 +846,14 @@ export class SyncEngine {
           // reconcile compares with that file (`replaceRefusedRename`).
           if (op.operation === "rename" && op.new_path && isRemoteChanged(err)) {
             console.warn(`[SyncEngine] not moving ${op.file_path} onto ${op.new_path}: ${(err as Error).message}; the old name is deleted and the new one compared instead`);
-            await this.queue.replaceRefusedRename(op, proven, (path) => this.vault.exists(path));
+            // What lies at the destination, where the file moves on from
+            // there: only bytes other than the file's own prove that the move
+            // never arrived (`SyncQueue.replaceRefusedRename`, `atDestination`).
+            // Only at a target whose move of a missing source says so
+            // (`ISyncTarget.movesReportMissingSource`; not S3).
+            const atDestination = this.target.movesReportMissingSource === true && await this.queue.movesOnFrom(op)
+              ? await this.remoteSha(op.new_path) : null;
+            await this.queue.replaceRefusedRename(op, proven, (path) => this.vault.exists(path), atDestination);
             this.reconcileAgain.add(op.new_path);
             consecutiveFailures = 0;
             continue;
@@ -1254,6 +1261,12 @@ export class SyncEngine {
     const owed = await this.queue.owedRowOf(op.id);
     if (owed && owed.path !== op.file_path) return owed;
     return (this.stateRepo ? await this.stateRepo.getSyncState(op.file_path) : null) ?? owed;
+  }
+
+  /** The SHA-256 of the bytes the remote holds at `path`; null where that is not known. */
+  private async remoteSha(path: string): Promise<string | null> {
+    const bytes = await this.target.download(path).catch(() => null);
+    return bytes ? sha256Bytes(bytes) : null;
   }
 
   private async deleteWhereOnlyTheMarkerMoved(op: SyncOperation): Promise<boolean> {

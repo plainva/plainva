@@ -98,7 +98,7 @@ describe("a listing is a claim, not a fact (finding 2026-09-20)", () => {
       queueWrite: vi.fn().mockResolvedValue(undefined),
       resetStuckOperations: vi.fn().mockResolvedValue(undefined),
       hasPendingOperation: vi.fn().mockResolvedValue(false),
-      hasPendingStructuralOp: vi.fn().mockResolvedValue(false),
+      hasPendingStructuralOp: vi.fn().mockResolvedValue(false), movedOver: vi.fn().mockResolvedValue(null), forgetMovedOver: vi.fn().mockResolvedValue(undefined),
       getPendingStructuralPaths: vi.fn().mockResolvedValue([]),
       getPendingDeletePaths: vi.fn().mockResolvedValue([]),
       getPendingDeleteOperations: vi.fn().mockResolvedValue([]),

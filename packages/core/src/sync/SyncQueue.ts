@@ -142,8 +142,15 @@ async function giveWay(sql: SqlStatements, path: string, movedOnto = false): Pro
  * answer never came may lie at the destination: nachzug F3, seed 92). A name
  * stops counting once a move of another file ends there: what lies there then
  * is that file. Byte for byte, as everywhere in the queue.
+ *
+ * Except where the file's moves from `to` lead back onto the retired move's
+ * source while each would go down, and the remote holds other bytes than
+ * the file's own at `to` (`holdsOtherBytes`: the move never arrived): the
+ * remote still has the file at the source, under the row that came back
+ * with it. The moves from `to` back to the source moved nothing there and
+ * go; the moves on from the source go as they were queued (review 4, F1).
  */
-async function unknownAfterRetiredMove(sql: SqlStatements, op: SyncOperation, to: string): Promise<void> {
+async function unknownAfterRetiredMove(sql: SqlStatements, op: SyncOperation, to: string, atDestination: string | null): Promise<void> {
   if (op.remote_known != null && op.remote_known !== 1) return;
   const later = await sql.query<{ id: number; file_path: string; new_path: string | null; remote_known: number | null }>(
     `SELECT id, file_path, new_path, remote_known FROM offline_queue WHERE operation = 'rename' AND id > ? ORDER BY id`, [op.id]
@@ -153,10 +160,42 @@ async function unknownAfterRetiredMove(sql: SqlStatements, op: SyncOperation, to
   // Where the file lies here now: the end of its moves from `to`.
   let end = to;
   const downgrade: number[] = [];
+  // The file's moves from `to` on, while each would go down and none rests
+  // on an upload of this device (`chainIntact`, from a destination proven
+  // not to hold the file): where one of them brings it back onto the
+  // retired move's source, the remote never saw any of them.
+  const chain: number[] = [];
+  let chainIntact = atDestination != null && await holdsOtherBytes(sql, later, to, atDestination);
+  const back: number[] = [];
   const within = (path: string, name: string) => path === name || path.startsWith(name + "/");
   for (const move of later) {
     if (!move.new_path) continue;
-    if (move.file_path === end) end = move.new_path;
+    const ofTheFile = move.file_path === end;
+    if (ofTheFile) {
+      end = move.new_path;
+      chain.push(move.id);
+      if (move.remote_known != null && move.remote_known !== 1) chainIntact = false;
+      if (chainIntact && end === op.file_path && !within(op.file_path, to) && !within(to, op.file_path)) {
+        // Back where the remote holds the file from here, under the row that
+        // came back with it: the moves from the retired move's destination
+        // to here moved nothing at the remote (the remote never had the file
+        // there), and the moves from here on are moves of a file the remote
+        // has, as they were queued. Left to go as moves of an unknown file,
+        // the copy at the source stayed at the remote and came back here
+        // beside the moved file (review 4, F1, form L2 at all four
+        // providers: k2 → r1 onto a file another device had just written,
+        // r1 → k2, k2 → r2).
+        // Once: the moves after it are real moves at the remote.
+        back.push(...chain);
+        for (const id of chain) {
+          const at = downgrade.indexOf(id);
+          if (at >= 0) downgrade.splice(at, 1);
+        }
+        chainIntact = false;
+        unknown = unknown.filter((name) => !named.has(name));
+        continue;
+      }
+    }
     if (unknown.includes(move.file_path)) {
       named.add(move.new_path);
       if (move.remote_known != null && move.remote_known !== 1) continue;
@@ -174,9 +213,13 @@ async function unknownAfterRetiredMove(sql: SqlStatements, op: SyncOperation, to
   for (const name of named) {
     if (await sql.queryOne(`SELECT path FROM sync_state WHERE substr(path, 1, length(?)) = ? COLLATE BINARY LIMIT 1`, [name + "/", name + "/"])) return;
   }
+  for (const id of back) {
+    await sql.execute(`DELETE FROM offline_queue WHERE id = ?`, [id]);
+  }
   for (const id of downgrade) {
     await sql.execute(`UPDATE offline_queue SET remote_known = 0, own_uploads = NULL WHERE id = ?`, [id]);
   }
+  if (back.length > 0) return;
   if (downgrade.length === 0 || end === op.file_path) return;
   // The row that moved on with the file describes the copy at the retired
   // move's source, the only one the remote has of it from here: never one at
@@ -210,6 +253,34 @@ async function unknownAfterRetiredMove(sql: SqlStatements, op: SyncOperation, to
   await sql.execute(
     `UPDATE sync_state SET base_etag = NULL, base_sha256 = NULL, base_text = NULL, remote_etag = NULL, remote_id = NULL WHERE path = ? COLLATE BINARY`, [end]
   );
+}
+
+/**
+ * Whether the destination of a retired move holds bytes other than the
+ * file's own (`atDestination`, read from the remote when the move was
+ * refused): those of the row at the end of the file's later moves, as this
+ * device last synced or sent it. Only then did the move never arrive. Where
+ * it went out before and its answer was lost, the remote holds the file at
+ * the destination and nothing at its source, or another device's note there
+ * (chains 40754 and 40864 of the third review's oracles: moved on from the
+ * source as the moves of a file the remote has, the moves took that note
+ * along). A row without a hash proves nothing, and neither does one still
+ * to be compared with the remote copy (`recheck`): it may have gone to a new
+ * file of the name, and the copy at the source is then a gone note's only
+ * original (chain 50306 of the third review's oracles: the new file went up
+ * over it; chains 50116 and 50190).
+ */
+async function holdsOtherBytes(
+  sql: SqlStatements, later: ReadonlyArray<{ file_path: string; new_path: string | null }>, to: string, atDestination: string
+): Promise<boolean> {
+  let end = to;
+  for (const move of later) if (move.new_path && move.file_path === end) end = move.new_path;
+  const row = await sql.queryOne<{ base_sha256: string | null; pending_push_sha: string | null; recheck: number | null }>(
+    `SELECT base_sha256, pending_push_sha, recheck FROM sync_state WHERE path = ? COLLATE BINARY`, [end]
+  );
+  if (!row || row.recheck) return false;
+  const own = [row.base_sha256, row.pending_push_sha].filter((sha): sha is string => !!sha);
+  return own.length > 0 && !own.includes(atDestination);
 }
 
 /** Drops what discarded deletions had kept (`giveWay`). */
@@ -620,7 +691,8 @@ export class SyncQueue {
   async replaceRefusedRename(
     op: SyncOperation,
     proven?: ReadonlyMap<string, string> | null,
-    here?: (path: string) => Promise<boolean>
+    here?: (path: string) => Promise<boolean>,
+    atDestination?: string | null
   ): Promise<void> {
     if (op.operation !== "rename" || !op.new_path) return;
     const from = op.file_path, to = op.new_path;
@@ -753,7 +825,7 @@ export class SyncQueue {
       // after it replaced that note (review 3, N1, chain 40354: the note was
       // lost on the remote and on both devices; and the chains of rank 3).
       // Only for the move of a file (`unknownAfterRetiredMove`).
-      await unknownAfterRetiredMove(tx, op, to);
+      await unknownAfterRetiredMove(tx, op, to, atDestination ?? null);
       await tx.execute(`DELETE FROM offline_queue WHERE id = ?`, [op.id]);
     });
   }
@@ -885,6 +957,15 @@ export class SyncQueue {
       [path, path]
     );
     return !!row;
+  }
+
+  /** Whether a move queued after the move `op` moves its file on from its destination. */
+  async movesOnFrom(op: SyncOperation): Promise<boolean> {
+    if (op.operation !== "rename" || !op.new_path) return false;
+    return !!(await this.db.queryOne<{ id: number }>(
+      `SELECT id FROM offline_queue WHERE operation = 'rename' AND id > ? AND file_path = ? COLLATE BINARY LIMIT 1`,
+      [op.id, op.new_path]
+    ));
   }
 
   /**
