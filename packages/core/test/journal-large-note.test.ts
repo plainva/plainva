@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { analyzeNoteOutline, bracketsOnlyInWikiLinks } from "../src/noteSource.ts";
+import { analyzeNoteOutline, bracketsOnlyInWikiLinks, readNoteOutline } from "../src/noteSource.ts";
+import { renameNoteLinks } from "../src/linkRewrite.ts";
 import { insertJournalEntry, parseJournal, removeJournalEntry, replaceJournalEntry, restoreJournalEntry, setJournalEntryTask, toggleJournalTask } from "../src/journal.ts";
 import { DESKTOP_NOTE_BUDGET, INLINE_PARSE_BUDGET, NOTE_BUDGET, readAsTextParts, setNoteBudget } from "../src/inlineParseBudget.ts";
 import { rng } from "../scripts/perf/blockStageNotes.ts";
@@ -105,9 +106,14 @@ describe("the journal of a note over its budget", () => {
     // one — and the heading ended the journal's section there (seed 609601 of the block stage search, 2026-12-26).
     // Over its budget the entry went under the heading, past `09:00`, or into the next section.
     const definitions = Array.from({ length: 1_500 }, (_, i) => `[d${i}]: T${i}.md`).join("\n");
+    const title = Array.from({ length: 1_500 }, (_, i) => `q ${i}`).join("\n");
     const DAYS: Record<string, string> = {
       "a definition over two lines in front of them": `## Journal\n\n[multi\nline]: d.md\n${definitions}\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
       "a definition and text in front of them": `## Journal\n\n- 08:00 first\n\n[a]: b\ntext\n${definitions}\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
+      // A definition whose title runs over the window's cut (F1 of the review of `blockstufe-fenster-609601`): read
+      // again from the paragraph's first line, the windows read a heading, and the entry went behind the first.
+      "a definition over two lines whose title runs over 1 500 lines": `## Journal\n\n- 08:00 first\n\n[multi\nline]: d.md\n"${title}"\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
+      "a destination on the next line and a title over 1 500 lines": `## Journal\n\n- 08:00 first\n\n[first]:\n  d.md\n"${title}"\n-\n\n- 09:00 later\n\n## Other\n\ntext\n`,
     };
     for (const [day, raw] of Object.entries(DAYS)) {
       setNoteBudget(OFF);
@@ -117,6 +123,44 @@ describe("the journal of a note over its budget", () => {
       expect(whole[1], day).toMatchObject({ ok: true });
     }
   }, 120_000);
+
+  it("reads the text of a heading whose first line begins with U+FEFF as with the budget off", () => {
+    expect.hasAssertions();
+    // A heading read alone began its text with the character, which the parser took for a byte order mark and left
+    // out: over the budget the journal's heading read `Journal`, with the budget off `\uFEFFJournal` (F6 of the review
+    // of `blockstufe-fenster-609601`, seed 990202 of its journal oracle, note 48).
+    const found: string[] = [];
+    for (const heading of ["\uFEFFJournal\n===", "\uFEFFJournal [[x]]\n---", "\uFEFFJour\nnal\n==="]) {
+      // Long enough that a budget can read it (`overTheGate`).
+      const raw = `# Tag\n\n- 08:00 a\n\n${"Ein Absatz mit [[Link]] und etwas Text.\n\n".repeat(200)}${heading}\n\n- 09:00 first\n\ntext [[A]]\n`;
+      setNoteBudget(OFF);
+      const whole = [parseJournal(raw, { heading: "\uFEFFJournal" }), analyzeNoteOutline(raw).filter((node) => node.type === "heading").map((node) => node.text)];
+      setNoteBudget(1);
+      const over = [parseJournal(raw, { heading: "\uFEFFJournal" }), readNoteOutline(raw).nodes.filter((node) => node.type === "heading").map((node) => node.text)];
+      if (JSON.stringify(over) !== JSON.stringify(whole)) found.push(`${JSON.stringify(heading)}: ${JSON.stringify(over)} against ${JSON.stringify(whole)}`);
+    }
+    expect(found).toEqual([]);
+  });
+
+  it("knows a heading whose first line begins with U+FEFF, and whose every `[` stands in a wiki link, in a note that may define", () => {
+    expect.hasAssertions();
+    // The wiki links of such a heading were looked for one place off, behind the character the parse was given a line
+    // in front of, and the heading was not known where the note held a `]:` (F3 of the first review of
+    // `blockstufe-definition-ueber-schnitt`: 16 of 132 notes refused, where main wrote as with the budget off).
+    const found: string[] = [];
+    for (const heading of ["\uFEFFJournal [[x]]\n===", "\uFEFF[[Journal]]\n===", "\uFEFFJournal [[x]]\n---"])
+      for (const name of ["\uFEFFJournal x", "\uFEFFJournal", "Journal"]) {
+        const raw = `# Tag\n\n- 08:00 a\n\n${"Ein Absatz mit [[Link]] und etwas Text.\n\n".repeat(200)}${heading}\n\n- 09:00 first\n\n[ref]: https://example.org\n`;
+        setNoteBudget(OFF);
+        const whole = [parseJournal(raw, { heading: name }), insertJournalEntry(raw, { time: "23:59", text: "kurz", heading: name })];
+        setNoteBudget(1);
+        const over = [parseJournal(raw, { heading: name }), insertJournalEntry(raw, { time: "23:59", text: "kurz", heading: name })];
+        if (JSON.stringify(over) !== JSON.stringify(whole)) found.push(`${JSON.stringify(heading)} as ${JSON.stringify(name)}: ${JSON.stringify(over).slice(0, 160)}`);
+        const own = readNoteOutline(raw).nodes.filter((node) => node.type === "heading" && (node.text ?? "").includes("Journal"));
+        if (own.length !== 1 || own[0].uncertain) found.push(`${JSON.stringify(heading)}: ${JSON.stringify(own).slice(0, 160)}`);
+      }
+    expect(found).toEqual([]);
+  });
 
   const hhmm = (i: number) => `${String(Math.floor(i / 60) % 24).padStart(2, "0")}:${String(i % 60).padStart(2, "0")}`;
   const DAYS: Record<string, (n: number) => string> = {
@@ -442,6 +486,70 @@ describe("the journal of a note over its budget", () => {
       const restored = restoreJournalEntry(twice, { source: ["- 09:00 a"], seconds: 9 * 3600 + 30 });
       expect(restored.ok && [restored.entry.line, restored.content.split("\n").slice(2, 6)]).toEqual([3, ["- 09:00 a", "- 09:00 a", "- 10:00 b", ""]]);
     });
+  });
+
+  describe("a paragraph the block stage cannot read on through", () => {
+    // H1 of the first review of `blockstufe-definition-ueber-schnitt`: where the block stage gave up at a long paragraph
+    // that begins with `[`, the budget read the note's rest as text but as no block read as text, and the outline was
+    // the tree's: without the headings behind the paragraph and without `unreadFrom`. The journal took its section for
+    // one that ran to the note's end and wrote a new entry there, behind another heading, and where the paragraph stood
+    // in front of the journal it showed the day empty; neither said anything. Each consumer now writes what it writes
+    // with the budget off, or nothing and says so.
+    const rep = (n: number, line: (i: number) => string) => Array.from({ length: n }, (_, i) => line(i)).join("\n");
+    const prose = (i: number) => `line ${i} of a hard wrapped paragraph with a dozen words or so in it`;
+    const SHAPES: Record<string, (n: number) => string> = {
+      "lines of a log": (n) => rep(n, (i) => `[INFO]: request ${i} served in ${i % 97} ms`),
+      "prose behind a definition with an open title": (n) => `[a]: b "an open quote\n${rep(n, prose)}`,
+      "prose behind a link whose text wraps": (n) => `[a link whose text\nwraps](https://example.org) and then\n${rep(n, prose)}`,
+    };
+    const FRAMES: Record<string, (p: string) => string> = {
+      "in the journal": (p) => `# Tag\n\n## Journal\n\n- 08:00 first [[Old]]\n\n${p}\n\n- 09:00 later [[Old]]\n\n## Other\n\ntext [[Old]]\n`,
+      "in front of the journal": (p) => `# Tag\n\n${p}\n\n## Journal\n\n- 08:00 first [[Old]]\n- 09:00 later [[Old]]\n\n## Other\n\ntext [[Old]]\n`,
+      "in front of the journal, the note's last section": (p) => `# Tag\n\n## Notes\n\n${p}\n\n## Journal\n\n- 08:00 first [[Old]]\n- 09:00 later [[Old]]\n`,
+    };
+    // [shape, lines at the shell's budget, whether the stage reads it to its end]: the lines of a log are proven text on
+    // their own lines (F1 of the review) and read on; the two others hold what no window proves.
+    const check = (budget: number, cases: [string, number, boolean][]) => {
+      const found: string[] = [];
+      for (const [shape, lines, readsOn] of cases)
+        for (const [frame, make] of Object.entries(FRAMES)) {
+          const raw = make(SHAPES[shape](lines));
+          setNoteBudget(budget);
+          const journal = parseJournal(raw);
+          const insert = insertJournalEntry(raw, { time: "10:00", text: "neu" });
+          const rename = renameNoteLinks(raw, new Map([["Old", "New"]]));
+          const got = { unread: journal.unread ?? false, entries: journal.entries.map((entry) => entry.text), insert: insert.ok ? insert.content : insert.reason };
+          const want = readsOn
+            ? { unread: false, entries: ["first [[Old]]", "later [[Old]]"], insert: raw.replace("- 09:00 later [[Old]]\n", "- 09:00 later [[Old]]\n- 10:00 neu\n") }
+            : { unread: true, entries: [], insert: "unread" };
+          if (JSON.stringify(got) !== JSON.stringify(want)) found.push(`${shape}, ${frame}: ${JSON.stringify(got).slice(0, 200)}`);
+          // A rename writes a link as with the budget off, or leaves it and counts it: never otherwise.
+          const links = raw.split("[[Old]]").length - 1;
+          if (rename.content.replaceAll("[[New]]", "[[Old]]") !== raw || rename.renamed + rename.unplaced !== links || (readsOn && rename.renamed !== links)) found.push(`${shape}, ${frame}: renamed ${rename.renamed}, unplaced ${rename.unplaced}`);
+        }
+      return found;
+    };
+
+    it("writes an entry where it writes it with the budget off, or writes none and says so, on the phone", () => {
+      expect.hasAssertions();
+      expect(check(NOTE_BUDGET, [["lines of a log", 20_000, true], ["prose behind a definition with an open title", 10_000, false], ["prose behind a link whose text wraps", 10_000, false]])).toEqual([]);
+    }, 120_000);
+
+    it("writes an entry where it writes it with the budget off, or writes none and says so, on the desktop", () => {
+      expect.hasAssertions();
+      expect(check(DESKTOP_NOTE_BUDGET, [["lines of a log", 80_000, true], ["prose behind a definition with an open title", 37_000, false], ["prose behind a link whose text wraps", 37_000, false]])).toEqual([]);
+    }, 300_000);
+
+    it("reads the outline of such a note as far as the block stage read it, and says where it stopped", () => {
+      expect.hasAssertions();
+      setNoteBudget(NOTE_BUDGET);
+      const raw = FRAMES["in the journal"](SHAPES["prose behind a definition with an open title"](10_000));
+      const outline = readNoteOutline(raw);
+      const stop = raw.indexOf("[a]: b");
+      expect(outline.unreadFrom).toBe(stop);
+      expect(outline.nodes.filter((node) => node.type === "heading").map((node) => node.text)).toEqual(["Tag", "Journal"]);
+      expect(outline.nodes.every((node) => node.to <= stop)).toBe(true);
+    }, 120_000);
   });
 
   describe("whether every `[` of a heading stands in a wiki link", () => {
