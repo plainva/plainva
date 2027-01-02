@@ -131,7 +131,7 @@ describe("the pull side leaves bookkeeping where it is", () => {
     };
     const queue: any = {
       queueWrite: vi.fn(), resetStuckOperations: vi.fn(), hasPendingOperation: vi.fn().mockResolvedValue(false),
-      hasPendingStructuralOp: vi.fn().mockResolvedValue(false), getPendingStructuralPaths: vi.fn().mockResolvedValue([]),
+      hasPendingStructuralOp: vi.fn().mockResolvedValue(false), movedOver: vi.fn().mockResolvedValue(null), forgetMovedOver: vi.fn().mockResolvedValue(undefined), getPendingStructuralPaths: vi.fn().mockResolvedValue([]),
       getPendingDeletePaths: vi.fn().mockResolvedValue([]), getPendingDeleteOperations: vi.fn().mockResolvedValue([]),
       markDeletesJournaled: vi.fn(), discardPendingDeletes: vi.fn().mockResolvedValue([]),
     };

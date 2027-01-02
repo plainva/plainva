@@ -72,6 +72,9 @@ export class EncryptingSyncTarget implements ISyncTarget {
     // safeguard off (finding 2026-09-20).
     if (inner.probeExists) this.probeExists = (probe) => inner.probeExists!(probe);
     if (inner.getStartCursor) this.getStartCursor = () => inner.getStartCursor!();
+    // How a move of a missing source answers is the inner target's; sealing
+    // changes no name.
+    if (inner.movesReportMissingSource) this.movesReportMissingSource = true;
     // The WebDAV shortcut's three parts (`shouldListFully`, `fullListingCadence`,
     // `useSyncMeta`, plan L7b) go through a wrapper together or not at all: one
     // without the others would run cursor pulls without a probe, or at Drive's
@@ -136,6 +139,7 @@ export class EncryptingSyncTarget implements ISyncTarget {
   stat?: (filePath: string) => Promise<RemoteStat | null>;
   probeExists?: (probe: RemoteProbe) => Promise<RemotePresence>;
   getStartCursor?: () => Promise<string>;
+  movesReportMissingSource?: boolean;
   listFolders?: (path: string) => Promise<string[]>;
   createFolder?: (path: string) => Promise<void>;
   createVaultFolder?: (path: string) => Promise<void>;

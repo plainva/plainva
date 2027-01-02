@@ -1316,15 +1316,28 @@ export function mayReachABudget(text: string, reading: MarkdownReading = NOTE_RE
   if (runOver(text.length)) return true;
   if (reading.notes === false || text.length <= NOTE_SCAN_FROM) return false;
   let most = 0;
-  for (const line of splitLines(text)) {
-    // A line of code in containers weighs their markers too (`codeLineCost`): at most those its start reads as markers,
-    // and on the line a fence opens on those in front of it, a footnote's label among them (`fenceContainers`).
-    const fence = fenceContainers(line.text);
-    const code = line.to - line.from + W.codeLine + Math.max(markerCost(text, line.from, line.to), W.marker * fence.levels + (fence.item ? W.item : 0));
-    most += W.block + (isBlank(line.text) ? code : Math.max(code, W.heading + noteLineCost(text, line.from, line.to)));
-  }
+  for (const line of splitLines(text)) most += boundLineWeight(text, line);
   const held = (previous ?? []).some((range) => range.block);
   return most > (held ? noteBudget * (1 - NOTE_HYSTERESIS) : noteBudget);
+}
+
+/**
+ * What the upper bound weighs the line `line` of `text` by (`mayReachABudget`): at least what the scan weighs it by,
+ * whatever it is to the note. A line of code in containers weighs their markers too (`codeLineCost`): at most those its
+ * start reads as markers, and on the line a fence opens on those in front of it, a footnote's label among them
+ * (`fenceContainers`). Only fenced code weighs the levels in front of its fence (indented code is weighed as text,
+ * `noteLineCost`), and a fence opens only on a line that holds three backticks or three tildes: on no other line is the
+ * walk over its containers needed (it took a note of footnotes' labels 1.40 times the time of `main`).
+ */
+function boundLineWeight(text: string, line: ScanLine): number {
+  const fence = line.text.includes("```") || line.text.includes("~~~") ? fenceContainers(line.text) : NO_FENCE;
+  const code = line.to - line.from + W.codeLine + Math.max(markerCost(text, line.from, line.to), W.marker * fence.levels + (fence.item ? W.item : 0));
+  return W.block + (isBlank(line.text) ? code : Math.max(code, W.heading + noteLineCost(text, line.from, line.to)));
+}
+
+/** What the upper bound weighs each line of `text` by (`boundLineWeight`), for the test that holds it over the scan. */
+export function boundLineWeights(text: string): number[] {
+  return splitLines(text).map((line) => boundLineWeight(text, line));
 }
 
 /** How many characters of the line `text[from, to)` are blanks and quote markers. */
@@ -1753,6 +1766,7 @@ function markerCost(text: string, from: number, to: number): number {
  * out of 128 MB). The walk ends where neither a marker nor a label stands: read over a whole line, it gives what a fence
  * on it may stand in (`mayReachABudget`).
  */
+const NO_FENCE: { levels: number; item: boolean } = { levels: 0, item: false };
 const ITEM_MARKER = /(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)/y;
 const FOOTNOTE_LABEL = /\[\^(?:\\[^]|[^\]\\ \t])+\]:/y;
 export function fenceContainers(prefix: string): { levels: number; item: boolean } {
@@ -1981,7 +1995,11 @@ function noteBudgetRanges(text: string, lines: ScanLine[], kinds: Uint8Array, co
   let lastHeadings: boolean | null = null;
   let deepBefore = false;
   const add = (index: number, from: number, to: number, weight: number, asText: number, headings = false) => {
-    const indented = text.charCodeAt(from) === 0x20 || text.charCodeAt(from) === 0x09;
+    // An indented line goes on with the block in front of it only where something stands open across its start: at the
+    // top (`LINE_TOP_BEGINS`) it begins a block of its own, a paragraph or a fence indented by one to three, and weighs
+    // one (a note of fences indented by one weighed no block for any of them, and read whole at its budget it ran the
+    // phone's index out of 128 MB).
+    const indented = (text.charCodeAt(from) === 0x20 || text.charCodeAt(from) === 0x09) && (facts[index] & LINE_TOP_BEGINS) === 0;
     const weighsBlock = lastHeadings === null || (broken ? !(lastHeadings === false && (indented || (deepBefore && !headings))) : lastHeadings !== headings);
     // Where headings and other lines meet, the parser begins a block: a heading of the note's own stands on a line it
     // begins one on, and so does the line behind it (no container stands across either, neither is lazy) — where the
