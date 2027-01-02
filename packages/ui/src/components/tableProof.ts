@@ -410,7 +410,8 @@ function freshBelow(doc: Text, at: number, above: Node | undefined, shift: numbe
   if (!above) return true;
   if (HOLDS_OVER_BLANK_LINES.has(above.type)) return false;
   const codeLine = (above.position?.start.line ?? 0) + shift;
-  if (above.type === "code" && codeLine >= 1 && /^(?: {4}|\t)/.test(doc.line(codeLine).text)) return false;
+  // Indented code: four columns, a tab reaching the next stop of four (one to three spaces and a tab, too).
+  if (above.type === "code" && codeLine >= 1 && /^(?: {4}| {0,3}\t)/.test(doc.line(codeLine).text)) return false;
   if (above.type === "definition" && at > 1 && doc.line(at - 1).text.trim() !== "") return false;
   return true;
 }

@@ -549,7 +549,7 @@ describe("every start the proof takes reads as the whole note (the start oracle 
     const r = () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
     const pick = <T,>(a: readonly T[]): T => a[Math.floor(r() * a.length)];
     const line = (): string => {
-      const pre = r() < 0.08 ? "\t" : " ".repeat(pick([0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 8]));
+      const pre = r() < 0.08 ? pick(["", " ", "  ", "   "]) + "\t" : " ".repeat(pick([0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 8]));
       if (r() < 0.2) return pre + pick(MARK) + (r() < 0.25 ? pick(["", " "]) : pick([" ", " ", "  ", "   ", "    ", "     ", "\t", ""]) + pick(["a", "| x | y |", "```", "<div>", "> q", "- b", "    code", "# h"]));
       const group = pick(LINES);
       return group[0] === "" ? "" : pre + pick(group);
@@ -570,6 +570,33 @@ describe("every start the proof takes reads as the whole note (the start oracle 
     }
     return wrong;
   }
+  // tabellenende-start-tab-code (review of tabellenende-start-nach-code, K1): a tab indents to the next stop of
+  // four columns, so one to three spaces and a tab begin indented code as four spaces do; the block below it
+  // begins as an interruption (`2)` begins no list there) and is no start.
+  for (const spaces of [1, 2, 3]) {
+    it(`${spaces} space(s) and a tab begin indented code: no start below it`, () => {
+      const doc = `para\n\n${" ".repeat(spaces)}\tcode\n\n15. y\n   | a | b |\n   | - | - |\n| 5 | 6 |\n`;
+      expect((parseMarkdownBlocks(doc) as unknown as BN).children?.[1]?.type).toBe("code");
+      expect(otherwise(doc)).toEqual([]);
+    });
+  }
+  it("three spaces without a tab indent no code: below a fence indented so, the block is a start", () => {
+    // The rule asks only of code blocks; its pattern tells indented code from a fence, which takes up to three spaces.
+    const doc = "para\n\n   ```\n   c\n   ```\n\n15. y\n| a | b |\n| - | - |\n| 5 | 6 |\n";
+    expect((parseMarkdownBlocks(doc) as unknown as BN).children?.[1]?.type).toBe("code");
+    const state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    const readings = state.field(tableReadingsField) as unknown as R;
+    readings.tableAt(state.doc.line(8).from, state.doc.lines);
+    expect(readings.starts.map((s) => state.doc.lineAt(s).number)).toContain(7);
+    expect(otherwise(doc)).toEqual([]);
+  });
+  // T1 (same review): the first item of a list is a start only as the list's block is one — where the list
+  // interrupts a paragraph, `10)` in the item begins no list of its own in the note, read from the item it does.
+  it("the first item of a list is taken only as the list is (a list interrupting a paragraph)", () => {
+    for (const doc of ["foo a\n- 10) a\n     | a | b |\n     | - | - |\n     | 1 | 2 |\n", "foo a\n- 10) a\n- b\n  | a | b |\n  | - | - |\n"]) {
+      expect(otherwise(doc), doc).toEqual([]);
+    }
+  });
   for (const seed of [1, 2, 3, 4]) {
     it(`seed ${seed}: 300 notes, no start reads otherwise`, () => {
       const wrong = notes(seed, 300).flatMap(otherwise);
