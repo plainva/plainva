@@ -1,5 +1,6 @@
 import { EditorState } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, drawSelection, keymap } from "@codemirror/view";
+import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { markdown } from "@codemirror/lang-markdown";
 import { foldedRanges } from "@codemirror/language";
 import { markdownFolding } from "../../../../packages/ui/src/components/foldingExtension";
@@ -50,6 +51,9 @@ function createProbe() {
       else delete document.documentElement.dataset.density;
       view = new EditorView({ parent: host, state: EditorState.create({ doc: HEADING_FOLD_DOC, extensions: [
         markdown(), editorTheme, markdownTheme(), EditorView.lineWrapping, markdownDecorationPlugin(true), markdownFolding(), headingFoldExtension(),
+        history(), keymap.of([...defaultKeymap, ...historyKeymap]),
+        // as the editor session: the desktop draws its selection, the touch profile leaves it to the platform
+        shell === "desktop" ? drawSelection() : [],
       ] }) });
     },
     text() { return view!.state.doc.toString(); },
@@ -59,6 +63,9 @@ function createProbe() {
       return out;
     },
     jump(line: number) { jumpToLineTop(view!, line); },
+    head() { return view!.state.selection.main.head; },
+    lineFrom(n: number) { return view!.state.doc.line(n).from; },
+    caretTo(pos: number) { view!.dispatch({ selection: { anchor: pos } }); view!.focus(); },
   };
 }
 export type HeadingFoldProbeWindow = Window & { headingFoldProbe: ReturnType<typeof createProbe> };

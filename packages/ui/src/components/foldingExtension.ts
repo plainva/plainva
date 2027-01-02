@@ -1,6 +1,7 @@
 import { foldService, codeFolding, foldKeymap, foldable, foldEffect, unfoldEffect, foldedRanges } from "@codemirror/language";
 import { keymap, type EditorView } from "@codemirror/view";
 import { Prec, type EditorState } from "@codemirror/state";
+import { foldCaret } from "./foldCaret";
 import { headingSectionAt, revealSearchHits, waitingFold } from "./headingFold";
 
 // Foldable headings & callouts (#10). No fold gutter is added (the line-number
@@ -97,5 +98,5 @@ export function isLineFolded(state: EditorState, pos: number): boolean {
 }
 
 export function markdownFolding() {
-  return [headingFold, quoteFold, listFold, codeFolding(), waitingFold, keymap.of(foldKeymap), revealSearchHits];
+  return [headingFold, quoteFold, listFold, codeFolding(), waitingFold, foldCaret, keymap.of(foldKeymap), revealSearchHits];
 }
