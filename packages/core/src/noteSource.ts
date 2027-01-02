@@ -175,7 +175,9 @@ export function readNoteOutline(raw: string): NoteOutline {
   // a block read as text: the tree then holds the rest as paragraphs, its headings none, and nothing says it was not
   // read — the journal took its section for one that ran to the note's end and wrote an entry there, behind another
   // heading (H1 of the first review of `blockstufe-definition-ueber-schnitt`). So the outline comes from the block
-  // stage wherever it stopped short, and says where (`unreadFrom`).
+  // stage wherever it stopped short, and says where (`unreadFrom`). `readTo < length` and not `< length - 1`: the
+  // two differ only where the stage gives up at a last line of one character with nothing open across it, its work
+  // running out exactly there — not constructed (second review, R4), and `< length` is the one that holds then too.
   if (!parts.ranges.some((range) => range.block) && !(parts.unread.length > 0 && noteBlocksWithLines(clean.text).blocks.readTo < clean.text.length)) return { nodes: analyzeNoteOutline(raw) };
   return blockNoteOutline(raw, clean);
 }
