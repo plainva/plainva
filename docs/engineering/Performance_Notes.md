@@ -196,6 +196,17 @@ phone 7.56 MB in 60 files (−0.84 MB from what main brought besides). With that
 gate measures is the start chunk whose source map holds `apps/<shell>/src/main.tsx`: desktop 93 KB,
 phone 1 096 KB.
 
+**When the baseline moves (maintainer, 2027-01-01).** The bundle baseline is recorded anew with
+every release commit (`pnpm perf:bundle --update`, then `pnpm perf:bundle --skip-build` as the
+cross-check: green, growth 0), and not in between: between two releases every landing is held to
+the 2 % over the baseline of the last release, so growth builds up in view instead of being reset by
+each branch. The diff of such a commit changes only the numbers under `shells` and the date
+`recorded` in `bundle-baseline.json`; `growth`, `budgets`, `mustNotStart` and `mustStart` stay. The
+release record names the growth per shell since the previous baseline (start, shortly after, their
+sum). A local build may differ from the CI's measurement of the same commit by a few bytes (2 bytes
+of start per shell on 2027-01-01); a larger difference is explained before the baseline is committed.
+The recording of 2027-01-01 on main (`3e3c5a100`) was the one exception outside a release commit.
+
 **Browser report.** `apps/desktop/e2e-perf/browser-perf.spec.ts` (config
 `playwright.perf.config.ts`, port 1462 or `PERF_PORT`) runs the production bundle in Chromium
 with a stand-in for the Tauri side: the 1 000-note fixture in memory (`PERF_BROWSER_COUNT` for
@@ -666,7 +677,7 @@ Tauri stand-in — a lower bound).
 | Re-reading after a save, p95 | ≤ 15 ms | 7.7–18.2 ms, median 5.5–7.0 ms (48.7 / 42.2 ms before L1) | core gate |
 | Full-text search, 50 hits (median of 6 queries) | ≤ 50 ms | 64–77 ms | core gate |
 | List every task | ≤ 100 ms (after L8) | 550–649 ms (32 046 tasks); 60 ms after L8 (2026-11-25, another machine: 484 ms before) | core gate |
-| Start bytes per shell | the state reached (the gate's baseline, growth up to 2 %; maintainer, 2026-11-30) | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB; after B1b (2026-11-30): desktop 3.89 MB (1.18 MB gzip, 7 files), phone 4.09 MB (1.24 MB gzip, 5 files); shortly after the start 1.75 / 1.00 MB; baseline of 2026-12-10 (after B3): desktop 4.00 MB, phone 4.19 MB; shortly after the start 1.77 / 1.02 MB; baseline recorded anew on main of 2026-12-25 (`3f3ad914b`, maintainer: main stood 209 bytes under the desktop limit, and every landing with new code in the start failed the gate): desktop 4.07 MB (1.24 MB gzip), phone 4.27 MB (1.30 MB gzip); shortly after the start 1.81 / 1.03 MB | bundle gate |
+| Start bytes per shell | the state reached (the gate's baseline, growth up to 2 %; maintainer, 2026-11-30) | desktop 7.49 MB (2.33 MB gzip, 98 files), phone 7.56 MB (2.30 MB gzip, 60 files) — on main of 2026-11-11; after L5 (2026-11-25): desktop 3.98 MB (1.21 MB gzip, 7 files), phone 4.45 MB (1.33 MB gzip, 5 files); shortly after the start 2.13 / 1.38 MB; after B1b (2026-11-30): desktop 3.89 MB (1.18 MB gzip, 7 files), phone 4.09 MB (1.24 MB gzip, 5 files); shortly after the start 1.75 / 1.00 MB; baseline of 2026-12-10 (after B3): desktop 4.00 MB, phone 4.19 MB; shortly after the start 1.77 / 1.02 MB; baseline recorded anew on main of 2026-12-25 (`3f3ad914b`, maintainer: main stood 209 bytes under the desktop limit, and every landing with new code in the start failed the gate): desktop 4.07 MB (1.24 MB gzip), phone 4.27 MB (1.30 MB gzip); shortly after the start 1.81 / 1.03 MB; baseline recorded anew on main of 2027-01-01 (`3e3c5a100`, maintainer: four branches stood at the limit): desktop 4 128 204 bytes (1.26 MB gzip), shortly after 1 865 425, together +1.97 % over 2026-12-25; phone 4 348 254 bytes (1.32 MB gzip), shortly after 1 039 732, together +1.65 %. Since then the baseline is recorded with every release commit and not in between (see "Bundle gate") | bundle gate |
 | Phone entry file | ≤ 400 KB | 1 096 KB (desktop entry 93 KB); after L5: 4 KB (desktop 6 KB) — the start chunk holds the rest | bundle gate |
 | Typing latency p95, ~20 000 lines with tables | ≤ 16 ms | p95 966.2 ms, p50 57.3 ms, max 1275.6 ms over 59 keys (1963 lines, 8 tables) | browser report |
 | Search in the sidebar, typing to first hit (browser) | — | `project` 479 ms, `review meeting` 88 ms, `Müller` 102 ms, `garden` 38 ms | browser report |

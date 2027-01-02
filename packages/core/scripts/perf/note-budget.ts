@@ -299,6 +299,19 @@ function edgeUnit(seed: number, k: number): string {
   return Array.from({ length: count }, () => (r() < 0.75 ? BLOCKS[Math.floor(r() * BLOCKS.length)] : NOTE_FORMS[forms[Math.floor(r() * forms.length)]](1 + Math.floor(r() * 20)))).join("\n\n");
 }
 
+/**
+ * Notes a review found, by name, apart from `NOTE_FORMS` (whose forms the gate measures and the generated notes draw
+ * from): `footnoteFence` is a fence on the line of a footnote's label, its code indented into the footnote (review of
+ * `index-speicher-listen-mit-zaeunen`, F1: the label weighed no level, and at 4 485 units, 0.44 MB, the note was
+ * read whole and ran the phone's index out of 128 MB). `fenceIndentedThree` is a fence indented by three at the top (the
+ * same review, round two: at a head that took the level of its blanks away it weighed no block either, and at
+ * 13 155 units, 0.98 MB, the note was read whole and ran the phone's index and note source out of 128 MB).
+ */
+export const FOUND_FORMS: Record<string, (n: number) => string> = {
+  footnoteFence: (n) => Array.from({ length: n }, (_, i) => `[^f${i}]: \`\`\`\n    x${i} = foo(${i})\n    y${i} = bar(x${i})\n    print(y${i})\n    \`\`\`\n\nRef[^f${i}].`).join("\n\n"),
+  fenceIndentedThree: (n) => Array.from({ length: n }, (_, i) => `   \`\`\`\n   x${i} = foo(${i})\n   y${i} = bar(x${i})\n   print(y${i})\n   \`\`\``).join("\n\n"),
+};
+
 /** A form's note, a generated one as `gen:<seed>:<k>` (the forms before `LATER_FORMS`) or `mix:<seed>:<k>` (every form), or an edge note `edge:<seed>:<k>` of `n` units. */
 export function noteOf(name: string, n: number, scale = 1): string {
   if (name.startsWith("edge:")) {
@@ -310,7 +323,7 @@ export function noteOf(name: string, n: number, scale = 1): string {
     const [kind, seed, k] = name.split(":");
     return generatedNote(Number(seed), Number(k), scale, kind === "mix");
   }
-  return wrap(NOTE_FORMS[name](n));
+  return wrap((Object.hasOwn(FOUND_FORMS, name) ? FOUND_FORMS[name] : NOTE_FORMS[name])(n));
 }
 
 /** The reading with the note's budget off: the parse as `main` ran it before L14, the inline and the table budget kept. */

@@ -201,8 +201,9 @@ const WAIT_FIRST_SPAN = 64 * 1024;
  * (review 2026-12-31, F3: a key far down a freshly opened large note folded
  * nothing, silently). It keeps reading in short slices and folds the section
  * once its end is proven — never a range that is not. The heading's line
- * follows edits; a fold asked for elsewhere replaces it; where the line turns
- * out to be no heading with a section, nothing happens.
+ * follows edits elsewhere; an edit at its start ends the wait; a fold asked
+ * for elsewhere replaces it; where the line turns out to be no heading with a
+ * section, nothing happens.
  */
 class FoldWaiter {
   private line = -1;
@@ -210,7 +211,15 @@ class FoldWaiter {
   private timer: ReturnType<typeof setTimeout> | null = null;
   constructor(readonly view: EditorView) {}
   update(update: ViewUpdate) {
-    if (this.line >= 0 && update.docChanged) this.line = update.changes.mapPos(this.line, -1);
+    if (this.line < 0 || !update.docChanged) return;
+    // The heading's line start written at or deleted (its section gone, the note replaced from outside, the
+    // heading itself edited): what stands there now is not what was asked for, and nothing waits any more
+    // (second review, N1).
+    if (update.changes.touchesRange(this.line, Math.min(this.line + 1, update.startState.doc.length))) {
+      this.line = -1;
+      return;
+    }
+    this.line = update.changes.mapPos(this.line, -1);
   }
   wait(lineFrom: number) {
     this.line = lineFrom;
