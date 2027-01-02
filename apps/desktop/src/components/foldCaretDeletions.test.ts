@@ -9,7 +9,7 @@ import {
   deleteLine, deleteLineBoundaryBackward, deleteLineBoundaryForward, deleteToLineEnd, deleteToLineStart, history, historyKeymap,
   moveLineDown, moveLineUp, redo, redoDepth, selectLineBoundaryForward, transposeChars, undo, undoDepth,
 } from "@codemirror/commands";
-import { listKeymap, markdownFolding } from "@plainva/ui";
+import { applyBlockAction, listKeymap, markdownFolding } from "@plainva/ui";
 import { foldCaret } from "../../../../packages/ui/src/components/foldCaret";
 import { copiedRanges } from "../../../../packages/ui/src/components/editorClipboard";
 
@@ -443,6 +443,104 @@ describe("the net opens what an edit of the user's own changes out of sight (N10
     view.dispatch({ changes: { from: 0, insert: "abc" }, selection: EditorSelection.cursor(to + 3), userEvent: "input.type" });
     expect(foldsOf(view.state)).toEqual([[from + 3, to + 3]]);
     expect(view.state.selection.main.head).toBe(from + 3);
+  });
+});
+
+describe("a move at a fold's edge moves nothing over it (review of the follow-up, 2027-01-02)", () => {
+  // The reviewer's seed "fuzz:52024": Ctrl-T at the start of the line under a folded list item set a character onto the hidden last line.
+  const EDGES: Record<string, { doc: string; line: number }> = {
+    list: { doc: "top\n- [ ] todo\n  - sub one\n  - sub two\nafter\nlast\n", line: 2 },
+    noteStart: { doc: "- item\n  - sub\n- next\n", line: 1 },
+    noteEnd: { doc: "intro\n- item\n  - sub one\n  - sub two", line: 2 },
+    heading: { doc: "intro\n\n## A\nfirst\nsecond\n\n## B\nb\n", line: 3 },
+  };
+  const foldIn = (form: string) => {
+    const { doc, line } = EDGES[form];
+    const view = viewOf(doc);
+    const fold = foldAtLine(view, line)!;
+    expect(fold).not.toBeNull();
+    return { view, doc, fold };
+  };
+  const heldAt = (view: EditorView, doc: string, fold: Range, run: () => unknown) => {
+    expect(foldsOf(view.state)).toContainEqual(fold);
+    run();
+    expect(view.state.doc.toString()).toBe(doc);
+    expect(foldsOf(view.state)).not.toContainEqual(fold);
+  };
+
+  it.each(["list", "noteStart"])("%s: Ctrl-T at the start of the line under the fold sets nothing onto the hidden last line: the fold opens", (form) => {
+    const { view, doc, fold } = foldIn(form);
+    if (fold[1] + 1 > doc.length) throw new Error("no line under the fold");
+    view.dispatch({ selection: EditorSelection.cursor(fold[1] + 1) });
+    heldAt(view, doc, fold, () => transposeChars(view));
+  });
+
+  it.each(["list", "noteEnd", "heading"])("%s: Alt-Up on the folded line takes it away from its hidden lines nowhere: the fold opens", (form) => {
+    const { view, doc, fold } = foldIn(form);
+    view.dispatch({ selection: EditorSelection.cursor(fold[0]) });
+    heldAt(view, doc, fold, () => moveLineUp(view));
+  });
+
+  it.each(["list", "noteEnd", "heading"])("%s: Alt-Down on the line above the folded line moves nothing in between: the fold opens", (form) => {
+    const { view, doc, fold } = foldIn(form);
+    const owner = view.state.doc.lineAt(fold[0]);
+    view.dispatch({ selection: EditorSelection.cursor(owner.from - 1) });
+    heldAt(view, doc, fold, () => moveLineDown(view));
+  });
+
+  it("the chain's folded item: Alt-Up on it opens the fold it carries, and moves nothing", () => {
+    const doc = "intro\n\n- [ ] todo\n  - [x] done\ntrailing   \n\nafter\n";
+    const view = viewOf(doc);
+    foldAtLine(view, 4);
+    const item = foldAtLine(view, 3)!;
+    view.dispatch({ selection: EditorSelection.cursor(item[0]) });
+    heldAt(view, doc, item, () => moveLineUp(view));
+  });
+
+  it("Ctrl-T within the folded line's own text swaps as before: nothing goes over the edge", () => {
+    const { view, fold } = foldIn("list");
+    const twin = viewOf(view.state.doc.toString(), false);
+    foldAtLine(twin, EDGES.list.line);
+    for (const v of [view, twin]) { v.dispatch({ selection: EditorSelection.cursor(fold[0] - 1) }); transposeChars(v); }
+    expect(view.state.doc.toString()).toBe(twin.state.doc.toString());
+    expect(view.state.doc.toString()).not.toBe(EDGES.list.doc);
+    expect(foldsOf(view.state)).toEqual(foldsOf(twin.state));
+  });
+
+  it.each(["moveLineUp", "moveLineDown"] as const)("a selection that holds the whole folded line moves it as selected (%s): as the twin does", (name) => {
+    const run = { moveLineUp, moveLineDown }[name];
+    const { doc, line } = EDGES.heading;
+    const results = [true, false].map((caret) => {
+      const view = viewOf(doc, caret);
+      const [from, to] = foldAtLine(view, line)!;
+      view.dispatch({ selection: EditorSelection.range(view.state.doc.lineAt(from).from, to) });
+      run(view);
+      return { doc: view.state.doc.toString(), folds: foldsOf(view.state) };
+    });
+    expect(results[0]).toEqual(results[1]);
+    expect(results[0].doc).not.toBe(doc);
+    expect(results[0].folds).toHaveLength(1);
+  });
+
+  it("typing at the start of the line under the fold is not held back", () => {
+    const { view, doc, fold } = foldIn("list");
+    view.dispatch({ selection: EditorSelection.cursor(fold[1] + 1) });
+    view.dispatch(view.state.replaceSelection("Z"), { userEvent: "input.type" });
+    expect(view.state.doc.toString()).toBe(doc.slice(0, fold[1] + 1) + "Z" + doc.slice(fold[1] + 1));
+    expect(foldsOf(view.state)).toEqual([fold]);
+  });
+
+  it("the block menu's \"turn into\" computes its place: a caret in the block and a folded item in it do not hold it back", () => {
+    const doc = "top\n\n- [ ] todo\n  - sub one\n  - sub two\n- other\n\nafter\n";
+    const results = [true, false].map((caret) => {
+      const view = viewOf(doc, caret);
+      const [from] = foldAtLine(view, 3)!;
+      view.dispatch({ selection: EditorSelection.cursor(from) });
+      expect(applyBlockAction(view, doc.indexOf("- [ ] todo"), { kind: "turn", target: "numbered" })).toBe(true);
+      return view.state.doc.toString();
+    });
+    expect(results[0]).toBe(results[1]);
+    expect(results[0]).not.toBe(doc);
   });
 });
 

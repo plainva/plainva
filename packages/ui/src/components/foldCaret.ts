@@ -131,7 +131,8 @@ function foldsChangedOutOfSight(tr: Transaction): Fold[] {
  * of a key at the caret (a native deletion arrives as "input.type"), a paste,
  * a completion, Enter's own changes, and moving a character or a line. Never
  * a composition, which would break off, and never a command's change at a
- * place it computed (a block's "delete", a replacement, a task's due day).
+ * place it computed (a block's "delete", a block turned into another kind,
+ * a replacement, a task's due day).
  */
 const HELD_AT_CARET: ReadonlySet<string> = new Set([
   "delete.backward", "delete.forward", "delete.line", "delete.cut",
@@ -155,8 +156,14 @@ const MOVES: ReadonlySet<string> = new Set(["move.line", "move.character"]);
  * edit, or stands in it after the edit where no selection was edited (the
  * browser's own deletion brings its caret along; a selection is edited as
  * selected, and deleting it leaves a caret there too). A move
- * counts wherever it changes a shut fold: it never means to. As they stand
- * before the edit.
+ * counts wherever it changes a shut fold: it never means to. A move also
+ * counts where it takes or sets a line break at a shut fold's edge: at the
+ * fold's end it sets text onto the last hidden line (Ctrl-T at the start of
+ * the line under the fold), at its start it takes the folded line away from
+ * its hidden lines (Alt-Up on the folded line, Alt-Down on the line above
+ * it); a character swapped within the folded line's own text, or a
+ * selection that holds the whole fold, moves nothing over the edge (review of the follow-up, 2027-01-02). As they stand before
+ * the edit.
  */
 function foldsAnEditTakesFrom(tr: Transaction): Fold[] {
   const event = tr.annotation(Transaction.userEvent);
@@ -166,12 +173,16 @@ function foldsAnEditTakesFrom(tr: Transaction): Fold[] {
   const after = tr.selection ? tr.selection.ranges.filter((range) => range.empty) : [];
   const hit: Fold[] = [];
   const moves = MOVES.has(event);
-  tr.changes.iterChangedRanges((fromA, toA, fromB, toB) => {
+  tr.changes.iterChanges((fromA, toA, fromB, toB, inserted) => {
     if (moves) {
+      const lineBreak = inserted.lines > 1 || tr.startState.doc.sliceString(fromA, toA).includes("\n");
       // what it sets in counts too: a line moved into the hidden text at a second caret there
       foldedRanges(tr.startState).between(fromA, toA, (from, to) => {
         const touches = toA > fromA ? fromA < to && toA > from : from < fromA && fromA < to;
-        if (touches && !hit.some((fold) => fold.from === from)) hit.push({ from, to });
+        // a selection that holds the whole fold moves it as selected: its hidden lines go along with the folded line
+        const moved = start.some((range) => !range.empty && range.from <= from && range.to >= to);
+        const atEdge = lineBreak && !moved && (fromA === to || toA === from);
+        if ((touches || atEdge) && !hit.some((fold) => fold.from === from)) hit.push({ from, to });
       });
       return;
     }
