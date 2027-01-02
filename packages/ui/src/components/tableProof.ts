@@ -62,7 +62,8 @@ interface Island {
 /**
  * The note as micromark reads it, from its start, in stretches that each
  * begin at a block micromark begins at the note's top level (a block in no
- * container, or an item of a list in none): from such a start on, micromark
+ * container, or an item of a list in none, also right below the item before
+ * it): from such a start on, micromark
  * reads the rest of the note as it reads a note that begins there (nothing
  * above it is open: no container, no fence, no HTML block, no properties
  * block), so each stretch read on its own is read as the note reads it. The
@@ -255,19 +256,34 @@ class Readings {
       // text's end `</x>` under a lazy line is an HTML block, above `<!--` a
       // line of the paragraph; a head above a delimiter row begins a table).
       // `above`: the block right before it (at the top level, or the item before it).
+      const proven = (at: number) => at > fromLine && (at < to || to >= doc.lines);
       const start = (at: number, above: Node | undefined) => {
-        if (at > fromLine && (at < to || to >= doc.lines) && startsAfresh(doc, at, above && CONTAINERS.has(above.type) ? (above.position?.end.line ?? 0) + shift : 0)) found.push(doc.line(at).from);
+        if (!proven(at) || !freshBelow(doc, at, above, shift)) return;
+        if (startsAfresh(doc, at, above && CONTAINERS.has(above.type) ? (above.position?.end.line ?? 0) + shift : 0)) found.push(doc.line(at).from);
+      };
+      // An item of a list at the top level after its first, as micromark
+      // read it here, also below the item before it (a tight list): from the
+      // line it begins on, micromark reads the rest of the note as a note
+      // that begins there. It begins an item there either way (at a note's
+      // start nothing is open that it could interrupt or continue lazily);
+      // what the items above hold (a paragraph, a fence, an HTML block)
+      // closes with their container, so nothing of them reaches it; and the
+      // items below it and where the list ends hang on it and the lines
+      // below alone. A table in it or below is read in the same containers.
+      // Typing in a long tight list above a table read all the list on each
+      // key (review of tabellenende-wie-markdown-nachzug, round 3, K1: 264 ms
+      // at 900 items on a phone's scale).
+      const item = (at: number) => {
+        if (proven(at)) found.push(doc.line(at).from);
       };
       let above: Node | undefined;
       for (const child of tree.children ?? []) {
         const at = (child.position?.start.line ?? 0) + shift;
         start(at, above);
         if (child.type === "list") {
-          let item: Node | undefined;
           for (const next of child.children ?? []) {
             const itemAt = (next.position?.start.line ?? 0) + shift;
-            if (itemAt !== at) start(itemAt, item);
-            item = next;
+            if (itemAt !== at) item(itemAt);
           }
         }
         above = child;
@@ -365,6 +381,39 @@ function startsAfresh(doc: Text, at: number, containerEnds: number): boolean {
 
 /** The blocks that hold others, whose last line makes the line below them lazy. */
 const CONTAINERS = new Set(["blockquote", "list", "listItem", "footnoteDefinition"]);
+/** Containers micromark keeps open over blank lines: the first line after them that is not theirs is lazy to it. A quote lets go on the blank line itself. */
+const HOLDS_OVER_BLANK_LINES = new Set(["list", "footnoteDefinition"]);
+
+/**
+ * Whether what micromark read above a block leaves it nothing to carry to
+ * the block's line, blank lines between or not — where it does, micromark
+ * reads from that line on otherwise than at a note's start, and the line is
+ * no start (tabellenende-start-nach-code: a table drawn a row short and
+ * written wrong below an empty item, a blank line and indented code):
+ * - below a list or a footnote definition, the block's first line is lazy:
+ *   the last item or the definition stays open over blank lines and lets go
+ *   only on that line. What asks for a lazy line (indented code, an HTML
+ *   block, a setext underline, a table, a fence's next line, math) reads it
+ *   otherwise, and so does what follows (indented code closes after a lazy
+ *   first line, so the line below may begin any item; from the code on, it
+ *   may not);
+ * - below indented code, the code tries to go on over blank lines: the next
+ *   block begins while it is open, as an interruption (an empty item or one
+ *   numbered other than 1 begins no list there);
+ * - right below a definition, the line goes on in its content.
+ * Every other block above leaves nothing: over every form of a block above, a
+ * block in between and the block asked about, with and without blank lines,
+ * no start this lets through reads otherwise than the whole note (the matrix
+ * of tabellenende-start-nach-code: 64 472 starts; 755 of 84 563 before).
+ */
+function freshBelow(doc: Text, at: number, above: Node | undefined, shift: number): boolean {
+  if (!above) return true;
+  if (HOLDS_OVER_BLANK_LINES.has(above.type)) return false;
+  const codeLine = (above.position?.start.line ?? 0) + shift;
+  if (above.type === "code" && codeLine >= 1 && /^(?: {4}|\t)/.test(doc.line(codeLine).text)) return false;
+  if (above.type === "definition" && at > 1 && doc.line(at - 1).text.trim() !== "") return false;
+  return true;
+}
 
 /** Each table under `node`: the lines of its head and last row, and the containers it stands in below the root. */
 function collectTables(node: Node, path: Kind[], put: (head: number, end: number, kinds: readonly Kind[]) => void): void {
