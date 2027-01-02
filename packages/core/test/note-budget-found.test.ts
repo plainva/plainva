@@ -68,9 +68,9 @@ describe("a note a review found", () => {
     underHeap("footnoteFence", 4_485);
   }, 600_000);
 
-  // The same review, round two: a fence indented by three at the top weighs no block there, and at a head that took the
-  // level of its blanks away it weighed less than `main`: at 13 155 units (0.98 MB) the note was read whole and ran the
-  // phone's index and note source out of 128 MB. At its edge now, and at that size.
+  // The same review, round two: a fence indented by three at the top weighed no block there then, and at a head that
+  // took the level of its blanks away it weighed less than `main`: at 13 155 units (0.98 MB) the note was read whole
+  // and ran the phone's index and note source out of 128 MB. At its edge now, and at that size.
   it("a fence indented by three at the top is read by the phone's index and note source under 128 MB", () => {
     expect.hasAssertions();
     setNoteBudget(NOTE_BUDGET);
@@ -78,6 +78,18 @@ describe("a note a review found", () => {
     expect(most).toBeGreaterThan(0);
     underHeap("fenceIndentedThree", most);
     underHeap("fenceIndentedThree", 13_155);
+  }, 600_000);
+
+  // `index-gewicht-eingerueckt-oben` (2027-01-02): a fence indented by one at the top weighed no block, at `main` too,
+  // and at 13 223 units (0.97 MB, its edge there) the note was read whole and ran the phone's index and note source out
+  // of 128 MB. It begins a block now, as a fence at the margin does. At its edge now, and at that size.
+  it("a fence indented by one at the top is read by the phone's index and note source under 128 MB", () => {
+    expect.hasAssertions();
+    setNoteBudget(NOTE_BUDGET);
+    const most = readAsItIs("fenceIndentedOne");
+    expect(most).toBeGreaterThan(0);
+    underHeap("fenceIndentedOne", most);
+    underHeap("fenceIndentedOne", 13_223);
   }, 600_000);
 });
 

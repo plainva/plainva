@@ -226,6 +226,8 @@ export class WebDavSyncTarget implements ISyncTarget {
   /** Set once an uploader is injected — only then does the engine hand over
    *  a handle instead of a buffer. */
   public acceptsContentRef = false;
+  /** A move of a missing source answers `renameSourceMissing` (`ISyncTarget.movesReportMissingSource`). */
+  public readonly movesReportMissingSource = true;
 
   constructor(
     private creds: WebDavCredentials,

@@ -29,7 +29,7 @@ describe("worker and local save interleavings", () => {
     await repo.updateLocalHashAndBaseText("note.md", await hash(initial), initial);
     await repo.updateBaseState("note.md", await hash(initial), "v1");
     const editor = new ConflictAwareVaultAdapter(vault, repo);
-    const queue = { hasPendingStructuralOp: async () => false, queueWrite: async () => {} };
+    const queue = { hasPendingStructuralOp: async () => false, queueWrite: async () => {}, movedOver: async () => null, forgetMovedOver: async () => {} };
     const worker = new SyncWorker({} as never, { download: async () => new TextEncoder().encode(remote) } as never, repo, vault, queue as never);
     cleanups.push(() => worker.stopAndDrain());
     const entry = worker as unknown as { isRunning: boolean; reconcilePulledFile(path: string, etag: string, state: unknown, now: number, changed: string[]): Promise<void> };
