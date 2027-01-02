@@ -849,7 +849,10 @@ export class SyncEngine {
             // What lies at the destination, where the file moves on from
             // there: only bytes other than the file's own prove that the move
             // never arrived (`SyncQueue.replaceRefusedRename`, `atDestination`).
-            const atDestination = await this.queue.movesOnFrom(op) ? await this.remoteSha(op.new_path) : null;
+            // Only at a target whose move of a missing source says so
+            // (`ISyncTarget.movesReportMissingSource`; not S3).
+            const atDestination = this.target.movesReportMissingSource === true && await this.queue.movesOnFrom(op)
+              ? await this.remoteSha(op.new_path) : null;
             await this.queue.replaceRefusedRename(op, proven, (path) => this.vault.exists(path), atDestination);
             this.reconcileAgain.add(op.new_path);
             consecutiveFailures = 0;

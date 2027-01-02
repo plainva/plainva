@@ -304,6 +304,17 @@ export interface ISyncTarget {
    */
   deletesFolderOnlyWhileEmpty?: boolean;
   /**
+   * Does a move whose source the remote does not hold answer
+   * `renameSourceMissing` (or fail), never a success that moved nothing? Only
+   * then does a refused move whose file comes back onto its source drop the
+   * moves back (`SyncQueue.replaceRefusedRename`, `atDestination`): dropped,
+   * they no longer bring the note back to a source the remote lost, and a move
+   * on from there must not report it moved when it did not. S3 moves a missing
+   * source as an empty folder, without an error (`s3-zug-ohne-quelle`); unset,
+   * a wrapper or a new target keeps the moves as they were queued.
+   */
+  movesReportMissingSource?: boolean;
+  /**
    * Pull the remote change set. `cursor` is an optional opaque token for adapters
    * that support incremental change detection (Drive); adapters without it (WebDAV)
    * ignore the argument and always return a full listing.
