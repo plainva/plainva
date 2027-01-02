@@ -521,9 +521,10 @@ const mayOpenTitle = (text: string, at: number): boolean => text.charCodeAt(at) 
  * Not where a backslash comes first, nor where the line ends before the label, the destination or what follows it
  * does (the definition may go on on the next line), nor for a footnote's label (`[^a]:` opens a definition whatever
  * follows), nor for a destination in `<…>` or one with `(`, `)`, `\` or a control character, whose end the parser
- * decides by rules of their own: those are left unproven, and the stage grows its window over them.
+ * decides by rules of their own: those are left unproven, and the stage grows its window over them. Exported for the
+ * test that holds it against the parser (`block-stage.test.ts`).
  */
-function definitionFailsOnItsLine(text: string, at: number): boolean {
+export function definitionFailsOnItsLine(text: string, at: number): boolean {
   const isLineEnd = (code: number) => code === 0x0a || code === 0x0d || Number.isNaN(code);
   const isBlank = (code: number) => code === 0x20 || code === 0x09;
   let i = at + 1;

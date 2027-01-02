@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { preprocess } from "micromark";
 import { describe, expect, it } from "vitest";
-import { LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
+import { definitionFailsOnItsLine, LINE_BLOCK_START, LINE_PIECE_START, LINE_TOP_BEGINS, lineStartsOf, readNoteBlocks, sameLine, type LineState } from "../src/blockStage.ts";
 import { parserFor } from "../src/blockStageParsers.ts";
 import { mixedNote, NOTE, READER, rng, windowsAgainstWhole } from "../scripts/perf/blockStageNotes.ts";
 import { parseMarkdownTree } from "../src/markdown-parser.ts";
@@ -976,4 +976,67 @@ describe("the block stage's reading of a line of thousands of words", () => {
     const run = spawnSync(process.execPath, ["--max-old-space-size=64", "--import", "tsx", "--input-type=module", "-e", script], { cwd: new URL("..", import.meta.url).pathname, encoding: "utf8", timeout: 120_000 });
     expect({ status: run.status, out: run.stdout.trim() }, run.stderr.slice(-400)).toEqual({ status: 0, out: "read" });
   }, 180_000);
+});
+
+describe("a definition the stage proves to fail on its own line (`definitionFailsOnItsLine`)", () => {
+  // Second review of `blockstufe-definition-ueber-schnitt` (follow-up 2): five mutants of the proof each claimed
+  // definitions fail that the parser reads (a footnote's label, a destination at the line's end, a tab or a CR not
+  // read as such, a character the proof leaves to the parser) — 151 to 13 517 false proofs in 160 000 lines of the
+  // reviewer's oracle — and no test held them, as the stage asks the proof only at lines its window read as text.
+  // The oracle here: lines around `]:` in containers, behind definitions and with lines behind them; wherever the
+  // proof says the definition fails, the note read whole holds no definition and no footnote's definition at that `[`.
+  it("never says a definition fails where the note read whole holds one, in 12 000 lines from a fixed seed", () => {
+    expect.hasAssertions();
+    const r = rng(20_270_102);
+    const pick = <T>(xs: readonly T[]): T => xs[Math.floor(r() * xs.length)];
+    const some = (parts: readonly string[], most: number) => Array.from({ length: Math.floor(r() * (most + 1)) }, () => pick(parts)).join("");
+    const LABEL = ["a", "b", "INFO", "10:00", " ", "\t", "\\", "\\]", "\\[", "[", "]", "^", "&amp;", "&#93;", "\u00a0", "\ufeff", "*", "`", "!", "<", ">", "(", ")", '"', "'", "é"];
+    const BLANKS = ["", " ", "  ", "\t", " \t", "\u00a0", "   "];
+    const DEST = ["b", "c", "x.md", "<", ">", "<b>", "<b c>", "(", ")", "()", "\\", "\\(", '"', "'", "\u00a0", "&amp;", "&quot;", "\u0001", "\u007f", "\u000b", "\u000c", "%20", "*", "_", "`", "[", "]", ":", "é", "\ufeff", "request"];
+    const REST = ["", "c", "1", "served", '"t"', '"t', "'t'", "'t", "(t)", "(t", '"', "'", "(", ")", "\\", "<", ">", "[", "]", ":", " x", "&quot;t&quot;", "\u000c", "\u0001", "*t*", "`t`", 'x "t"', '"t" x', "'t' x", "(t) x", "\ufeff"];
+    const EOL = ["\n", "\n", "\n", "\r\n", "\r", ""];
+    const NEXT = ["", "", '"t"', "'t'", "(t)", '"open', "'open", "(open", "b", "  c", 'x.md "t"', "===", "-", "---", "[c]: d", "text", "]: x", "c]: d", ": x", "> q", "- i", '"t" x', "  'u'", "<b>", "\\]: x"];
+    const BOXES: ReadonlyArray<readonly [string, string]> = [["", ""], ["", ""], ["> ", "> "], [">", ">"], ["- ", "  "], ["1. ", "   "], ["> - ", ">   "], ["- > ", "  > "], ["   ", "   "], ["  ", ""], ["\t", ""]];
+    const BEFORE = ["", "", "[z]: y\n", '[z]: y "t"\n', "# H\n\n", "text\n\n", "[z]:\n  y\n", "\ufeff"];
+    const line = () => {
+      const label = some(LABEL, 5);
+      const v = r();
+      const close = v < 0.75 ? "]:" : v < 0.85 ? "]" : v < 0.92 ? "] :" : "";
+      const dest = some(DEST, 3);
+      const rest = some(REST, 2);
+      const shape = r();
+      if (shape < 0.15) return `[${label}${close}${pick(BLANKS)}${rest}`;
+      if (shape < 0.3) return `[${label}${close}${pick(BLANKS)}${dest}`;
+      return `[${label}${close}${pick(BLANKS)}${dest}${pick(BLANKS)}${rest}`;
+    };
+    const definedAt = (node: { type: string; position?: { start: { offset?: number } }; children?: unknown[] }, at: number): boolean =>
+      ((node.type === "definition" || node.type === "footnoteDefinition") && node.position?.start.offset === at) ||
+      ((node.children ?? []) as (typeof node)[]).some((child) => definedAt(child, at));
+    let lines = 0;
+    let claims = 0;
+    const wrong: string[] = [];
+    setNoteBudget(Number.MAX_SAFE_INTEGER);
+    try {
+      while (lines < 12_000) {
+        const [first, rest] = pick(BOXES);
+        const eol = pick(EOL);
+        const end = eol === "" ? "\n" : eol;
+        const next = Array.from({ length: Math.floor(r() * 3) }, () => pick(NEXT));
+        const before = pick(BEFORE).replace(/\n/g, end);
+        const body = [first + line(), ...next.map((x) => (x === "" ? "" : rest + x))].join(end) + (r() < 0.5 ? `${eol}${eol}after` : "");
+        const text = before + body;
+        const at = before.length + first.length;
+        if (text.charCodeAt(at) !== 0x5b) continue;
+        lines++;
+        if (!definitionFailsOnItsLine(text, at)) continue;
+        claims++;
+        if (definedAt(parseMarkdownTree(text) as never, at) && wrong.length < 5) wrong.push(JSON.stringify(text));
+      }
+    } finally {
+      setNoteBudget(NOTE_BUDGET);
+    }
+    expect(wrong).toEqual([]);
+    // It proves something: about a third of the lines (the reviewer's oracle: 1 328 840 claims in 4 260 530 lines).
+    expect(claims).toBeGreaterThan(2_500);
+  }, 120_000);
 });

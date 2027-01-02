@@ -166,7 +166,12 @@ describe("the reading the table's rows are made by (`UNREAD_READING`)", () => {
   const READINGS: Record<number, string> = {
     1: "6342c63903ed5acb84dcb2651735e76e1b2b480800df2a564cd724a0901c15b3",
     // The block stage proves more cuts in a paragraph that begins with `[`, and gives up at others it read through
-    // before (blockstufe-definition-ueber-schnitt): the corpus reads alike.
+    // before (blockstufe-definition-ueber-schnitt): the corpus reads alike. No note was found whose answer differs
+    // between the two (the second review; the follow-up: 30 generated notes of 3 000 to 23 000 lines of definitions,
+    // logs, footnotes and links at the phone's budget, and 20 000 to 30 000 lines of a log, the form the stage gave up
+    // at, at both budgets), and the number is raised all the same, as the rule above says: the stage reads otherwise
+    // (at 19 039 lines of a log it read nothing of them before), and a row kept across that is an answer no one
+    // checked. It costs one pass: each large note is read once more.
     2: "6342c63903ed5acb84dcb2651735e76e1b2b480800df2a564cd724a0901c15b3",
   };
   it("gives the answer recorded for its number", () => {
