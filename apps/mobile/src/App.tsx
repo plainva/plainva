@@ -25,6 +25,8 @@ import { makeOpenAttachment, routeVaultPath } from "./services/openAttachment";
 import { vaultOps, getMobileVault, createLocalVault, chooseVaultPlace, createVaultInPickedFolder, rebuildActiveIndexDatabase } from "./services/vaultService";
 import { useVaultBoot } from "./hooks/useVaultBoot";
 import { VaultBootSurface } from "./components/VaultBootSurface";
+import { StartupSnapshotOverlay } from "./components/StartupSnapshotOverlay";
+import { loadMobileStartupSnapshot, saveMobileStartupSnapshot } from "./services/startupSnapshot";
 import { IndexBuildNotice } from "./components/IndexBuildNotice";
 import { useBackupSchedule } from "./services/useBackupSchedule";
 import { backupVaultNow } from "./services/vaultBackup";
@@ -324,13 +326,24 @@ export default function App() {
     let stateHandle: { remove: () => Promise<void> } | undefined;
     void CapApp.addListener("appStateChange", ({ isActive }) => {
       if (isActive) onAppForeground();
-      else onAppBackground();
+      else {
+        saveMobileStartupSnapshot(barVaultRef.current);
+        onAppBackground();
+      }
     }).then((h) => {
       if (removed) void h.remove();
       else stateHandle = h;
     });
+    const onHide = () => {
+      if (document.visibilityState === "hidden") saveMobileStartupSnapshot(barVaultRef.current);
+    };
+    const onPageHide = () => saveMobileStartupSnapshot(barVaultRef.current);
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onPageHide);
     return () => {
       removed = true;
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onPageHide);
       if (handle) void handle.remove();
       if (stateHandle) void stateHandle.remove();
     };
@@ -377,7 +390,57 @@ export default function App() {
 
   useCommentShell(vault, useCallback((entry) => leaveThen(() => setNav((s) => pushEntry(s, entry))), []));
   const [ai, aiHost] = useMobileAiHosted(vault, () => commandNotePath(nav));
-  if (!vault) return <VaultBootSurface boot={boot} />;
+  const startupSnapshot = loadMobileStartupSnapshot(vault?.vaultId ?? (boot.kind === "opening" ? boot.vaultId : null));
+  const [shellHydrated, setShellHydrated] = useState(false);
+  useEffect(() => {
+    if (!vault || !startupSnapshot) {
+      setShellHydrated(false);
+      return;
+    }
+    let settled = false;
+    let settleTimer: number | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      requestAnimationFrame(() => setShellHydrated(true));
+    };
+    const snapshotIsNote = startupSnapshot.html.includes("m-page--note");
+    const maxTimer = window.setTimeout(finish, snapshotIsNote ? 3000 : 2500);
+    const poll = window.setInterval(() => {
+      if (snapshotIsNote) {
+        const noteEl =
+          document.querySelector<HTMLElement>('[data-live-shell="1"] .m-page--note .cm-content') ??
+          document.querySelector<HTMLElement>('[data-live-shell="1"] .m-page--note .pv-reader');
+        const hasNote = Boolean(noteEl && noteEl.innerText.trim().length > 0);
+        if (hasNote && settleTimer === null) {
+          settleTimer = window.setTimeout(finish, 500);
+        }
+        return;
+      }
+      const col = document.querySelector<HTMLElement>('[data-live-shell="1"] .m-col');
+      const hasContent = Boolean(col && col.innerText.trim().length > 20);
+      if (hasContent && settleTimer === null) {
+        settleTimer = window.setTimeout(finish, 350);
+      }
+    }, 100);
+    return () => {
+      settled = true;
+      window.clearTimeout(maxTimer);
+      window.clearInterval(poll);
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+    };
+  }, [vault?.vaultId, Boolean(startupSnapshot)]);
+
+  const showSnapshotOverlay = Boolean(startupSnapshot) && (!vault ? boot.kind === "opening" : !shellHydrated);
+
+  if (!vault) {
+    return (
+      <>
+        {showSnapshotOverlay && startupSnapshot && <StartupSnapshotOverlay snapshot={startupSnapshot} loading />}
+        {!showSnapshotOverlay && <VaultBootSurface boot={boot} />}
+      </>
+    );
+  }
 
   const top = navTop(nav);
 
@@ -647,14 +710,20 @@ export default function App() {
 
   const hasFab = onboarded && showsCaptureFab(top, nav.activeTab); // the strip: reservesFabStrip
   return (
+    <>
+    {showSnapshotOverlay && startupSnapshot && <StartupSnapshotOverlay snapshot={startupSnapshot} loading />}
     <ShellProviders index={vault.queryService ?? null} embeddings={ai.embeddings} gists={ai.gists}>
-    <div className={`m-app${isKeyboardOpen ? " is-keyboard-open" : ""}${onboarded && reservesFabStrip(top, nav.activeTab) ? " has-fab" : ""}`}>
+    <div
+      data-live-shell="1"
+      className={`m-app${isKeyboardOpen ? " is-keyboard-open" : ""}${onboarded && reservesFabStrip(top, nav.activeTab) ? " has-fab" : ""}`}
+      style={showSnapshotOverlay ? { opacity: 0, pointerEvents: "none" } : undefined}
+    >
       {runPendingIntents}
       <AreaBoundary area="shell:shareInbox" size="quiet"><ShareInbox key={vault.vaultId} vault={vault} vaultName={vaultName} onChooseVault={() => push({ kind: "vaults", path: "" })} onUnlock={() => push({ kind: "settingsArea", path: "security" })} onImported={(path) => setNav(state => pushCapturedNote(state, slots, path))} /></AreaBoundary>
       <AreaBoundary area="shell:indexNotice" size="quiet"><IndexBuildNotice vaultId={vault.vaultId} indexClosed={vault.indexClosed} failure={vault.indexDatabaseFailure} onRebuild={rebuildActiveIndexDatabase} /></AreaBoundary>
       {!onboarded && <AreaBoundary area="shell:onboarding" placeClassName="m-onboarding"><OnboardingChoice onChoose={finishOnboarding} /></AreaBoundary>}
 
-      <AdaptiveLayout activeTab={nav.activeTab} ctx={routeCtx} nav={nav} top={top} twoColumn={twoColumn} />
+      <AdaptiveLayout activeTab={nav.activeTab} ctx={routeCtx} nav={nav} top={top} twoColumn={twoColumn} suppressMotion={showSnapshotOverlay} />
 
       {/* Capture floats above the bar on tab roots and folder screens only. */}
       {hasFab && (
@@ -736,6 +805,7 @@ export default function App() {
       )}
     </div>
     </ShellProviders>
+    </>
   );
 }
 

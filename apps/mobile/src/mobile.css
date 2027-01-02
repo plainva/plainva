@@ -5645,3 +5645,10 @@ textarea {
   position: absolute;
   inset: 0 calc(var(--space-1) / -2) calc(var(--space-1) * -2);
 }
+
+/* Startup snapshot must never replay entrance or slide animations. */
+.m-snapshot-overlay,
+.m-snapshot-overlay * {
+  animation: none !important;
+  transition: none !important;
+}

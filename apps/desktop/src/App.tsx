@@ -23,6 +23,13 @@ import { WhatsNewModal } from "./components/whatsNew/WhatsNewModal";
 import { getAppVersion, markWhatsNewSeen, readWhatsNewSeenVersion, requestWelcomeOnNextStart, shouldShowWhatsNew, takeReleaseDialogSlot, takeWelcomeRequest } from "./services/whatsNew";
 import { scheduleStartupUpdateCheck } from "./services/appUpdate";
 import { SplashScreen } from "./components/SplashScreen";
+import {
+  captureCurrentDesktopSnapshot,
+  loadDesktopStartupSnapshot,
+  loadLastDesktopVaultPath,
+  saveDesktopStartupSnapshot,
+} from "./services/startupSnapshot";
+import { onBeforeLeaving } from "./services/beforeLeaving";
 import { getRestoreWindowsSetting, listAuxWindows, restoreAuxWindows, setOwnerOpenContents } from "./services/windowManager";
 import { AppShell } from "./AppShell";
 import type { ShellCapabilities } from "./shellCapabilities";
@@ -244,7 +251,7 @@ function App() {
       // "Show the welcome again" from the settings arms it for exactly one
       // start without an open vault — which is the only place it can appear.
       if (await takeWelcomeRequest()) {
-        if (!vaultPath) {
+        if (!vaultPath && !showSnapshotOverlay) {
           setShowFirstRun(true);
           return;
         }
@@ -324,9 +331,56 @@ function App() {
 
   // Show the vault being loaded (loadingPath), not the one we're leaving (vaultPath
   // stays set until the new vault finishes loading) — by the name it goes by.
-  const loadingTarget = loadingPath ?? vaultPath;
+  const loadingTarget = loadingPath ?? vaultPath ?? (isBooting ? loadLastDesktopVaultPath() : null);
   const loadingVaultLabel = useVaultLabels([loadingTarget]);
-  if (isLoading) {
+
+  // Capture a lightweight UI/data snapshot when leaving so the next launch can
+  // render the left-off state immediately while the vault & sync load.
+  useEffect(() => {
+    if (!vaultPath || isLoading) return;
+    const label = loadingVaultLabel(vaultPath) ?? "";
+    const persist = () => {
+      saveDesktopStartupSnapshot(captureCurrentDesktopSnapshot(vaultPath, label));
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === "hidden") persist();
+    };
+    const offBeforeLeaving = onBeforeLeaving(async () => {
+      persist();
+    });
+    window.addEventListener("beforeunload", persist);
+    window.addEventListener("pagehide", persist);
+    window.addEventListener("blur", persist);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      persist();
+      offBeforeLeaving();
+      window.removeEventListener("beforeunload", persist);
+      window.removeEventListener("pagehide", persist);
+      window.removeEventListener("blur", persist);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [vaultPath, isLoading, loadingVaultLabel]);
+
+  const startupSnapshot = loadDesktopStartupSnapshot(loadingTarget);
+  const [shellHydrated, setShellHydrated] = useState(false);
+
+  // Keep the snapshot overlay on top while AppShell mounts and hydrates its
+  // inner views underneath, then swap atomically so no partial loading is seen.
+  useEffect(() => {
+    if (isLoading || !vaultPath || !startupSnapshot) {
+      setShellHydrated(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      requestAnimationFrame(() => setShellHydrated(true));
+    }, 1200);
+    return () => window.clearTimeout(timer);
+  }, [isLoading, vaultPath, Boolean(startupSnapshot)]);
+
+  const showSnapshotOverlay = Boolean(startupSnapshot) && (isBooting || isLoading || !vaultPath || !shellHydrated);
+
+  if (isLoading && !startupSnapshot) {
     const loadingVaultName = loadingTarget ? loadingVaultLabel(loadingTarget) : null;
     return (
       <div style={{ position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", height: "100vh", background: "var(--bg-primary)", color: "var(--text-main)" }}>
@@ -374,7 +428,7 @@ function App() {
     );
   }
 
-  if (!vaultPath) {
+  if (!vaultPath && !showSnapshotOverlay) {
     // The release dialogs render here too: a first run and the first start
     // after an update both land on the splash, before any vault is open.
     // The welcome is passed INTO the splash: its three actions are the splash's
@@ -389,7 +443,47 @@ function App() {
   }
 
   return (
-    <AppShell capabilities={capabilities}>
+    <>
+      {showSnapshotOverlay && startupSnapshot && (
+        <div style={{ position: "fixed", inset: 0, zIndex: 9000, display: "flex", flexDirection: "column", height: "100vh", background: "var(--bg-primary)", color: "var(--text-main)", overflow: "hidden" }}>
+          {startupSnapshot.styles && <style>{startupSnapshot.styles}</style>}
+          {startupSnapshot.activeHtml ? (
+            <div
+              style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", pointerEvents: "none" }}
+              dangerouslySetInnerHTML={{ __html: startupSnapshot.activeHtml }}
+            />
+          ) : (
+            <>
+              <WindowChromeStrip />
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "0.75rem 1.25rem 0.75rem 5.25rem", borderBottom: "1px solid var(--border-subtle, rgba(128,128,128,0.18))" }}>
+                <span style={{ fontSize: "var(--text-sm)", fontWeight: 600, opacity: 0.85 }}>
+                  {startupSnapshot.vaultName || (loadingTarget ? loadingVaultLabel(loadingTarget) : null) || t("common.appName", { defaultValue: "Plainva" })}
+                </span>
+                {startupSnapshot.activeTabTitle && (
+                  <span style={{ fontSize: "var(--text-sm)", opacity: 0.65, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: "60vw" }}>
+                    {startupSnapshot.activeTabTitle}
+                  </span>
+                )}
+              </div>
+              <div style={{ flex: 1, padding: "2rem 3rem", maxWidth: "780px", width: "100%", margin: "0 auto", overflow: "hidden" }}>
+                {startupSnapshot.activeTabTitle && (
+                  <h1 style={{ fontSize: "1.5rem", fontWeight: 600, margin: "0 0 1rem 0" }}>
+                    {startupSnapshot.activeTabTitle}
+                  </h1>
+                )}
+                {startupSnapshot.activeNotePreview && (
+                  <div style={{ whiteSpace: "pre-wrap", lineHeight: 1.6, fontSize: "var(--text-base)", color: "var(--text-main)" }}>
+                    {startupSnapshot.activeNotePreview}
+                  </div>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {!isLoading && vaultPath && (
+      <div style={showSnapshotOverlay ? { opacity: 0, pointerEvents: "none" } : undefined}>
+      <AppShell capabilities={capabilities}>
       {/* Lazy modal chunks (P2.9): mounted conditionally, so the Suspense
           fallback is never visible longer than the chunk download. */}
       {/* Above the settings, not inside them: a running conversion must stay
@@ -426,6 +520,9 @@ function App() {
       {showImportWizard && <AreaBoundary area="dialog:import" size="dialog" exit={{ label: t("common.close"), onExit: () => setShowImportWizard(false) }}><Suspense fallback={null}><ImportWizardModal targetVaultPath={vaultPath || ""} onClose={() => setShowImportWizard(false)} /></Suspense></AreaBoundary>}
       {showWhatsNew && <AreaBoundary area="dialog:whatsNew" size="dialog" exit={{ label: t("common.close"), onExit: dismissReleaseDialog }}><WhatsNewModal onClose={dismissReleaseDialog} /></AreaBoundary>}
     </AppShell>
+      </div>
+      )}
+    </>
   );
 }
 

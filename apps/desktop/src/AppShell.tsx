@@ -1904,7 +1904,6 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
 
         {layout.panes.map((pane, i) => {
           const tab = pane.activeIndex >= 0 && pane.activeIndex < pane.tabs.length ? pane.tabs[pane.activeIndex] : null;
-          const path = tab ? tab.history[tab.historyIndex] : null;
           const isActivePane = i === layout.activePaneIndex;
           const basis = i === 0 ? `${splitRatio * 100}%` : `${(1 - splitRatio) * 100}%`;
           return (
@@ -1945,11 +1944,23 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                   </AreaBoundary>
                 )}
                 <div data-pane-body={i} style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}>
-                  {path ? (
-                    // One boundary per tab (stability plan R3): a view that
-                    // fails takes its tab, never the window, and the way out
-                    // is the tab's own close.
-                    <AreaBoundary area={tabAreaName(path)} resetKey={path} exit={{ label: t("tabMenu.close"), onExit: () => trackClose(i, pane.activeIndex) }}>{() => (
+                  {pane.tabs.length > 0 ? (
+                    pane.tabs.map((tb, tabIdx) => {
+                      const path = tb.history[tb.historyIndex];
+                      const isTabActive = tabIdx === pane.activeIndex;
+                      if (!path) return null;
+                      return (
+                        <div
+                          key={`${tabIdx}:${path}`}
+                          style={{
+                            display: isTabActive ? "flex" : "none",
+                            flex: 1,
+                            minHeight: 0,
+                            minWidth: 0,
+                            flexDirection: "column",
+                          }}
+                        >
+                    <AreaBoundary area={tabAreaName(path)} resetKey={path} exit={{ label: t("tabMenu.close"), onExit: () => trackClose(i, tabIdx) }}>{() => (
                     path === GRAPH_TAB_PATH ? (
                       <Suspense fallback={<div style={{ padding: "2rem", color: "var(--text-muted)" }}>{t("splash.initializing", "Lade...")}</div>}>
                         <VaultGraphView
@@ -2065,6 +2076,9 @@ export function AppShell({ capabilities, children }: { capabilities: ShellCapabi
                       </Suspense>
                     )
                     )}</AreaBoundary>
+                        </div>
+                      );
+                    })
                   ) : (
                     // Empty pane (plan Designsprache P6/L7, finding
                     // 2026-09-22): the app's own empty state, with ONE action —

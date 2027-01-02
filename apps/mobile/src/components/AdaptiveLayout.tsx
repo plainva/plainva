@@ -1,9 +1,10 @@
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { AreaBoundary } from "@plainva/ui";
 import { renderRoute, TAB_ROUTES, type RouteContext } from "../routes";
 import { SplitPlaceholder } from "./SplitPlaceholder";
 import { besideContext } from "../services/besideNav";
+import { shownBarTabs } from "../services/mobileBar";
 import type { NavEntry, NavState, TabScreenId } from "../navigation";
 import { BackNavigation } from "./BackNavigation";
 import { navMotion, type NavMotion } from "../lib/navMotion";
@@ -27,6 +28,7 @@ export function AdaptiveLayout({
   top,
   twoColumn,
   nav,
+  suppressMotion = false,
 }: {
   activeTab: TabScreenId;
   ctx: RouteContext;
@@ -34,6 +36,7 @@ export function AdaptiveLayout({
   twoColumn: boolean;
   /** The whole navigation: how deep it stands gives a step its direction, and the ways back read it. */
   nav: NavState;
+  suppressMotion?: boolean;
 }): ReactNode {
   const depth = nav.overlay.length + nav.stacks[nav.activeTab].length;
   // Opening and going back slide the working column (F5, S6): in from the
@@ -43,8 +46,36 @@ export function AdaptiveLayout({
   // motion turn it off.
   const key = top ? `${top.kind}:${top.path}` : `root:${activeTab}`;
   const [step, setStep] = useState({ key, depth, motion: "none" as NavMotion, seq: 0 });
-  if (step.key !== key) setStep({ key, depth, motion: navMotion(step.depth, depth), seq: step.seq + 1 });
-  const motionClass = step.motion === "none" ? "" : ` is-nav-${step.motion}-${step.seq % 2}`;
+  if (suppressMotion) {
+    if (step.key !== key || step.depth !== depth || step.seq !== 0) {
+      setStep({ key, depth, motion: "none", seq: 0 });
+    }
+  } else if (step.key !== key) {
+    setStep({ key, depth, motion: navMotion(step.depth, depth), seq: step.seq + 1 });
+  }
+  // Keep visited tab roots mounted so switching between tabs (Today, Tasks,
+  // Calendar, Notes, etc.) is instant without unmounting/re-fetching.
+  const [visitedTabs, setVisitedTabs] = useState<TabScreenId[]>(() => [activeTab]);
+  if (!visitedTabs.includes(activeTab)) {
+    setVisitedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
+  }
+  // Pre-mount the other bottom-bar tabs right after initial paint so even
+  // the very first tap on Today / Tasks / Calendar is already loaded.
+  useEffect(() => {
+    const barTabs = shownBarTabs(ctx.barLayout, false);
+    const timer = window.setTimeout(() => {
+      setVisitedTabs((prev) => {
+        const missing = barTabs.filter((id) => !prev.includes(id));
+        return missing.length > 0 ? [...prev, ...missing] : prev;
+      });
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [ctx.barLayout]);
+  // Suppress navigation animations only during startup hydration; afterwards
+  // all built-in push/pop animations run normally.
+  const motionClass = suppressMotion || step.seq === 0 || step.motion === "none"
+    ? ""
+    : ` is-nav-${step.motion}-${step.seq % 2}`;
   const { t } = useTranslation();
   return (
     <div className={`m-screen${twoColumn ? " m-screen--split" : ""}`}>
@@ -55,10 +86,31 @@ export function AdaptiveLayout({
           and a pushed one offers the way back. */}
       {twoColumn && <div className="m-col m-col--nav"><AreaBoundary area="screen:navigator">{() => TAB_ROUTES.notes(besideContext(ctx))}</AreaBoundary></div>}
       <div className={`${twoColumn ? "m-col m-col--work" : "m-col"}${motionClass}`}>
-        {twoColumn && !top && activeTab === "notes" ? (
-          <SplitPlaceholder onCreateNote={ctx.captureNote} />
-        ) : (
-          <AreaBoundary area={`screen:${top ? top.kind : activeTab}`} resetKey={key} exit={top ? { label: t("common.back"), onExit: () => ctx.done(top) } : null}>
+        {visitedTabs.map((tabId) => {
+          const isVisibleRoot = !top && tabId === activeTab;
+          if (twoColumn && tabId === "notes") {
+            return isVisibleRoot ? <SplitPlaceholder key={tabId} onCreateNote={ctx.captureNote} /> : null;
+          }
+          return (
+            <div
+              key={tabId}
+              style={{
+                display: isVisibleRoot ? "flex" : "none",
+                flexDirection: "column",
+                flex: 1,
+                minHeight: 0,
+                minWidth: 0,
+                height: "100%",
+              }}
+            >
+              <AreaBoundary area={`screen:${tabId}`} resetKey={`root:${tabId}`} exit={null}>
+                {() => <Suspense fallback={null}>{renderRoute(undefined, tabId, ctx)}</Suspense>}
+              </AreaBoundary>
+            </div>
+          );
+        })}
+        {top && (
+          <AreaBoundary area={`screen:${top.kind}`} resetKey={key} exit={{ label: t("common.back"), onExit: () => ctx.done(top) }}>
             {/* A screen loads when it is first opened (performance plan L5): the column waits empty for that moment. */}
             {() => <Suspense fallback={null}>{renderRoute(top, activeTab, ctx)}</Suspense>}
           </AreaBoundary>
