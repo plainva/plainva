@@ -10,6 +10,7 @@ import { syntaxTree } from "@codemirror/language";
  */
 export type SyntaxTree = ReturnType<typeof syntaxTree>;
 import { ABOVE_LIMIT, parseMarkdownTable, serializeTableInPlace, type TableContainer, type TableModel } from "./tableModel";
+import { tableProofAt } from "./tableProof";
 
 const QUOTE_MARK = /^ {0,3}>[ \t]?/;
 const LIST_ITEM_START = /^((?:[-*+]|\d{1,9}[.)]))([ \t]*)/;
@@ -105,9 +106,14 @@ export function linesAbove(state: EditorState, at: number): string[] {
  * to its containers, and the text that writes a model back in its place.
  */
 export function tableInRange(state: EditorState, from: number, to: number, tree?: SyntaxTree): { model: TableModel | null; write: (next: TableModel) => string | null } {
+  // A tree that does not reach the table's end (a first parse cut short
+  // under load) has not read its containers yet: no table is read.
+  if ((tree ?? syntaxTree(state)).length < to) return { model: null, write: () => null };
   const outer = tableContainersAt(state, from, tree);
   const src = state.sliceDoc(from, to);
   const after = lineBelow(state, to);
+  // Main's decision first (`before`), then the proof; a writer reads the same two gates (`tableSourceLines`).
   const before = linesAbove(state, from);
-  return { model: parseMarkdownTable(src, outer, after, before), write: (next) => serializeTableInPlace(src, next, outer, after, before) };
+  const proof = tableProofAt(state, from);
+  return { model: parseMarkdownTable(src, outer, after, before, proof), write: (next) => serializeTableInPlace(src, next, outer, after, before, proof) };
 }

@@ -13,7 +13,7 @@
  * anew. A test holds the answer for a fixed corpus against this number
  * (`note-unread-table.test.ts`).
  */
-export const UNREAD_READING = 1;
+export const UNREAD_READING = 2;
 
 export const NOTE_UNREAD_TABLE = `CREATE TABLE IF NOT EXISTS note_unread (
       file_rowid INTEGER PRIMARY KEY,

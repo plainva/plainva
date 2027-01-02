@@ -55,6 +55,32 @@ describe("notes the edge search found", () => {
   }
 });
 
+describe("a note a review found", () => {
+  // Review of `index-speicher-listen-mit-zaeunen` (2026-12-27), F1: a fence on the line of a footnote's label, its code
+  // indented into the footnote. The label weighed no level, so neither did the code, and at 4 485 units (0.44 MB) the
+  // note was read whole and ran the phone's index and note source out of 128 MB. At its edge now, and at that size.
+  it("a fence on a footnote's label is read by the phone's index and note source under 128 MB", () => {
+    expect.hasAssertions();
+    setNoteBudget(NOTE_BUDGET);
+    const most = readAsItIs("footnoteFence");
+    expect(most).toBeGreaterThan(0);
+    underHeap("footnoteFence", most);
+    underHeap("footnoteFence", 4_485);
+  }, 600_000);
+
+  // The same review, round two: a fence indented by three at the top weighs no block there, and at a head that took the
+  // level of its blanks away it weighed less than `main`: at 13 155 units (0.98 MB) the note was read whole and ran the
+  // phone's index and note source out of 128 MB. At its edge now, and at that size.
+  it("a fence indented by three at the top is read by the phone's index and note source under 128 MB", () => {
+    expect.hasAssertions();
+    setNoteBudget(NOTE_BUDGET);
+    const most = readAsItIs("fenceIndentedThree");
+    expect(most).toBeGreaterThan(0);
+    underHeap("fenceIndentedThree", most);
+    underHeap("fenceIndentedThree", 13_155);
+  }, 600_000);
+});
+
 describe("a rename of a note whose part not read holds many link-shaped targets", () => {
   // Review of L14, round four (the pure forms at the edge): a rename read the destinations of a part not read in one
   // parse beside the note's tree. A destination written as it is read needs no parse; one with a character reference

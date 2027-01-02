@@ -1144,7 +1144,9 @@ function scanRanges(text: string, observe: InlineScanObserver | undefined, readi
   const tablesRead = new Map<number, { last: number; cost: number; peak: number; held: number }>();
   const lineKinds = new Uint8Array(lines.length);
   // The containers each line of fenced code stands in (`codeMarks`): what its markers weigh beyond the code.
-  const codeMarks = new Uint16Array(lines.length);
+  // Four bytes a line: a line's levels are fewer than its characters, and two bytes ran over at 65 535 (review of
+  // `index-speicher-listen-mit-zaeunen`, F4: such a line weighed less than its markers).
+  const codeMarks = new Uint32Array(lines.length);
   const codeItems = new Uint8Array(lines.length);
   for (let k = 0; k < count; k++) {
     const kind = leaves[3 * k];
@@ -1159,10 +1161,10 @@ function scanRanges(text: string, observe: InlineScanObserver | undefined, readi
       // 1.65 times the heap a note of text there takes). The lines behind the first are weighed by those levels, never by
       // what they begin with: their code is no marker (a block of YAML lists, `- a`, is no list).
       const prefix = text.slice(lines[first].from, from);
-      const levels = tableMarkerCount(prefix);
+      const { levels, item } = fenceContainers(prefix);
       if (levels > 0) {
         codeMarks[first] = levels;
-        if (opensListItem(prefix)) codeItems[first] = 1;
+        if (item) codeItems[first] = 1;
         for (let index = first + 1; index <= last; index++) codeMarks[index] = Math.min(levels, tableMarkerCount(text.slice(lines[index].from, lines[index].from + keptPrefix(text, lines[index].from, lines[index].to))));
       }
       for (let index = first; index <= last; index++) lineKinds[index] = LINE_CODE;
@@ -1315,8 +1317,10 @@ export function mayReachABudget(text: string, reading: MarkdownReading = NOTE_RE
   if (reading.notes === false || text.length <= NOTE_SCAN_FROM) return false;
   let most = 0;
   for (const line of splitLines(text)) {
-    // A line of code in containers weighs their markers too (`codeLineCost`): at most those its start reads as markers.
-    const code = line.to - line.from + W.codeLine + markerCost(text, line.from, line.to);
+    // A line of code in containers weighs their markers too (`codeLineCost`): at most those its start reads as markers,
+    // and on the line a fence opens on those in front of it, a footnote's label among them (`fenceContainers`).
+    const fence = fenceContainers(line.text);
+    const code = line.to - line.from + W.codeLine + Math.max(markerCost(text, line.from, line.to), W.marker * fence.levels + (fence.item ? W.item : 0));
     most += W.block + (isBlank(line.text) ? code : Math.max(code, W.heading + noteLineCost(text, line.from, line.to)));
   }
   const held = (previous ?? []).some((range) => range.block);
@@ -1736,6 +1740,53 @@ function markerCost(text: string, from: number, to: number): number {
   return W.marker * tableMarkerCount(prefix) + (opensListItem(prefix) ? W.item : 0);
 }
 
+/**
+ * The containers a fence stands in on the line it opens on, from `prefix`, the line in front of the fence: one level
+ * for each quote marker, each list item's marker and each footnote's label (`[^a]: ```` is a fence in the footnote:
+ * its label weighed nothing, and a note of them ran the phone's index out of 128 MB within its budget, review of
+ * `index-speicher-listen-mit-zaeunen`, F1), one per two blanks as `tableMarkerCount` counts them, and whether an item
+ * opens on the line. Never fewer levels than `tableMarkerCount` gives of the markers walked: what the fence weighed
+ * before the label counted stays its least (the blanks and dashes `tableMarkerCount` counts beyond the parser's
+ * containers — a fence indented by three at the top, an item with three blanks behind its marker, a label's dashes —
+ * keep their weight until the weight of a block at the top holds such a fence: a fence indented by one to three at
+ * the top weighs no block, and at the head that took those levels away a note of them read whole ran the phone's index
+ * out of 128 MB). The walk ends where neither a marker nor a label stands: read over a whole line, it gives what a fence
+ * on it may stand in (`mayReachABudget`).
+ */
+const ITEM_MARKER = /(?:[-+*]|\d{1,9}[.)])(?=[ \t]|$)/y;
+const FOOTNOTE_LABEL = /\[\^(?:\\[^]|[^\]\\ \t])+\]:/y;
+export function fenceContainers(prefix: string): { levels: number; item: boolean } {
+  let levels = 0;
+  let blanks = 0;
+  let item = false;
+  let at = 0;
+  for (;;) {
+    while (prefix[at] === " " || prefix[at] === "\t") blanks += prefix[at++] === "\t" ? 4 : 1;
+    if (at >= prefix.length) break;
+    if (prefix[at] === ">") {
+      levels++;
+      at++;
+    } else {
+      ITEM_MARKER.lastIndex = at;
+      FOOTNOTE_LABEL.lastIndex = at;
+      if (ITEM_MARKER.test(prefix)) {
+        levels++;
+        item = true;
+        at = ITEM_MARKER.lastIndex;
+      } else if (FOOTNOTE_LABEL.test(prefix)) {
+        levels++;
+        at = FOOTNOTE_LABEL.lastIndex;
+      } else break;
+    }
+    // The blank behind a marker or a label belongs to it.
+    if (prefix[at] === " " || prefix[at] === "\t") at++;
+  }
+  // In front of a fence stand only its containers' markers and blanks: where the walk ends, the fence, or a line's
+  // text, begins.
+  const walked = prefix.slice(0, at);
+  return { levels: Math.max(levels + Math.floor(blanks / 2), tableMarkerCount(walked)), item: item || opensListItem(walked) };
+}
+
 /** Whether the markers `prefix` of a line open a list item on it. */
 function opensListItem(prefix: string): boolean {
   return /(?:^|[ \t>])(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)/.test(prefix);
@@ -1743,14 +1794,16 @@ function opensListItem(prefix: string): boolean {
 
 /** The containers the lines of fenced code stand in, by line: their levels (`tableMarkerCount`), and where a line opens an item. */
 interface CodeContainers {
-  marks: Uint16Array;
+  marks: Uint32Array;
   items: Uint8Array;
 }
 
 /**
  * What a line of fenced code weighs: its characters and the line, and the quotes and items it stands in as a line of
- * text in them weighs them (`markerCost`) — never more than `markerCost` of its own start, which the upper bound
- * (`mayReachABudget`) takes.
+ * text in them weighs them (`markerCost`) — never more than the upper bound (`mayReachABudget`) takes: `markerCost`
+ * of the line's start, and on the line a fence opens on the containers in front of it (`fenceContainers`), where a
+ * footnote's label, which `markerCost` does not read, counts as well (review of `index-speicher-listen-mit-zaeunen`,
+ * F5: the sentence held only while no label counted).
  */
 function codeLineCost(line: ScanLine, code: CodeContainers, index: number): number {
   return line.to - line.from + W.codeLine + W.marker * code.marks[index] + (code.items[index] ? W.item : 0);

@@ -6,6 +6,7 @@ import { parseCalloutMarker, calloutColorKey, calloutColor, calloutIconPath, cal
 import { ABOVE_LIMIT, setCell, tableSourceLines, type TableModel, type TableAlign } from "./tableModel";
 import { findCellLines, type CellLines, type TableLength } from "./tableCellCarry";
 import { lineBelow, linesAbove, tableContainersAt, tableInRange, type SyntaxTree } from "./tableContainers";
+import { tableProofAt, tableReadingsChangedTo, tableReadingsField } from "./tableProof";
 import { editTextToTableCell, fitFieldHeight, tableCellToEditText } from "../lib/growingField";
 import { renderInlineMarkdown, type InlineLinkHandlers } from "../lib/inlineMarkdown";
 import { formatRelativeDate, DATE_TOKEN_RE } from "../services/dynamicDate";
@@ -1115,8 +1116,18 @@ class TableWidget extends WidgetType {
         const value = changed ? editTextToTableCell(input.value) : original;
         renderCell(cell, value); // remove the field, restore the rendered cell
         cell.style.minWidth = heldWidth;
-        if (changed && !replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value))) {
-          tellCarryOver("not-a-table", input.value);
+        // Read in the tree the carrying over reads in (`tableReadIn`): parsed
+        // on to the line below the table's end within the same budget. An
+        // edit from outside far above the open table can leave the state's
+        // tree short of it for a while; where the budget does not reach that
+        // line either, nothing is written and the text stays in the notice
+        // (review of tabellenende-wie-markdown-nachzug, round 4, L1).
+        if (changed) {
+          const doc = view.state.doc;
+          const end = Math.min(this.to, doc.length);
+          const below = doc.lineAt(end).number < doc.lines ? doc.line(doc.lineAt(end).number + 1).to : doc.length;
+          const tree = treeUpTo(view.state, below) ?? undefined;
+          if (!replaceTableRange(view, this.from, this.to, setCell(this.model, kind, rowIndex, colIndex, value), tree)) tellCarryOver("not-a-table", input.value);
         }
       };
       input.addEventListener("input", () => fitFieldHeight(input));
@@ -1311,7 +1322,7 @@ function tableAt(state: EditorState, node: { from: number; to: number }, tree?: 
   // a line that micromark reads as an HTML block, which the reading view
   // shows as text below the table (strand tabelle-im-container).
   const first = state.doc.line(startLine).from;
-  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first, tree), lineBelow(state, state.doc.line(endLine).to), linesAbove(state, first));
+  const lines = tableSourceLines(state.sliceDoc(first, state.doc.line(endLine).to), tableContainersAt(state, first, tree), lineBelow(state, state.doc.line(endLine).to), linesAbove(state, first), tableProofAt(state, first));
   if (lines) endLine = Math.min(endLine, startLine + lines.length - 1);
   return { from: state.doc.line(startLine).from, to: state.doc.line(endLine).to, info: {} };
 }
@@ -1336,13 +1347,22 @@ const tableDiscovery = nodeScopedDiscovery<TableInfo>(
 );
 
 /**
- * A table's drawing also hangs on the lines above it, up to the first blank
- * line (`linesAbove`, its start proven as Markdown reads it). A table in a
- * top-level node behind the rescanned stretch, with no blank line between,
- * is found again: what an edit above it changed may start it, or end it.
+ * A table's drawing hangs on what its two gates read (`tableSourceLines`).
+ * Main's decision reads the lines above it, up to the first blank line
+ * (`linesAbove`): a table in a top-level node behind the rescanned stretch,
+ * with no blank line between, is found again, as on main. The proof reads
+ * the note from a start proven for the whole of it (`tableProofAt`); an edit
+ * can change that reading below the rescanned stretch, up to where the
+ * readings from before it hold again (`tableReadingsChangedTo`; a fence or an
+ * HTML block left open, or the properties block opened or closed on the first
+ * line, change it to the note's end): every table there is found again as
+ * well. Review of tabellenende-wie-markdown-nachzug, round 2, F1, and round 3,
+ * the cut.
  */
 function tablesBelowTheRescan(state: EditorState, plan: BlockRescan, blocks: readonly BlockEntry<TableInfo>[]): readonly BlockEntry<TableInfo>[] {
+  if (!plan.ranges.length || !blocks.length) return blocks;
   const reach: Array<{ from: number; to: number }> = [];
+  // Main's decision: the lines above a table, as on main.
   for (const range of plan.ranges) {
     if (range.to >= state.doc.length) continue;
     const first = state.doc.lineAt(range.to).number;
@@ -1350,6 +1370,12 @@ function tablesBelowTheRescan(state: EditorState, plan: BlockRescan, blocks: rea
     // The walk above a table reads at most one past ABOVE_LIMIT lines.
     while (last <= state.doc.lines && last - first <= ABOVE_LIMIT + 1 && state.doc.line(last).text.trim() !== "") last++;
     reach.push({ from: range.to, to: last <= state.doc.lines ? state.doc.line(last).from : state.doc.length });
+  }
+  // The proof: up to where the readings from before the edit hold again.
+  const from = Math.min(...plan.ranges.map((range) => range.from));
+  if (blocks[blocks.length - 1].from >= from) {
+    const to = tableReadingsChangedTo(state);
+    if (to !== null) reach.push({ from, to });
   }
   if (!reach.length) return blocks;
   return blocks.map((block) => {
@@ -1394,8 +1420,9 @@ const tableFieldConfig: BlockFieldConfig<{ reveal: boolean }> = {
   sameContext: (a, b) => a.reveal === b.reveal,
   triggers: (tr) => tr.docChanged || !!tr.selection || hasAnchorHighlightChange(tr) || syntaxTree(tr.startState) !== syntaxTree(tr.state) || interactivityChanged(tr.startState, tr.state),
   refreshesAll: hasAnchorHighlightChange,
-  // An open cell field is carried over when its table is drawn anew (`carryOver`).
-  alsoProvides: currentUpdateTracker,
+  // An open cell field is carried over when its table is drawn anew (`carryOver`);
+  // the note's readings that prove each table are carried over each edit (`tableProofAt`).
+  alsoProvides: [currentUpdateTracker, tableReadingsField],
 };
 
 /** The table decorations of `state` searched from scratch - what `tableField` always equals. */
