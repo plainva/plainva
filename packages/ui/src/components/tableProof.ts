@@ -62,7 +62,8 @@ interface Island {
 /**
  * The note as micromark reads it, from its start, in stretches that each
  * begin at a block micromark begins at the note's top level (a block in no
- * container, or an item of a list in none): from such a start on, micromark
+ * container, or an item of a list in none, also right below the item before
+ * it): from such a start on, micromark
  * reads the rest of the note as it reads a note that begins there (nothing
  * above it is open: no container, no fence, no HTML block, no properties
  * block), so each stretch read on its own is read as the note reads it. The
@@ -255,19 +256,33 @@ class Readings {
       // text's end `</x>` under a lazy line is an HTML block, above `<!--` a
       // line of the paragraph; a head above a delimiter row begins a table).
       // `above`: the block right before it (at the top level, or the item before it).
+      const proven = (at: number) => at > fromLine && (at < to || to >= doc.lines);
       const start = (at: number, above: Node | undefined) => {
-        if (at > fromLine && (at < to || to >= doc.lines) && startsAfresh(doc, at, above && CONTAINERS.has(above.type) ? (above.position?.end.line ?? 0) + shift : 0)) found.push(doc.line(at).from);
+        if (proven(at) && startsAfresh(doc, at, above && CONTAINERS.has(above.type) ? (above.position?.end.line ?? 0) + shift : 0)) found.push(doc.line(at).from);
+      };
+      // An item of a list at the top level after its first, as micromark
+      // read it here, also below the item before it (a tight list): from the
+      // line it begins on, micromark reads the rest of the note as a note
+      // that begins there. It begins an item there either way (at a note's
+      // start nothing is open that it could interrupt or continue lazily);
+      // what the items above hold (a paragraph, a fence, an HTML block)
+      // closes with their container, so nothing of them reaches it; and the
+      // items below it and where the list ends hang on it and the lines
+      // below alone. A table in it or below is read in the same containers.
+      // Typing in a long tight list above a table read all the list on each
+      // key (review of tabellenende-wie-markdown-nachzug, round 3, K1: 264 ms
+      // at 900 items on a phone's scale).
+      const item = (at: number) => {
+        if (proven(at)) found.push(doc.line(at).from);
       };
       let above: Node | undefined;
       for (const child of tree.children ?? []) {
         const at = (child.position?.start.line ?? 0) + shift;
         start(at, above);
         if (child.type === "list") {
-          let item: Node | undefined;
           for (const next of child.children ?? []) {
             const itemAt = (next.position?.start.line ?? 0) + shift;
-            if (itemAt !== at) start(itemAt, item);
-            item = next;
+            if (itemAt !== at) item(itemAt);
           }
         }
         above = child;

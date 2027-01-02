@@ -357,6 +357,15 @@ describe("the readings asked table by table, as the editor asks, read as the who
     // Y30: a footnote definition is a container; its indented lines are no start.
     ["a footnote definition with an indented table in it", "   ?>\n\n  [^x]: a\n  \n      | a | b |\n      | - | - |\n| x | y |\n| - | - |\n| 3 | 4 |\n\n"],
     ["a footnote definition among fences and lists", "<table>\n \n* | x | y |\n| - | - |\n| 3 | 4 |\n \n   ```js\n   \n   # in\n   ```\n| x |\n| :-: |\n>    - x\n   > q\n>\n\n>~~~\n>```\n>~~~\n \n[^x]: a\n\n    | a | b |\n    | - | - |\n   x | y\n   --|--\n   3 | 4\n\n\n2. | x | y |\n2. | - | - |\n2. | 3 | 4 |\nlazy"],
+    // tabellenende-kosten-listen: the items of a tight list at the top level are starts.
+    ["a tight list with a table in an item and one right below", "- a\n- b\n  | x | y |\n  | - | - |\n  | 3 | 4 |\n- c\n| x | y |\n| - | - |\n| 3 | 4 |\n"],
+    ["the marker changes in the middle: a new list", "- a\n- b\n* c\n* d\n  | x | y |\n  | - | - |\n1. e\n2) f\n| x | y |\n| - | - |\n"],
+    ["ordered items with other numbers, one that cannot interrupt", "5. a\n6. b\n2) c\n3) d\n   | x | y |\n   | - | - |\n\n7. e\n| x | y |\n| - | - |\n"],
+    ["a lazy line right above an item", "- a\nlazy\n- b\nlazy | x\n--|--\n- c\n  | x | y |\n  | - | - |\n"],
+    ["a fence opened in an item, closed by the next", "- ```\n- b\n  | x | y |\n  | - | - |\n- ```\n  x\n  ```\n| x | y |\n| - | - |\n"],
+    ["an HTML block and a comment opened in items", "- <div>\n- b\n- <!--\n  x\n- -->\n  | x | y |\n  | - | - |\n| x | y |\n| - | - |\n"],
+    ["nested lists, a list in a quote, a list in a footnote", "- a\n  - b\n  - c\n    | x | y |\n    | - | - |\n- d\n> - e\n> - f\n> | x | y |\n> | - | - |\n[^1]: - g\n    - h\n    | x | y |\n    | - | - |\n- i\n"],
+    ["empty items and an item under a properties block", "---\nk: v\n---\n-\n- \n-\n  | x | y |\n  | - | - |\n- a\n| x | y |\n| - | - |\n"],
   ];
   for (const [name, doc] of FORMS) {
     it(`${name}: every answer and every start as the whole note reads it`, () => {
@@ -425,5 +434,50 @@ describe("the reach of unanswered edits is kept for the next answer (round 3, th
     expect(reach).not.toBeNull();
     expect(reach!).toBeGreaterThanOrEqual(state.doc.toString().indexOf("| x | y |"));
     expect(reach!).toBeLessThan(state.doc.length);
+  });
+});
+
+describe("the items of a tight list at the top level are starts (tabellenende-kosten-listen, K1)", () => {
+  type R = { starts: number[] };
+  const items = (n: number) => Array.from({ length: n }, (_, i) => `- item ${i}`).join("\n");
+  const starts = (state: EditorState) => { tablesAsRead(state); return (state.field(tableReadingsField) as unknown as R).starts; };
+  it("each item after the first begins a stretch; an item of a nested list, or of a list in a quote or a footnote, does not", () => {
+    const doc = "- a\n- b\n  - nested\n- c\n\n> - q1\n> - q2\n\n[^1]: - f1\n    - f2\n\n" + T;
+    const state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    const lines = starts(state).map((s) => state.doc.lineAt(s).number);
+    expect(lines).toEqual(expect.arrayContaining([2, 4]));
+    for (const l of [3, 7, 10]) expect(lines).not.toContain(l);
+  });
+  it("typing in the middle of a tight list of 200 items above a table reaches no further than the items around it", () => {
+    const doc = "foo\n\n" + items(200) + "\n\n" + T;
+    let state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    tablesAsRead(state);
+    const at = state.doc.toString().indexOf("item 100") + 8;
+    state = state.update({ changes: { from: at, insert: "x" } }).state;
+    const reach = tableReadingsChangedTo(state);
+    expect(reach).not.toBeNull();
+    expect(reach!).toBeLessThan(state.doc.toString().indexOf("- item 103"));
+    expect(new Map([...tablesAsRead(state)].map(([h, t]) => [h, t.end]))).toEqual(new Map([[state.doc.toString().lastIndexOf("| x | y |"), state.doc.toString().lastIndexOf("| 3 | 4 |")]]));
+  });
+  it("a fence opened in an item is closed by the item: the table below reads as before, and the reach stays near", () => {
+    const doc = "foo\n\n" + items(50) + "\n" + T;
+    let state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    const before = [...tablesAsRead(state)].map(([h, t]) => `${h}|${t.end}|${t.kinds.join(",")}`);
+    const at = state.doc.toString().indexOf("- item 20") + 2;
+    state = state.update({ changes: { from: at, insert: "```" } }).state;
+    const reach = tableReadingsChangedTo(state);
+    expect(reach!).toBeLessThan(state.doc.toString().indexOf("- item 23"));
+    expect([...tablesAsRead(state)].map(([h, t]) => `${h - 3}|${t.end - 3}|${t.kinds.join(",")}`)).toEqual(before);
+  });
+  it("the marker of an item deleted: the line is lazy to the item above, and the readings follow as the whole note reads them", () => {
+    const doc = "foo\n\n" + items(30) + "\n| x | y |\n| - | - |\n";
+    let state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    tablesAsRead(state);
+    // The last item's marker goes: `item 29` continues item 28, and the table below is lazy to it still.
+    const at = state.doc.toString().indexOf("- item 29");
+    state = state.update({ changes: { from: at, to: at + 2 } }).state;
+    tableReadingsChangedTo(state);
+    const md = tablesOf(parseMarkdownTree(state.doc.toString()) as unknown as MdNode).length;
+    expect(tablesAsRead(state).size).toBe(md);
   });
 });
