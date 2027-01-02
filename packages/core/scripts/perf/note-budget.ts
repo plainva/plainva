@@ -306,9 +306,13 @@ function edgeUnit(seed: number, k: number): string {
  * read whole and ran the phone's index out of 128 MB). `fenceIndentedThree` is a fence indented by three at the top (the
  * same review, round two: at a head that took the level of its blanks away it weighed no block either, and at
  * 13 155 units, 0.98 MB, the note was read whole and ran the phone's index and note source out of 128 MB).
+ * `fenceIndentedOne` is a fence indented by one at the top (`index-gewicht-eingerueckt-oben`, 2027-01-02: it weighed
+ * no block, 1 938 a unit against 3 298 at the margin, and at 13 223 units, 0.97 MB, the note was read whole and ran the
+ * phone's index and note source out of 128 MB).
  */
 export const FOUND_FORMS: Record<string, (n: number) => string> = {
   footnoteFence: (n) => Array.from({ length: n }, (_, i) => `[^f${i}]: \`\`\`\n    x${i} = foo(${i})\n    y${i} = bar(x${i})\n    print(y${i})\n    \`\`\`\n\nRef[^f${i}].`).join("\n\n"),
+  fenceIndentedOne: (n) => Array.from({ length: n }, (_, i) => ` \`\`\`\n x${i} = foo(${i})\n y${i} = bar(x${i})\n print(y${i})\n \`\`\``).join("\n\n"),
   fenceIndentedThree: (n) => Array.from({ length: n }, (_, i) => `   \`\`\`\n   x${i} = foo(${i})\n   y${i} = bar(x${i})\n   print(y${i})\n   \`\`\``).join("\n\n"),
 };
 

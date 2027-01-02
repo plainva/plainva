@@ -94,8 +94,9 @@ describe("the containers a fence stands in on the line it opens on", () => {
   // Review of `index-speicher-listen-mit-zaeunen` (2026-12-27). F1: a fence on a footnote's label stands in the
   // footnote, and its code, indented into it, too — the label weighed no level, and a note of them ran the phone's index
   // out of 128 MB within its budget. F4: the levels of a line ran over at 65 535. F3 (blanks the parser reads as no
-  // container weighed levels) stays: a fence indented at the top weighs no block, and at the head that took those
-  // levels away a note of fences indented by three read whole ran the phone's index out of 128 MB.
+  // container weighed levels) stays: at the head that took those levels away, a note of fences indented by three read
+  // whole ran the phone's index out of 128 MB (a fence indented at the top weighed no block then; it weighs one since
+  // `index-gewicht-eingerueckt-oben`, and F3 waits for a proof of its own).
   const W = noteWeights();
   const n = 400;
 
@@ -106,9 +107,11 @@ describe("the containers a fence stands in on the line it opens on", () => {
   it("a fence on a footnote's label: the footnote on each of its lines", () => {
     expect.hasAssertions();
     // Against a fence indented by one: the label five characters more on the fence's line, three blanks more in front
-    // of each later line, and one level on each of the five lines.
+    // of each later line, and one level on each of the five lines. The fence indented by one begins a block at the top
+    // (`LINE_TOP_BEGINS`); each label but the first stands behind the footnote in front, whose last line is indented by
+    // four, across a blank, and weighs none (`deepBefore` in `add`).
     const footnote = weightOf(fences("[^f]: ", "    ", n));
-    expect(footnote - indented).toBe(n * (5 * W.marker + 5 + 4 * 3));
+    expect(footnote - indented).toBe(n * (5 * W.marker + 5 + 4 * 3) - (n - 1) * W.block);
     // A label with dashes: four characters more, and the dashes weigh a level each as they did before the label
     // counted (F3 stays), on each of the five lines.
     expect(weightOf(fences("[^a-b-c]: ", "    ", n)) - footnote).toBe(n * (4 + 5 * W.marker));
@@ -122,11 +125,39 @@ describe("the containers a fence stands in on the line it opens on", () => {
 
   it("a fence indented by two or three at the top weighs a level, as it did before the label counted", () => {
     expect.hasAssertions();
-    // Against a fence indented by one: one or two characters more on each of its five lines, and a level on each. Such
-    // a fence weighs no block at the top (`add` reads an indented line behind a blank as going on): without the level,
-    // a note of them read whole at its budget ran the phone's index out of 128 MB.
+    // Against a fence indented by one: one or two characters more on each of its five lines, and a level on each (F3
+    // stays).
     expect(weightOf(fences("  ", "  ", n)) - indented).toBe(n * 5 * (1 + W.marker));
     expect(weightOf(fences("   ", "   ", n)) - indented).toBe(n * 5 * (2 + W.marker));
+  });
+
+  it("a fence indented by one to three at the top begins a block, as one at the margin does", () => {
+    expect.hasAssertions();
+    // `index-gewicht-eingerueckt-oben` (2027-01-02): `add` read an indented line behind a blank as going on with the
+    // block in front of it, at the top too, where nothing stands open across its start and the parser begins a block
+    // there. A note of fences indented by one weighed no block for any of them, 1 938 a fence against 3 298 at the
+    // margin, and read whole at its budget (13 223 of them) it ran the phone's index out of 128 MB. Against the margin
+    // now: the blanks as characters on each of the five lines, and from two of them a level each (F3).
+    const margin = weightOf(fences("", "", n));
+    expect(indented - margin).toBe(n * 5);
+    expect(weightOf(fences("  ", "  ", n)) - margin).toBe(n * 5 * (2 + W.marker));
+    expect(weightOf(fences("   ", "   ", n)) - margin).toBe(n * 5 * (3 + W.marker));
+    // So does a paragraph indented at the top: at `main` one indented by one weighed no block either.
+    const paragraphs = (pad: string) => `# Note\n\n${Array.from({ length: n }, (_, i) => `${pad}text ${i} here\n${pad}more ${i} there`).join("\n\n")}\n`;
+    expect(weightOf(paragraphs(" ")) - weightOf(paragraphs(""))).toBe(n * 2);
+    expect(weightOf(paragraphs("  ")) - weightOf(paragraphs(""))).toBe(n * 2 * (2 + W.marker));
+  });
+
+  it("an indented line in an item goes on with the item's block, behind a blank too", () => {
+    expect.hasAssertions();
+    // Something stands open across the start of the item's second paragraph: the item. It weighs no block of its own,
+    // as before; only at the top does an indented line begin one.
+    const items = (pad: string) => `# Note\n\n${Array.from({ length: n }, (_, i) => `- item ${i}\n\n${pad}more ${i} there`).join("\n\n")}\n`;
+    const loose = weightOf(items("  "));
+    const apart = weightOf(`# Note\n\n${Array.from({ length: n }, (_, i) => `- item ${i}\n\nmore ${i} there`).join("\n\n")}\n`);
+    // Apart, the paragraph behind the item begins a block of its own, one more than in the item for each of them, less
+    // the two blanks and whatever the item's level weighs of them.
+    expect(apart - loose).toBeGreaterThan((n - 1) * (W.block - 2 * (1 + W.marker)));
   });
 
   it("counts the levels in front of a fence as the parser opens them", () => {
@@ -194,6 +225,9 @@ describe("the upper bound holds the weight of code in containers", () => {
     // more than the rest of the line.
     "thirty-two quotes on a footnote's label": (n) =>
       `# Note\n\n${Array.from({ length: n }, (_, i) => `[^f${i}]: ${"> ".repeat(32)}\`\`\`\n${" ".repeat(68)}\`\`\``).join("\n\n")}\n`,
+    // The same of tildes: the bound walks the containers in front of a fence on a line with three tildes too.
+    "thirty-two quotes on a footnote's label, a tilde fence": (n) =>
+      `# Note\n\n${Array.from({ length: n }, (_, i) => `[^f${i}]: ${"> ".repeat(32)}~~~\n${" ".repeat(68)}~~~`).join("\n\n")}\n`,
     "blank lines of code six items deep": (n) => {
       const pad = " ".repeat(12);
       const unit = (i: number) =>
