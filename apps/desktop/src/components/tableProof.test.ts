@@ -365,6 +365,11 @@ describe("the readings asked table by table, as the editor asks, read as the who
     ["a fence opened in an item, closed by the next", "- ```\n- b\n  | x | y |\n  | - | - |\n- ```\n  x\n  ```\n| x | y |\n| - | - |\n"],
     ["an HTML block and a comment opened in items", "- <div>\n- b\n- <!--\n  x\n- -->\n  | x | y |\n  | - | - |\n| x | y |\n| - | - |\n"],
     ["nested lists, a list in a quote, a list in a footnote", "- a\n  - b\n  - c\n    | x | y |\n    | - | - |\n- d\n> - e\n> - f\n> | x | y |\n> | - | - |\n[^1]: - g\n    - h\n    | x | y |\n    | - | - |\n- i\n"],
+    // tabellenende-start-nach-code: no start below a list, a footnote definition or indented code, nor right below a definition.
+    ["indented code below an empty item and a blank line, items below it", "1.\n\n    code\n2) y\n   | a | b |\n   | - | - |\n| 5 | 6 |\n2) y\n   | a | b |\n   | - | - |\n| 5 | 6 |\n"],
+    ["an item numbered 15 below indented code and a blank line", "para\n\n    code\n\n15. x\n   | a | b |\n   | - | - |\n| 5 | 6 |\n"],
+    ["indented code below a footnote definition and a blank line", "[^1]: n\n\n    code\n15.\n    x\n| a | b |\n| - | - |\n"],
+    ["an HTML line right below a definition", "[a]: /u\n<x-y>\nz\n\n| a | b |\n| - | - |\n"],
     ["empty items and an item under a properties block", "---\nk: v\n---\n-\n- \n-\n  | x | y |\n  | - | - |\n- a\n| x | y |\n| - | - |\n"],
   ];
   for (const [name, doc] of FORMS) {
@@ -480,4 +485,95 @@ describe("the items of a tight list at the top level are starts (tabellenende-ko
     const md = tablesOf(parseMarkdownTree(state.doc.toString()) as unknown as MdNode).length;
     expect(tablesAsRead(state).size).toBe(md);
   });
+});
+
+describe("a table below a start that is none (tabellenende-start-nach-code)", () => {
+  // Below an empty item, a blank line and indented code, the code's first
+  // line is lazy to micromark and the code closes there: the note reads the
+  // second `2)` as a line of a paragraph, the table below it at the top level
+  // with `| 5 | 6 |` as its row. Read from the code, it is an item with a
+  // table of no row — what the editor reads too. Main drew it a row short and
+  // wrote its columns and its deletion wrong.
+  const FORMS: [string, string, number][] = [
+    ["as written", "1.\n\n    code\n2) y\n   | a | b |\n   | - | - |\n| 5 | 6 |\n2) y\n   | a | b |\n   | - | - |\n| 5 | 6 |\n", 8],
+    ["as the search left it", "1.\n\n    c\n2)\n   ||b\n   -|-\n|\n2)\n   ||b\n   -|-\n|", 8],
+  ];
+  it("the form of L-7 (review of tabellenende-kosten-listen): the tables in the items below the code drawn as Markdown reads them", () => {
+    // Below the empty item `14.` and a blank line, `    more 12` is indented code at the top level; read from it, `15.`
+    // begins no item. 07e8253f1 read from there and drew neither table; read from an item or the list, both are drawn.
+    const doc = "13. a\n14. \n\n    more 12\n15.\n    more 13\n16. item 14\n    | x | y |\n    | - | - |\n    | 3 | 4 |\n17. b\n    | x | y |\n    | - | - |\n    | 3 | 4 |\n";
+    for (const line of [7, 11]) {
+      const got = provenAsMarkdown(doc, line);
+      expect(got.markdown, JSON.stringify(got)).toBe(1);
+      expect(got.drawn, JSON.stringify(got)).toBe(1);
+    }
+  });
+  for (const [name, doc, line] of FORMS) {
+    it(`${name}: drawn only as Markdown reads it`, () => {
+      const got = readAt(doc, line);
+      expect(got.drawn === null || (got.drawn === got.markdown && got.provenEnd === got.markdownEnd), JSON.stringify(got)).toBe(true);
+    });
+  }
+});
+
+describe("every start the proof takes reads as the whole note (the start oracle of tabellenende-start-nach-code, seeded)", () => {
+  // Notes built line by line from every construct micromark decides across
+  // lines; every line asked as a head, as the editor asks; each start then
+  // read on its own against the reading of the whole note: kind, lines and
+  // containers of every block from there on.
+  type BN = { type: string; children?: BN[]; position?: { start: { line: number }; end: { line: number } } };
+  type R = { tableAt(head: number, lastLine: number): unknown; starts: number[]; leftOpen(): boolean };
+  const blocksFrom = (tree: BN, shift: number, min: number): string => {
+    const out: string[] = [];
+    const walk = (n: BN, path: string) => {
+      for (const c of n.children ?? []) {
+        const a = (c.position?.start.line ?? 0) + shift, b = (c.position?.end.line ?? 0) + shift;
+        const p = c.type === "list" ? path : path + "/" + c.type;
+        if (c.type !== "list" && a >= min) out.push(`${p}@${a}-${b}`);
+        walk(c, p);
+      }
+    };
+    walk(tree, "");
+    return out.join(" ");
+  };
+  const MARK = ["-", "*", "+", "1.", "1)", "2.", "15.", "0)", "100.", "123456789.", "7)"];
+  const LINES: string[][] = [
+    ["", ""], ["    code", "code"], ["```", "~~~", "```js", "````"],
+    ["<div>", "<x-y>", "<!--", "-->", "<pre>", "</pre>", "</div>", "<?x", "?>", "<![CDATA[", "]]>", "<!X"],
+    ["===", "---", "- - -", "***", "___"], ["[a]: /u", "[a]:", "\"title\"", "[b]: <u> 't'"], ["[^1]: n", "[^x]:", "[^1]: | a | b |"],
+    [">", "> q", "> | a | b |", "> - x", ">> y", "> 1.", ">     code", "> ```"], ["| a | b |", "a | b", "| x |"],
+    ["| - | - |", "--|--", "| :-: |", "|---|"], ["| 1 | 2 |", "3 | 4", "|"], ["$$", "# h", "## h"], ["text", "lazy", "more words", "x"],
+  ];
+  function notes(seed: number, count: number): string[] {
+    let x = seed >>> 0;
+    const r = () => { x = (x * 1664525 + 1013904223) >>> 0; return x / 4294967296; };
+    const pick = <T,>(a: readonly T[]): T => a[Math.floor(r() * a.length)];
+    const line = (): string => {
+      const pre = r() < 0.08 ? "\t" : " ".repeat(pick([0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 8]));
+      if (r() < 0.2) return pre + pick(MARK) + (r() < 0.25 ? pick(["", " "]) : pick([" ", " ", "  ", "   ", "    ", "     ", "\t", ""]) + pick(["a", "| x | y |", "```", "<div>", "> q", "- b", "    code", "# h"]));
+      const group = pick(LINES);
+      return group[0] === "" ? "" : pre + pick(group);
+    };
+    return Array.from({ length: count }, () => Array.from({ length: 8 + Math.floor(r() * 40) }, line).join("\n") + (r() < 0.5 ? "\n" : ""));
+  }
+  function otherwise(doc: string): string[] {
+    const state = EditorState.create({ doc, extensions: [tableReadingsField] });
+    const readings = state.field(tableReadingsField) as unknown as R;
+    for (let l = 1; l <= state.doc.lines; l++) readings.tableAt(state.doc.line(l).from, Math.min(state.doc.lines, l + (l % 3)));
+    const whole = parseMarkdownBlocks(doc) as unknown as BN;
+    const wrong: string[] = [];
+    for (const s of readings.starts) {
+      if (s === 0) continue;
+      const l = state.doc.lineAt(s).number;
+      const prefix = readings.leftOpen() ? state.doc.line(1).text + "\n" : "\n";
+      if (blocksFrom(whole, 0, l) !== blocksFrom(parseMarkdownBlocks(prefix + doc.slice(s)) as unknown as BN, l - 2, l)) wrong.push(`line ${l} of ${JSON.stringify(doc)}`);
+    }
+    return wrong;
+  }
+  for (const seed of [1, 2, 3, 4]) {
+    it(`seed ${seed}: 300 notes, no start reads otherwise`, () => {
+      const wrong = notes(seed, 300).flatMap(otherwise);
+      expect(wrong.slice(0, 3)).toEqual([]);
+    });
+  }
 });
